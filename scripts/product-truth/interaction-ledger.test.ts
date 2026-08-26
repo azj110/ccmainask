@@ -7,6 +7,7 @@ import {
   EXPECTED_SOURCE_HASH,
   INTERACTION_LEDGER_PATH,
   SOURCE_PATH,
+  computeLedgerHash,
   generateInteractionRows,
   validateInteractionLedgerFile,
 } from "./interaction-ledger.mjs";
@@ -69,6 +70,39 @@ describe("interaction ledger generation", () => {
       ).toThrow(/interaction ledger artifact digest/);
     } finally {
       unlinkSync(brokenLedgerPath);
+    }
+  });
+
+  it("portable mode canonicalizes ledger line endings for digest validation", () => {
+    const crlfLedgerPath = join(
+      tmpdir(),
+      `interaction-ledger-crlf-${Date.now()}-${Math.random()}.csv`,
+    );
+
+    const originalCsv = readFileSync(INTERACTION_LEDGER_PATH, "utf8");
+    const crlfCsv = originalCsv.replace(/\r?\n/g, "\r\n");
+    writeFileSync(crlfLedgerPath, crlfCsv);
+
+    try {
+      const strictPathResult = validateInteractionLedgerFile({
+        mode: "portable",
+        ledgerPath: INTERACTION_LEDGER_PATH,
+        sourcePath: "does-not-exist-at-this-path.html",
+      });
+      const crlfPathResult = validateInteractionLedgerFile({
+        mode: "portable",
+        ledgerPath: crlfLedgerPath,
+        sourcePath: "does-not-exist-at-this-path.html",
+      });
+
+      expect(crlfPathResult.sourceVerified).toBe(false);
+      expect(crlfPathResult.rowCount).toBe(EXPECTED_INTERACTION_LEDGER_ROWS);
+      expect(crlfPathResult.artifactHash).toBe(strictPathResult.artifactHash);
+      expect(computeLedgerHash(crlfLedgerPath)).toBe(
+        computeLedgerHash(INTERACTION_LEDGER_PATH),
+      );
+    } finally {
+      unlinkSync(crlfLedgerPath);
     }
   });
 });
