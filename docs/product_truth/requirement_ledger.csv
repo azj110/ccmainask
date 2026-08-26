@@ -1,0 +1,57 @@
+id,view_level,name,description,status,business_decision_linkage,ui_evidence,api_evidence,sql_evidence,auth_evidence,audit_evidence,test_evidence,uat_evidence,release_evidence
+F1,All views,Date Range and Period,Period selector controlling every metric on the page,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row F1,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+F2,All views,Payor - CTI / Non-CTI,Payor segmentation toggle; source logic differs by funnel leg,FOUNDATION-LEDGERED,OQ4 closed; profile pending,Workbook Metric Inventory row F2,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+F3,All views,Medical / Surgical,Split population by medical vs surgical case type,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row F3,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G1,CEO Main Group,OP to IP %,Share of outpatient consults that convert to inpatient admission in period,FOUNDATION-LEDGERED,OQ6 closed for without-ER variant evidence,Workbook Metric Inventory row G1,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G2,CEO Main Group,OP to OPP %,OP consults that convert to outpatient procedure,FOUNDATION-LEDGERED,OQ12 closed,Workbook Metric Inventory row G2,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G3,CEO Main Group,OP to PET %,OP consults that convert to PET scan order,FOUNDATION-LEDGERED,OQ1 closed capability-driven,Workbook Metric Inventory row G3,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G4,CEO Main Group,OP to CT %,OP consults that convert to CT scan order,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row G4,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G5,CEO Main Group,OP to MRI %,OP consults that convert to MRI order,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row G5,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G6,CEO Main Group,OP to Pharmacy %,OP consults captured at pharmacy for in-house fulfilment,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row G6,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G7,CEO Main Group,Cluster League,Ranking of clusters by conversion performance best to worst,FOUNDATION-LEDGERED,OQ10 closed governed configuration,Workbook Metric Inventory row G7,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G8,CEO Main Group,Conversion Heatmap Group,Conversion intensity matrix across high-value specialties,FOUNDATION-LEDGERED,OQ2 immediate business-open; OQ3 closed remove CONGOR,Workbook Metric Inventory row G8,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G9,CEO Main Group,Lost Reasons Group,Distribution of reasons advised or pipeline leads were lost,FOUNDATION-LEDGERED,OQ11 closed data-driven taxonomy,Workbook Metric Inventory row G9,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+G10,CEO Main Group,Exceptions and Intervention panel,Right-hand panel surfacing at-risk items with one-click action,FOUNDATION-LEDGERED,OQ9 closed configurable audited action model,Workbook Metric Inventory row G10,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C1,Cluster drill,OP to IP %,Cluster-level OP to IP conversion,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row C1,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C2,Cluster drill,Admission Volume,Count of IP admissions for the cluster,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row C2,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C3,Cluster drill,OPD Billed,Billed outpatient consults at cluster grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row C3,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C4,Cluster drill,Prescription Capture Rate,Share of OP consults with prescription captured in system,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row C4,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C5,Cluster drill,Advised-to-Admit Ratio,Share of OP consults where admission was advised,FOUNDATION-LEDGERED,OQ13 closed,Workbook Metric Inventory row C5,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C6,Cluster drill,Pipeline value/volume,Advised but not yet admitted leads in flight,FOUNDATION-LEDGERED,OQ14 closed for open pipeline source,Workbook Metric Inventory row C6,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C7,Cluster drill,Lost,Advised or pipeline leads that failed to convert,FOUNDATION-LEDGERED,OQ11 closed,Workbook Metric Inventory row C7,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C8,Cluster drill,Revenue,IP revenue from converted admissions for the cluster,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row C8,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C9,Cluster drill,Medical vs Surgical Admission Mix,Split of cluster admissions into medical and surgical,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row C9,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C10,Cluster drill,Unit Comparison Table,Unit-level league within the cluster focused on conversion,FOUNDATION-LEDGERED,OQ7 closed label Conversion and remove revenue,Workbook Metric Inventory row C10,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+C11,Cluster drill,Conversion Heatmap Cluster,Conversion matrix scoped to the cluster,FOUNDATION-LEDGERED,OQ2 immediate business-open where radiation oncology applies,Workbook Metric Inventory row C11,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U1,Unit drill,OP to IP %,Unit-level OP to IP conversion,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U1,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U2,Unit drill,Admission Volume,Count of IP admissions for the unit,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U2,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U3,Unit drill,OPD Billed,Billed outpatient consults for the unit,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U3,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U4,Unit drill,Prescription Capture Rate,OP consults with prescription captured at unit grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U4,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U5,Unit drill,Advised-to-Admit Ratio,Share of unit OP consults advised to admit,FOUNDATION-LEDGERED,OQ13 closed,Workbook Metric Inventory row U5,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U6,Unit drill,SLM to Pipeline Ratio,Lead-management capture relative to open pipeline,FOUNDATION-LEDGERED,OQ5 closed SLM evidence accepted,Workbook Metric Inventory row U6,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U7,Unit drill,Pipeline value/volume,Advised but not admitted leads in flight at unit grain,FOUNDATION-LEDGERED,OQ14 closed,Workbook Metric Inventory row U7,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U8,Unit drill,Lost,Leads that failed to convert at unit grain,FOUNDATION-LEDGERED,OQ11 closed,Workbook Metric Inventory row U8,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U9,Unit drill,Revenue,IP revenue from converted admissions at unit grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U9,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U10,Unit drill,Medical vs Surgical Admission Mix,Medical versus surgical split at unit grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U10,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U11,Unit drill,Lost Reasons Unit,Reason breakdown for lost leads at unit grain,FOUNDATION-LEDGERED,OQ11 closed,Workbook Metric Inventory row U11,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U12,Unit drill,Dept / Doctor Matrix,Matrix of four conversion drivers at department and doctor grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U12,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U13,Unit drill,Top 5 Problem Doctors,Doctors with high OPD volume but poor conversion,FOUNDATION-LEDGERED,OQ9 closed for action model,Workbook Metric Inventory row U13,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U14,Unit drill,OP to Pharmacy %,OP consults captured at pharmacy at unit grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U14,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U15,Unit drill,OP to PET %,OP consults that convert to PET scan order at unit grain,FOUNDATION-LEDGERED,OQ1 closed capability-driven,Workbook Metric Inventory row U15,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U16,Unit drill,OP to CT %,OP consults that convert to CT scan order at unit grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U16,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+U17,Unit drill,OP to MRI %,OP consults that convert to MRI order at unit grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row U17,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D1,Doctor drill,OP Consults,Volume of outpatient consultations for the doctor,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row D1,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D2,Doctor drill,OP to IP Conv %,Doctor-level OP to IP conversion,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row D2,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D3,Doctor drill,Advised Ratio,Share of doctor's OP consults advised to admit,FOUNDATION-LEDGERED,OQ13 closed,Workbook Metric Inventory row D3,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D4,Doctor drill,Pipeline volume/value,Doctor advised but not admitted leads in flight,FOUNDATION-LEDGERED,OQ14 closed,Workbook Metric Inventory row D4,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D5,Doctor drill,Procedure Mix,Advised versus converted procedures and ratio,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row D5,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D6,Doctor drill,Lead Lost Doctor,Doctor lost leads with reasons,FOUNDATION-LEDGERED,OQ11 closed,Workbook Metric Inventory row D6,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D7,Doctor drill,How You Compare,Doctor benchmarked against group average,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row D7,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D8,Doctor drill,OP to Pharmacy %,OP consults captured at pharmacy at doctor grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row D8,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D9,Doctor drill,OP to PET %,OP consults that convert to PET scan order at doctor grain,FOUNDATION-LEDGERED,OQ1 closed capability-driven,Workbook Metric Inventory row D9,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D10,Doctor drill,OP to CT %,OP consults that convert to CT scan order at doctor grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row D10,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+D11,Doctor drill,OP to MRI %,OP consults that convert to MRI order at doctor grain,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row D11,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+X1,Special view,Radiotherapy View,Dedicated conversion view for radiotherapy,BLOCKED-BUSINESS,OQ2 immediate business-open,Workbook Metric Inventory row X1,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+X2,Special view,Medical Oncology View,Dedicated conversion view for medical oncology,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row X2,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+X3,Special view,ER to IP View,Conversion of ER presentations to inpatient admission,FOUNDATION-LEDGERED,None,Workbook Metric Inventory row X3,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD
+X4,Special view,OP to IP W/O ER,OP to IP conversion logic excluding ER pathway,FOUNDATION-LEDGERED,OQ6 closed,Workbook Metric Inventory row X4,TBD,TBD,TBD,TBD,validate-product-truth,TBD,TBD

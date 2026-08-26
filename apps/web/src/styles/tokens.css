@@ -1,0 +1,21 @@
+:root {
+  --font-base: Aptos, "Segoe UI", Arial, sans-serif;
+  --font-display: Aptos Display, Aptos, "Segoe UI", Arial, sans-serif;
+  --ink: #1b2440;
+  --slate: #4f5d78;
+  --slate-2: #6b748c;
+  --paper: #f7f8fa;
+  --card: #ffffff;
+  --line: #e8eaef;
+  --line-2: #d5dae2;
+  --navy: #101f4b;
+  --navy-2: #31509e;
+  --navy-3: #2a3b6e;
+  --green: #3f8e70;
+  --green-bg: #e8f3ee;
+  --amber: #9a5f1f;
+  --amber-bg: #fbf0df;
+  --red: #c0503f;
+  --red-bg: #f7e8e5;
+  --shadow: 0 8px 28px -16px rgba(20, 28, 46, 0.28);
+}

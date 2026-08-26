@@ -1,0 +1,162 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-base);
+}
+
+button {
+  font: inherit;
+}
+
+.shell {
+  min-height: 100vh;
+  padding: 24px;
+}
+
+.masthead {
+  background: var(--card);
+  border-top: 4px solid var(--navy);
+  border-bottom: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  padding: 18px 22px 0;
+}
+
+.masthead__meta,
+.masthead__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.masthead__meta {
+  color: var(--slate-2);
+  font-size: 12px;
+}
+
+.brand-mark {
+  color: var(--navy);
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.masthead__title h1 {
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 650;
+  letter-spacing: 0;
+  margin: 3px 0 18px;
+}
+
+.eyebrow {
+  color: var(--slate-2);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.scope-card {
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  min-width: 220px;
+  padding: 10px 12px;
+}
+
+.scope-card span,
+.scope-card strong {
+  display: block;
+}
+
+.scope-card span {
+  color: var(--red);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.scope-card strong {
+  color: var(--ink);
+  font-size: 13px;
+  margin-top: 3px;
+}
+
+.top-nav {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.top-nav__item {
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--slate);
+  cursor: default;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 13px 12px;
+  white-space: nowrap;
+}
+
+.top-nav__item:first-child {
+  border-bottom-color: var(--navy);
+  color: var(--navy);
+}
+
+.notice {
+  align-items: center;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 22px;
+  padding: 20px 22px;
+}
+
+.notice h2 {
+  font-size: 20px;
+  letter-spacing: 0;
+  margin: 4px 0 6px;
+}
+
+.notice p {
+  color: var(--slate);
+  line-height: 1.5;
+  margin: 0;
+  max-width: 760px;
+}
+
+.status-pill {
+  background: var(--amber-bg);
+  border-radius: 999px;
+  color: var(--amber);
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+}
+
+@media (max-width: 700px) {
+  .shell {
+    padding: 14px;
+  }
+
+  .masthead__title,
+  .notice {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .masthead__title h1 {
+    font-size: 28px;
+  }
+}

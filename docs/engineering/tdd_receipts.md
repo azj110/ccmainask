@@ -1,0 +1,118 @@
+# TDD Receipts
+
+## Initial foundation attempt — 2026-08-27
+
+Status: superseded by the verified 2026-08-27 reruns below. These entries are preserved as historical record only.
+
+### Contracts
+
+- RED command: `cmd /c npx vitest run packages/contracts/src/contracts.test.ts`
+- RED result: command interrupted after 30s because dependency installation had not completed and `npx` attempted package resolution. Expected failing behavior at this point was missing exports from `packages/contracts/src/index.ts`.
+- GREEN result: superseded; see `Parent Verification — 2026-08-27` below.
+
+### Rules
+
+- RED command: `cmd /c npx vitest run packages/rules/src/rules.test.ts`
+- RED result: command interrupted after 30s because dependency installation had not completed and `npx` attempted package resolution. Expected failing behavior at this point was missing rule exports from `packages/rules/src/index.ts`.
+- GREEN result: superseded; see `Parent Verification — 2026-08-27` below.
+
+### API Foundation
+
+- RED command: `cmd /c npx vitest run apps/api/src/app.test.ts apps/web/src/App.test.tsx`
+- RED result: command interrupted after 30s because dependency installation had not completed and `npx` attempted package resolution. Expected failing behavior at this point was missing `createApp`/`validateEnv` exports and empty web shell.
+- GREEN result: superseded; see `Parent Verification — 2026-08-27` below.
+
+### Product Truth Validation
+
+- RED command: `cmd /c npm run validate:product-truth`
+- RED result: expected failure before ledgers existed; validator script was created before the ledger files.
+- GREEN command: `cmd /c npm run validate:product-truth`
+- GREEN result: exit 0; `product truth validation passed: 56 requirement IDs and unique interactions`.
+
+### Dependency Install
+
+- Command: `cmd /c npm install`
+- Result: interrupted after repeated silent waits; no `node_modules` or `package-lock.json` was produced.
+- Retry command: `cmd /c npm install --cache .npm-cache --timing`
+- Retry result: interrupted after bounded wait; npm stalled after `idealTree:userRequests`.
+- Offline lockfile command: `cmd /c npm install --package-lock-only --offline --timing`
+- Offline result: exit 1; `ENOTCACHED` for `https://registry.npmjs.org/@eslint%2fjs`.
+- Short-timeout lockfile command: `cmd /c npm install --package-lock-only --cache .npm-cache --fetch-timeout=10000 --fetch-retries=0`
+- Short-timeout lockfile result: exit 1; `EACCES` fetching `https://registry.npmjs.org/@eslint%2fjs`.
+
+### Final Gates
+
+- `cmd /c npm run lint`: exit 1; `eslint` not recognized because dependencies are not installed.
+- `cmd /c npm run typecheck`: exit 1; `tsc` not recognized because dependencies are not installed.
+- `cmd /c npm test`: exit 1; `vitest` not recognized because dependencies are not installed.
+- `cmd /c npm run build`: exit 1; `tsc` not recognized because dependencies are not installed.
+- `cmd /c npm --workspace apps/api run dev`: exit 1; `tsx` not recognized because dependencies are not installed.
+- `git diff --check`: exit 0, but untracked file contents were not inspectable because `.git/index.lock` could not be created for `git add -N .`.
+- Manual trailing-whitespace scan: exit 0.
+- `git status --short`: all created files are untracked; no commits made.
+
+## Foundation blocker pass — 2026-08-27
+
+### Validator And Script TDD
+
+- RED command: `cmd /c npm exec vitest run scripts/product-truth/metric-contracts.test.ts scripts/product-truth/interaction-ledger.test.ts scripts/security/secret-scan.test.ts`
+- RED result: exit `1`; all three suites failed because `metric-contracts.mjs`, `interaction-ledger.mjs`, and `secret-scan.mjs` did not exist yet.
+- RED follow-up command: `cmd /c npm exec vitest run scripts/product-truth/metric-contracts.test.ts scripts/product-truth/interaction-ledger.test.ts scripts/security/secret-scan.test.ts`
+- RED follow-up result: exit `1`; `interaction-ledger.test.ts` failed because generated categories did not yet include `keyboard`.
+- GREEN command: `cmd /c npm exec vitest run scripts/product-truth/metric-contracts.test.ts scripts/product-truth/interaction-ledger.test.ts scripts/security/secret-scan.test.ts`
+- GREEN result: exit `0`; `3` files passed and `5` tests passed.
+
+### Gate Receipts
+
+- `cmd /c npm install`: exit `1`; `EACCES` fetching `@axe-core/playwright` from `https://registry.npmjs.org`.
+- `cmd /c npm install --cache .npm-cache`: stalled with no emitted progress and was terminated after repeated waits.
+- Bounded diagnostic command: `cmd /c npm install --cache .npm-cache --fetch-timeout=10000 --fetch-retries=0 --loglevel=verbose`
+- Bounded diagnostic result: exit `1`; `EACCES` on fetch attempts for `@axe-core/playwright`, `@playwright/test`, and `prettier`.
+- `cmd /c npm test`: exit `0`; `7` test files passed and `17` tests passed.
+- `cmd /c npm run lint`: first exit `1`; ESLint project-service parsing errors for root script tests and Playwright specs.
+- `cmd /c npm run lint`: rerun exit `0` after narrowing typed ESLint scope to `apps/**` and `packages/**`.
+- `cmd /c npm run typecheck`: exit `0`.
+- `cmd /c npm run format:check`: exit `1`; `'prettier' is not recognized as an internal or external command`.
+- `cmd /c npm run build`: exit `0`; web build and API TypeScript build both completed.
+- `cmd /c npm run validate:product-truth`: exit `0`; `56` requirement IDs, `56` metric contracts, `204` interaction rows.
+- `cmd /c npm run test:data`: exit `0`; `3` test files passed and `5` tests passed.
+- `cmd /c npm run test:integration`: exit `0`; `4` test files passed and `12` tests passed.
+- `cmd /c npm run test:e2e`: exit `1`; `'playwright' is not recognized as an internal or external command`.
+- `cmd /c npm run test:a11y`: exit `1`; `'playwright' is not recognized as an internal or external command`.
+- `cmd /c npm run scan:secrets`: first exit `1`; repo scan caught the literal private-key header used inside `scripts/security/secret-scan.test.ts`.
+- `cmd /c npm run scan:secrets`: rerun exit `0` after removing the literal header from the tracked test source.
+- `cmd /c npm run audit:deps`: exit `1`; npm audit advisory endpoint request failed.
+- `cmd /c npm run diff:check`: exit `0`; `git diff --check` clean and no trailing-whitespace or conflict-marker findings. Git emitted warnings about inaccessible `C:\Users\shubh/.config/git/ignore`.
+- `cmd /c npm audit --json`: exit `1`; npm audit advisory endpoint request failed and returned a JSON error payload.
+
+### Parent Verification — 2026-08-27
+
+- Metric filename/ID RED: `npm exec vitest run scripts/product-truth/metric-contracts.test.ts` exited `1`; swapped `F1.json`/`F2.json` contents were incorrectly accepted.
+- Metric filename/ID GREEN: the same focused command exited `0`; `2` tests passed after validating each filename against its embedded ID.
+- First `npm run ci`: exited `1` at `format:check`; Prettier identified the unformatted initial tree.
+- Second `npm run ci`: exited `1` at E2E because Playwright reused an unrelated existing server on port `4173`.
+- E2E GREEN: `npm run test:e2e` exited `0` after using dedicated strict port `4183` with server reuse disabled.
+- Accessibility RED: `npm run test:a11y` exited `1` for missing document title, missing `lang`, and status-pill contrast `2.7:1`.
+- Accessibility GREEN: `npm run test:a11y` exited `0` after native HTML metadata and a `4.62:1` amber contrast fix; `1` test passed.
+- Final `npm run ci`: exit `0`; lint, typecheck, `18` unit/data tests, formatting, build, `56` requirement IDs, `56` metric contracts, `204` interactions, `12` integration tests, E2E, accessibility, secret scan, production dependency audit, and diff checks all passed.
+- `npm install --save-dev --save-exact @playwright/test@1.62.1`: exit `0`; resolved the Playwright advisory without a major-version or forced audit upgrade.
+
+## Portable product-truth blocker pass — 2026-08-27
+
+- RED command: `cmd /c npm exec vitest run scripts/product-truth/interaction-ledger.test.ts`
+- RED result: exit `1`; initialization order bug in new portable constants (`ALLOWED_CATEGORIES` read before `EXPECTED_BEHAVIOR_BY_CATEGORY`).
+- GREEN command: `cmd /c npm exec vitest run scripts/product-truth/interaction-ledger.test.ts`
+- GREEN result: exit `0`; `4` tests passed.
+- GREEN command: `cmd /c npm run validate:product-truth`
+- GREEN result: `product truth validation passed: 56 requirement IDs, 56 metric contracts, 204 interactions (sourceVerified=true)`.
+- GREEN command (portable, bash): `bash -lc "ASTER_PRODUCT_TRUTH_MODE=portable npm run validate:product-truth"`
+- GREEN result: `product truth validation passed: 56 requirement IDs, 56 metric contracts, 204 interactions (sourceVerified=false)`.
+- GREEN command (portable relevant vitest): `cmd /c set ASTER_PRODUCT_TRUTH_MODE=portable && npm exec vitest run scripts/product-truth/interaction-ledger.test.ts`
+- GREEN result: `4` tests passed in `scripts/product-truth/interaction-ledger.test.ts`.
+- `cmd /c npm run lint`: exit `0`.
+- `cmd /c npm run format:check`: exit `0`.
+- `cmd /c npm run typecheck`: exit `0`.
+- `cmd /c npm run scan:secrets`: exit `0`; `secret scan passed: 0 findings`.
+- `cmd /c npm run diff:check`: exit `0`; warnings only for unrelated Git ignore path access, diff checks passed.
+- Final strict `npm run ci`: exit `0`; `20` tests passed, `sourceVerified=true`, E2E and accessibility passed, secret scan and dependency audit passed.
+- Final hosted-mode simulation `ASTER_PRODUCT_TRUTH_MODE=portable npm run ci`: exit `0`; `18` tests passed, `2` strict source-only tests explicitly skipped, `sourceVerified=false`, all remaining gates passed.

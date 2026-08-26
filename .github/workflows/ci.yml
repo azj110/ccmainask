@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      ASTER_PRODUCT_TRUTH_MODE: portable
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+          cache: npm
+
+      - name: Pin npm
+        run: npm install -g npm@11.9.0
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Build
+        run: npm run build
+
+      - name: Portable product-truth validation
+        run: npm run validate:product-truth
+
+      - name: Portable data tests
+        run: npm run test:data
+
+      - name: Integration tests
+        run: npm run test:integration
+
+      - name: E2E tests
+        run: npm run test:e2e
+
+      - name: Accessibility tests
+        run: npm run test:a11y
+
+      - name: Secret scan
+        run: npm run scan:secrets
+
+      - name: Dependency audit
+        run: npm run audit:deps
+
+      - name: Diff check
+        run: npm run diff:check
+
+      - name: Full npm audit JSON
+        run: npm audit --json

@@ -1,0 +1,7 @@
+source_id,source_path,sha256,size_bytes,classification,copy_policy
+E001,C:/Users/shubh/.hermes/plans/2026-08-26_153338-aster_command_center_execution_plan.md,5B9318604612826E249D74B2F36084E250054C6D2F10BFECB67C7291F247E67B,31949,planning evidence,hash and cite path only
+E002,C:/Users/shubh/.hermes/plans/2026-08-26_aster_business_decisions_addendum.md,7E6234367DC7ECB60E1C62AF2535C8683CDCB19A2EAE417D5D5BD5CD2B8088E0,7846,business decision evidence,hash and cite path only
+E003,C:/Users/shubh/AppData/Local/hermes/attachments/OCTA-Command-Center-Dashboard__v20.html,5AC7E240E6ACCC0CC98BA41008A8DB79B55740376B5BFDB1E9E9E1DEF617ACA7,953688,restricted UI and interaction evidence; patient-bearing,do not copy into Git
+E004,D:/Arete/Care Hospitals/CXO Dashboard/CARE_CEO_Dashboard_Phase1_Metric_Inventory (2).xlsx,8790D971BB91A6DA3EA8561E1278E9FEE7DF59A273AF5F58E9CA10A02519EED2,22762,product requirement evidence,hash and cite path only; sanitized ledger allowed
+E005,C:/Users/shubh/Downloads/New folder/_analysis/SLM_KPI_FORMULATIONS.csv,FAB868F0C028DAF8BD28482B7B62550FF95D87616CFB5F0F70DCB74E04001884,234288,SLM formula evidence,do not copy source dump into Git
+E006,C:/Users/shubh/Downloads/OCTA-Insight-Rules-Explained.docx,9E585161F4172C0E07D15C21D89F24111514CD4B41DD2BD7258EA38263308822,18579,rule guide evidence,do not copy source document into Git

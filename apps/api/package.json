@@ -1,0 +1,14 @@
+{
+  "name": "@aster/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@aster/contracts": "0.1.0"
+  }
+}

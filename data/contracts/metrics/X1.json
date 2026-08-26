@@ -1,0 +1,23 @@
+{
+  "id": "X1",
+  "name": "Radiotherapy View",
+  "view": "Special view",
+  "status": "BLOCKED-BUSINESS",
+  "business_decision_links": ["OQ2"],
+  "grain": "BLOCKED",
+  "numerator": "BLOCKED",
+  "denominator": "BLOCKED",
+  "event_date": "BLOCKED",
+  "scope_dimensions": ["BLOCKED"],
+  "filter_semantics": ["BLOCKED"],
+  "source_dependencies": ["BLOCKED"],
+  "null_zero_behavior": "BLOCKED",
+  "target_fallback": "BLOCKED",
+  "rounding": "BLOCKED",
+  "drill_target": "BLOCKED",
+  "sensitive_data_class": "BLOCKED",
+  "owner": "BLOCKED",
+  "version": "BLOCKED",
+  "effective_date": null,
+  "reconciliation_query": "BLOCKED"
+}

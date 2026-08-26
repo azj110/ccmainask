@@ -1,0 +1,14 @@
+{
+  "name": "@aster/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview:e2e": "vite preview --host 127.0.0.1 --port 4183 --strictPort"
+  },
+  "dependencies": {
+    "@aster/contracts": "0.1.0"
+  }
+}

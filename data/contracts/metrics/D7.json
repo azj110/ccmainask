@@ -1,0 +1,23 @@
+{
+  "id": "D7",
+  "name": "How You Compare",
+  "view": "Doctor drill",
+  "status": "FOUNDATION-LEDGERED",
+  "business_decision_links": [],
+  "grain": "TBD",
+  "numerator": "TBD",
+  "denominator": "TBD",
+  "event_date": "TBD",
+  "scope_dimensions": ["TBD"],
+  "filter_semantics": ["TBD"],
+  "source_dependencies": ["TBD"],
+  "null_zero_behavior": "TBD",
+  "target_fallback": "TBD",
+  "rounding": "TBD",
+  "drill_target": "TBD",
+  "sensitive_data_class": "TBD",
+  "owner": "TBD",
+  "version": "TBD",
+  "effective_date": null,
+  "reconciliation_query": "TBD"
+}
