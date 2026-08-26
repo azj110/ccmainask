@@ -18,7 +18,7 @@
     "test": "vitest run",
     "format:check": "prettier . --check",
     "test:data": "vitest run scripts/product-truth/metric-contracts.test.ts scripts/product-truth/interaction-ledger.test.ts scripts/security/secret-scan.test.ts",
-    "test:integration": "vitest run packages/contracts/src/contracts.test.ts packages/rules/src/rules.test.ts apps/api/src/app.test.ts apps/web/src/App.test.tsx",
+    "test:integration": "vitest run packages/contracts/test/contracts.test.ts packages/rules/src/rules.test.ts apps/api/test/app.test.ts apps/web/src/App.test.tsx",
     "pretest:e2e": "npm --workspace apps/web run build",
     "test:e2e": "playwright test --config=playwright.config.mjs tests/e2e/shell.spec.ts",
     "pretest:a11y": "npm --workspace apps/web run build",
@@ -27,7 +27,7 @@
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "diff:check": "node scripts/diff-check.mjs",
     "ci": "npm run lint && npm run typecheck && npm test && npm run format:check && npm run build && npm run validate:product-truth && npm run test:data && npm run test:integration && npm run test:e2e && npm run test:a11y && npm run scan:secrets && npm run audit:deps && npm run diff:check",
-    "build": "tsc -b && npm --workspace apps/web run build && npm --workspace apps/api run build",
+    "build": "tsc -b --force && npm --workspace apps/web run build && npm --workspace apps/api run build",
     "validate:product-truth": "node scripts/validate-product-truth.mjs"
   },
   "devDependencies": {

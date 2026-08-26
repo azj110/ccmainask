@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -69,7 +69,11 @@ runGitCheck(["diff", "--check"]);
 runGitCheck(["diff", "--check", "--cached"]);
 
 for (const filePath of listWorkspaceFiles()) {
-  const stats = statSync(filePath);
+  const stats = getExistingStats(filePath);
+  if (!stats) {
+    continue;
+  }
+
   if (!stats.isFile()) {
     continue;
   }
@@ -96,3 +100,19 @@ if (issues.length > 0) {
 console.log(
   "diff checks passed: git diff --check clean and no text-file whitespace issues",
 );
+
+function getExistingStats(filePath) {
+  if (!existsSync(filePath)) {
+    return null;
+  }
+
+  try {
+    return lstatSync(filePath);
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return null;
+    }
+
+    throw error;
+  }
+}

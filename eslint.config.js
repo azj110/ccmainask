@@ -14,14 +14,19 @@ export default tseslint.config(
     ],
   },
   {
-    files: ["scripts/**/*.test.ts", "tests/**/*.ts"],
+    files: [
+      "scripts/**/*.test.ts",
+      "tests/**/*.ts",
+      "apps/**/test/**/*.ts",
+      "packages/**/test/**/*.ts",
+    ],
     languageOptions: {
       parserOptions: { projectService: false },
       globals: { ...globals.node, ...globals.browser },
     },
   },
   {
-    files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
+    files: ["apps/**/src/**/*.{ts,tsx}", "packages/**/src/**/*.{ts,tsx}"],
     languageOptions: {
       parserOptions: { projectService: true },
       globals: { ...globals.node, ...globals.browser },

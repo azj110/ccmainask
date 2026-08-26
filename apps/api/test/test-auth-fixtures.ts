@@ -1,0 +1,235 @@
+import {
+  authenticate,
+  createCookieConfig,
+  createLoginRateLimitPolicy,
+  createRolePolicy,
+  hashPassword,
+  hashSessionToken,
+  type AuthDependencies,
+  type Clock,
+  type LoginFailureRecord,
+  type SessionPolicy,
+  type SessionRepository,
+  type UserCredential,
+  type UserRepository,
+} from "@aster/auth";
+import type { Principal, SessionRecord } from "@aster/contracts";
+
+const fixturePassphrase = "test passphrase only";
+const fixtureSessionSecret = "test-session-secret-32-bytes-value";
+const fixedNow = new Date("2026-08-27T00:00:00.000Z");
+
+export type TestAuthDependencies = AuthDependencies & {
+  fixtures: {
+    issueCookie(username: "expired.user" | "revoked.user"): Promise<string>;
+  };
+};
+
+export async function createTestAuthDependencies(): Promise<TestAuthDependencies> {
+  const users = new InMemoryUserRepository(await createUsers());
+  users.seedLocked("locked.user", fixedNow, 60 * 15);
+  const sessions = new InMemorySessionRepository();
+  const clock: Clock = {
+    now() {
+      return fixedNow;
+    },
+  };
+  const session: SessionPolicy = {
+    absoluteTtlSeconds: 60 * 60 * 8,
+    idleTtlSeconds: 60 * 30,
+  };
+
+  const dependencies: AuthDependencies = {
+    users,
+    sessions,
+    clock,
+    cookie: createCookieConfig("test"),
+    session,
+    rolePolicy: createRolePolicy(["unit_operator"]),
+    loginRateLimit: createLoginRateLimitPolicy(),
+    sessionSecret: fixtureSessionSecret,
+  };
+
+  return {
+    ...dependencies,
+    fixtures: {
+      async issueCookie(username: "expired.user" | "revoked.user"): Promise<string> {
+        const login = await authenticate(
+          { username, password: fixturePassphrase },
+          dependencies,
+        );
+        if (login.status !== "authenticated") {
+          throw new Error("fixture session could not be issued");
+        }
+
+        const record = await sessions.findByTokenHash(
+          hashSessionToken(login.sessionToken, fixtureSessionSecret),
+        );
+        if (!record) {
+          throw new Error("fixture session missing after issue");
+        }
+
+        if (username === "expired.user") {
+          await sessions.replace({
+            ...record,
+            expiresAt: "2026-08-26T00:00:00.000Z",
+            idleExpiresAt: "2026-08-26T00:00:00.000Z",
+          });
+        } else {
+          await sessions.revoke(record.sessionId, fixedNow);
+        }
+
+        return `${dependencies.cookie.name}=${login.sessionToken}`;
+      },
+    },
+  };
+}
+
+class InMemoryUserRepository implements UserRepository {
+  private readonly failures = new Map<string, LoginFailureRecord>();
+
+  constructor(private readonly users: Map<string, UserCredential>) {}
+
+  async findByUsername(username: string): Promise<UserCredential | null> {
+    return this.users.get(username) ?? null;
+  }
+
+  async findPrincipalByUserId(userId: string): Promise<Principal | null> {
+    for (const user of this.users.values()) {
+      if (user.principal.userId === userId) {
+        return user.principal;
+      }
+    }
+    return null;
+  }
+
+  async findLoginFailures(username: string): Promise<LoginFailureRecord | null> {
+    return this.failures.get(username) ?? null;
+  }
+
+  async recordLoginFailure(
+    username: string,
+    failedAt: Date,
+    policy: AuthDependencies["loginRateLimit"],
+  ): Promise<void> {
+    const existing = this.failures.get(username);
+    if (
+      !existing ||
+      failedAt.getTime() - existing.firstFailedAt.getTime() >
+        policy.windowSeconds * 1000
+    ) {
+      this.failures.set(username, {
+        username,
+        failureCount: 1,
+        firstFailedAt: failedAt,
+        lockedUntil: null,
+      });
+      return;
+    }
+
+    const failureCount = existing.failureCount + 1;
+    this.failures.set(username, {
+      username,
+      failureCount,
+      firstFailedAt: existing.firstFailedAt,
+      lockedUntil:
+        failureCount >= policy.maxFailures
+          ? new Date(failedAt.getTime() + policy.lockoutSeconds * 1000)
+          : null,
+    });
+  }
+
+  async clearLoginFailures(username: string): Promise<void> {
+    this.failures.delete(username);
+  }
+
+  seedLocked(username: string, now: Date, lockoutSeconds: number): void {
+    this.failures.set(username, {
+      username,
+      failureCount: 5,
+      firstFailedAt: now,
+      lockedUntil: new Date(now.getTime() + lockoutSeconds * 1000),
+    });
+  }
+}
+
+class InMemorySessionRepository implements SessionRepository {
+  private readonly sessions = new Map<string, SessionRecord>();
+
+  async create(record: SessionRecord): Promise<void> {
+    this.sessions.set(record.sessionId, record);
+  }
+
+  async findByTokenHash(tokenHash: string): Promise<SessionRecord | null> {
+    for (const session of this.sessions.values()) {
+      if (session.tokenHash === tokenHash) {
+        return session;
+      }
+    }
+    return null;
+  }
+
+  async updateIdleExpiry(sessionId: string, idleExpiresAt: Date): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      this.sessions.set(sessionId, {
+        ...session,
+        idleExpiresAt: idleExpiresAt.toISOString(),
+      });
+    }
+  }
+
+  async revoke(sessionId: string, revokedAt: Date): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      this.sessions.set(sessionId, {
+        ...session,
+        revokedAt: revokedAt.toISOString(),
+      });
+    }
+  }
+
+  async replace(record: SessionRecord): Promise<void> {
+    this.sessions.set(record.sessionId, record);
+  }
+}
+
+async function createUsers(): Promise<Map<string, UserCredential>> {
+  const passwordHash = await hashPassword(fixturePassphrase);
+  const users = new Map<string, UserCredential>();
+  const unlockedUsers = ["unit.operator", "expired.user", "revoked.user"];
+
+  for (const username of unlockedUsers) {
+    users.set(username, {
+      username,
+      passwordHash,
+      principal: createPrincipal(username),
+    });
+  }
+
+  users.set("locked.user", {
+    username: "locked.user",
+    passwordHash,
+    principal: createPrincipal("locked.user"),
+  });
+
+  return users;
+}
+
+function createPrincipal(username: string): Principal {
+  return {
+    userId: username === "unit.operator" ? "user-unit" : username,
+    displayName: "Test Operator",
+    roleId: "unit_operator",
+    permissions: ["dashboard.read"],
+    scope: {
+      authorizedUnits: [
+        { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
+      ],
+      patientDetail: false,
+      reportIds: ["m2-command"],
+      exportIds: [],
+      admin: false,
+    },
+  };
+}

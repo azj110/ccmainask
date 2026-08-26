@@ -9,6 +9,7 @@
     "start": "node dist/server.js"
   },
   "dependencies": {
+    "@aster/auth": "0.1.0",
     "@aster/contracts": "0.1.0"
   }
 }
