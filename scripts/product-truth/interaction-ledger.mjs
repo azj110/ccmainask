@@ -103,12 +103,18 @@ function sha256Hex(text) {
   return createHash("sha256").update(text).digest("hex").toUpperCase();
 }
 
+function normalizeLedgerLineEndings(text) {
+  return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
 export function computeSourceHash(sourcePath = SOURCE_PATH) {
   return sha256Hex(readFileSync(sourcePath));
 }
 
 export function computeLedgerHash(ledgerPath = INTERACTION_LEDGER_PATH) {
-  return sha256Hex(readFileSync(ledgerPath));
+  return sha256Hex(
+    normalizeLedgerLineEndings(readFileSync(ledgerPath, "utf8")),
+  );
 }
 
 function readSourceLines(sourcePath) {
