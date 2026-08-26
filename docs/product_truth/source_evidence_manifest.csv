@@ -5,3 +5,5 @@ E003,C:/Users/shubh/AppData/Local/hermes/attachments/OCTA-Command-Center-Dashboa
 E004,D:/Arete/Care Hospitals/CXO Dashboard/CARE_CEO_Dashboard_Phase1_Metric_Inventory (2).xlsx,8790D971BB91A6DA3EA8561E1278E9FEE7DF59A273AF5F58E9CA10A02519EED2,22762,product requirement evidence,hash and cite path only; sanitized ledger allowed
 E005,C:/Users/shubh/Downloads/New folder/_analysis/SLM_KPI_FORMULATIONS.csv,FAB868F0C028DAF8BD28482B7B62550FF95D87616CFB5F0F70DCB74E04001884,234288,SLM formula evidence,do not copy source dump into Git
 E006,C:/Users/shubh/Downloads/OCTA-Insight-Rules-Explained.docx,9E585161F4172C0E07D15C21D89F24111514CD4B41DD2BD7258EA38263308822,18579,rule guide evidence,do not copy source document into Git
+E007,D:/Arete/Care Hospitals/Exisiting/PBIP/_analysis/KPI_FORMULATIONS.csv,F9D427D176FA003360871C3FCE715DA053930F9BFC7676F420E1E2BD6A395A56,277928,recovered PBIX/PBIR formula evidence,hash/cite only
+E008,D:/Arete/AWS python_jobs/audit/redshift_catalog.json,209EF1D1622DA53A08A1A0BFD9D29FC5358151786080C917C93D79CF21487061,801943,Redshift catalog evidence,hash/cite only

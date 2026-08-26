@@ -1,0 +1,100 @@
+{
+  "schema": "aster_cc",
+  "layer": "Layer 1 governed Redshift semantic foundation",
+  "artifact_status": "DESIGN_ONLY_NOT_DEPLOYED",
+  "privacy_default": "AGGREGATE_ONLY",
+  "source_entities": [
+    "opd_captured_ultimate",
+    "opvisit",
+    "admission_report",
+    "octa_care",
+    "master",
+    "erfootfall_new"
+  ],
+  "source_value_policies": {
+    "cti_domain": ["Corporate", "Cash", "TPA", "Insurance"],
+    "cti_mapping_status": "PROFILED_APPROVAL_REQUIRED",
+    "radiation_oncology_status": "BLOCKED_SOURCE_VALUES_REQUIRED",
+    "lost_reason_policy": "Normalize only through governed table and preserve raw_lost_reason.",
+    "target_policy": "target_value remains null when is_configured is false."
+  },
+  "scope_dimensions": {
+    "required_columns": [
+      "group_key",
+      "cluster_key",
+      "unit_key",
+      "doctor_key",
+      "service_line_key",
+      "cti_bucket"
+    ],
+    "hierarchy": "Group -> Cluster -> Unit -> Doctor"
+  },
+  "view_contracts": [
+    {
+      "metric_ids": ["D1"],
+      "view_name": "aster_cc.v_api_op_footfall_hitech_day",
+      "status": "FOUNDATION_TRACER",
+      "grain": "day, group, cluster, unit, doctor, service line, CTI bucket",
+      "numerator": "COUNT(opvisit.registrationno)",
+      "denominator": null,
+      "mathematical_constraints": ["numerator >= 0"],
+      "privacy_class": "AGGREGATE_ONLY",
+      "source_dependencies": ["opvisit"],
+      "evidence_ids": ["E004", "E007", "E008"]
+    },
+    {
+      "metric_ids": ["G3", "U15", "D9"],
+      "view_name": "aster_cc.v_api_pet_visibility_hitech_day",
+      "status": "FOUNDATION_TRACER",
+      "grain": "day, group, cluster, unit, doctor, service line, CTI bucket",
+      "numerator": "SUM(petct converted) only for active PET-capable unit-service rows.",
+      "denominator": "SUM(petct) only for active PET-capable unit-service rows.",
+      "mathematical_constraints": ["numerator >= 0", "denominator >= 0", "numerator <= denominator"],
+      "privacy_class": "AGGREGATE_ONLY",
+      "source_dependencies": ["opd_captured_ultimate", "octa_care", "master"],
+      "evidence_ids": ["E004", "E005", "E007", "E008"],
+      "eligibility_behavior": {
+        "capability_table": "aster_cc.bridge_unit_service_capability",
+        "service_code": "PET",
+        "not_configured_status": "TARGET_NOT_CONFIGURED",
+        "not_capable_status": "NOT_ELIGIBLE"
+      }
+    }
+  ],
+  "patient_detail_contract": {
+    "view_name": "aster_cc.v_restricted_patient_event_trace",
+    "privacy_class": "PATIENT_DETAIL_RESTRICTED",
+    "ordinary_aggregate_views_must_not_expose": ["uhid", "registrationno", "name", "phone", "note"],
+    "separate_grant_required": true
+  },
+  "blocked_decisions": [
+    {
+      "decision_id": "OQ2",
+      "affected_metric_ids": ["G8", "C11", "X1"],
+      "status": "BLOCKED",
+      "reason": "Radiation Oncology source department, specialty, service names, or codes were not approved.",
+      "evidence_ids": ["E002", "E004"]
+    },
+    {
+      "decision_id": "G1_FULL_OP_TO_IP_POLICY",
+      "affected_metric_ids": ["G1"],
+      "status": "BLOCKED",
+      "reason": "Full OP-to-IP include/exclude policy is unresolved; no alias view or aggregate grant may be served.",
+      "evidence_ids": ["E002", "E004", "E007", "E008"]
+    },
+    {
+      "decision_id": "X4_ADMISSION_FROM_OPD_IDENTIFIER",
+      "affected_metric_ids": ["X4"],
+      "status": "BLOCKED",
+      "reason": "X4 requires admission_from <> EMERGENCY, admission_from_opd <> EMERGENCY, and blank ER number; the exact admission_from_opd source identifier is not proven by readable formula evidence and the Redshift catalog is not inspectable in this workspace.",
+      "evidence_ids": ["E004", "E007", "E008"]
+    },
+    {
+      "decision_id": "RS_CATALOG_ACCESS",
+      "affected_metric_ids": ["ALL"],
+      "status": "BLOCKED",
+      "reason": "D:/Arete/AWS python_jobs/audit/redshift_catalog.json was inaccessible in the isolated worktree.",
+      "evidence_ids": ["E008"]
+    }
+  ]
+}

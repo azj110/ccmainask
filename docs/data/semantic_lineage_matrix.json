@@ -1,0 +1,531 @@
+{
+  "artifact": "semantic_lineage_matrix",
+  "version": 1,
+  "row_grain": "one row per metric_id only; no copied operational rows",
+  "rows": [
+    {
+      "metric_id": "F1",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "F2",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": "CTI source value mappings require profiling approval"
+    },
+    {
+      "metric_id": "F3",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "G1",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E002",
+        "E004",
+        "E007",
+        "E008"
+      ],
+      "serving_contract_status": "BLOCKED",
+      "blocked_decision": "TBD full OP-to-IP include/exclude policy; served alias view and grant are prohibited"
+    },
+    {
+      "metric_id": "G2",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": "OPP source classifications require governed values"
+    },
+    {
+      "metric_id": "G3",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004",
+        "E005",
+        "E007",
+        "E008"
+      ],
+      "serving_contract_status": "FOUNDATION_TRACER",
+      "blocked_decision": "PET capability rows require approved effective dates"
+    },
+    {
+      "metric_id": "G4",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "G5",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "G6",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "G7",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": "Cluster membership is governed configuration"
+    },
+    {
+      "metric_id": "G8",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E002",
+        "E004"
+      ],
+      "serving_contract_status": "BLOCKED",
+      "blocked_decision": "OQ2 Radiation Oncology mapping"
+    },
+    {
+      "metric_id": "G9",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": "Lost reason taxonomy requires governed approved rows"
+    },
+    {
+      "metric_id": "G10",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": "Routing data requires approved role/action rows"
+    },
+    {
+      "metric_id": "C1",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C2",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C3",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C4",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C5",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C6",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C7",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C8",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C9",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C10",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "C11",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E002",
+        "E004"
+      ],
+      "serving_contract_status": "BLOCKED",
+      "blocked_decision": "OQ2 Radiation Oncology mapping"
+    },
+    {
+      "metric_id": "U1",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U2",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U3",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U4",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U5",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U6",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U7",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U8",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U9",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U10",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U11",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U12",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U13",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": "Routing data requires approved role/action rows"
+    },
+    {
+      "metric_id": "U14",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U15",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004",
+        "E005",
+        "E007",
+        "E008"
+      ],
+      "serving_contract_status": "FOUNDATION_TRACER",
+      "blocked_decision": "PET capability rows require approved effective dates"
+    },
+    {
+      "metric_id": "U16",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "U17",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D1",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004",
+        "E007",
+        "E008"
+      ],
+      "serving_contract_status": "FOUNDATION_TRACER",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D2",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D3",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D4",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D5",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D6",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D7",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D8",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D9",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004",
+        "E005",
+        "E007",
+        "E008"
+      ],
+      "serving_contract_status": "FOUNDATION_TRACER",
+      "blocked_decision": "PET capability rows require approved effective dates"
+    },
+    {
+      "metric_id": "D10",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "D11",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "X1",
+      "status": "BLOCKED-BUSINESS",
+      "evidence_ids": [
+        "E002",
+        "E004"
+      ],
+      "serving_contract_status": "BLOCKED",
+      "blocked_decision": "OQ2 Radiation Oncology mapping"
+    },
+    {
+      "metric_id": "X2",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "X3",
+      "status": "FOUNDATION-LEDGERED",
+      "evidence_ids": [
+        "E004"
+      ],
+      "serving_contract_status": "TBD",
+      "blocked_decision": null
+    },
+    {
+      "metric_id": "X4",
+      "status": "BLOCKED-EVIDENCE",
+      "evidence_ids": [
+        "E002",
+        "E004",
+        "E007",
+        "E008"
+      ],
+      "serving_contract_status": "BLOCKED",
+      "blocked_decision": "Exact admission_from_opd identifier is blocked: formula evidence does not prove AdmissionFrom_OPD and Redshift catalog evidence is not inspectable in this workspace"
+    }
+  ]
+}
