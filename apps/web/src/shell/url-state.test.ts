@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+import { SHELL_AUTHORITY } from "./authority.js";
+import {
+  DEFAULT_SHELL_STATE,
+  parseShellUrlState,
+  toUrl,
+  toSearchParams,
+  transitionScopeLevel,
+} from "./url-state.js";
+
+describe("shell URL state", () => {
+  it("preserves supported query parameters when they are authorized", () => {
+    const state = parseShellUrlState(
+      new URLSearchParams(
+        "view=compliance&scopeLevel=doctor&cluster=cluster-alpha&unit=unit-01&doctor=doctor-01&period=YTD&from=2026-07-01&to=2026-07-31&payor=cti&caseMix=medical&basis=op&department=surgery&serviceLine=slm-alpha",
+      ),
+      SHELL_AUTHORITY,
+    );
+
+    expect(state).toMatchObject({
+      view: "compliance",
+      scopeLevel: "doctor",
+      cluster: "cluster-alpha",
+      unit: "unit-01",
+      doctor: "doctor-01",
+      period: "YTD",
+      from: "2026-07-01",
+      to: "2026-07-31",
+      payor: "cti",
+      caseMix: "medical",
+      basis: "op",
+      department: "surgery",
+      serviceLine: "slm-alpha",
+    });
+  });
+
+  it("drops invalid or unauthorized-looking values instead of trusting them", () => {
+    const state = parseShellUrlState(
+      new URLSearchParams(
+        "view=hacked&scopeLevel=doctor&cluster=cluster-void&unit=patient-000123&doctor=doctor-void&period=FOREVER&from=oops&to=2026-99-99&payor=<script>&caseMix=acute&basis=hack&department=unknown&serviceLine=none",
+      ),
+      SHELL_AUTHORITY,
+    );
+
+    expect(state).toEqual(DEFAULT_SHELL_STATE);
+  });
+
+  it("rejects invalid Gregorian ISO dates and removes them from the canonical URL", () => {
+    const state = parseShellUrlState(
+      new URLSearchParams(
+        "scopeLevel=unit&cluster=cluster-alpha&unit=unit-01&from=2026-02-30&to=2026-99-99",
+      ),
+      SHELL_AUTHORITY,
+    );
+
+    expect(state.from).toBe(DEFAULT_SHELL_STATE.from);
+    expect(state.to).toBe(DEFAULT_SHELL_STATE.to);
+    expect(toUrl(state)).toBe("/?cluster=cluster-alpha&unit=unit-01");
+  });
+
+  it("fails closed when the valid from date is after the valid to date", () => {
+    const state = parseShellUrlState(
+      new URLSearchParams("from=2026-07-31&to=2026-07-01"),
+      SHELL_AUTHORITY,
+    );
+
+    expect(state.from).toBe(DEFAULT_SHELL_STATE.from);
+    expect(state.to).toBe(DEFAULT_SHELL_STATE.to);
+    expect(toUrl(state)).toBe("/?cluster=cluster-alpha&unit=unit-01");
+  });
+
+  it("emits canonical search params for every supported scope level", () => {
+    expect(
+      toSearchParams({
+        ...DEFAULT_SHELL_STATE,
+        scopeLevel: "group",
+        cluster: null,
+        unit: null,
+        doctor: null,
+      }).toString(),
+    ).toBe("scopeLevel=group");
+
+    expect(
+      toSearchParams({
+        ...DEFAULT_SHELL_STATE,
+        scopeLevel: "cluster",
+        cluster: "cluster-beta",
+        unit: null,
+        doctor: null,
+      }).toString(),
+    ).toBe("scopeLevel=cluster&cluster=cluster-beta");
+
+    expect(
+      toSearchParams({
+        ...DEFAULT_SHELL_STATE,
+        scopeLevel: "unit",
+        cluster: "cluster-beta",
+        unit: "unit-03",
+        doctor: null,
+      }).toString(),
+    ).toBe("cluster=cluster-beta&unit=unit-03");
+
+    expect(
+      toSearchParams({
+        ...DEFAULT_SHELL_STATE,
+        view: "doctor",
+        scopeLevel: "doctor",
+        cluster: "cluster-alpha",
+        unit: "unit-01",
+        doctor: "doctor-01",
+      }).toString(),
+    ).toBe(
+      "view=doctor&scopeLevel=doctor&cluster=cluster-alpha&unit=unit-01&doctor=doctor-01",
+    );
+
+    expect(toSearchParams(DEFAULT_SHELL_STATE).toString()).toBe(
+      "cluster=cluster-alpha&unit=unit-01",
+    );
+  });
+
+  it("fails safely on mixed or invalid hierarchy instead of substituting a doctor", () => {
+    const mismatchedUnit = parseShellUrlState(
+      new URLSearchParams(
+        "scopeLevel=unit&cluster=cluster-beta&unit=unit-01&doctor=doctor-01",
+      ),
+      SHELL_AUTHORITY,
+    );
+    const invalidDoctor = parseShellUrlState(
+      new URLSearchParams(
+        "scopeLevel=doctor&cluster=cluster-alpha&unit=unit-01&doctor=doctor-void",
+      ),
+      SHELL_AUTHORITY,
+    );
+
+    expect(mismatchedUnit).toEqual(DEFAULT_SHELL_STATE);
+    expect(invalidDoctor).toEqual(DEFAULT_SHELL_STATE);
+  });
+
+  it("transitions scope level to doctor by selecting the current unit's first valid doctor", () => {
+    expect(
+      transitionScopeLevel(DEFAULT_SHELL_STATE, "doctor", SHELL_AUTHORITY),
+    ).toEqual({
+      scopeLevel: "doctor",
+      cluster: "cluster-alpha",
+      unit: "unit-01",
+      doctor: "doctor-01",
+    });
+  });
+
+  it("emits a canonical search string without default noise", () => {
+    const params = toSearchParams({
+      ...DEFAULT_SHELL_STATE,
+      view: "doctor",
+      scopeLevel: "doctor",
+      cluster: "cluster-alpha",
+      unit: "unit-01",
+      doctor: "doctor-01",
+      payor: "non-cti",
+    });
+
+    expect(params.toString()).toBe(
+      "view=doctor&scopeLevel=doctor&cluster=cluster-alpha&unit=unit-01&doctor=doctor-01&payor=non-cti",
+    );
+  });
+});
