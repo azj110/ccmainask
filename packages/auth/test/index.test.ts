@@ -1,0 +1,509 @@
+import { readFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
+import {
+  authenticate,
+  createSessionToken,
+  decidePolicy,
+  hashPassword,
+  hashSessionToken,
+  restoreSession,
+  verifyPassword,
+  type AuthDependencies,
+  type PolicyRequest,
+} from "../src/index.js";
+import type { Principal, SessionRecord } from "@aster/contracts";
+
+const testSessionSecret = "test-session-secret-32-bytes-value";
+
+describe("package surface", () => {
+  it("exports runtime auth APIs only", async () => {
+    const packageJson = JSON.parse(
+      await readFile(new URL("../package.json", import.meta.url), "utf8"),
+    ) as { exports: Record<string, unknown> };
+
+    expect(Object.keys(packageJson.exports)).toEqual(["."]);
+  });
+});
+
+describe("credential and session primitives", () => {
+  it("hashes passphrases with random scrypt salts and verifies without storing plaintext", async () => {
+    const passphrase = "test passphrase only";
+    const first = await hashPassword(passphrase);
+    const second = await hashPassword(passphrase);
+
+    expect(first).not.toBe(second);
+    expect(first).not.toContain(passphrase);
+    await expect(verifyPassword(passphrase, first)).resolves.toBe(true);
+    await expect(
+      verifyPassword("different test passphrase", first),
+    ).resolves.toBe(false);
+  });
+
+  it("rejects unsupported scrypt parameters before deriving keys", async () => {
+    const passphrase = "test passphrase only";
+    const hash = await hashPassword(passphrase);
+
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 2, "999999999")),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 2, "016384")),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 2, "16384.0")),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 3, "9")),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 4, "2")),
+    ).resolves.toBe(false);
+  });
+
+  it("rejects malformed scrypt encodings and wrong salt/key lengths without throwing", async () => {
+    const passphrase = "test passphrase only";
+    const hash = await hashPassword(passphrase);
+    const shortSalt = Buffer.alloc(15).toString("base64url");
+    const longSalt = Buffer.alloc(17).toString("base64url");
+    const oversizedSalt = "A".repeat(23);
+    const shortKey = Buffer.alloc(63).toString("base64url");
+    const longKey = Buffer.alloc(65).toString("base64url");
+    const oversizedKey = "A".repeat(87);
+
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 5, shortSalt)),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 5, longSalt)),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 5, oversizedSalt)),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 6, shortKey)),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 6, longKey)),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 6, oversizedKey)),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 5, "not+base64url/")),
+    ).resolves.toBe(false);
+    await expect(
+      verifyPassword(passphrase, mutateHash(hash, 6, "bad=padding")),
+    ).resolves.toBe(false);
+  });
+
+  it("creates versioned signed tokens and keyed digests before repository storage", () => {
+    const token = createSessionToken(testSessionSecret);
+    const tokenHash = hashSessionToken(token, testSessionSecret);
+
+    expect(token).toMatch(/^v1\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]+$/);
+    expect(tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(tokenHash).not.toBe(token);
+  });
+
+  it("rejects malformed and tampered session tokens before repository lookup", async () => {
+    const dependencies = dependenciesWithSessionLookupCounter();
+    const validToken = createSessionToken(testSessionSecret);
+    const tamperedToken = validToken.replace(
+      /\.[^.]+$/,
+      (signature) =>
+        `.${signature[1] === "A" ? "B" : "A"}${signature.slice(2)}`,
+    );
+
+    await expect(
+      restoreSession("not-a-session-token", dependencies),
+    ).resolves.toBe(null);
+    await expect(restoreSession(tamperedToken, dependencies)).resolves.toBe(
+      null,
+    );
+
+    expect(dependencies.lookupCount()).toBe(0);
+  });
+});
+
+describe("login rate limit", () => {
+  it("locks canonical usernames at the failure boundary and clears failures on success", async () => {
+    const dependencies = await dependenciesWithLoginFailures();
+
+    await expect(
+      authenticate(
+        { username: " Unit.Operator ", password: "wrong" },
+        dependencies,
+      ),
+    ).resolves.toEqual({ status: "invalid_credentials" });
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: "wrong" },
+        dependencies,
+      ),
+    ).resolves.toEqual({ status: "invalid_credentials" });
+
+    await expect(
+      authenticate(
+        { username: "UNIT.OPERATOR", password: fixturePassphrase() },
+        dependencies,
+      ),
+    ).resolves.toEqual({ status: "locked" });
+    expect(dependencies.failureCount("unit.operator")).toBe(2);
+
+    dependencies.advance(60 * 15 * 1000 + 1);
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: fixturePassphrase() },
+        dependencies,
+      ),
+    ).resolves.toMatchObject({ status: "authenticated" });
+    expect(dependencies.failureCount("unit.operator")).toBe(0);
+  });
+
+  it("performs dummy scrypt and records generic failures for unknown usernames", async () => {
+    const dependencies = await dependenciesWithLoginFailures();
+
+    await expect(
+      authenticate(
+        { username: "missing.user", password: "wrong" },
+        dependencies,
+      ),
+    ).resolves.toEqual({ status: "invalid_credentials" });
+
+    expect(dependencies.failureCount("missing.user")).toBe(1);
+  });
+});
+
+describe("canonical policy decision", () => {
+  it("permits explicit action and scope matches", () => {
+    expect(decidePolicy(principal(), request(), rolePolicy())).toEqual({
+      allowed: true,
+    });
+  });
+
+  it("fails closed for unknown roles, missing action permission, and report/admin scopes", () => {
+    expect(
+      decidePolicy(
+        { ...principal(), roleId: "unknown_role" },
+        request(),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "unknown_role" });
+
+    expect(
+      decidePolicy(
+        { ...principal(), permissions: [] },
+        request({ action: "dashboard.read" }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+
+    expect(
+      decidePolicy(
+        principal({ permissions: ["dashboard.read", "report.read"] }),
+        request({ reportId: "board-report" }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "report_denied" });
+
+    expect(
+      decidePolicy(
+        principal({ permissions: ["dashboard.read", "admin.write"] }),
+        request({ admin: true }),
+        rolePolicy(),
+      ),
+    ).toEqual({
+      allowed: false,
+      reason: "admin_denied",
+    });
+  });
+
+  it("requires one authorized org-cluster-unit tuple matching the full request path", () => {
+    const scopedPrincipal = principal({
+      scope: {
+        ...principal().scope,
+        authorizedUnits: [
+          { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
+          { orgId: "aster-india", clusterId: "north", unitId: "delhi" },
+        ],
+      },
+    });
+
+    expect(
+      decidePolicy(
+        scopedPrincipal,
+        request({ orgId: "aster-india", clusterId: "north", unitId: "kochi" }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_unit_scope" });
+  });
+
+  it("requires dashboard plus feature permissions even when feature scope is present", () => {
+    expect(
+      decidePolicy(
+        principal({
+          permissions: ["dashboard.read"],
+          scope: { ...principal().scope, patientDetail: true },
+        }),
+        request({ patientDetail: true }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+
+    expect(
+      decidePolicy(
+        principal({ permissions: ["patient_detail.read"] }),
+        request({ patientDetail: true }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+
+    expect(
+      decidePolicy(
+        principal({
+          permissions: ["dashboard.read"],
+          scope: { ...principal().scope, reportIds: ["board-report"] },
+        }),
+        request({ reportId: "board-report" }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+
+    expect(
+      decidePolicy(
+        principal({
+          permissions: ["dashboard.read"],
+          scope: { ...principal().scope, exportIds: ["m2-export"] },
+        }),
+        request({ exportId: "m2-export" }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+
+    expect(
+      decidePolicy(
+        principal({
+          permissions: ["dashboard.read"],
+          scope: { ...principal().scope, admin: true },
+        }),
+        request({ admin: true }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+  });
+});
+
+function principal(overrides: Partial<Principal> = {}): Principal {
+  return {
+    userId: "user-unit",
+    displayName: "Test Operator",
+    roleId: "unit_operator",
+    permissions: ["dashboard.read"],
+    scope: {
+      authorizedUnits: [
+        { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
+      ],
+      patientDetail: false,
+      reportIds: ["m2-command"],
+      exportIds: [],
+      admin: false,
+    },
+    ...overrides,
+  };
+}
+
+function request(overrides: Partial<PolicyRequest> = {}): PolicyRequest {
+  return {
+    action: "dashboard.read",
+    orgId: "aster-india",
+    clusterId: "south",
+    unitId: "kochi",
+    patientDetail: false,
+    reportId: null,
+    exportId: null,
+    admin: false,
+    ...overrides,
+  };
+}
+
+function rolePolicy() {
+  return { roleIds: ["unit_operator"] };
+}
+
+function mutateHash(hash: string, index: number, value: string): string {
+  const parts = hash.split(":");
+  parts[index] = value;
+  return parts.join(":");
+}
+
+function dependenciesWithSessionLookupCounter(): AuthDependencies & {
+  lookupCount(): number;
+} {
+  let lookups = 0;
+
+  return {
+    users: {
+      async findByUsername() {
+        return null;
+      },
+      async findPrincipalByUserId() {
+        return null;
+      },
+      async findLoginFailures() {
+        return null;
+      },
+      async recordLoginFailure() {},
+      async clearLoginFailures() {},
+    },
+    sessions: {
+      async create() {},
+      async findByTokenHash(): Promise<SessionRecord | null> {
+        lookups += 1;
+        return null;
+      },
+      async updateIdleExpiry() {},
+      async revoke() {},
+    },
+    clock: {
+      now() {
+        return new Date("2026-08-27T00:00:00.000Z");
+      },
+    },
+    cookie: {
+      name: "aster_sid",
+      httpOnly: true,
+      secure: false,
+      sameSite: "lax",
+      maxAgeSeconds: 60 * 60 * 8,
+      path: "/",
+    },
+    session: {
+      absoluteTtlSeconds: 60 * 60 * 8,
+      idleTtlSeconds: 60 * 30,
+    },
+    rolePolicy: rolePolicy(),
+    loginRateLimit: {
+      maxFailures: 5,
+      windowSeconds: 60 * 5,
+      lockoutSeconds: 60 * 15,
+      persistence: "repository_required_for_production",
+    },
+    sessionSecret: testSessionSecret,
+    lookupCount() {
+      return lookups;
+    },
+  };
+}
+
+async function dependenciesWithLoginFailures(): Promise<
+  AuthDependencies & {
+    advance(milliseconds: number): void;
+    failureCount(username: string): number;
+  }
+> {
+  const passwordHash = await hashPassword(fixturePassphrase());
+  const failures = new Map<
+    string,
+    { failureCount: number; firstFailedAt: Date; lockedUntil: Date | null }
+  >();
+  let now = new Date("2026-08-27T00:00:00.000Z");
+
+  return {
+    users: {
+      async findByUsername(username) {
+        if (username !== "unit.operator") {
+          return null;
+        }
+
+        return {
+          username,
+          passwordHash,
+          principal: principal(),
+        };
+      },
+      async findPrincipalByUserId() {
+        return principal();
+      },
+      async findLoginFailures(username) {
+        const failure = failures.get(username);
+        return !failure
+          ? null
+          : {
+              username,
+              ...failure,
+            };
+      },
+      async recordLoginFailure(username, failedAt, policy) {
+        const existing = failures.get(username);
+        if (
+          !existing ||
+          failedAt.getTime() - existing.firstFailedAt.getTime() >
+            policy.windowSeconds * 1000
+        ) {
+          failures.set(username, {
+            failureCount: 1,
+            firstFailedAt: failedAt,
+            lockedUntil: null,
+          });
+          return;
+        }
+
+        const failureCount = existing.failureCount + 1;
+        failures.set(username, {
+          failureCount,
+          firstFailedAt: existing.firstFailedAt,
+          lockedUntil:
+            failureCount >= policy.maxFailures
+              ? new Date(failedAt.getTime() + policy.lockoutSeconds * 1000)
+              : null,
+        });
+      },
+      async clearLoginFailures(username) {
+        failures.delete(username);
+      },
+    },
+    sessions: {
+      async create() {},
+      async findByTokenHash() {
+        return null;
+      },
+      async updateIdleExpiry() {},
+      async revoke() {},
+    },
+    clock: {
+      now() {
+        return now;
+      },
+    },
+    cookie: {
+      name: "aster_sid",
+      httpOnly: true,
+      secure: false,
+      sameSite: "lax",
+      maxAgeSeconds: 60 * 60 * 8,
+      path: "/",
+    },
+    session: {
+      absoluteTtlSeconds: 60 * 60 * 8,
+      idleTtlSeconds: 60 * 30,
+    },
+    rolePolicy: rolePolicy(),
+    loginRateLimit: {
+      maxFailures: 2,
+      windowSeconds: 60 * 5,
+      lockoutSeconds: 60 * 15,
+      persistence: "repository_required_for_production",
+    },
+    sessionSecret: testSessionSecret,
+    advance(milliseconds: number) {
+      now = new Date(now.getTime() + milliseconds);
+    },
+    failureCount(username: string): number {
+      return failures.get(username)?.failureCount ?? 0;
+    },
+  };
+}
+
+function fixturePassphrase(): string {
+  return ["test", "passphrase", "only"].join(" ");
+}

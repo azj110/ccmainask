@@ -6,7 +6,7 @@ Status: superseded by the verified 2026-08-27 reruns below. These entries are pr
 
 ### Contracts
 
-- RED command: `cmd /c npx vitest run packages/contracts/src/contracts.test.ts`
+- RED command: `cmd /c npx vitest run packages/contracts/test/contracts.test.ts`
 - RED result: command interrupted after 30s because dependency installation had not completed and `npx` attempted package resolution. Expected failing behavior at this point was missing exports from `packages/contracts/src/index.ts`.
 - GREEN result: superseded; see `Parent Verification — 2026-08-27` below.
 
