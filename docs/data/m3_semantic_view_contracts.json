@@ -49,7 +49,11 @@
       "grain": "day, group, cluster, unit, doctor, service line, CTI bucket",
       "numerator": "SUM(petct converted) only for active PET-capable unit-service rows.",
       "denominator": "SUM(petct) only for active PET-capable unit-service rows.",
-      "mathematical_constraints": ["numerator >= 0", "denominator >= 0", "numerator <= denominator"],
+      "mathematical_constraints": [
+        "numerator >= 0",
+        "denominator >= 0",
+        "numerator <= denominator"
+      ],
       "privacy_class": "AGGREGATE_ONLY",
       "source_dependencies": ["opd_captured_ultimate", "octa_care", "master"],
       "evidence_ids": ["E004", "E005", "E007", "E008"],
@@ -64,7 +68,13 @@
   "patient_detail_contract": {
     "view_name": "aster_cc.v_restricted_patient_event_trace",
     "privacy_class": "PATIENT_DETAIL_RESTRICTED",
-    "ordinary_aggregate_views_must_not_expose": ["uhid", "registrationno", "name", "phone", "note"],
+    "ordinary_aggregate_views_must_not_expose": [
+      "uhid",
+      "registrationno",
+      "name",
+      "phone",
+      "note"
+    ],
     "separate_grant_required": true
   },
   "blocked_decisions": [

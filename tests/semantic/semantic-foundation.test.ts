@@ -16,7 +16,9 @@ describe("Layer 1 semantic foundation", () => {
     expect(result.blockedMetricIds).toEqual(
       expect.arrayContaining(["G1", "X1", "X4"]),
     );
-    expect(result.lineageArtifact).toBe("docs/data/semantic_lineage_matrix.json");
+    expect(result.lineageArtifact).toBe(
+      "docs/data/semantic_lineage_matrix.json",
+    );
     expect(result.lineageRows).toBe(56);
     expect(result.lineageMetricIds).toHaveLength(56);
     expect(new Set(result.lineageMetricIds).size).toBe(56);

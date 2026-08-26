@@ -17,7 +17,12 @@ const CONTRACT_PATH = join(
   "data",
   "m3_semantic_view_contracts.json",
 );
-const LINEAGE_PATH = join(REPO_ROOT, "docs", "data", "semantic_lineage_matrix.json");
+const LINEAGE_PATH = join(
+  REPO_ROOT,
+  "docs",
+  "data",
+  "semantic_lineage_matrix.json",
+);
 const LEGACY_LINEAGE_CSV_PATH = join(
   REPO_ROOT,
   "docs",
@@ -196,7 +201,9 @@ function parseCsvRows(text) {
 
   return lines.map((line) => {
     const cells = line.split(",");
-    return Object.fromEntries(headers.map((header, index) => [header, cells[index] ?? ""]));
+    return Object.fromEntries(
+      headers.map((header, index) => [header, cells[index] ?? ""]),
+    );
   });
 }
 
@@ -217,7 +224,9 @@ function collectLineageForbiddenFieldHits(lineage) {
 
   for (const row of lineage.rows ?? []) {
     for (const key of Object.keys(row)) {
-      if (LINEAGE_FORBIDDEN_FIELD_PATTERNS.some((pattern) => pattern.test(key))) {
+      if (
+        LINEAGE_FORBIDDEN_FIELD_PATTERNS.some((pattern) => pattern.test(key))
+      ) {
         hits.add(`${row.metric_id ?? "UNKNOWN"}.${key}`);
       }
     }
@@ -228,7 +237,9 @@ function collectLineageForbiddenFieldHits(lineage) {
 
 function getEvidenceManifestIds() {
   return new Set(
-    parseCsvRows(readText(SOURCE_EVIDENCE_MANIFEST_PATH)).map((row) => row.source_id),
+    parseCsvRows(readText(SOURCE_EVIDENCE_MANIFEST_PATH)).map(
+      (row) => row.source_id,
+    ),
   );
 }
 
@@ -259,7 +270,12 @@ function validateMigrationOrder() {
   return files;
 }
 
-function validateX4ExecutableCoverage({ stagingSql, conformedSql, apiSql, assertionSql }) {
+function validateX4ExecutableCoverage({
+  stagingSql,
+  conformedSql,
+  apiSql,
+  assertionSql,
+}) {
   const requiredPredicates = [
     /admission_from_source_value\s*(?:<>|!=)\s*'emergency'/iu,
     /admission_from_opd_source_value\s*(?:<>|!=)\s*'emergency'/iu,
@@ -280,7 +296,10 @@ function validateX4ExecutableCoverage({ stagingSql, conformedSql, apiSql, assert
   );
 
   for (const pattern of requiredPredicates) {
-    assert(pattern.test(apiSql), `Served X4 API SQL missing executable predicate ${pattern}`);
+    assert(
+      pattern.test(apiSql),
+      `Served X4 API SQL missing executable predicate ${pattern}`,
+    );
     assert(
       pattern.test(assertionSql),
       `Served X4 reconciliation assertions missing predicate ${pattern}`,
@@ -294,7 +313,10 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     const sql = normalizeSql(rawSql);
 
     for (const pattern of FORBIDDEN_SQL_PATTERNS) {
-      assert(!pattern.test(sql), `${file} contains forbidden SQL pattern ${pattern}`);
+      assert(
+        !pattern.test(sql),
+        `${file} contains forbidden SQL pattern ${pattern}`,
+      );
     }
 
     const createMatches = [
@@ -303,7 +325,10 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
       ),
     ];
     if (file !== "005_least_privilege_grants.sql") {
-      assert(createMatches.length > 0, `${file} must create or replace at least one object`);
+      assert(
+        createMatches.length > 0,
+        `${file} must create or replace at least one object`,
+      );
     }
 
     for (const match of createMatches) {
@@ -319,7 +344,9 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     }
   }
 
-  const stagingSql = normalizeSql(readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[0])));
+  const stagingSql = normalizeSql(
+    readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[0])),
+  );
   for (const sourceEntity of REQUIRED_SOURCE_ENTITIES) {
     assert(
       stagingSql.includes(sourceEntity),
@@ -327,7 +354,9 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     );
   }
 
-  const conformedSql = normalizeSql(readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[1])));
+  const conformedSql = normalizeSql(
+    readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[1])),
+  );
   for (const column of REQUIRED_SCOPE_COLUMNS) {
     assert(
       conformedSql.includes(column),
@@ -347,10 +376,15 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     "effective_start_date date not null",
     "effective_end_date date",
   ]) {
-    assert(conformedSql.includes(required), `Conformed SQL is missing ${required}`);
+    assert(
+      conformedSql.includes(required),
+      `Conformed SQL is missing ${required}`,
+    );
   }
 
-  const apiSql = normalizeSql(readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[2])));
+  const apiSql = normalizeSql(
+    readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[2])),
+  );
   const requiredApiViews = [
     "v_api_op_footfall_hitech_day",
     "v_api_pet_visibility_hitech_day",
@@ -368,7 +402,10 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     "create or replace view aster_cc.v_restricted_patient_event_trace",
   )[0];
   for (const pattern of PHI_FORBIDDEN_IN_API_VIEWS) {
-    assert(!pattern.test(aggregateViewSql), `Aggregate API views expose PHI-like field ${pattern}`);
+    assert(
+      !pattern.test(aggregateViewSql),
+      `Aggregate API views expose PHI-like field ${pattern}`,
+    );
   }
 
   const assertionSql = normalizeSql(readText(ASSERTION_PATH));
@@ -380,9 +417,14 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
       assertionSql,
     });
   }
-  assert(apiSql.includes("is_unit_service_capable"), "PET view must check unit-service capability");
+  assert(
+    apiSql.includes("is_unit_service_capable"),
+    "PET view must check unit-service capability",
+  );
 
-  const auditSql = normalizeSql(readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[3])));
+  const auditSql = normalizeSql(
+    readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[3])),
+  );
   for (const required of [
     "metric_view_contract_registry",
     "role_action_routing_config",
@@ -390,11 +432,19 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     "unresolved_decision_registry",
     "dq_assertion_registry",
   ]) {
-    assert(auditSql.includes(required), `Audit/config SQL is missing ${required}`);
+    assert(
+      auditSql.includes(required),
+      `Audit/config SQL is missing ${required}`,
+    );
   }
 
-  const grantsSql = normalizeSql(readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[4])));
-  assert(grantsSql.includes("aster_cc_read_aggregate"), "Aggregate read role grant is missing");
+  const grantsSql = normalizeSql(
+    readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[4])),
+  );
+  assert(
+    grantsSql.includes("aster_cc_read_aggregate"),
+    "Aggregate read role grant is missing",
+  );
   assert(
     grantsSql.includes("aster_cc_read_patient_detail") &&
       grantsSql.includes("v_restricted_patient_event_trace"),
@@ -403,7 +453,9 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
 
   const servedBlockedMetricIds = [];
   const grantedBlockedMetricViews = [];
-  for (const [metricId, viewName] of Object.entries(BLOCKED_METRIC_VIEW_NAMES)) {
+  for (const [metricId, viewName] of Object.entries(
+    BLOCKED_METRIC_VIEW_NAMES,
+  )) {
     if (!blockedMetricIds.has(metricId)) {
       continue;
     }
@@ -442,7 +494,8 @@ function validateContracts() {
     "CTI domain must be Corporate/Cash/TPA/Insurance",
   );
   assert(
-    contract.source_value_policies.cti_mapping_status === "PROFILED_APPROVAL_REQUIRED",
+    contract.source_value_policies.cti_mapping_status ===
+      "PROFILED_APPROVAL_REQUIRED",
     "CTI source mappings must remain profiled/approval-required",
   );
 
@@ -454,19 +507,36 @@ function validateContracts() {
       evidenceIds: viewContract.evidence_ids,
     })),
   );
-  const metricContracts = flattenedContracts.map((entry) => entry.metricId).sort();
+  const metricContracts = flattenedContracts
+    .map((entry) => entry.metricId)
+    .sort();
 
   for (const required of ["D1", "G3", "U15", "D9"]) {
-    assert(metricContracts.includes(required), `Missing tracer contract for ${required}`);
+    assert(
+      metricContracts.includes(required),
+      `Missing tracer contract for ${required}`,
+    );
   }
   for (const blocked of ["G1", "X4"]) {
-    assert(!metricContracts.includes(blocked), `${blocked} must not have a served view contract`);
+    assert(
+      !metricContracts.includes(blocked),
+      `${blocked} must not have a served view contract`,
+    );
   }
 
   for (const entry of flattenedContracts) {
-    assert(entry.viewName.startsWith("aster_cc."), `${entry.metricId} view is outside aster_cc`);
-    assert(entry.privacyClass === "AGGREGATE_ONLY", `${entry.metricId} is not aggregate-only`);
-    assert(entry.evidenceIds.length > 0, `${entry.metricId} lacks evidence IDs`);
+    assert(
+      entry.viewName.startsWith("aster_cc."),
+      `${entry.metricId} view is outside aster_cc`,
+    );
+    assert(
+      entry.privacyClass === "AGGREGATE_ONLY",
+      `${entry.metricId} is not aggregate-only`,
+    );
+    assert(
+      entry.evidenceIds.length > 0,
+      `${entry.metricId} lacks evidence IDs`,
+    );
   }
 
   assert(
@@ -477,7 +547,8 @@ function validateContracts() {
     assert(
       contract.blocked_decisions.some(
         (decision) =>
-          decision.affected_metric_ids.includes(blocked) && decision.status === "BLOCKED",
+          decision.affected_metric_ids.includes(blocked) &&
+          decision.status === "BLOCKED",
       ),
       `${blocked} must remain explicitly blocked in contract metadata`,
     );
@@ -508,7 +579,8 @@ function validateLineage() {
   const ledgerRows = parseCsvRows(readText(REQUIREMENT_LEDGER_PATH));
   const ledgerIds = ledgerRows.map((row) => row.id).sort();
   assert(
-    JSON.stringify(ledgerIds) === JSON.stringify(EXPECTED_METRIC_IDS.slice().sort()),
+    JSON.stringify(ledgerIds) ===
+      JSON.stringify(EXPECTED_METRIC_IDS.slice().sort()),
     "Requirement ledger no longer matches expected 56 metric IDs",
   );
 
@@ -518,7 +590,10 @@ function validateLineage() {
   );
 
   const lineage = readJson(LINEAGE_PATH);
-  assert(lineage.artifact === "semantic_lineage_matrix", "Lineage JSON artifact name is invalid");
+  assert(
+    lineage.artifact === "semantic_lineage_matrix",
+    "Lineage JSON artifact name is invalid",
+  );
   assert(Array.isArray(lineage.rows), "Lineage JSON must expose a rows array");
 
   const lineageForbiddenFieldHits = collectLineageForbiddenFieldHits(lineage);
@@ -529,18 +604,25 @@ function validateLineage() {
 
   const lineageRows = lineage.rows;
   const lineageIds = lineageRows.map((row) => row.metric_id).sort();
-  assert(lineageRows.length === 56, `Expected 56 lineage rows, found ${lineageRows.length}`);
+  assert(
+    lineageRows.length === 56,
+    `Expected 56 lineage rows, found ${lineageRows.length}`,
+  );
   assert(
     new Set(lineageIds).size === 56,
     `Expected 56 unique lineage metric IDs, found ${new Set(lineageIds).size}`,
   );
   assert(
-    JSON.stringify(lineageIds) === JSON.stringify(EXPECTED_METRIC_IDS.slice().sort()),
+    JSON.stringify(lineageIds) ===
+      JSON.stringify(EXPECTED_METRIC_IDS.slice().sort()),
     "Lineage matrix must be keyed to every metric ID",
   );
 
   for (const row of lineageRows) {
-    assert(Array.isArray(row.evidence_ids), `${row.metric_id} evidence IDs must be an array`);
+    assert(
+      Array.isArray(row.evidence_ids),
+      `${row.metric_id} evidence IDs must be an array`,
+    );
     assert(row.evidence_ids.length > 0, `${row.metric_id} lacks evidence IDs`);
     assert(
       /^(TBD|BLOCKED|FOUNDATION_TRACER)$/u.test(row.serving_contract_status),
@@ -559,7 +641,10 @@ function validateLineage() {
   for (const blockedId of ["G1", "X4"]) {
     const row = lineageRows.find((entry) => entry.metric_id === blockedId);
     assert(row, `Missing blocked lineage for ${blockedId}`);
-    assert(row.serving_contract_status === "BLOCKED", `${blockedId} must remain blocked`);
+    assert(
+      row.serving_contract_status === "BLOCKED",
+      `${blockedId} must remain blocked`,
+    );
   }
 
   const fabricatedRows = lineageRows.filter(
@@ -579,7 +664,10 @@ function validateLineage() {
     .map((row) => row.metric_id)
     .sort();
   for (const blockedId of ["G1", "X1", "X4"]) {
-    assert(blockedMetricIds.includes(blockedId), `${blockedId} must remain blocked in lineage`);
+    assert(
+      blockedMetricIds.includes(blockedId),
+      `${blockedId} must remain blocked in lineage`,
+    );
   }
 
   return {
@@ -593,7 +681,10 @@ function validateLineage() {
 function validateAssertions() {
   const assertionSql = readText(ASSERTION_PATH).toLowerCase();
   const assertionCount = (assertionSql.match(/assertion:/giu) ?? []).length;
-  assert(assertionCount >= 12, `Expected at least 12 assertions, found ${assertionCount}`);
+  assert(
+    assertionCount >= 12,
+    `Expected at least 12 assertions, found ${assertionCount}`,
+  );
 
   for (const required of [
     "unique_dim_unit",
@@ -620,7 +711,11 @@ function validateEvidenceReferences(contract, lineageRows) {
     ...lineageRows.flatMap((row) => row.evidence_ids),
   ];
   const unregisteredEvidenceIds = [
-    ...new Set(referencedEvidenceIds.filter((evidenceId) => !manifestIds.has(evidenceId))),
+    ...new Set(
+      referencedEvidenceIds.filter(
+        (evidenceId) => !manifestIds.has(evidenceId),
+      ),
+    ),
   ].sort();
   const legacyEvidenceIds = referencedEvidenceIds.filter((evidenceId) =>
     /^E10[1-6]$/u.test(evidenceId),
@@ -642,16 +737,31 @@ function validateEvidenceReferences(contract, lineageRows) {
 
 export function validateSemanticFoundation() {
   const migrations = validateMigrationOrder();
-  const { contract, metricContracts, servedMetricViews, blockedContractMetricIds } =
-    validateContracts();
-  const { lineageRows, blockedMetricIds, lineageMetricIds, lineageForbiddenFieldHits } =
-    validateLineage();
-  const unregisteredEvidenceIds = validateEvidenceReferences(contract, lineageRows);
-  const allBlockedMetricIds = new Set([...blockedMetricIds, ...blockedContractMetricIds]);
-  const { servedBlockedMetricIds, grantedBlockedMetricViews } = validateSqlSafety(migrations, {
+  const {
+    contract,
+    metricContracts,
     servedMetricViews,
-    blockedMetricIds: allBlockedMetricIds,
-  });
+    blockedContractMetricIds,
+  } = validateContracts();
+  const {
+    lineageRows,
+    blockedMetricIds,
+    lineageMetricIds,
+    lineageForbiddenFieldHits,
+  } = validateLineage();
+  const unregisteredEvidenceIds = validateEvidenceReferences(
+    contract,
+    lineageRows,
+  );
+  const allBlockedMetricIds = new Set([
+    ...blockedMetricIds,
+    ...blockedContractMetricIds,
+  ]);
+  const { servedBlockedMetricIds, grantedBlockedMetricViews } =
+    validateSqlSafety(migrations, {
+      servedMetricViews,
+      blockedMetricIds: allBlockedMetricIds,
+    });
   const assertionCount = validateAssertions();
 
   return {
@@ -669,7 +779,10 @@ export function validateSemanticFoundation() {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   const result = validateSemanticFoundation();
   console.log(JSON.stringify(result, null, 2));
 }
