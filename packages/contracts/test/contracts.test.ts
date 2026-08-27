@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   AuthScopeSchema,
   FilterSelectionSchema,
+  GovernedActionEmailJobStatusSchema,
+  GovernedActionEmailRequestSchema,
+  GovernedExportJobStatusSchema,
+  GovernedExportRequestSchema,
   LoginRequestSchema,
   MetricEnvelopeSchema,
   OperationalSummaryQuerySchema,
@@ -567,8 +571,10 @@ describe("contracts", () => {
         { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
       ],
       patientDetail: false,
+      phiExport: false,
       reportIds: ["m2-command"],
       exportIds: [],
+      actionIds: [],
       admin: false,
     });
 
@@ -603,11 +609,145 @@ describe("contracts", () => {
       clusterIds: ["south", "north"],
       unitIds: ["kochi", "delhi"],
       patientDetail: false,
+      phiExport: false,
       reportIds: ["m2-command"],
       exportIds: [],
+      actionIds: [],
       admin: false,
     });
 
     expect(result.success).toBe(false);
   });
+
+  it("validates closed governed export and action-email request contracts", () => {
+    const exportRequest = GovernedExportRequestSchema.parse({
+      scope: governanceScope(),
+      reportId: "download-conversion-report",
+      format: "xlsx",
+      period: governancePeriod(),
+      filters: {
+        payorIds: [],
+        payorGroupIds: [],
+        caseMix: "All",
+      },
+      idempotencyKey: "export-key-1",
+    });
+    const actionRequest = GovernedActionEmailRequestSchema.parse({
+      scope: governanceScope(),
+      actionId: "email-owner",
+      period: governancePeriod(),
+      filters: {
+        payorIds: [],
+        payorGroupIds: [],
+        caseMix: "All",
+      },
+      idempotencyKey: "action-key-1",
+    });
+
+    expect(exportRequest.scope.unitId).toBe("HITECH");
+    expect(actionRequest.actionId).toBe("email-owner");
+  });
+
+  it("rejects client-supplied governance actor, requested time, recipients, body, filenames, and SQL", () => {
+    for (const extra of [
+      { actorUserId: "forged-user" },
+      { requestedAt: "2026-08-27T00:00:00.000Z" },
+      { recipientEmail: "person@example.com" },
+      { body: "please send all rows" },
+      { filename: "patients.xlsx" },
+      { path: "/tmp/patients.xlsx" },
+      { sql: "select * from patient" },
+    ]) {
+      expect(
+        GovernedExportRequestSchema.safeParse({
+          scope: governanceScope(),
+          reportId: "download-conversion-report",
+          format: "csv",
+          period: governancePeriod(),
+          filters: { payorIds: [], payorGroupIds: [], caseMix: "All" },
+          idempotencyKey: "export-key-1",
+          ...extra,
+        }).success,
+      ).toBe(false);
+      expect(
+        GovernedActionEmailRequestSchema.safeParse({
+          scope: governanceScope(),
+          actionId: "email-owner",
+          period: governancePeriod(),
+          filters: { payorIds: [], payorGroupIds: [], caseMix: "All" },
+          idempotencyKey: "action-key-1",
+          ...extra,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects invalid governed export formats and non-canonical filters", () => {
+    expect(
+      GovernedExportRequestSchema.safeParse({
+        scope: governanceScope(),
+        reportId: "download-conversion-report",
+        format: "json",
+        period: governancePeriod(),
+        filters: { payorIds: [], payorGroupIds: [], caseMix: "All" },
+        idempotencyKey: "export-key-1",
+      }).success,
+    ).toBe(false);
+    expect(
+      GovernedExportRequestSchema.safeParse({
+        scope: governanceScope(),
+        reportId: "download-conversion-report",
+        format: "pdf",
+        period: governancePeriod(),
+        filters: {
+          payorIds: [],
+          payorGroupIds: [],
+          caseMix: "All",
+          basis: "op",
+        },
+        idempotencyKey: "export-key-1",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates public governed job status without provider or recipient internals", () => {
+    expect(
+      GovernedExportJobStatusSchema.parse({
+        jobId: "export-job-1",
+        status: "pending",
+        scope: governanceScope(),
+        reportId: "download-conversion-report",
+        format: "xlsx",
+        requestedAt: "2026-08-27T00:00:00.000Z",
+      }).status,
+    ).toBe("pending");
+    expect(
+      GovernedActionEmailJobStatusSchema.safeParse({
+        jobId: "action-job-1",
+        status: "accepted",
+        scope: governanceScope(),
+        actionId: "email-owner",
+        requestedAt: "2026-08-27T00:00:00.000Z",
+        recipientEmail: "person@example.com",
+        providerError: "smtp patient secret",
+      }).success,
+    ).toBe(false);
+  });
+
+  function governanceScope() {
+    return {
+      orgId: "aster-india",
+      clusterId: "south",
+      unitId: "HITECH",
+    };
+  }
+
+  function governancePeriod() {
+    return {
+      preset: "MTD",
+      from: "2026-08-01",
+      to: "2026-08-27",
+      timezone: "Asia/Kolkata",
+    };
+  }
 });

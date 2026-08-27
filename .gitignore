@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-ts/
 coverage/
+infra/cdk/cdk.out/
 playwright-report/
 test-results/
 .vite/

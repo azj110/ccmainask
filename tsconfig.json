@@ -4,8 +4,10 @@
     { "path": "./packages/contracts" },
     { "path": "./packages/auth" },
     { "path": "./packages/data" },
+    { "path": "./packages/governance" },
     { "path": "./packages/rules" },
     { "path": "./apps/api" },
-    { "path": "./apps/web" }
+    { "path": "./apps/web" },
+    { "path": "./infra/cdk" }
   ]
 }

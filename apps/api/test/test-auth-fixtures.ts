@@ -209,6 +209,9 @@ async function createUsers(): Promise<Map<string, UserCredential>> {
     "expired.user",
     "revoked.user",
     "no.dashboard",
+    "governance.operator",
+    "same.scope.governance",
+    "cross.unit",
   ];
 
   for (const username of unlockedUsers) {
@@ -233,15 +236,40 @@ function createPrincipal(username: string): Principal {
     userId: username === "unit.operator" ? "user-unit" : username,
     displayName: "Test Operator",
     roleId: "unit_operator",
-    permissions: username === "no.dashboard" ? [] : ["dashboard.read"],
+    permissions:
+      username === "no.dashboard"
+        ? []
+        : username === "governance.operator"
+          ? ["dashboard.read", "report.read", "export.run", "action.send"]
+          : username === "same.scope.governance"
+            ? ["dashboard.read", "report.read", "export.run", "action.send"]
+            : ["dashboard.read"],
     scope: {
       authorizedUnits: [
         { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
-        { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+        ...(username === "cross.unit"
+          ? []
+          : [{ orgId: "aster-india", clusterId: "south", unitId: "HITECH" }]),
       ],
       patientDetail: false,
-      reportIds: ["m2-command"],
-      exportIds: [],
+      phiExport: false,
+      reportIds:
+        username === "governance.operator"
+          ? ["m2-command", "download-conversion-report", "unknown-report"]
+          : username === "same.scope.governance"
+            ? ["m2-command", "download-conversion-report", "unknown-report"]
+            : ["m2-command"],
+      exportIds:
+        username === "governance.operator"
+          ? ["download-conversion-report", "unknown-report"]
+          : username === "same.scope.governance"
+            ? ["download-conversion-report", "unknown-report"]
+            : [],
+      actionIds:
+        username === "governance.operator" ||
+        username === "same.scope.governance"
+          ? ["email-owner"]
+          : [],
       admin: false,
     },
   };

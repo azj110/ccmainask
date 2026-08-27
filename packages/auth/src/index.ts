@@ -120,8 +120,10 @@ export type PolicyRequest = {
   clusterId: string;
   unitId: string;
   patientDetail: boolean;
+  phiExport: boolean;
   reportId: string | null;
   exportId: string | null;
+  actionId: string | null;
   admin: boolean;
 };
 
@@ -136,8 +138,10 @@ export type PolicyDecision =
         | "missing_cluster_scope"
         | "missing_unit_scope"
         | "patient_detail_denied"
+        | "phi_export_denied"
         | "report_denied"
         | "export_denied"
+        | "action_denied"
         | "admin_denied";
     };
 
@@ -358,11 +362,17 @@ export function decidePolicy(
   if (request.patientDetail) {
     requiredPermissions.add("patient_detail.read");
   }
+  if (request.phiExport) {
+    requiredPermissions.add("phi_export.run");
+  }
   if (request.reportId) {
     requiredPermissions.add("report.read");
   }
   if (request.exportId) {
     requiredPermissions.add("export.run");
+  }
+  if (request.actionId) {
+    requiredPermissions.add("action.send");
   }
   if (request.admin) {
     requiredPermissions.add("admin.write");
@@ -403,6 +413,9 @@ export function decidePolicy(
   if (request.patientDetail && !principal.scope.patientDetail) {
     return { allowed: false, reason: "patient_detail_denied" };
   }
+  if (request.phiExport && principal.scope.phiExport !== true) {
+    return { allowed: false, reason: "phi_export_denied" };
+  }
   if (
     request.reportId &&
     !principal.scope.reportIds.includes(request.reportId)
@@ -414,6 +427,12 @@ export function decidePolicy(
     !principal.scope.exportIds.includes(request.exportId)
   ) {
     return { allowed: false, reason: "export_denied" };
+  }
+  if (
+    request.actionId &&
+    !(principal.scope.actionIds ?? []).includes(request.actionId)
+  ) {
+    return { allowed: false, reason: "action_denied" };
   }
   if (request.admin && !principal.scope.admin) {
     return { allowed: false, reason: "admin_denied" };

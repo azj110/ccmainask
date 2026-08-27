@@ -36,6 +36,25 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Infra CDK assertions
+        run: npm run test:infra
+
+      - name: Foundation template smoke (nonprod)
+        run: |
+          npm run synth:infra:nonprod -- \
+            -c account=417675911859 \
+            -c region=ap-south-1 \
+            -c apiRuntimeReady=false
+
+      - name: Foundation template smoke (prod)
+        run: |
+          npm run synth:infra:prod -- \
+            -c account=417675911859 \
+            -c region=ap-south-1 \
+            -c webDomainNames=command.example.com \
+            -c cloudFrontCertificateArn=arn:aws:acm:us-east-1:417675911859:certificate/00000000-0000-0000-0000-000000000000 \
+            -c apiRuntimeReady=false
+
       - name: Format check
         run: npm run format:check
 

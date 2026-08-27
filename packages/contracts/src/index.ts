@@ -207,10 +207,14 @@ export const SessionPermissionsSchema = z.object({
   scopes: AuthorizedScopeSchema,
   permissions: z.array(
     z.enum([
+      "dashboard.read",
       "patient_detail.read",
-      "phi_export",
+      "report.read",
+      "export.run",
+      "phi_export.run",
       "config.write",
       "action.send",
+      "admin.write",
     ]),
   ),
 });
@@ -220,6 +224,7 @@ export const AuthPermissionSchema = z.enum([
   "patient_detail.read",
   "report.read",
   "export.run",
+  "phi_export.run",
   "action.send",
   "admin.write",
 ]);
@@ -238,8 +243,10 @@ export const AuthScopeSchema = z
   .object({
     authorizedUnits: z.array(AuthorizedUnitScopeSchema).min(1),
     patientDetail: z.boolean(),
+    phiExport: z.boolean().optional(),
     reportIds: IdListSchema,
     exportIds: IdListSchema,
+    actionIds: IdListSchema.optional(),
     admin: z.boolean(),
   })
   .strict();
@@ -270,6 +277,81 @@ export const SessionRecordSchema = z.object({
   idleExpiresAt: z.string().datetime(),
   revokedAt: z.string().datetime().nullable(),
 });
+
+const GovernanceIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
+const GovernanceJobIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
+const IdempotencyKeySchema = z
+  .string()
+  .trim()
+  .min(8)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
+export const GovernedScopeSchema = AuthorizedUnitScopeSchema;
+
+export const GovernedExportFormatSchema = z.enum(["xlsx", "csv", "pdf"]);
+
+export const GovernedExportRequestSchema = z
+  .object({
+    scope: GovernedScopeSchema,
+    reportId: GovernanceIdSchema,
+    format: GovernedExportFormatSchema,
+    period: PeriodSnapshotSchema,
+    filters: FilterSelectionSchema,
+    idempotencyKey: IdempotencyKeySchema,
+  })
+  .strict();
+
+export const GovernedActionEmailRequestSchema = z
+  .object({
+    scope: GovernedScopeSchema,
+    actionId: GovernanceIdSchema,
+    period: PeriodSnapshotSchema,
+    filters: FilterSelectionSchema,
+    idempotencyKey: IdempotencyKeySchema,
+  })
+  .strict();
+
+export const GovernedJobPublicStatusSchema = z.enum([
+  "pending",
+  "accepted",
+  "running",
+  "succeeded",
+  "failed",
+]);
+
+export const GovernedExportJobStatusSchema = z
+  .object({
+    jobId: GovernanceJobIdSchema,
+    status: GovernedJobPublicStatusSchema,
+    scope: GovernedScopeSchema,
+    reportId: GovernanceIdSchema,
+    format: GovernedExportFormatSchema,
+    requestedAt: z.string().datetime(),
+  })
+  .strict();
+
+export const GovernedActionEmailJobStatusSchema = z
+  .object({
+    jobId: GovernanceJobIdSchema,
+    status: GovernedJobPublicStatusSchema,
+    scope: GovernedScopeSchema,
+    actionId: GovernanceIdSchema,
+    requestedAt: z.string().datetime(),
+  })
+  .strict();
 
 export const AuthCookieConfigSchema = z.object({
   name: z.string().trim().min(1),
@@ -319,3 +401,18 @@ export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export type SessionRecord = z.infer<typeof SessionRecordSchema>;
 export type AuthCookieConfig = z.infer<typeof AuthCookieConfigSchema>;
 export type LoginRateLimitPolicy = z.infer<typeof LoginRateLimitPolicySchema>;
+export type GovernedScope = z.infer<typeof GovernedScopeSchema>;
+export type GovernedExportFormat = z.infer<typeof GovernedExportFormatSchema>;
+export type GovernedExportRequest = z.infer<typeof GovernedExportRequestSchema>;
+export type GovernedActionEmailRequest = z.infer<
+  typeof GovernedActionEmailRequestSchema
+>;
+export type GovernedJobPublicStatus = z.infer<
+  typeof GovernedJobPublicStatusSchema
+>;
+export type GovernedExportJobStatus = z.infer<
+  typeof GovernedExportJobStatusSchema
+>;
+export type GovernedActionEmailJobStatus = z.infer<
+  typeof GovernedActionEmailJobStatusSchema
+>;
