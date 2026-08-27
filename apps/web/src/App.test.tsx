@@ -11,7 +11,6 @@ import {
 import {
   createDefaultShellState,
   DEFAULT_HISTORY_STATE,
-  DEFAULT_SHELL_STATE,
 } from "./shell/url-state.js";
 import type { ShellUrlState } from "./shell/types.js";
 
@@ -222,7 +221,7 @@ function deferredResponse() {
   return { promise, resolve, reject };
 }
 
-function renderApp(runtime: AppRuntime, shellState = DEFAULT_SHELL_STATE) {
+function renderApp(runtime: AppRuntime, shellState = REFERENCE_SHELL_STATE) {
   return renderToStaticMarkup(
     <AppScreen
       authority={SHELL_AUTHORITY}
@@ -252,7 +251,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
     expect(renderApp(runtime)).toContain("Sign in");
@@ -288,7 +287,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     await flushMicrotasks();
     expect(renderApp(runtime)).toContain("14.5");
@@ -317,7 +316,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     await flushMicrotasks();
     expect(renderApp(runtime)).toContain("Test Operator");
@@ -350,7 +349,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     await flushMicrotasks();
     expect(renderApp(runtime)).toContain("14.5");
@@ -378,7 +377,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     await flushMicrotasks();
     expect(renderApp(runtime)).toContain("14.5");
@@ -408,7 +407,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     const bootstrap = runtime.bootstrapSession();
     await flushMicrotasks();
 
@@ -453,7 +452,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.updateUsername("unit.operator");
     runtime.updatePassword("test passphrase only");
@@ -532,7 +531,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.updateUsername("unit.operator");
     runtime.updatePassword("test passphrase only");
@@ -582,7 +581,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.updateUsername("unit.operator");
     runtime.updatePassword("test passphrase only");
@@ -640,7 +639,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     const logoutOperation = runtime.logout();
     await flushMicrotasks();
@@ -688,7 +687,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
 
     const firstLogout = runtime.logout();
@@ -721,7 +720,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.updateUsername("unit.operator");
     runtime.updatePassword("test passphrase only");
@@ -759,7 +758,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     const staleLogout = runtime.logout();
     await flushMicrotasks();
@@ -833,7 +832,7 @@ describe("Aster secure operational summary app", () => {
     let didRequestLogout = false;
     let reentrantLogout: Promise<void> | null = null;
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.updateUsername("unit.operator");
     runtime.updatePassword("test passphrase only");
@@ -922,7 +921,7 @@ describe("Aster secure operational summary app", () => {
     let reentrantLogin: Promise<void> | null = null;
     let duplicateLogout: Promise<void> | null = null;
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.updateUsername("unit.operator");
     runtime.updatePassword("test passphrase only");
@@ -1001,7 +1000,7 @@ describe("Aster secure operational summary app", () => {
     let duplicateLogout: Promise<void> | null = null;
     let chainedLogin: Promise<void> | null = null;
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.updateUsername("unit.operator");
     runtime.updatePassword("test passphrase only");
@@ -1091,7 +1090,7 @@ describe("Aster secure operational summary app", () => {
     let didBootstrap = false;
     let reentrantBootstrap: Promise<void> | null = null;
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.subscribe(() => {
       const snapshot = runtime.getSnapshot();
@@ -1145,7 +1144,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     runtime.updateUsername("unknown.user");
     runtime.updatePassword("wrong-secret");
@@ -1172,7 +1171,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
 
     expect(calls).toHaveLength(1);
@@ -1212,7 +1211,7 @@ describe("Aster secure operational summary app", () => {
         fetch: fetchMock,
       });
 
-      runtime.reconcile(DEFAULT_SHELL_STATE);
+      runtime.reconcile(REFERENCE_SHELL_STATE);
       await runtime.bootstrapSession();
 
       expect(calls.map((call) => call.url)).toEqual(["/auth/session"]);
@@ -1225,7 +1224,7 @@ describe("Aster secure operational summary app", () => {
 
   it("serializes repeated payor keys and case mix for the summary request without unsupported comparison or basis", async () => {
     const shellState: ShellUrlState = {
-      ...DEFAULT_SHELL_STATE,
+      ...REFERENCE_SHELL_STATE,
       comparison: "qoq",
       basis: "op",
       payorIds: ["payor-a", "payor-b"],
@@ -1302,7 +1301,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     await flushMicrotasks();
 
@@ -1381,7 +1380,7 @@ describe("Aster secure operational summary app", () => {
           },
         }}
         shellState={{
-          ...DEFAULT_SHELL_STATE,
+          ...REFERENCE_SHELL_STATE,
           view: "compliance",
         }}
       />,
@@ -1433,7 +1432,7 @@ describe("Aster secure operational summary app", () => {
           },
         }}
         shellState={{
-          ...DEFAULT_SHELL_STATE,
+          ...REFERENCE_SHELL_STATE,
           view: "reports",
         }}
       />,
@@ -1458,7 +1457,7 @@ describe("Aster secure operational summary app", () => {
           },
         }}
         shellState={{
-          ...DEFAULT_SHELL_STATE,
+          ...REFERENCE_SHELL_STATE,
           view: "settings",
         }}
       />,
@@ -1493,7 +1492,7 @@ describe("Aster secure operational summary app", () => {
           },
         }}
         shellState={{
-          ...DEFAULT_SHELL_STATE,
+          ...REFERENCE_SHELL_STATE,
           view: "settings",
           scopeLevel: "doctor",
           cluster: "north",
@@ -1576,7 +1575,7 @@ describe("Aster secure operational summary app", () => {
           },
         }}
         shellState={{
-          ...DEFAULT_SHELL_STATE,
+          ...REFERENCE_SHELL_STATE,
           view: "reports",
         }}
       />,
@@ -1601,7 +1600,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     await flushMicrotasks();
 
@@ -1659,7 +1658,7 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     await flushMicrotasks();
 
@@ -1683,12 +1682,12 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     await runtime.bootstrapSession();
     expect(renderApp(runtime)).toContain("14.5");
 
     await runtime.reconcile({
-      ...DEFAULT_SHELL_STATE,
+      ...REFERENCE_SHELL_STATE,
       to: "2026-08-28",
     });
 
@@ -1755,12 +1754,12 @@ describe("Aster secure operational summary app", () => {
       fetch: fetchMock,
     });
 
-    runtime.reconcile(DEFAULT_SHELL_STATE);
+    runtime.reconcile(REFERENCE_SHELL_STATE);
     const bootstrap = runtime.bootstrapSession();
     await flushMicrotasks();
 
     const nextScope: ShellUrlState = {
-      ...DEFAULT_SHELL_STATE,
+      ...REFERENCE_SHELL_STATE,
       cluster: "north",
       unit: "DELHI",
     };
@@ -1840,12 +1839,12 @@ describe("Aster secure operational summary app", () => {
         fetch: fetchMock,
       });
 
-      runtime.reconcile(DEFAULT_SHELL_STATE);
+      runtime.reconcile(REFERENCE_SHELL_STATE);
       await runtime.bootstrapSession();
       expect(renderApp(runtime)).toContain("14.5");
 
       await runtime.reconcile({
-        ...DEFAULT_SHELL_STATE,
+        ...REFERENCE_SHELL_STATE,
         to: "2026-08-28",
       });
 
