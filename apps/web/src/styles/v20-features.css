@@ -3,6 +3,10 @@
   gap: 18px;
 }
 
+.surface-route > * {
+  min-width: 0;
+}
+
 .surface-mode {
   display: flex;
   justify-content: flex-end;
@@ -235,6 +239,7 @@ button.surface-card {
 
 .surface-table-wrap {
   max-width: 100%;
+  overflow-x: auto;
 }
 
 .surface-table {
