@@ -1,5 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ShellUrlState } from "../../../shell/types.js";
+import {
+  CONVERSION_TEMPLATE_PLACEHOLDER,
+  OPP_FULFILMENT_OPTIONS,
+  createInitialReportsDraft,
+  getGovernedDraftScopeKey,
+  sanitizeDraftText,
+} from "../governed-draft-state.js";
 import type {
   ConversionColumnKey,
   ConversionTabKey,
@@ -19,6 +26,10 @@ import {
   MetricCardButton,
   ReadOnlyMetricCard,
   SectionTitle,
+  SurfaceFieldset,
+  SurfaceInputField,
+  SurfaceNotice,
+  SurfaceSelectField,
   SurfaceDialog,
   SurfaceModeToggle,
   SurfacePanel,
@@ -156,23 +167,29 @@ function ConversionReportTable({
 }
 
 function AdmissionPanel({
+  conversionTemplateName,
   mode,
   isChooserOpen,
   hiddenColumns,
   sortKey,
   sortDirection,
+  onTemplateNameChange,
+  onResetColumnsDraft,
   onOpenModal,
   onToggleChooser,
   onToggleColumn,
   onSort,
   onModeChange,
 }: {
+  conversionTemplateName: string;
   mode: FeatureViewMode;
   isChooserOpen: boolean;
   hiddenColumns: ReadonlySet<ConversionColumnKey>;
   sortKey: ConversionColumnKey;
   sortDirection: "asc" | "desc";
   onOpenModal: (key: keyof typeof CONVERSION_MODAL_REGISTRY) => void;
+  onTemplateNameChange: (value: string) => void;
+  onResetColumnsDraft: () => void;
   onToggleChooser: () => void;
   onToggleColumn: (column: ConversionColumnKey) => void;
   onSort: (column: ConversionColumnKey) => void;
@@ -252,14 +269,29 @@ function AdmissionPanel({
         >
           Choose columns
         </button>
-        <button disabled type="button">
-          View: all columns unavailable
-        </button>
+        <SurfaceSelectField
+          description="Saved view inventory is not configured in this worktree."
+          disabled
+          id="conv-tpl-sel"
+          label="Saved view"
+          options={[
+            {
+              value: "",
+              label: CONVERSION_TEMPLATE_PLACEHOLDER,
+            },
+          ]}
+          value=""
+        />
         <button disabled type="button">
           Download view (Excel) unavailable
         </button>
         <span className="filterbar-note">Click a column header to sort.</span>
       </div>
+      <SurfaceNotice title="Draft only">
+        Saved conversion views remain local to this mounted surface.
+        <br />
+        Governed persistence unavailable.
+      </SurfaceNotice>
       <ConversionReportTable
         hiddenColumns={hiddenColumns}
         isChooserOpen={isChooserOpen}
@@ -268,6 +300,41 @@ function AdmissionPanel({
         sortDirection={sortDirection}
         sortKey={sortKey}
       />
+      <div hidden={!isChooserOpen}>
+        <SurfaceFieldset
+          legend="View draft"
+          note="Governed persistence unavailable. Drafts reset on scope change, route change, sign-out, or remount."
+        >
+          <SurfaceInputField
+            description="Draft only. Save remains unavailable."
+            id="conv-tpl-name"
+            label="Name this view"
+            maxLength={40}
+            placeholder="Name this view"
+            value={conversionTemplateName}
+            onChange={onTemplateNameChange}
+          />
+          <div className="surface-form-field surface-form-field--action">
+            <span className="surface-form-field__label">Local reset</span>
+            <button type="button" onClick={onResetColumnsDraft}>
+              Reset (all columns)
+            </button>
+            <p className="surface-form-field__description">
+              Restores all columns and clears the local view name only. No
+              governed persistence.
+            </p>
+          </div>
+          <div className="surface-form-field surface-form-field--action">
+            <span className="surface-form-field__label">Governed save</span>
+            <button disabled type="button">
+              Save view unavailable
+            </button>
+            <p className="surface-form-field__description">
+              Governed persistence unavailable.
+            </p>
+          </div>
+        </SurfaceFieldset>
+      </div>
 
       <div className="surface-grid surface-grid--split">
         <MetricCardButton
@@ -286,14 +353,44 @@ function AdmissionPanel({
   );
 }
 
-function OppPanel({
+export function OppPanel({
+  oppDepartment,
+  oppFulfilment,
   onOpenModal,
+  onDepartmentChange,
+  onFulfilmentChange,
 }: {
+  oppDepartment: string;
+  oppFulfilment: string;
   onOpenModal: (key: keyof typeof CONVERSION_MODAL_REGISTRY) => void;
+  onDepartmentChange: (value: string) => void;
+  onFulfilmentChange: (value: string) => void;
 }) {
   return (
     <>
       <SectionTitle title="OPP conversion report" />
+      <SurfaceFieldset
+        legend="Report filters"
+        note="Department inventory is governed elsewhere. Draft filters do not fetch or persist."
+      >
+        <SurfaceSelectField
+          description="Governed department inventory unavailable."
+          disabled
+          id="opp-dept"
+          label="Department"
+          options={[{ value: "", label: "All" }]}
+          value={oppDepartment}
+          onChange={onDepartmentChange}
+        />
+        <SurfaceSelectField
+          description="Draft only. Preview remains schema-only."
+          id="opp-ful"
+          label="Fulfilment"
+          options={[...OPP_FULFILMENT_OPTIONS]}
+          value={oppFulfilment}
+          onChange={onFulfilmentChange}
+        />
+      </SurfaceFieldset>
       <div className="surface-grid surface-grid--metrics">
         {[
           "OPD Billed",
@@ -366,9 +463,10 @@ function ServicePlaceholder({ label }: { label: string }) {
 }
 
 export function ConversionSurface({ state }: { state: ShellUrlState }) {
-  void state;
   const [mode, setMode] = useState<FeatureViewMode>("pit");
   const [activeTab, setActiveTab] = useState<ConversionTabKey>("admission");
+  const [draft, setDraft] = useState(() => createInitialReportsDraft(state));
+  const draftScopeKey = getGovernedDraftScopeKey(state);
   const [hiddenColumns, setHiddenColumns] = useState(
     createInitialConversionColumnsState,
   );
@@ -380,16 +478,35 @@ export function ConversionSurface({ state }: { state: ShellUrlState }) {
 
   const modal = modalKey ? CONVERSION_MODAL_REGISTRY[modalKey] : null;
 
+  useEffect(() => {
+    setDraft(createInitialReportsDraft(state));
+    setHiddenColumns(createInitialConversionColumnsState());
+  }, [draftScopeKey]);
+
   const content = (() => {
     switch (activeTab) {
       case "admission":
         return (
           <AdmissionPanel
+            conversionTemplateName={draft.conversionTemplateName}
             hiddenColumns={hiddenColumns}
             isChooserOpen={isChooserOpen}
             mode={mode}
             onModeChange={setMode}
             onOpenModal={setModalKey}
+            onResetColumnsDraft={() => {
+              setDraft((current) => ({
+                ...current,
+                conversionTemplateName: "",
+              }));
+              setHiddenColumns(createInitialConversionColumnsState());
+            }}
+            onTemplateNameChange={(value) =>
+              setDraft((current) => ({
+                ...current,
+                conversionTemplateName: sanitizeDraftText(value, 40),
+              }))
+            }
             onSort={(column) =>
               setSortState((current) => toggleSortDirection(current, column))
             }
@@ -404,7 +521,26 @@ export function ConversionSurface({ state }: { state: ShellUrlState }) {
           />
         );
       case "opp":
-        return <OppPanel onOpenModal={setModalKey} />;
+        return (
+          <OppPanel
+            oppDepartment={draft.oppDepartment}
+            oppFulfilment={draft.oppFulfilment}
+            onDepartmentChange={(value) =>
+              setDraft((current) => ({
+                ...current,
+                oppDepartment: value,
+              }))
+            }
+            onFulfilmentChange={(value) =>
+              setDraft((current) => ({
+                ...current,
+                oppFulfilment:
+                  value as (typeof OPP_FULFILMENT_OPTIONS)[number]["value"],
+              }))
+            }
+            onOpenModal={setModalKey}
+          />
+        );
       case "service":
         return <ServicePlaceholder label="Service" />;
       case "linac":

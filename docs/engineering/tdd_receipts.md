@@ -1,5 +1,14 @@
 # TDD Receipts
 
+## M5 partition-3 Reports and Settings draft surfaces - 2026-08-27
+
+- Scope: implemented local draft/preview-only Reports, Settings, and Conversion configuration surfaces for the `27` partition-3 interactions. No API, persistence, export, email, admin write, storage, clipboard, or governed action was enabled.
+- Initial independent high review: FAIL on wrong Reset evidence, report-unit option provenance, missing runtime side-effect proof, and same-view scope reset behavior.
+- Corrections: source-faithful local `Reset (all columns)`; report Unit disabled as `Not configured`; browser instrumentation proves no post-bootstrap fetch/storage/history/console/clipboard/mail/download/navigation side effects; Reports/Conversion/Settings drafts reset on same-view scope changes while unrelated mode persists.
+- Parent final `npm run ci`: exit `0`; `257` unit, `91` integration, `27` E2E, and `5` accessibility tests passed. Product truth remained `204/204`; secret scan and dependency audit reported `0`; lint, typecheck, format, build, and diff checks passed.
+- Ledger: exactly `27` configuration rows changed: `9` conforming, `8` partial, `10` missing. Global totals: `40` conforming, `105` missing, `59` partial. Governed generate/save/send/apply/admin/persist remains blocked; no m5/m7 completion claim.
+- Final independent code delta was clean; its only follow-up was this missing exact parent CI receipt.
+
 ## M8 deployment gates final bounded correction - 2026-08-27
 
 - Scope: fixed only the second-review deployment gate blockers. No commit, push, AWS CLI/API/auth/bootstrap, live database, deployment, or production runtime action was run.

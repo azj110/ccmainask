@@ -1,9 +1,158 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   expectLoginScreen,
   login,
   loginAndWaitForSummary,
 } from "./auth-helper.js";
+
+type DraftSideEffectSnapshot = {
+  historyPush: number;
+  historyReplace: number;
+  localStorageWrites: number;
+  sessionStorageWrites: number;
+  clipboardWrites: number;
+  navigationAttempts: number;
+  mailtoClicks: number;
+  downloadClicks: number;
+};
+
+async function installDraftSideEffectProbe(page: Page) {
+  await page.addInitScript(() => {
+    const counters = {
+      historyPush: 0,
+      historyReplace: 0,
+      localStorageWrites: 0,
+      sessionStorageWrites: 0,
+      clipboardWrites: 0,
+      navigationAttempts: 0,
+      mailtoClicks: 0,
+      downloadClicks: 0,
+    };
+
+    const wrapStorage = (
+      storage: Storage,
+      key: "localStorageWrites" | "sessionStorageWrites",
+    ) => {
+      const setItem = storage.setItem.bind(storage);
+      const removeItem = storage.removeItem.bind(storage);
+      const clear = storage.clear.bind(storage);
+
+      storage.setItem = (...args) => {
+        counters[key] += 1;
+        return setItem(...args);
+      };
+      storage.removeItem = (...args) => {
+        counters[key] += 1;
+        return removeItem(...args);
+      };
+      storage.clear = () => {
+        counters[key] += 1;
+        return clear();
+      };
+    };
+
+    wrapStorage(window.localStorage, "localStorageWrites");
+    wrapStorage(window.sessionStorage, "sessionStorageWrites");
+
+    const pushState = window.history.pushState.bind(window.history);
+    window.history.pushState = (...args) => {
+      counters.historyPush += 1;
+      return pushState(...args);
+    };
+
+    const replaceState = window.history.replaceState.bind(window.history);
+    window.history.replaceState = (...args) => {
+      counters.historyReplace += 1;
+      return replaceState(...args);
+    };
+
+    if (navigator.clipboard) {
+      if (typeof navigator.clipboard.writeText === "function") {
+        const writeText = navigator.clipboard.writeText.bind(
+          navigator.clipboard,
+        );
+        navigator.clipboard.writeText = (...args) => {
+          counters.clipboardWrites += 1;
+          return writeText(...args);
+        };
+      }
+
+      if (typeof navigator.clipboard.write === "function") {
+        const write = navigator.clipboard.write.bind(navigator.clipboard);
+        navigator.clipboard.write = (...args) => {
+          counters.clipboardWrites += 1;
+          return write(...args);
+        };
+      }
+    }
+
+    const open = window.open.bind(window);
+    window.open = (...args) => {
+      counters.navigationAttempts += 1;
+      return open(...args);
+    };
+
+    const anchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function (...args) {
+      const href = this.getAttribute("href") ?? "";
+
+      if (href.startsWith("mailto:")) {
+        counters.mailtoClicks += 1;
+      }
+
+      if (this.hasAttribute("download")) {
+        counters.downloadClicks += 1;
+      }
+
+      return anchorClick.apply(this, args);
+    };
+
+    window.addEventListener("beforeunload", () => {
+      counters.navigationAttempts += 1;
+    });
+
+    Object.defineProperty(window, "__draftSideEffects", {
+      configurable: false,
+      enumerable: false,
+      value: {
+        reset() {
+          for (const key of Object.keys(counters) as Array<
+            keyof typeof counters
+          >) {
+            counters[key] = 0;
+          }
+        },
+        snapshot() {
+          return { ...counters };
+        },
+      },
+    });
+  });
+}
+
+async function resetDraftSideEffectProbe(page: Page) {
+  await page.evaluate(() => {
+    const probe = (
+      window as typeof window & {
+        __draftSideEffects: { reset: () => void };
+      }
+    ).__draftSideEffects;
+    probe.reset();
+  });
+}
+
+async function readDraftSideEffectProbe(
+  page: Page,
+): Promise<DraftSideEffectSnapshot> {
+  return page.evaluate(() => {
+    const probe = (
+      window as typeof window & {
+        __draftSideEffects: { snapshot: () => DraftSideEffectSnapshot };
+      }
+    ).__draftSideEffects;
+    return probe.snapshot();
+  });
+}
 
 test("preserves safe compliance modal, drill, and mode interactions without protected fetches", async ({
   page,
@@ -114,6 +263,184 @@ test("preserves safe conversion tabs, chooser, sort, and modal mechanics", async
   await expect(
     page.getByRole("dialog", { name: "Lead Source — UHID detail" }),
   ).toBeVisible();
+});
+
+test("proves draft-only reports, settings, and conversion controls stay local after bootstrap", async ({
+  page,
+}) => {
+  await installDraftSideEffectProbe(page);
+
+  let requestCount = 0;
+  let consoleCount = 0;
+  let downloadCount = 0;
+  let navigationCount = 0;
+
+  page.on("request", (request) => {
+    if (!request.isNavigationRequest()) {
+      requestCount += 1;
+    }
+  });
+  page.on("console", (message) => {
+    if (["log", "warning", "error"].includes(message.type())) {
+      consoleCount += 1;
+    }
+  });
+  page.on("download", () => {
+    downloadCount += 1;
+  });
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) {
+      navigationCount += 1;
+    }
+  });
+
+  const expectNoDraftSideEffects = async () => {
+    const snapshot = await readDraftSideEffectProbe(page);
+
+    expect(requestCount).toBe(0);
+    expect(consoleCount).toBe(0);
+    expect(downloadCount).toBe(0);
+    expect(navigationCount).toBe(0);
+    expect(snapshot).toEqual({
+      historyPush: 0,
+      historyReplace: 0,
+      localStorageWrites: 0,
+      sessionStorageWrites: 0,
+      clipboardWrites: 0,
+      navigationAttempts: 0,
+      mailtoClicks: 0,
+      downloadClicks: 0,
+    });
+  };
+
+  const resetSideEffects = async () => {
+    requestCount = 0;
+    consoleCount = 0;
+    downloadCount = 0;
+    navigationCount = 0;
+    await resetDraftSideEffectProbe(page);
+  };
+
+  await page.goto("/?view=reports");
+  await expectLoginScreen(page);
+  await login(page);
+  await expect(
+    page.getByRole("heading", { name: "Reports", level: 1 }),
+  ).toBeVisible();
+  await resetSideEffects();
+
+  await expect(page.locator("#rep-unit")).toBeDisabled();
+  await expect(page.locator("#cb-chart-metric")).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Generate report (unavailable)" }),
+  ).toBeDisabled();
+  await page.getByLabel("Chart type").selectOption("bar");
+  await page.getByLabel("Group by").selectOption("doctor");
+  await expect(page.getByLabel("Chart type")).toHaveValue("bar");
+  await expect(page.getByLabel("Group by")).toHaveValue("doctor");
+  await expectNoDraftSideEffects();
+
+  await page.goto("/?view=settings");
+  await expect(
+    page.getByRole("heading", { name: "Settings", level: 1 }),
+  ).toBeVisible();
+  await resetSideEffects();
+
+  await expect(
+    page.getByRole("button", { name: "+ Add user unavailable" }),
+  ).toBeDisabled();
+  await page.getByLabel("On track threshold").fill("95.4");
+  await page.getByLabel("Watch threshold").fill("88");
+  await page.getByLabel("1. Specialty volume threshold").first().fill("17");
+  await page.getByLabel("1. Specialty volume threshold").nth(1).fill("9.5");
+  await page.getByLabel("4. Stale pipeline threshold").first().fill("11");
+  await page.getByLabel("4. Stale pipeline threshold").nth(1).fill("2.5");
+  await expectNoDraftSideEffects();
+
+  await page.goto("/?view=conversion");
+  await expect(
+    page.getByRole("heading", { name: "Conversion Analysis", level: 1 }),
+  ).toBeVisible();
+  await resetSideEffects();
+
+  await page.getByRole("button", { name: "Choose columns" }).click();
+  await expect(page.locator("#conv-tpl-sel")).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Download view (Excel) unavailable" }),
+  ).toBeDisabled();
+  const opdBilled = page.getByLabel("OPD Billed");
+  await opdBilled.uncheck();
+  await page.getByLabel("Name this view").fill("Scoped admission draft");
+  await expect(
+    page.getByRole("button", { name: "Save view unavailable" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Reset (all columns)" }).click();
+  await expect(opdBilled).toBeChecked();
+  await expect(page.getByLabel("Name this view")).toHaveValue("");
+
+  await page.getByRole("tab", { name: "Conversion - OPP" }).click();
+  await expect(page.locator("#opp-dept")).toBeDisabled();
+  await page.locator("#opp-ful").selectOption("outside");
+  await expect(page.locator("#opp-ful")).toHaveValue("outside");
+  await expectNoDraftSideEffects();
+});
+
+test("resets only route-local draft state on same-view scope changes", async ({
+  page,
+}) => {
+  await page.goto("/?view=reports");
+  await expectLoginScreen(page);
+  await login(page);
+  await expect(
+    page.getByRole("heading", { name: "Reports", level: 1 }),
+  ).toBeVisible();
+
+  await page.getByLabel("Chart type").selectOption("line");
+  await page.getByLabel("Group by").selectOption("doctor");
+  await page
+    .locator('[aria-label="Scope filters"]')
+    .getByLabel("Unit")
+    .selectOption("KOCHI");
+  await expect(page).toHaveURL(/view=reports/);
+  await expect(page.getByLabel("Chart type")).toHaveValue("");
+  await expect(page.getByLabel("Group by")).toHaveValue("dept");
+
+  await page.goto("/?view=conversion");
+  await expect(
+    page.getByRole("heading", { name: "Conversion Analysis", level: 1 }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Trendline" }).click();
+  await page.getByRole("button", { name: "Choose columns" }).click();
+  await page.getByLabel("OPD Billed").uncheck();
+  await page.getByLabel("Name this view").fill("Scope reset draft");
+  await page
+    .locator('[aria-label="Scope filters"]')
+    .getByLabel("Unit")
+    .selectOption("KOCHI");
+  await expect(page).toHaveURL(/view=conversion/);
+  await expect(
+    page.getByRole("heading", { name: "Trendline", level: 2 }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Name this view")).toHaveValue("");
+  await expect(
+    page.getByRole("columnheader", { name: /OPD Billed/i }),
+  ).toBeVisible();
+
+  await page.goto("/?view=settings");
+  await expect(
+    page.getByRole("heading", { name: "Settings", level: 1 }),
+  ).toBeVisible();
+  await page.getByLabel("On track threshold").fill("91");
+  await page.getByLabel("4. Stale pipeline threshold").nth(1).fill("4");
+  await page
+    .locator('[aria-label="Scope filters"]')
+    .getByLabel("Unit")
+    .selectOption("KOCHI");
+  await expect(page).toHaveURL(/view=settings/);
+  await expect(page.getByLabel("On track threshold")).toHaveValue("");
+  await expect(
+    page.getByLabel("4. Stale pipeline threshold").nth(1),
+  ).toHaveValue("");
 });
 
 test("preserves safe pipeline, advised, and slm interaction shells", async ({

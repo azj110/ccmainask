@@ -535,6 +535,66 @@ describe("Aster secure operational summary app", () => {
     expect(html).toContain('aria-label="Doctor availability"');
   });
 
+  it("renders authenticated reports and settings views without fetching or exposing governed writes", () => {
+    const reportsHtml = renderToStaticMarkup(
+      <AppScreen
+        authority={SHELL_AUTHORITY}
+        historyState={DEFAULT_HISTORY_STATE}
+        runtimeSnapshot={{
+          auth: {
+            status: "authenticated",
+            message: null,
+            principal: createPrincipal(),
+          },
+          login: {
+            username: "",
+            password: "",
+            isSubmitting: false,
+          },
+          summary: {
+            status: "idle",
+          },
+        }}
+        shellState={{
+          ...DEFAULT_SHELL_STATE,
+          view: "reports",
+        }}
+      />,
+    );
+    const settingsHtml = renderToStaticMarkup(
+      <AppScreen
+        authority={SHELL_AUTHORITY}
+        historyState={DEFAULT_HISTORY_STATE}
+        runtimeSnapshot={{
+          auth: {
+            status: "authenticated",
+            message: null,
+            principal: createPrincipal(),
+          },
+          login: {
+            username: "",
+            password: "",
+            isSubmitting: false,
+          },
+          summary: {
+            status: "idle",
+          },
+        }}
+        shellState={{
+          ...DEFAULT_SHELL_STATE,
+          view: "settings",
+        }}
+      />,
+    );
+
+    expect(reportsHtml).toContain("Custom Report Builder");
+    expect(reportsHtml).toContain("Governed persistence unavailable");
+    expect(reportsHtml).not.toContain("Operational Summary");
+    expect(settingsHtml).toContain("Access control");
+    expect(settingsHtml).toContain("Governed persistence unavailable");
+    expect(settingsHtml).not.toContain("Apply &amp; re-run engine");
+  });
+
   it("rejects invalid extra-field responses instead of rendering them", async () => {
     const { fetchMock } = createQueuedFetch([
       () => createResponse({ principal: createPrincipal() }, 200),
