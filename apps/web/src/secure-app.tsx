@@ -618,6 +618,10 @@ function SummaryContent({
                   <dt>Value</dt>
                   <dd>{display.valueText}</dd>
                 </div>
+                <div>
+                  <dt>Target</dt>
+                  <dd>Not configured</dd>
+                </div>
               </dl>
               <p>{display.note}</p>
               <p className="summary-card__freshness">{display.freshnessText}</p>

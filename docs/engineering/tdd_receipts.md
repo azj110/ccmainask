@@ -131,3 +131,29 @@ Status: superseded by the verified 2026-08-27 reruns below. These entries are pr
 - GREEN result: exit `0`; `6` tests passed.
 - GREEN command: `npm.cmd exec -- vitest run tests/semantic/semantic-foundation.test.ts`
 - GREEN result: exit `0`; `1` test passed.
+
+## M4 browser API policy data E2E tracer - 2026-08-27
+
+- RED command: `npm.cmd run test:e2e`
+- RED result: exit `1`; current `pretest:e2e` built only `apps/web`, and Vite failed to resolve the unbuilt `@aster/contracts` package entry before Playwright could run.
+- RED follow-up command: `npm.cmd run test:e2e`
+- RED follow-up result: exit `1`; Windows did not expand `tests/e2e/*.spec.ts`, so Playwright reported `No tests found`.
+- RED follow-up command: `npm.cmd run test:e2e`
+- RED follow-up result: exit `1`; with all specs discovered, the singleton in-memory full-stack harness was run by `3` parallel workers and produced nondeterministic failures in the HITECH tracer and invalid-query shell case. Each failing case passed when run alone.
+- RED follow-up command: `npm.cmd run test:e2e`
+- RED follow-up result: exit `1`; after an intermediate global setup attempt was removed, `config.webServer` reported `Process from config.webServer exited early` because the server module no longer auto-started when executed directly.
+- RED follow-up command: `npm.cmd run test:e2e`
+- RED follow-up result: interrupted after all `10` tests reported `ok`; Playwright did not exit because the Windows webServer command still wrapped Node and the server did not force-close idle keep-alive sockets.
+- GREEN focused command: `npm.cmd exec -- vitest run apps/web/src/shell/url-state.test.ts apps/web/src/shell/capabilities.test.ts apps/web/src/App.test.tsx`
+- GREEN focused result: exit `0`; `3` files passed and `26` tests passed after aligning the frontend authority default to `aster-india/south/HITECH`.
+- RED follow-up command: `npm run test:e2e`
+- RED follow-up result: exit `1`; `8` tests passed and `2` failed only because a multi-element metric-card locator used strict single-element semantics.
+- GREEN direct command: `node node_modules/@playwright/test/cli.js test --config=playwright.config.mjs tests/e2e`
+- GREEN direct result: exit `0`; `10` browser tests passed after narrowing target assertions to all four governed cards.
+- Historical RED teardown result (superseded): the earlier Windows `config.webServer` child could survive both failing and passing Playwright runs and later reoccupy strict port `4183`.
+- GREEN teardown design: Playwright `globalSetup` starts the server in the runner process; its returned async teardown closes idle/all connections and the listener idempotently. There is no `config.webServer`, child shell, direct-run auto-start, signal handler, or stale-server reuse.
+- GREEN canonical command: `npm run test:e2e`
+- GREEN canonical result: exit `0`; root build completed and all `10` browser→API tests passed using one worker.
+- GREEN command: `npm run test:a11y`
+- GREEN result: exit `0`; `2` accessibility tests passed for the login screen and authenticated populated summary.
+- GREEN port checks: after both canonical suites, `netstat -ano | grep ':4183 .*LISTENING'` returned no listener.

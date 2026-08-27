@@ -1,10 +1,24 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { expectLoginScreen, loginAndWaitForSummary } from "./auth-helper.js";
 
-test("foundation shell has no automated accessibility violations", async ({
+test("login screen has no automated accessibility violations", async ({
   page,
 }) => {
   await page.goto("/");
+  await expectLoginScreen(page);
+
+  const results = await new AxeBuilder({ page }).analyze();
+
+  expect(results.violations).toEqual([]);
+});
+
+test("authenticated populated summary has no automated accessibility violations", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expectLoginScreen(page);
+  await loginAndWaitForSummary(page);
 
   const results = await new AxeBuilder({ page }).analyze();
 

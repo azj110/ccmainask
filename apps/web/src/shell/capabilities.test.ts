@@ -8,7 +8,7 @@ describe("PET capability helpers", () => {
       {
         scopeLevel: "group",
         cluster: null,
-        unit: "unit-01",
+        unit: "HITECH",
         doctor: null,
       },
       SHELL_AUTHORITY,
@@ -16,15 +16,15 @@ describe("PET capability helpers", () => {
     const clusterUnits = getPetEligibleUnits(
       {
         scopeLevel: "cluster",
-        cluster: "cluster-alpha",
-        unit: "unit-01",
+        cluster: "south",
+        unit: "HITECH",
         doctor: null,
       },
       SHELL_AUTHORITY,
     );
 
-    expect(groupUnits.map((unit) => unit.id)).toEqual(["unit-01", "unit-03"]);
-    expect(clusterUnits.map((unit) => unit.id)).toEqual(["unit-01"]);
+    expect(groupUnits.map((unit) => unit.id)).toEqual(["HITECH", "DELHI"]);
+    expect(clusterUnits.map((unit) => unit.id)).toEqual(["HITECH"]);
   });
 
   it("shows PET only for eligible scope selections", () => {
@@ -32,8 +32,8 @@ describe("PET capability helpers", () => {
       isPetShellVisible(
         {
           scopeLevel: "unit",
-          cluster: "cluster-alpha",
-          unit: "unit-01",
+          cluster: "south",
+          unit: "HITECH",
           doctor: null,
         },
         SHELL_AUTHORITY,
@@ -44,8 +44,8 @@ describe("PET capability helpers", () => {
       isPetShellVisible(
         {
           scopeLevel: "unit",
-          cluster: "cluster-alpha",
-          unit: "unit-02",
+          cluster: "south",
+          unit: "KOCHI",
           doctor: null,
         },
         SHELL_AUTHORITY,
