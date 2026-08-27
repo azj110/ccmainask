@@ -3,6 +3,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   ReactNode,
 } from "react";
+import { useDocumentEscape } from "../features/keyboard-shortcuts/document-escape.js";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   getClusterById,
@@ -403,6 +404,8 @@ function GlobalFilterBar({
     setDraftRange({ from: state.from, to: state.to });
   }, [state.from, state.to]);
 
+  useDocumentEscape(isDateOpen, closeDatePanel, { allowEditableTarget: true });
+
   useEffect(() => {
     if (!isDateOpen) {
       return;
@@ -412,13 +415,6 @@ function GlobalFilterBar({
       "[data-initial-focus='true']",
     );
     initialFocusTarget?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeDatePanel();
-      }
-    };
     const handleMouseDown = (event: MouseEvent) => {
       const target = event.target;
 
@@ -436,10 +432,8 @@ function GlobalFilterBar({
       closeDatePanel();
     };
 
-    document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("mousedown", handleMouseDown);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleMouseDown);
     };
   }, [isDateOpen]);
