@@ -19,6 +19,7 @@
 - Focused owned suite: `npx.cmd vitest run packages/auth/test/index.test.ts packages/runtime/test/runtime.test.ts packages/governance/test/governance.test.ts apps/api/test/app.test.ts scripts/security/secret-scan.test.ts` exited `0`; `143` tests passed.
 - Aggregate gates: `npm.cmd test` exited `0`; `304` tests passed. `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run build`, `npm.cmd run format:check`, `npm.cmd run scan:secrets`, `npm.cmd run scan:history-secrets`, and `git diff --check` exited `0`. History secret scan reported `findingCount:0` and digest `9b9bd05f62cf9a85991b3a6cb2bc4152e89d88c8988a1906e0b27a3a476a3d65`.
 - Blockers retained: durable governance provider/outbox reconciliation is not implemented; provider/email/export workers remain blocked; bootstrap must create canonical `USER#ID#<userId>/PRINCIPAL` records without credential material; no live AWS/DB/CDK origin verification was performed. Current CDK docs still describe an internal ALB behind CloudFront/VPC origin, but this pass did not touch CDK.
+
 ## Bootstrap payload size preflight - 2026-08-27
 
 - Scope: fixed only the offline DynamoDB bootstrap payload size preflight blocker in the dirty deployment worktree. No commit, push, AWS, network, live bootstrap, runtime/auth/api/frontend/package, or infra edit was performed. Production remains NO-GO.
@@ -49,6 +50,7 @@
 - Corrections: rollback validation now returns normalized migration targets and blocks any current/previous stage, account, region, or database mismatch before plan creation. Prod rollback targets must remain stage `prod`, account `417675911859`, and region `ap-south-1`.
 - Existing infra confirmation: current CDK source already retains only untagged ECR images and sets `RunningTaskCount` `TreatMissingData` to `breaching`; this pass did not edit `infra/cdk`.
 - Remaining blockers: external release signing/attestation verification, immutable external registry digest capture, live STS/account proof, live rollback/restore execution evidence, live database migration/restore validation, and deployment remain external and unverified from this worktree.
+
 ## Exact org tuple frontend access filter - 2026-08-27
 
 - Scope: fixed only principal-scoped frontend shell filtering for exact organization/cluster/unit tuples. No commit, push, network, browser, API, contract, data, auth, governance, infra, package, or unrelated file work was done.
