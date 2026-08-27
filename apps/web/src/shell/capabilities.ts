@@ -30,7 +30,7 @@ export function getPetEligibleUnits(
   }
 
   if (selection.scopeLevel === "unit") {
-    const unit = getUnitById(selection.unit);
+    const unit = getUnitById(selection.unit, authority);
     return unit?.petEnabled ? [unit] : [];
   }
 
@@ -55,11 +55,14 @@ export function isPetShellVisible(
   return getPetEligibleUnits(selection, authority).length > 0;
 }
 
-export function getDoctorUnitLabel(doctorId: string | null): string | null {
-  const doctor = getDoctorById(doctorId);
+export function getDoctorUnitLabel(
+  doctorId: string | null,
+  authority: ShellAuthority,
+): string | null {
+  const doctor = getDoctorById(doctorId, authority);
   if (!doctor) {
     return null;
   }
 
-  return getUnitById(doctor.unitId)?.label ?? null;
+  return getUnitById(doctor.unitId, authority)?.label ?? null;
 }

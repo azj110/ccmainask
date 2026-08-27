@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
+import {
+  createAuthorizedShellAuthority,
+  normalizeShellStateForPrincipal,
+} from "./shell/access.js";
 import { SHELL_AUTHORITY } from "./shell/authority.js";
 import type {
   ShellHistoryState,
@@ -39,6 +43,20 @@ function readLocationState(): ShellLocation {
   };
 }
 
+function areShellStatesEqual(
+  left: ShellUrlState,
+  right: ShellUrlState,
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function areHistoryStatesEqual(
+  left: ShellHistoryState,
+  right: ShellHistoryState,
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export function App() {
   const [runtime] = useState(() =>
     createAppRuntime({
@@ -56,14 +74,22 @@ export function App() {
     runtime.getSnapshot.bind(runtime),
     runtime.getSnapshot.bind(runtime),
   );
+  const activeAuthority =
+    runtimeSnapshot.auth.status === "authenticated"
+      ? createAuthorizedShellAuthority(
+          SHELL_AUTHORITY,
+          runtimeSnapshot.auth.principal,
+        )
+      : SHELL_AUTHORITY;
 
   const commitShellState = useCallback(
     (
       nextState: ShellUrlState,
       nextHistoryState: ShellHistoryState,
       mode: "push" | "replace",
+      authority: typeof SHELL_AUTHORITY = SHELL_AUTHORITY,
     ) => {
-      const normalizedState = normalizeShellState(nextState, SHELL_AUTHORITY);
+      const normalizedState = normalizeShellState(nextState, authority);
       const nextUrl = toUrl(normalizedState);
       const currentUrl =
         typeof window === "undefined"
@@ -72,7 +98,7 @@ export function App() {
 
       if (
         nextUrl === currentUrl &&
-        nextHistoryState.backView === locationState.historyState.backView
+        areHistoryStatesEqual(nextHistoryState, locationState.historyState)
       ) {
         setIsLoading(false);
         return;
@@ -92,13 +118,49 @@ export function App() {
       });
       setIsLoading(false);
     },
-    [locationState.historyState.backView, locationState.shellState],
+    [locationState.historyState, locationState.shellState],
   );
 
   const syncFromLocation = useCallback(() => {
     setLocationState(readLocationState());
     setIsLoading(false);
   }, []);
+
+  useEffect(() => {
+    if (runtimeSnapshot.auth.status !== "authenticated") {
+      return;
+    }
+
+    const normalizedState = normalizeShellStateForPrincipal(
+      locationState.shellState,
+      SHELL_AUTHORITY,
+      runtimeSnapshot.auth.principal,
+    );
+    const nextHistoryState =
+      normalizedState.view === "doctor"
+        ? locationState.historyState
+        : DEFAULT_HISTORY_STATE;
+
+    if (
+      areShellStatesEqual(normalizedState, locationState.shellState) &&
+      areHistoryStatesEqual(nextHistoryState, locationState.historyState)
+    ) {
+      return;
+    }
+
+    commitShellState(
+      normalizedState,
+      nextHistoryState,
+      "replace",
+      activeAuthority,
+    );
+  }, [
+    activeAuthority,
+    commitShellState,
+    locationState.historyState,
+    locationState.shellState,
+    runtimeSnapshot,
+  ]);
 
   useEffect(() => {
     void runtime.bootstrapSession();
@@ -142,6 +204,7 @@ export function App() {
       },
       DEFAULT_HISTORY_STATE,
       "push",
+      activeAuthority,
     );
   };
 
@@ -152,21 +215,43 @@ export function App() {
         ...patch,
       },
       locationState.historyState,
-      "push",
+      locationState.shellState.view === "doctor" ? "replace" : "push",
+      activeAuthority,
     );
   };
 
   const handleOpenDoctorView = () => {
+    const currentShellState =
+      runtimeSnapshot.auth.status === "authenticated"
+        ? normalizeShellStateForPrincipal(
+            locationState.shellState,
+            SHELL_AUTHORITY,
+            runtimeSnapshot.auth.principal,
+          )
+        : locationState.shellState;
+
     commitShellState(
-      createDoctorDrillState(locationState.shellState),
+      createDoctorDrillState(currentShellState, activeAuthority),
       {
-        backView: locationState.shellState.view,
+        backView: currentShellState.view,
+        backState: currentShellState,
       },
       "push",
+      activeAuthority,
     );
   };
 
   const handleGoBack = () => {
+    if (locationState.historyState.backState) {
+      commitShellState(
+        locationState.historyState.backState,
+        DEFAULT_HISTORY_STATE,
+        "replace",
+        activeAuthority,
+      );
+      return;
+    }
+
     if (typeof window !== "undefined") {
       window.history.back();
     }

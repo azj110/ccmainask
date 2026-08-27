@@ -48,6 +48,9 @@ describe("FeatureSurfaceOutlet", () => {
     expect(html).toContain("Lead Source");
     expect(html).toContain("Conversion - Admission");
     expect(html).toContain("Conversion - OPP");
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('aria-labelledby="page-title"');
+    expect(html).toContain('role="tabpanel"');
   });
 
   it("renders the authoritative advised shell hierarchy and service cards", () => {

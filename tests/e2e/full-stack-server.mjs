@@ -16,6 +16,10 @@ import { createApp } from "../../apps/api/dist/app.js";
 
 export const E2E_USERNAME = "m4.e2e.operator";
 export const E2E_PHRASE = "m4 browser api policy data e2e only";
+export const E2E_REPORTS_USERNAME = "m4.e2e.reporter";
+export const E2E_REPORTS_PHRASE = "m4 browser reports policy data e2e only";
+export const E2E_ADMIN_USERNAME = "m4.e2e.admin";
+export const E2E_ADMIN_PHRASE = "m4 browser admin policy data e2e only";
 
 const host = "127.0.0.1";
 const port = 4183;
@@ -45,18 +49,45 @@ const principal = {
   },
 };
 
+const reportsPrincipal = {
+  ...principal,
+  userId: "m4-e2e-reports-user",
+  displayName: "M4 E2E Reporter",
+  permissions: ["dashboard.read", "report.read", "export.run"],
+  scope: {
+    ...principal.scope,
+    reportIds: ["download-conversion-report"],
+    exportIds: ["download-conversion-report"],
+  },
+};
+
+const adminPrincipal = {
+  ...reportsPrincipal,
+  userId: "m4-e2e-admin-user",
+  displayName: "M4 E2E Admin",
+  roleId: "m4_e2e_admin",
+  permissions: ["dashboard.read", "report.read", "export.run", "admin.write"],
+  scope: {
+    ...reportsPrincipal.scope,
+    admin: true,
+  },
+};
+
 class E2EUserRepository {
-  constructor(user) {
-    this.user = user;
+  constructor(users) {
+    this.users = users;
     this.failures = new Map();
   }
 
   async findByUsername(username) {
-    return username === this.user.username ? this.user : null;
+    return this.users.find((user) => user.username === username) ?? null;
   }
 
   async findPrincipalByUserId(userId) {
-    return userId === this.user.principal.userId ? this.user.principal : null;
+    return (
+      this.users.find((user) => user.principal.userId === userId)?.principal ??
+      null
+    );
   }
 
   async findLoginFailures(username) {
@@ -251,11 +282,23 @@ function getDefaultSummaryWindow(now) {
 
 async function createAuthDependencies() {
   return {
-    users: new E2EUserRepository({
-      username: E2E_USERNAME,
-      passwordHash: await hashPassword(E2E_PHRASE),
-      principal,
-    }),
+    users: new E2EUserRepository([
+      {
+        username: E2E_USERNAME,
+        passwordHash: await hashPassword(E2E_PHRASE),
+        principal,
+      },
+      {
+        username: E2E_REPORTS_USERNAME,
+        passwordHash: await hashPassword(E2E_REPORTS_PHRASE),
+        principal: reportsPrincipal,
+      },
+      {
+        username: E2E_ADMIN_USERNAME,
+        passwordHash: await hashPassword(E2E_ADMIN_PHRASE),
+        principal: adminPrincipal,
+      },
+    ]),
     sessions: new E2ESessionRepository(),
     clock: {
       now() {
@@ -267,7 +310,7 @@ async function createAuthDependencies() {
       absoluteTtlSeconds: 60 * 60 * 8,
       idleTtlSeconds: 60 * 30,
     },
-    rolePolicy: createRolePolicy([principal.roleId]),
+    rolePolicy: createRolePolicy([principal.roleId, adminPrincipal.roleId]),
     loginRateLimit: createLoginRateLimitPolicy(),
     sessionSecret: "m4-e2e-session-signing-material-only",
   };

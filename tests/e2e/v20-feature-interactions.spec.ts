@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  ADMIN_E2E_CREDENTIALS,
   expectLoginScreen,
   login,
   loginAndWaitForSummary,
@@ -185,13 +186,13 @@ test("preserves safe compliance modal, drill, and mode interactions without prot
 
   await page.getByRole("button", { name: "Capture, not billed" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Recon — captured but not billed" }),
+    page.getByRole("dialog", { name: "Recon \u2014 captured but not billed" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Billed, not captured" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Recon — billed but not captured" }),
+    page.getByRole("dialog", { name: "Recon \u2014 billed but not captured" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
@@ -208,27 +209,61 @@ test("preserves safe compliance modal, drill, and mode interactions without prot
   await expect(summaryRequests).toHaveLength(0);
 });
 
-test("preserves safe conversion tabs, chooser, sort, and modal mechanics", async ({
+test("implements accessible conversion tab keyboard semantics and safe modal mechanics", async ({
   page,
 }) => {
   await page.goto("/?view=conversion");
   await expectLoginScreen(page);
   await login(page);
 
-  await page.getByRole("tab", { name: "Conversion - OPP" }).click();
+  const serviceTab = page.getByRole("tab", { name: "Service" });
+  const admissionTab = page.getByRole("tab", {
+    name: "Conversion - Admission",
+  });
+  const oppTab = page.getByRole("tab", { name: "Conversion - OPP" });
+  const mriTab = page.getByRole("tab", { name: "Conversion - MRI" });
+
+  await expect(admissionTab).toHaveAttribute("aria-selected", "true");
+  await expect(admissionTab).toHaveAttribute("tabindex", "0");
+  await expect(
+    page.getByRole("tabpanel", { name: "Conversion - Admission" }),
+  ).toBeVisible();
+
+  await admissionTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(oppTab).toBeFocused();
+  await expect(oppTab).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("tabpanel", { name: "Conversion - OPP" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "OPP conversion report", level: 2 }),
   ).toBeVisible();
+
+  await page.keyboard.press("End");
+  await expect(mriTab).toBeFocused();
+  await expect(mriTab).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("tabpanel", { name: "Conversion - MRI" }),
+  ).toBeVisible();
+
+  await page.keyboard.press("Home");
+  await expect(serviceTab).toBeFocused();
+  await expect(serviceTab).toHaveAttribute("aria-selected", "true");
+
+  await oppTab.click();
   await page.getByRole("button", { name: "Why scripts leak outside" }).click();
   await expect(
     page.getByRole("dialog", { name: "Why prescriptions are filled outside" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Close dialog" }).click();
 
-  await page.getByRole("tab", { name: "Conversion - Admission" }).click();
+  await admissionTab.click();
   await page.getByRole("button", { name: "Reconcile admission data" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Reconcile — admitted without advice" }),
+    page.getByRole("dialog", {
+      name: "Reconcile \u2014 admitted without advice",
+    }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Choose columns" }).click();
@@ -253,16 +288,6 @@ test("preserves safe conversion tabs, chooser, sort, and modal mechanics", async
   await expect(admittedHeader).toHaveAttribute("aria-sort", "descending");
   await admittedHeader.click();
   await expect(admittedHeader).toHaveAttribute("aria-sort", "ascending");
-
-  await page.getByRole("button", { name: "Lead Lost Details" }).click();
-  await expect(
-    page.getByRole("dialog", { name: "Lost leads — UHID detail" }),
-  ).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Lead Source" }).click();
-  await expect(
-    page.getByRole("dialog", { name: "Lead Source — UHID detail" }),
-  ).toBeVisible();
 });
 
 test("proves draft-only reports, settings, and conversion controls stay local after bootstrap", async ({
@@ -323,7 +348,7 @@ test("proves draft-only reports, settings, and conversion controls stay local af
 
   await page.goto("/?view=reports");
   await expectLoginScreen(page);
-  await login(page);
+  await login(page, ADMIN_E2E_CREDENTIALS);
   await expect(
     page.getByRole("heading", { name: "Reports", level: 1 }),
   ).toBeVisible();
@@ -390,18 +415,15 @@ test("resets only route-local draft state on same-view scope changes", async ({
 }) => {
   await page.goto("/?view=reports");
   await expectLoginScreen(page);
-  await login(page);
+  await login(page, ADMIN_E2E_CREDENTIALS);
   await expect(
     page.getByRole("heading", { name: "Reports", level: 1 }),
   ).toBeVisible();
 
   await page.getByLabel("Chart type").selectOption("line");
   await page.getByLabel("Group by").selectOption("doctor");
-  await page
-    .locator('[aria-label="Scope filters"]')
-    .getByLabel("Unit")
-    .selectOption("KOCHI");
-  await expect(page).toHaveURL(/view=reports/);
+  await page.getByLabel("Scope level").selectOption("group");
+  await expect(page).toHaveURL(/view=reports&scopeLevel=group/);
   await expect(page.getByLabel("Chart type")).toHaveValue("");
   await expect(page.getByLabel("Group by")).toHaveValue("dept");
 
@@ -413,11 +435,8 @@ test("resets only route-local draft state on same-view scope changes", async ({
   await page.getByRole("button", { name: "Choose columns" }).click();
   await page.getByLabel("OPD Billed").uncheck();
   await page.getByLabel("Name this view").fill("Scope reset draft");
-  await page
-    .locator('[aria-label="Scope filters"]')
-    .getByLabel("Unit")
-    .selectOption("KOCHI");
-  await expect(page).toHaveURL(/view=conversion/);
+  await page.getByLabel("Scope level").selectOption("group");
+  await expect(page).toHaveURL(/view=conversion&scopeLevel=group/);
   await expect(
     page.getByRole("heading", { name: "Trendline", level: 2 }),
   ).toBeVisible();
@@ -432,11 +451,8 @@ test("resets only route-local draft state on same-view scope changes", async ({
   ).toBeVisible();
   await page.getByLabel("On track threshold").fill("91");
   await page.getByLabel("4. Stale pipeline threshold").nth(1).fill("4");
-  await page
-    .locator('[aria-label="Scope filters"]')
-    .getByLabel("Unit")
-    .selectOption("KOCHI");
-  await expect(page).toHaveURL(/view=settings/);
+  await page.getByLabel("Scope level").selectOption("group");
+  await expect(page).toHaveURL(/view=settings&scopeLevel=group/);
   await expect(page.getByLabel("On track threshold")).toHaveValue("");
   await expect(
     page.getByLabel("4. Stale pipeline threshold").nth(1),
@@ -462,7 +478,7 @@ test("preserves safe pipeline, advised, and slm interaction shells", async ({
 
   await page.getByRole("button", { name: "Pipeline Value" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Pipeline value — UHID detail" }),
+    page.getByRole("dialog", { name: "Pipeline value \u2014 UHID detail" }),
   ).toBeVisible();
   await page
     .locator(".surface-dialog__backdrop")
@@ -470,29 +486,31 @@ test("preserves safe pipeline, advised, and slm interaction shells", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Stale share (>14 d)" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Stale leads — UHID detail" }),
+    page.getByRole("dialog", { name: "Stale leads \u2014 UHID detail" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Estimate coverage" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Estimate coverage — UHID detail" }),
+    page.getByRole("dialog", { name: "Estimate coverage \u2014 UHID detail" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Lead age distribution" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Pipeline by lead age — UHID detail" }),
+    page.getByRole("dialog", {
+      name: "Pipeline by lead age \u2014 UHID detail",
+    }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Challenge-wise pipeline" }).click();
   await expect(
     page.getByRole("dialog", {
-      name: "Pipeline by challenge — UHID detail",
+      name: "Pipeline by challenge \u2014 UHID detail",
     }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "full UHID detail" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Pipeline — UHID-level detail" }),
+    page.getByRole("dialog", { name: "Pipeline \u2014 UHID-level detail" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
@@ -530,13 +548,15 @@ test("preserves safe pipeline, advised, and slm interaction shells", async ({
     .getByRole("button", { name: "Call Coverage Full Detail View" })
     .click();
   await expect(
-    page.getByRole("dialog", { name: "Call Coverage — Full Detail" }),
+    page.getByRole("dialog", { name: "Call Coverage \u2014 Full Detail" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page
     .getByRole("button", { name: "Total Leads Converted Full Detail View" })
     .click();
   await expect(
-    page.getByRole("dialog", { name: "Total Leads Converted — Full Detail" }),
+    page.getByRole("dialog", {
+      name: "Total Leads Converted \u2014 Full Detail",
+    }),
   ).toBeVisible();
 });

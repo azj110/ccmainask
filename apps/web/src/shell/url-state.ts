@@ -112,6 +112,7 @@ export const DEFAULT_SHELL_STATE: ShellUrlState = createDefaultShellState();
 
 export const DEFAULT_HISTORY_STATE: ShellHistoryState = {
   backView: null,
+  backState: null,
 };
 
 function isAllowed<T extends string>(
@@ -586,21 +587,48 @@ export function readHistoryState(value: unknown): ShellHistoryState {
       (typeof value.backView === "string" &&
         VIEWS.has(value.backView as ShellView)))
   ) {
+    const candidateBackState =
+      "backState" in value &&
+      value.backState &&
+      typeof value.backState === "object"
+        ? normalizeShellState(value.backState as ShellUrlState, SHELL_AUTHORITY)
+        : null;
+
     return {
       backView: value.backView as ShellView | null,
+      backState: candidateBackState,
     };
   }
 
   return DEFAULT_HISTORY_STATE;
 }
 
-export function createDoctorDrillState(state: ShellUrlState): ShellUrlState {
+export function createDoctorDrillState(
+  state: ShellUrlState,
+  authority: ShellAuthority = SHELL_AUTHORITY,
+): ShellUrlState {
+  const normalizedState = normalizeShellState(state, authority);
+  const doctorScope = transitionScopeLevel(
+    normalizedState,
+    "doctor",
+    authority,
+  );
+  const nextScope =
+    doctorScope.scopeLevel === "doctor"
+      ? doctorScope
+      : {
+          scopeLevel: normalizedState.scopeLevel,
+          cluster: normalizedState.cluster,
+          unit: normalizedState.unit,
+          doctor: null,
+        };
+
   return normalizeShellState(
     {
-      ...state,
+      ...normalizedState,
       view: "doctor",
-      ...transitionScopeLevel(state, "doctor", SHELL_AUTHORITY),
+      ...nextScope,
     },
-    SHELL_AUTHORITY,
+    authority,
   );
 }

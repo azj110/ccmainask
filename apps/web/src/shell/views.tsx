@@ -90,8 +90,8 @@ function StatusCard({ tone, title, description, value }: StatusCardProps) {
 
 function placeholderDeck(state: ShellUrlState, authority: ShellAuthority) {
   const petUnits = getPetEligibleUnits(state, authority).length;
-  const doctor = getDoctorById(state.doctor);
-  const doctorUnit = getDoctorUnitLabel(state.doctor);
+  const doctor = getDoctorById(state.doctor, authority);
+  const doctorUnit = getDoctorUnitLabel(state.doctor, authority);
   const doctorLabel = doctor?.label ?? "Doctor";
 
   return {

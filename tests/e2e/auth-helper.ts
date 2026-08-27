@@ -3,6 +3,30 @@ import { DEFAULT_SHELL_STATE } from "../../apps/web/src/shell/url-state.js";
 
 export const E2E_USERNAME = "m4.e2e.operator";
 export const E2E_PHRASE = "m4 browser api policy data e2e only";
+export const E2E_REPORTS_USERNAME = "m4.e2e.reporter";
+export const E2E_REPORTS_PHRASE = "m4 browser reports policy data e2e only";
+export const E2E_ADMIN_USERNAME = "m4.e2e.admin";
+export const E2E_ADMIN_PHRASE = "m4 browser admin policy data e2e only";
+
+type E2ECredentials = {
+  username: string;
+  password: string;
+};
+
+export const DEFAULT_E2E_CREDENTIALS: E2ECredentials = {
+  username: E2E_USERNAME,
+  password: E2E_PHRASE,
+};
+
+export const REPORTS_E2E_CREDENTIALS: E2ECredentials = {
+  username: E2E_REPORTS_USERNAME,
+  password: E2E_REPORTS_PHRASE,
+};
+
+export const ADMIN_E2E_CREDENTIALS: E2ECredentials = {
+  username: E2E_ADMIN_USERNAME,
+  password: E2E_ADMIN_PHRASE,
+};
 
 export function getDefaultSummaryPath(): string {
   const searchParams = new URLSearchParams();
@@ -43,22 +67,28 @@ export async function expectLoginScreen(page: Page): Promise<void> {
   ).toBeVisible();
 }
 
-export async function login(page: Page): Promise<void> {
+export async function login(
+  page: Page,
+  credentials: E2ECredentials = DEFAULT_E2E_CREDENTIALS,
+): Promise<void> {
   const loginResponse = page.waitForResponse(
     (response) =>
       response.url().endsWith("/auth/login") &&
       response.request().method() === "POST",
   );
 
-  await page.getByLabel("Username").fill(E2E_USERNAME);
-  await page.getByLabel("Password").fill(E2E_PHRASE);
+  await page.getByLabel("Username").fill(credentials.username);
+  await page.getByLabel("Password").fill(credentials.password);
   await page.getByRole("button", { name: "Sign in" }).click();
 
   expect((await loginResponse).status()).toBe(200);
 }
 
-export async function loginAndWaitForSummary(page: Page): Promise<void> {
-  await login(page);
+export async function loginAndWaitForSummary(
+  page: Page,
+  credentials: E2ECredentials = DEFAULT_E2E_CREDENTIALS,
+): Promise<void> {
+  await login(page, credentials);
 
   const sessionResponse = page.waitForResponse(
     (response) =>

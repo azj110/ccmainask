@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SHELL_AUTHORITY } from "./authority.js";
 import { getDatePresetRange } from "./date.js";
+import type { ShellAuthority } from "./types.js";
 import {
   createDefaultShellState,
   normalizeShellState,
@@ -11,6 +12,26 @@ import {
 } from "./url-state.js";
 
 const REFERENCE_NOW = new Date("2026-08-27T00:00:00+05:30");
+
+const TEST_DOCTOR_AUTHORITY: ShellAuthority = {
+  ...SHELL_AUTHORITY,
+  clusters: SHELL_AUTHORITY.clusters.map((cluster) => ({
+    ...cluster,
+    units: cluster.units.map((unit) => ({
+      ...unit,
+      doctors:
+        unit.id === "HITECH"
+          ? [
+              {
+                id: "test-doctor-hitech",
+                label: "Test Hitech Doctor",
+                unitId: "HITECH",
+              },
+            ]
+          : [],
+    })),
+  })),
+};
 
 describe("shell URL state", () => {
   it("derives the production default window from an injected local reference date", () => {
@@ -51,9 +72,9 @@ describe("shell URL state", () => {
     const defaultState = createDefaultShellState(REFERENCE_NOW);
     const state = parseShellUrlState(
       new URLSearchParams(
-        "view=conversion&scopeLevel=doctor&cluster=south&unit=HITECH&doctor=doctor-hitech-01&period=YTD&comparison=qoq&datePreset=this-quarter&from=2026-07-01&to=2026-07-31&payor=cti&payorIds=payor-a&payorIds=payor-b&payorGroupIds=group-a&payorGroupIds=group-b&caseMix=medical&basis=op&department=surgery&filterDoctor=doctor-hitech-01&filterPayor=ehs",
+        "view=conversion&scopeLevel=doctor&cluster=south&unit=HITECH&doctor=test-doctor-hitech&period=YTD&comparison=qoq&datePreset=this-quarter&from=2026-07-01&to=2026-07-31&payor=cti&payorIds=payor-a&payorIds=payor-b&payorGroupIds=group-a&payorGroupIds=group-b&caseMix=medical&basis=op&department=surgery&filterDoctor=test-doctor-hitech&filterPayor=ehs",
       ),
-      SHELL_AUTHORITY,
+      TEST_DOCTOR_AUTHORITY,
       {
         defaultState,
       },
@@ -64,7 +85,7 @@ describe("shell URL state", () => {
       scopeLevel: "doctor",
       cluster: "south",
       unit: "HITECH",
-      doctor: "doctor-hitech-01",
+      doctor: "test-doctor-hitech",
       period: "QTD",
       comparison: defaultState.comparison,
       datePreset: "this-quarter",
@@ -80,7 +101,7 @@ describe("shell URL state", () => {
       filterPayor: "ehs",
     });
     expect(toUrl(state, { defaultState })).toBe(
-      "/?view=conversion&scopeLevel=doctor&cluster=south&unit=HITECH&doctor=doctor-hitech-01&period=QTD&datePreset=this-quarter&from=2026-07-01&to=2026-07-31&payor=cti&payorIds=payor-a&payorIds=payor-b&payorGroupIds=group-a&payorGroupIds=group-b&caseMix=medical&filterPayor=ehs",
+      "/?view=conversion&scopeLevel=doctor&cluster=south&unit=HITECH&doctor=test-doctor-hitech&period=QTD&datePreset=this-quarter&from=2026-07-01&to=2026-07-31&payor=cti&payorIds=payor-a&payorIds=payor-b&payorGroupIds=group-a&payorGroupIds=group-b&caseMix=medical&filterPayor=ehs",
     );
   });
 
@@ -182,12 +203,12 @@ describe("shell URL state", () => {
           scopeLevel: "doctor",
           cluster: "south",
           unit: "HITECH",
-          doctor: "doctor-hitech-01",
+          doctor: "test-doctor-hitech",
         },
         { defaultState },
       ).toString(),
     ).toBe(
-      "view=doctor&scopeLevel=doctor&cluster=south&unit=HITECH&doctor=doctor-hitech-01",
+      "view=doctor&scopeLevel=doctor&cluster=south&unit=HITECH&doctor=test-doctor-hitech",
     );
 
     expect(toSearchParams(defaultState, { defaultState }).toString()).toBe(
@@ -233,7 +254,7 @@ describe("shell URL state", () => {
     const defaultState = createDefaultShellState(REFERENCE_NOW);
     const mismatchedUnit = parseShellUrlState(
       new URLSearchParams(
-        "scopeLevel=unit&cluster=north&unit=HITECH&doctor=doctor-hitech-01",
+        "scopeLevel=unit&cluster=north&unit=HITECH&doctor=foreign-doctor",
       ),
       SHELL_AUTHORITY,
       {
@@ -254,16 +275,29 @@ describe("shell URL state", () => {
     expect(invalidDoctor).toEqual(defaultState);
   });
 
-  it("transitions scope level to doctor by selecting the current unit's first valid doctor", () => {
+  it("transitions scope level to doctor by selecting the current unit's first valid test doctor", () => {
+    const defaultState = createDefaultShellState(REFERENCE_NOW);
+
+    expect(
+      transitionScopeLevel(defaultState, "doctor", TEST_DOCTOR_AUTHORITY),
+    ).toEqual({
+      scopeLevel: "doctor",
+      cluster: "south",
+      unit: "HITECH",
+      doctor: "test-doctor-hitech",
+    });
+  });
+
+  it("keeps production doctor scope unavailable until the governed doctor master exists", () => {
     const defaultState = createDefaultShellState(REFERENCE_NOW);
 
     expect(
       transitionScopeLevel(defaultState, "doctor", SHELL_AUTHORITY),
     ).toEqual({
-      scopeLevel: "doctor",
+      scopeLevel: "unit",
       cluster: "south",
       unit: "HITECH",
-      doctor: "doctor-hitech-01",
+      doctor: null,
     });
   });
 
@@ -276,7 +310,7 @@ describe("shell URL state", () => {
         scopeLevel: "doctor",
         cluster: "south",
         unit: "HITECH",
-        doctor: "doctor-hitech-01",
+        doctor: "test-doctor-hitech",
         payor: "non-cti",
         payorIds: ["payor-a", "payor-b"],
         payorGroupIds: ["group-a"],
@@ -285,7 +319,7 @@ describe("shell URL state", () => {
     );
 
     expect(params.toString()).toBe(
-      "view=doctor&scopeLevel=doctor&cluster=south&unit=HITECH&doctor=doctor-hitech-01&payor=non-cti&payorIds=payor-a&payorIds=payor-b&payorGroupIds=group-a",
+      "view=doctor&scopeLevel=doctor&cluster=south&unit=HITECH&doctor=test-doctor-hitech&payor=non-cti&payorIds=payor-a&payorIds=payor-b&payorGroupIds=group-a",
     );
   });
 
@@ -299,7 +333,7 @@ describe("shell URL state", () => {
         datePreset: "last-30-days",
         from: "2026-07-29",
         to: "2026-08-27",
-        filterDoctor: "doctor-hitech-01",
+        filterDoctor: "test-doctor-hitech",
         filterPayor: "ehs",
         filterLeadAge: "8-14-days",
         filterChallenge: "awaiting-tpa-approvals",
@@ -352,7 +386,7 @@ describe("shell URL state", () => {
   it("fails closed on page doctor filters because authoritative doctor masters are not connected", () => {
     const state = parseShellUrlState(
       new URLSearchParams(
-        "view=compliance&scopeLevel=unit&cluster=south&unit=HITECH&filterDoctor=doctor-delhi-01",
+        "view=compliance&scopeLevel=unit&cluster=south&unit=HITECH&filterDoctor=foreign-doctor",
       ),
       SHELL_AUTHORITY,
       {

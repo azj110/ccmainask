@@ -51,7 +51,7 @@ export function ComplianceSurface({ state }: { state: ShellUrlState }) {
   return (
     <section
       className="content-outlet surface-route"
-      aria-labelledby="content-title"
+      aria-labelledby="page-title"
     >
       <SurfaceModeToggle mode={mode} onChange={setMode} />
       <SurfacePanel title={mode === "pit" ? "Point in Time" : "Trendline"}>

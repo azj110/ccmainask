@@ -4,6 +4,7 @@ import {
 } from "./product-truth/metric-contracts.mjs";
 import { readCsvRows } from "./product-truth/csv.mjs";
 import { validateInteractionLedgerFile } from "./product-truth/interaction-ledger.mjs";
+import { validateM5ExecutionPartitions } from "./product-truth/m5-execution-partitions.mjs";
 import { validateM5InteractionGapLedger } from "./product-truth/m5-interaction-gap-ledger.mjs";
 
 const requirementRows = readCsvRows(
@@ -57,7 +58,8 @@ for (const column of requiredRequirementColumns) {
 const metricContracts = validateMetricContracts();
 const interactions = validateInteractionLedgerFile();
 const m5Interactions = validateM5InteractionGapLedger();
+const m5ExecutionPartitions = validateM5ExecutionPartitions();
 
 console.log(
-  `product truth validation passed: ${ids.length} requirement IDs, ${metricContracts.count} metric contracts, ${interactions.rowCount} interactions (sourceVerified=${interactions.sourceVerified}), ${m5Interactions.rowCount} m5 interaction classifications`,
+  `product truth validation passed: ${ids.length} requirement IDs, ${metricContracts.count} metric contracts, ${interactions.rowCount} interactions (sourceVerified=${interactions.sourceVerified}), ${m5Interactions.rowCount} m5 interaction classifications, ${m5ExecutionPartitions.partitionCount} partitioned interactions`,
 );
