@@ -6,6 +6,7 @@
     { "path": "./packages/data" },
     { "path": "./packages/rules" },
     { "path": "./apps/api" },
-    { "path": "./apps/web" }
+    { "path": "./apps/web" },
+    { "path": "./infra/cdk" }
   ]
 }

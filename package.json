@@ -9,13 +9,17 @@
   },
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "infra/cdk"
   ],
   "scripts": {
     "dev": "npm --workspace apps/api run dev & npm --workspace apps/web run dev",
     "lint": "eslint .",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "test:infra": "npm --workspace infra/cdk run test",
+    "synth:infra:nonprod": "npm --workspace infra/cdk run synth -- -c stage=nonprod",
+    "synth:infra:prod": "npm --workspace infra/cdk run synth -- -c stage=prod",
     "format:check": "prettier . --check",
     "test:data": "vitest run scripts/product-truth/metric-contracts.test.ts scripts/product-truth/interaction-ledger.test.ts scripts/security/secret-scan.test.ts",
     "test:integration": "vitest run packages/contracts/test/contracts.test.ts packages/rules/src/rules.test.ts apps/api/test/app.test.ts apps/web/src/App.test.tsx",

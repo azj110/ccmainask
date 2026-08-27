@@ -1,0 +1,91 @@
+# M8 AWS CDK Foundation
+
+Command Center foundation templates for AWS account `417675911859` in `ap-south-1`.
+
+This worktree does not make any deployability claim. Do not run AWS CLI/API calls, bootstrap, login, `cdk diff` against a live account, or deployment commands from this branch.
+
+## Current Runtime Blocker
+
+`m8-runtime` is still open. `apps/api/src/server.ts` starts `createApp(validateEnv(process.env))`, but a real production launch also needs reviewed `AuthDependencies` and a reviewed `OperationalSummaryRepository`. Those production repository implementations do not exist in this tree, so the app correctly fails closed in production. False-mode foundation must not deploy it.
+
+## Context Gates
+
+All synth commands must pass:
+
+```bash
+-c account=417675911859
+-c region=ap-south-1
+```
+
+`apiRuntimeReady` defaults to `false`.
+
+False mode:
+
+```bash
+-c apiRuntimeReady=false
+```
+
+- Creates the static web foundation and the bounded immutable ECR repository only.
+- Creates no ECS task definition, ECS service, ALB, ALB listener, WAF association, alarm wiring, or secret injection.
+- Makes no runnable API claim.
+
+Runtime mode:
+
+```bash
+-c apiRuntimeReady=true
+-c apiImageDigest=sha256:<64 lowercase hex chars>
+-c authSessionSecretArn=arn:aws:secretsmanager:ap-south-1:417675911859:secret:<name>
+-c albCertificateArn=arn:aws:acm:ap-south-1:417675911859:certificate/<id>
+-c albOriginHostname=api-origin.command.example.com
+-c albOriginHostedZoneId=<route53-hosted-zone-id>
+-c albOriginHostedZoneName=command.example.com
+-c s3PrefixListId=<AWS-managed-S3-prefix-list-id-for-ap-south-1>
+```
+
+Additional runtime gate for prod:
+
+```bash
+-c alarmTopicArn=arn:aws:sns:ap-south-1:417675911859:<topic>
+```
+
+Web-domain inputs are optional in nonprod and mandatory in prod so the production distribution never falls back to CloudFront's legacy default-certificate TLS policy:
+
+```bash
+-c webDomainNames=command.example.com
+-c cloudFrontCertificateArn=arn:aws:acm:us-east-1:417675911859:certificate/<id>
+-c wafRateLimit=2000
+```
+
+## Foundation Shape
+
+- Static web: private S3 bucket, CloudFront, OAC, security headers, access logging, and SPA path rewriting that excludes API/auth/health paths.
+- ECR: immutable tags, scan on push, and bounded lifecycle retention.
+- Runtime mode only: internet-facing ALB with HTTP redirect to HTTPS, isolated-subnet ECS/Fargate service, Secrets Manager injection by ARN, CloudFront same-origin non-cached routing for bare and nested `api`, `auth`, and `m2` paths plus `health`, `ready`, and `version`.
+- Runtime mode only: Route53 creates A and AAAA alias records from `albOriginHostname` to the ALB in `albOriginHostedZoneId` / `albOriginHostedZoneName`. CloudFront uses `albOriginHostname` as the custom origin domain so ALB TLS validation can match the user ACM certificate instead of the AWS ALB DNS name.
+- Runtime mode only: CloudFront forwards cookies, query strings, and the required request headers (`Origin`, `Content-Type`, `X-Aster-CSRF`, `X-CSRF-Token`, `X-Governed-Mutation`, plus auth-safe request headers) to the ALB origin.
+- Runtime mode only: regional WAF with AWS managed common, known-bad-inputs, Amazon IP reputation, and rate-limit rules.
+- Runtime mode only: task egress is limited to required VPC interface endpoints, the S3 gateway endpoint prefix list used for ECR image layers, and the VPC DNS resolver. There is no `0.0.0.0/0` task egress rule.
+
+Runtime origin DNS validation fails closed unless `albOriginHostname` is a concrete DNS name beneath `albOriginHostedZoneName`, with no wildcard, protocol, or path, and `albOriginHostedZoneId` is nonempty. `albCertificateArn` must remain an ACM certificate ARN in account `417675911859` and region `ap-south-1`.
+
+Runtime mode also requires the current AWS-managed S3 prefix-list ID for `ap-south-1`; this is used only for TCP 443 task egress to the S3 gateway endpoint. The template does not guess or live-query that account/region value.
+
+The browser contract is the final CloudFront hostname or the configured custom web hostname. `ALLOWED_ORIGIN` is set to that web origin. Direct ALB access is not the browser contract.
+
+## Honest Smoke Commands
+
+These are template smoke commands only:
+
+```bash
+npm run test:infra
+npm run synth:infra:nonprod -- -c account=417675911859 -c region=ap-south-1 -c apiRuntimeReady=false
+npm run synth:infra:prod -- -c account=417675911859 -c region=ap-south-1 -c webDomainNames=command.example.com -c cloudFrontCertificateArn=arn:aws:acm:us-east-1:417675911859:certificate/<id> -c apiRuntimeReady=false
+```
+
+Runtime-true synth with placeholder ARNs/domain/zone is template smoke only. It does not prove live DNS, ACM issuance, certificate SAN coverage, hosted-zone ownership, or ALB reachability. No AWS validation was performed from this branch.
+
+## Deferred Items
+
+- No GitHub OIDC provider, deploy role, or pipeline resource is created. CI pipeline rollout is intentionally deferred until reviewed deployment requirements exist.
+- No Dockerfile was added. A production container would still fail closed on `m8-runtime`.
+- No Redshift executor, production auth/session repository, ACM issuance flow, SNS subscriptions, or deployment role policy is provided here.
