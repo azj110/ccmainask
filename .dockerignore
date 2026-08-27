@@ -1,0 +1,13 @@
+node_modules
+.git
+.npm-cache
+**/dist
+**/.tsbuildinfo
+**/*.test.ts
+**/*.test.tsx
+tests
+docs
+data
+infra/redshift
+playwright-report
+test-results

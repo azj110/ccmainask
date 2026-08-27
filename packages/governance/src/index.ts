@@ -128,11 +128,11 @@ export type GovernanceJournalStore = {
     actorUserId: string,
   ): Promise<GovernanceJobRecord | null>;
   persistAcceptedWithAudit(
-    jobId: string,
+    job: GovernanceJobRecord,
     event: GovernanceAuditEvent,
   ): Promise<void>;
   persistProviderFailedWithAudit(
-    jobId: string,
+    job: GovernanceJobRecord,
     event: GovernanceAuditEvent,
   ): Promise<void>;
 };
@@ -235,7 +235,11 @@ export function createGovernanceService(
         scope: request.scope,
         requestedAt,
       });
-      if (!config || !isEffective(config, requestedAt)) {
+      if (
+        !config ||
+        config.reportId !== request.reportId ||
+        !isEffective(config, requestedAt)
+      ) {
         return { ok: false, code: "not_found" };
       }
       if (!config.allowedFormats.includes(request.format)) {
@@ -290,7 +294,7 @@ export function createGovernanceService(
       const acceptedJob = { ...job, status: "accepted" as const };
       try {
         await deps.journal.persistAcceptedWithAudit(
-          job.jobId,
+          job,
           auditEvent("export.accepted", acceptedJob, requestedAt),
         );
       } catch {
@@ -327,7 +331,11 @@ export function createGovernanceService(
         scope: request.scope,
         requestedAt,
       });
-      if (!config || !isEffective(config, requestedAt)) {
+      if (
+        !config ||
+        config.actionId !== request.actionId ||
+        !isEffective(config, requestedAt)
+      ) {
         return { ok: false, code: "not_found" };
       }
       if (config.containsPatientDetail) {
@@ -378,7 +386,7 @@ export function createGovernanceService(
       const acceptedJob = { ...job, status: "accepted" as const };
       try {
         await deps.journal.persistAcceptedWithAudit(
-          job.jobId,
+          job,
           auditEvent("action_email.accepted", acceptedJob, requestedAt),
         );
       } catch {
@@ -488,7 +496,7 @@ async function persistProviderFailed(
 ): Promise<void> {
   try {
     await deps.journal.persistProviderFailedWithAudit(
-      job.jobId,
+      job,
       auditEvent(
         providerFailedEventType(job),
         { ...job, status: "failed" },
@@ -601,11 +609,28 @@ function isEffective(
   },
   requestedAt: string,
 ): boolean {
+  const requested = parseStrictInstant(requestedAt);
+  const from = parseStrictInstant(config.effectiveFrom);
+  const until =
+    config.effectiveUntil === null
+      ? null
+      : parseStrictInstant(config.effectiveUntil);
+  if (!requested || !from || until === false) {
+    return false;
+  }
   return (
     config.enabled &&
-    config.effectiveFrom <= requestedAt &&
-    (config.effectiveUntil === null || requestedAt < config.effectiveUntil)
+    from.getTime() <= requested.getTime() &&
+    (until === null || requested.getTime() < until.getTime())
   );
+}
+
+function parseStrictInstant(value: string): Date | false {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || date.toISOString() !== value) {
+    return false;
+  }
+  return date;
 }
 
 function exportJobRecord(

@@ -4,9 +4,9 @@ Command Center foundation templates for AWS account `417675911859` in `ap-south-
 
 This worktree does not make any deployability claim. Do not run AWS CLI/API calls, bootstrap, login, `cdk diff` against a live account, or deployment commands from this branch.
 
-## Current Runtime Blocker
+## Runtime Status
 
-`m8-runtime` is still open. `apps/api/src/server.ts` starts `createApp(validateEnv(process.env))`, but a real production launch also needs reviewed `AuthDependencies` and a reviewed `OperationalSummaryRepository`. Those production repository implementations do not exist in this tree, so the app correctly fails closed in production. False-mode foundation must not deploy it.
+Production runtime wiring now exists behind `NODE_ENV=production` in `apps/api/src/server.ts` and `packages/runtime`. False mode still makes no runnable API claim. Runtime mode remains fail-closed unless all required image, DNS, certificate, endpoint, Redshift, queue/table, and secret inputs are provided.
 
 ## Context Gates
 
@@ -40,7 +40,24 @@ Runtime mode:
 -c albOriginHostedZoneId=<route53-hosted-zone-id>
 -c albOriginHostedZoneName=command.example.com
 -c s3PrefixListId=<AWS-managed-S3-prefix-list-id-for-ap-south-1>
+-c dynamodbPrefixListId=<AWS-managed-DynamoDB-prefix-list-id-for-ap-south-1>
+-c redshiftMode=serverless
+-c redshiftDatabase=<database>
+-c redshiftWorkgroupName=<workgroup>
+-c redshiftSecretArn=arn:aws:secretsmanager:ap-south-1:417675911859:secret:<name>
+-c governanceRateLimitMax=30
+-c governanceRateLimitWindowSeconds=60
 ```
+
+Provisioned Redshift mode replaces the workgroup with:
+
+```bash
+-c redshiftMode=provisioned
+-c redshiftClusterIdentifier=<cluster-id>
+-c redshiftSecretArn=arn:aws:secretsmanager:ap-south-1:417675911859:secret:<name>
+```
+
+Provisioned mode currently requires a complete Secrets Manager ARN in account `417675911859` and region `ap-south-1`; Data API credential-generation grants are not added.
 
 Additional runtime gate for prod:
 
@@ -64,11 +81,12 @@ Web-domain inputs are optional in nonprod and mandatory in prod so the productio
 - Runtime mode only: Route53 creates A and AAAA alias records from `albOriginHostname` to the ALB in `albOriginHostedZoneId` / `albOriginHostedZoneName`. CloudFront uses `albOriginHostname` as the custom origin domain so ALB TLS validation can match the user ACM certificate instead of the AWS ALB DNS name.
 - Runtime mode only: CloudFront forwards cookies, query strings, and the required request headers (`Origin`, `Content-Type`, `X-Aster-CSRF`, `X-CSRF-Token`, `X-Governed-Mutation`, plus auth-safe request headers) to the ALB origin.
 - Runtime mode only: regional WAF with AWS managed common, known-bad-inputs, Amazon IP reputation, and rate-limit rules.
-- Runtime mode only: task egress is limited to required VPC interface endpoints, the S3 gateway endpoint prefix list used for ECR image layers, and the VPC DNS resolver. There is no `0.0.0.0/0` task egress rule.
+- Runtime mode only: encrypted DynamoDB auth/governance/config tables with TTL and PITR, encrypted FIFO export/action queues with DLQs, ECS task env injection for non-secret identifiers including `AWS_ACCOUNT_ID` and bounded governance rate-limit settings, and ECS secret injection for `AUTH_SESSION_SECRET`.
+- Runtime mode only: task egress is limited to required VPC interface endpoints, S3 and DynamoDB gateway endpoint prefix lists, and the VPC DNS resolver. There is no `0.0.0.0/0` task egress rule.
 
 Runtime origin DNS validation fails closed unless `albOriginHostname` is a concrete DNS name beneath `albOriginHostedZoneName`, with no wildcard, protocol, or path, and `albOriginHostedZoneId` is nonempty. `albCertificateArn` must remain an ACM certificate ARN in account `417675911859` and region `ap-south-1`.
 
-Runtime mode also requires the current AWS-managed S3 prefix-list ID for `ap-south-1`; this is used only for TCP 443 task egress to the S3 gateway endpoint. The template does not guess or live-query that account/region value.
+Runtime mode also requires the current AWS-managed S3 and DynamoDB prefix-list IDs for `ap-south-1`; these are used only for TCP 443 task egress to gateway endpoints. The template does not guess or live-query those account/region values.
 
 The browser contract is the final CloudFront hostname or the configured custom web hostname. `ALLOWED_ORIGIN` is set to that web origin. Direct ALB access is not the browser contract.
 
@@ -87,5 +105,6 @@ Runtime-true synth with placeholder ARNs/domain/zone is template smoke only. It 
 ## Deferred Items
 
 - No GitHub OIDC provider, deploy role, or pipeline resource is created. CI pipeline rollout is intentionally deferred until reviewed deployment requirements exist.
-- No Dockerfile was added. A production container would still fail closed on `m8-runtime`.
-- No Redshift executor, production auth/session repository, ACM issuance flow, SNS subscriptions, or deployment role policy is provided here.
+- No AWS bootstrap, diff, deploy, live DNS/certificate validation, user bootstrap, or config-row bootstrap was run.
+- SQS export/action worker implementations and downstream providers remain intentionally blocked. The API only enqueues accepted jobs.
+- The static web artifact remains a CloudFront/S3 deployment artifact. The API container does not serve or package the web artifact.

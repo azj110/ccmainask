@@ -1,5 +1,25 @@
 # TDD Receipts
 
+## M8 runtime final independent-review blockers - 2026-08-27
+
+- Scope: fixed only readiness cancellation, login-threshold conditional contention, and governed config ID fail-closed validation in the uncommitted runtime worktree. No commit, push, AWS, live DB, deployment, frontend implementation, ledger change, or new dependency was made.
+- Focused runtime RED/GREEN command: `node node_modules/vitest/vitest.mjs run packages/runtime/test/runtime.test.ts`. First run exited `1` with `8` intended config-ID failures because malformed approved rows still resolved `null`; final run exited `0` with `43` tests passed.
+- Focused API command: `node node_modules/vitest/vitest.mjs run apps/api/test/app.test.ts apps/api/test/governance.test.ts`; exit `0`, `51` tests passed. Readiness timeout now aborts and waits for the in-flight check to settle before allowing another probe.
+- Focused auth/data/governance/contracts command: `node node_modules/vitest/vitest.mjs run packages/auth/test/index.test.ts packages/data/test/operational-summary.test.ts packages/governance/test/governance.test.ts packages/contracts/test/contracts.test.ts`; exit `0`, `82` tests passed.
+- Infra command: `npm.cmd --workspace infra/cdk run test`; exit `0`, `13` tests passed. Existing CDK deprecation and deterministic AZ validation warnings were emitted.
+- Gates: `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run format:check`, and `npm.cmd run build` exited `0`. Initial lint/format/build reruns caught only the new sleep/test formatting/narrowing issues before final green runs.
+- Install gate: ports `3000` and `5173` had no listeners; `npm.cmd ci` exited `0`, adding `385` packages from the lockfile and warning only that `eslint@9.34.0` is no longer supported.
+
+## M8 production runtime wiring - 2026-08-27
+
+- Initial independent review: FAIL. Blockers were missing production AWS SDK modules and a no-op governance rate limiter; high findings covered readiness fan-out, non-SQL-aware placeholder rewriting, and shell PID 1; medium findings covered malformed lockout state, session races, config identity/effective dates, outcome integrity, Redshift status/number handling, and provisioned DbUser IAM mismatch.
+- Corrections: exact AWS SDK v3 production dependencies; atomic DynamoDB rate limiter; cached/single-flight/timed readiness; SQL-aware placeholder lexer; direct Node PID 1 with graceful shutdown; fail-closed auth/config/outcome checks; secret-only Redshift modes; account/region-bound FIFO queues; reduced API image.
+- Parent final gates: `230` unit, `90` integration, `16` E2E, `3` accessibility, and `13` CDK tests passed. Lint, typecheck, format, build, product truth, secret scan, dependency audit, and diff checks passed.
+- Offline template smoke: false/runtime nonprod/prod synths exited `0` with placeholder-format context only; no AWS call/deploy occurred.
+- Real container: Docker build exited `0`; incomplete-env run exited `1` before listen; image inspection proved nonroot direct Node command, installed AWS SDK, and absence of source/tests/web/CDK artifacts.
+- Parent synth correction: ECS deployments now set `MinimumHealthyPercent=100` and `MaximumPercent=200`; focused CDK assertion added.
+- Final high review found three blockers: timed readiness left Redshift work detached, login threshold contention could 500, and config identifiers allowed free text into SQS. Bounded corrections landed with focused tests; final independent delta review: PASS.
+
 ## M5 partition-1 shell correction - 2026-08-27
 
 - RED command: `npm.cmd exec -- vitest run apps/web/src/shell/url-state.test.ts apps/web/src/App.test.tsx`

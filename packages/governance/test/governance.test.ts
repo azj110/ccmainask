@@ -65,6 +65,41 @@ describe("m7 governance orchestration", () => {
     expect(ports.provider.actionEmailCalls).toEqual([]);
   });
 
+  it("fails closed for mismatched or inactive returned governance config", async () => {
+    const ports = recordingPorts();
+    const service = createGovernanceService(ports);
+
+    ports.config.returnMismatchedExportId = true;
+    await expect(
+      service.requestExport(governedPrincipal(), exportRequest()),
+    ).resolves.toEqual({ ok: false, code: "not_found" });
+    ports.config.returnMismatchedExportId = false;
+
+    ports.config.exportConfigs.set("download-conversion-report", {
+      ...ports.config.exportConfigs.get("download-conversion-report")!,
+      effectiveFrom: fixedNow.toISOString(),
+      effectiveUntil: fixedNow.toISOString(),
+    });
+    await expect(
+      service.requestExport(governedPrincipal(), {
+        ...exportRequest(),
+        idempotencyKey: "inactive-window",
+      }),
+    ).resolves.toEqual({ ok: false, code: "not_found" });
+
+    ports.config.actionEmailConfigs.set("email-owner", {
+      ...ports.config.actionEmailConfigs.get("email-owner")!,
+      effectiveFrom: "2026-08-27T00:00:00Z",
+    });
+    await expect(
+      service.requestActionEmail(governedPrincipal(), actionEmailRequest()),
+    ).resolves.toEqual({ ok: false, code: "not_found" });
+
+    expect(ports.journal.events).toEqual([]);
+    expect(ports.provider.exportCalls).toEqual([]);
+    expect(ports.provider.actionEmailCalls).toEqual([]);
+  });
+
   it("denies PHI exports unless the principal has explicit permission and capability scope", async () => {
     const ports = recordingPorts();
     ports.config.exportConfigs.set("patient-detail-export", {
@@ -457,6 +492,7 @@ function recordingPorts() {
 class RecordingConfigRepository implements GovernanceConfigRepository {
   readonly exportLookups: unknown[] = [];
   readonly actionEmailLookups: unknown[] = [];
+  returnMismatchedExportId = false;
   readonly exportConfigs = new Map([
     [
       "download-conversion-report",
@@ -493,7 +529,10 @@ class RecordingConfigRepository implements GovernanceConfigRepository {
       request && typeof request === "object" && "reportId" in request
         ? String(request.reportId)
         : "";
-    return this.exportConfigs.get(reportId) ?? null;
+    const config = this.exportConfigs.get(reportId) ?? null;
+    return config && this.returnMismatchedExportId
+      ? { ...config, reportId: "different-report" }
+      : config;
   }
 
   async findActionEmailConfig(request: unknown) {
@@ -556,7 +595,7 @@ class RecordingGovernanceJournal implements GovernanceJournalStore {
   }
 
   async persistAcceptedWithAudit(
-    jobId: string,
+    job: GovernanceJobRecord,
     event: GovernanceAuditEvent,
   ): Promise<void> {
     if (this.failAccepted) {
@@ -564,12 +603,12 @@ class RecordingGovernanceJournal implements GovernanceJournalStore {
     }
 
     this.sequence.push("journal.accepted");
-    this.updateStatus(jobId, "accepted");
+    this.updateStatus(job.jobId, "accepted");
     this.events.push(event);
   }
 
   async persistProviderFailedWithAudit(
-    jobId: string,
+    job: GovernanceJobRecord,
     event: GovernanceAuditEvent,
   ): Promise<void> {
     if (this.failProviderFailed) {
@@ -577,7 +616,7 @@ class RecordingGovernanceJournal implements GovernanceJournalStore {
     }
 
     this.sequence.push("journal.providerFailed");
-    this.updateStatus(jobId, "failed");
+    this.updateStatus(job.jobId, "failed");
     this.events.push(event);
   }
 

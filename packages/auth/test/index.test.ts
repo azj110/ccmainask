@@ -6,6 +6,7 @@ import {
   decidePolicy,
   hashPassword,
   hashSessionToken,
+  revokeSession,
   restoreSession,
   verifyPassword,
   type AuthDependencies,
@@ -122,6 +123,46 @@ describe("credential and session primitives", () => {
     );
 
     expect(dependencies.lookupCount()).toBe(0);
+  });
+
+  it("maps conditional idle renewal failure to a missing session", async () => {
+    const token = createSessionToken(testSessionSecret);
+    const dependencies = dependenciesWithActiveSession(token, {
+      updateIdleError: conditionalFailure(),
+    });
+
+    await expect(restoreSession(token, dependencies)).resolves.toBeNull();
+  });
+
+  it("preserves non-conditional idle renewal failures", async () => {
+    const token = createSessionToken(testSessionSecret);
+    const dependencies = dependenciesWithActiveSession(token, {
+      updateIdleError: new Error("storage unavailable"),
+    });
+
+    await expect(restoreSession(token, dependencies)).rejects.toThrow(
+      /storage unavailable/,
+    );
+  });
+
+  it("treats conditional revoke failure as an idempotent logout race", async () => {
+    const token = createSessionToken(testSessionSecret);
+    const dependencies = dependenciesWithActiveSession(token, {
+      revokeError: conditionalFailure(),
+    });
+
+    await expect(revokeSession(token, dependencies)).resolves.toBeUndefined();
+  });
+
+  it("preserves non-conditional revoke failures", async () => {
+    const token = createSessionToken(testSessionSecret);
+    const dependencies = dependenciesWithActiveSession(token, {
+      revokeError: new Error("storage unavailable"),
+    });
+
+    await expect(revokeSession(token, dependencies)).rejects.toThrow(
+      /storage unavailable/,
+    );
   });
 });
 
@@ -537,6 +578,81 @@ function dependenciesWithSessionLookupCounter(): AuthDependencies & {
   };
 }
 
+function dependenciesWithActiveSession(
+  token: string,
+  options: {
+    updateIdleError?: Error;
+    revokeError?: Error;
+  } = {},
+): AuthDependencies {
+  const session: SessionRecord = {
+    sessionId: "session-1",
+    userId: "user-unit",
+    tokenHash: hashSessionToken(token, testSessionSecret),
+    createdAt: "2026-08-27T00:00:00.000Z",
+    expiresAt: "2026-08-27T08:00:00.000Z",
+    idleExpiresAt: "2026-08-27T00:30:00.000Z",
+    revokedAt: null,
+  };
+
+  return {
+    users: {
+      async findByUsername() {
+        return null;
+      },
+      async findPrincipalByUserId() {
+        return principal();
+      },
+      async findLoginFailures() {
+        return null;
+      },
+      async recordLoginFailure() {},
+      async clearLoginFailures() {},
+    },
+    sessions: {
+      async create() {},
+      async findByTokenHash(tokenHash) {
+        return tokenHash === session.tokenHash ? session : null;
+      },
+      async updateIdleExpiry() {
+        if (options.updateIdleError) {
+          throw options.updateIdleError;
+        }
+      },
+      async revoke() {
+        if (options.revokeError) {
+          throw options.revokeError;
+        }
+      },
+    },
+    clock: {
+      now() {
+        return new Date("2026-08-27T00:00:00.000Z");
+      },
+    },
+    cookie: {
+      name: "aster_sid",
+      httpOnly: true,
+      secure: false,
+      sameSite: "lax",
+      maxAgeSeconds: 60 * 60 * 8,
+      path: "/",
+    },
+    session: {
+      absoluteTtlSeconds: 60 * 60 * 8,
+      idleTtlSeconds: 60 * 30,
+    },
+    rolePolicy: rolePolicy(),
+    loginRateLimit: {
+      maxFailures: 5,
+      windowSeconds: 60 * 5,
+      lockoutSeconds: 60 * 15,
+      persistence: "repository_required_for_production",
+    },
+    sessionSecret: testSessionSecret,
+  };
+}
+
 async function dependenciesWithLoginFailures(): Promise<
   AuthDependencies & {
     advance(milliseconds: number): void;
@@ -648,4 +764,10 @@ async function dependenciesWithLoginFailures(): Promise<
 
 function fixturePassphrase(): string {
   return ["test", "passphrase", "only"].join(" ");
+}
+
+function conditionalFailure(): Error {
+  return Object.assign(new Error("conditional"), {
+    name: "ConditionalCheckFailedException",
+  });
 }

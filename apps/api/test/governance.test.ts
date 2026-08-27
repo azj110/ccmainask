@@ -537,20 +537,20 @@ class RecordingGovernanceJournal implements GovernanceJournalStore {
   }
 
   async persistAcceptedWithAudit(
-    jobId: string,
+    job: GovernanceJobRecord,
     event: GovernanceAuditEvent,
   ): Promise<void> {
     this.sequence.push("journal.accepted");
-    this.updateStatus(jobId, "accepted");
+    this.updateStatus(job.jobId, "accepted");
     this.events.push(event);
   }
 
   async persistProviderFailedWithAudit(
-    jobId: string,
+    job: GovernanceJobRecord,
     event: GovernanceAuditEvent,
   ): Promise<void> {
     this.sequence.push("journal.providerFailed");
-    this.updateStatus(jobId, "failed");
+    this.updateStatus(job.jobId, "failed");
     this.events.push(event);
   }
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createTestAuthDependencies } from "./test-auth-fixtures.js";
 import { createApp, validateEnv } from "../src/app.js";
 import type { OperationalSummaryResponse } from "@aster/contracts";
+import type { ApiDependencies } from "../src/app.js";
 import type {
   OperationalSummaryRepository,
   OperationalSummaryRequest,
@@ -91,6 +92,194 @@ describe("api foundation", () => {
         { auth },
       ),
     ).toThrow(/operational summary/i);
+  });
+
+  it("requires readiness checks in production and fails closed until they pass", async () => {
+    const auth = await createTestAuthDependencies();
+    const repository = new FakeOperationalSummaryRepository(validResponse());
+    const governance = {
+      async requestExport() {
+        return { ok: false as const, code: "service_unavailable" as const };
+      },
+      async requestActionEmail() {
+        return { ok: false as const, code: "service_unavailable" as const };
+      },
+      async getExportStatus() {
+        return { ok: false as const, code: "not_found" as const };
+      },
+      async getActionEmailStatus() {
+        return { ok: false as const, code: "not_found" as const };
+      },
+    };
+    const rateLimiter = {
+      async consume() {
+        return true;
+      },
+    };
+
+    expect(() =>
+      createApp(productionConfig(), {
+        auth,
+        operationalSummaryRepository: repository,
+        governanceService: governance,
+        governanceRateLimiter: rateLimiter,
+      }),
+    ).toThrow(/readiness/i);
+
+    const app = createApp(productionConfig(), {
+      auth,
+      operationalSummaryRepository: repository,
+      governanceService: governance,
+      governanceRateLimiter: rateLimiter,
+      readinessChecks: [
+        {
+          name: "blocked",
+          async check() {
+            throw new Error("secret downstream detail");
+          },
+        },
+      ],
+    });
+    await request(app).get("/ready").expect(503, { status: "not_ready" });
+  });
+
+  it("single-flights concurrent production readiness checks", async () => {
+    const auth = await createTestAuthDependencies();
+    const dependencies = productionDependencies(auth);
+    let calls = 0;
+    let release: (() => void) | undefined;
+    dependencies.readinessChecks = [
+      {
+        name: "shared",
+        async check() {
+          calls += 1;
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        },
+      },
+    ];
+    const app = createApp(productionConfig(), dependencies);
+
+    const first = request(app)
+      .get("/ready")
+      .then((response) => response);
+    const second = request(app)
+      .get("/ready")
+      .then((response) => response);
+    await waitUntil(() => calls === 1);
+    release?.();
+
+    await expect(first).resolves.toMatchObject({ status: 200 });
+    await expect(second).resolves.toMatchObject({ status: 200 });
+    expect(calls).toBe(1);
+  });
+
+  it("caches production readiness briefly and expires the cache", async () => {
+    const auth = await createTestAuthDependencies();
+    const dependencies = productionDependencies(auth);
+    let now = 1000;
+    let calls = 0;
+    dependencies.readiness = {
+      cacheTtlMs: 100,
+      now: () => now,
+    };
+    dependencies.readinessChecks = [
+      {
+        name: "cached",
+        async check() {
+          calls += 1;
+        },
+      },
+    ];
+    const app = createApp(productionConfig(), dependencies);
+
+    await request(app).get("/ready").expect(200, { status: "ready" });
+    await request(app).get("/ready").expect(200, { status: "ready" });
+    now = 1200;
+    await request(app).get("/ready").expect(200, { status: "ready" });
+
+    expect(calls).toBe(2);
+  });
+
+  it("caches readiness failures without exposing dependency details", async () => {
+    const auth = await createTestAuthDependencies();
+    const dependencies = productionDependencies(auth);
+    let now = 1000;
+    let calls = 0;
+    let fail = true;
+    dependencies.readiness = {
+      cacheTtlMs: 100,
+      now: () => now,
+    };
+    dependencies.readinessChecks = [
+      {
+        name: "redshift",
+        async check() {
+          calls += 1;
+          if (fail) {
+            throw new Error("redshift password detail");
+          }
+        },
+      },
+    ];
+    const app = createApp(productionConfig(), dependencies);
+
+    const first = await request(app)
+      .get("/ready")
+      .expect(503, { status: "not_ready" });
+    fail = false;
+    await request(app).get("/ready").expect(503, { status: "not_ready" });
+    now = 1200;
+    await request(app).get("/ready").expect(200, { status: "ready" });
+
+    expect(JSON.stringify(first.body)).not.toMatch(/redshift|password/i);
+    expect(calls).toBe(2);
+  });
+
+  it("bounds readiness checks with an AbortController timeout", async () => {
+    const auth = await createTestAuthDependencies();
+    const dependencies = productionDependencies(auth);
+    let aborted = false;
+    let calls = 0;
+    let release: (() => void) | undefined;
+    dependencies.readiness = { timeoutMs: 100 };
+    dependencies.readinessChecks = [
+      {
+        name: "hung",
+        async check(signal) {
+          calls += 1;
+          await new Promise<void>((resolve) => {
+            release = resolve;
+            signal?.addEventListener("abort", () => {
+              aborted = true;
+            });
+          });
+          throw new Error("late dependency detail");
+        },
+      },
+    ];
+    const app = createApp(productionConfig(), dependencies);
+
+    const first = request(app)
+      .get("/ready")
+      .then((response) => response);
+    await waitUntil(() => aborted);
+    const second = request(app)
+      .get("/ready")
+      .then((response) => response);
+    release?.();
+    const [firstResponse, secondResponse] = await Promise.all([first, second]);
+
+    expect(firstResponse.status).toBe(503);
+    expect(firstResponse.body).toEqual({ status: "not_ready" });
+    expect(secondResponse.status).toBe(503);
+    expect(secondResponse.body).toEqual({ status: "not_ready" });
+    expect(aborted).toBe(true);
+    expect(calls).toBe(1);
+    expect(JSON.stringify(firstResponse.body)).not.toMatch(
+      /dependency|detail/i,
+    );
   });
 
   it("uses explicit safe defaults for test", () => {
@@ -461,6 +650,16 @@ function testConfig() {
   };
 }
 
+function productionConfig() {
+  return {
+    env: "production" as const,
+    port: 3000,
+    releaseId: "release-1",
+    allowedOrigin: "https://command.example.com",
+    authSessionSecret: "0123456789abcdef0123456789abcdef",
+  };
+}
+
 function loginBody(username: string, passphrase: string) {
   return {
     username,
@@ -504,6 +703,52 @@ class FakeOperationalSummaryRepository implements OperationalSummaryRepository {
     }
     return this.result;
   }
+}
+
+function productionDependencies(
+  auth: Awaited<ReturnType<typeof createTestAuthDependencies>>,
+): ApiDependencies {
+  return {
+    auth,
+    operationalSummaryRepository: new FakeOperationalSummaryRepository(
+      validResponse(),
+    ),
+    governanceService: {
+      async requestExport() {
+        return { ok: false as const, code: "service_unavailable" as const };
+      },
+      async requestActionEmail() {
+        return { ok: false as const, code: "service_unavailable" as const };
+      },
+      async getExportStatus() {
+        return { ok: false as const, code: "not_found" as const };
+      },
+      async getActionEmailStatus() {
+        return { ok: false as const, code: "not_found" as const };
+      },
+    },
+    governanceRateLimiter: {
+      async consume() {
+        return true;
+      },
+    },
+    readinessChecks: [
+      {
+        name: "ready",
+        async check() {},
+      },
+    ],
+  };
+}
+
+async function waitUntil(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (predicate()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error("condition was not reached");
 }
 
 function operationalQuery() {
