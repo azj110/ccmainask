@@ -803,12 +803,13 @@ describe("Redshift Data API SQL executor", () => {
       executor.query("select 1", [], { abortSignal: controller.signal }),
     ).rejects.toThrow(/aborted sleep/);
 
-    expect(client.options.map((option) => option?.abortSignal)).toEqual([
-      controller.signal,
-      controller.signal,
-    ]);
+    expect(
+      client.options.slice(0, 2).map((option) => option?.abortSignal),
+    ).toEqual([controller.signal, controller.signal]);
+    expect(client.options[2]?.abortSignal).not.toBe(controller.signal);
     expect(sleeps).toEqual([{ ms: 25, signal: controller.signal }]);
-    expect(client.inputs).toHaveLength(2);
+    expect(client.inputs).toHaveLength(3);
+    expect(client.inputs[2]).toEqual({ Id: "stmt-4" });
   });
 
   it("uses the external abort signal when collecting Redshift results", async () => {
@@ -827,6 +828,49 @@ describe("Redshift Data API SQL executor", () => {
       controller.signal,
       controller.signal,
       controller.signal,
+    ]);
+  });
+
+  it("cancels exactly once with an independent bounded signal when caller aborts after Redshift returns an id", async () => {
+    const controller = new AbortController();
+    const original = new Error("caller aborted after statement id");
+    const client = new AbortAfterIdRedshiftClient(original);
+    const executor = new RedshiftDataApiSqlExecutor({
+      client,
+      commands: namedRedshiftCommands(),
+      config: {
+        region: "ap-south-1",
+        database: "astercc",
+        secretArn:
+          "arn:aws:secretsmanager:ap-south-1:417675911859:secret:redshift-AbCdEf",
+        serverlessWorkgroupName: "wg-prod",
+        pollTimeoutMs: 1_000,
+        initialBackoffMs: 25,
+        maxBackoffMs: 25,
+      },
+      cancelTimeoutMs: 1,
+      sleep: async () => {
+        controller.abort(original);
+        throw original;
+      },
+    });
+
+    await expect(
+      executor.query("select $1", ["value"], {
+        abortSignal: controller.signal,
+      }),
+    ).rejects.toBe(original);
+
+    expect(client.calls.map((call) => call.name)).toEqual([
+      "execute",
+      "describe",
+      "cancel",
+    ]);
+    expect(client.cancelSignals).toHaveLength(1);
+    expect(client.cancelSignals[0]?.signal).not.toBe(controller.signal);
+    expect(client.cancelSignals[0]?.abortedAtSend).toBe(false);
+    expect(client.inputs[0]?.Parameters).toEqual([
+      { name: "p1", value: "value" },
     ]);
   });
 
@@ -966,6 +1010,88 @@ class RecordingClient implements AwsCommandClient {
     }
     return response ?? {};
   }
+}
+
+type RedshiftCommandName = "execute" | "describe" | "result" | "cancel";
+
+class NamedCommand implements AwsCommand {
+  constructor(
+    readonly name: RedshiftCommandName,
+    public readonly input: Record<string, unknown>,
+  ) {}
+}
+
+class AbortAfterIdRedshiftClient implements AwsCommandClient {
+  readonly calls: Array<{
+    name: RedshiftCommandName;
+    options?: { abortSignal?: AbortSignal };
+  }> = [];
+  readonly inputs: Record<string, unknown>[] = [];
+  readonly cancelSignals: Array<{
+    signal: AbortSignal;
+    abortedAtSend: boolean;
+  }> = [];
+
+  constructor(private readonly originalError: Error) {}
+
+  async send(
+    command: AwsCommand,
+    options?: { abortSignal?: AbortSignal },
+  ): Promise<unknown> {
+    const name = (command as NamedCommand).name;
+    this.calls.push({ name, options });
+    this.inputs.push(command.input);
+
+    if (name === "execute") {
+      return { Id: "stmt-abort" };
+    }
+    if (name === "describe") {
+      return { Status: "STARTED" };
+    }
+    if (name === "cancel") {
+      const signal = options?.abortSignal;
+      if (!signal) {
+        return new Promise(() => {});
+      }
+      this.cancelSignals.push({
+        signal,
+        abortedAtSend: signal.aborted,
+      });
+      return new Promise((_, reject) => {
+        signal.addEventListener(
+          "abort",
+          () => reject(new Error("cancel timed out with provider details")),
+          { once: true },
+        );
+      });
+    }
+    throw this.originalError;
+  }
+}
+
+function namedRedshiftCommands() {
+  return {
+    ExecuteStatementCommand: class extends NamedCommand {
+      constructor(input: Record<string, unknown>) {
+        super("execute", input);
+      }
+    },
+    DescribeStatementCommand: class extends NamedCommand {
+      constructor(input: Record<string, unknown>) {
+        super("describe", input);
+      }
+    },
+    GetStatementResultCommand: class extends NamedCommand {
+      constructor(input: Record<string, unknown>) {
+        super("result", input);
+      }
+    },
+    CancelStatementCommand: class extends NamedCommand {
+      constructor(input: Record<string, unknown>) {
+        super("cancel", input);
+      }
+    },
+  };
 }
 
 function validEnv(): NodeJS.ProcessEnv {

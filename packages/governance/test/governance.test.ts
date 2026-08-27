@@ -210,6 +210,32 @@ describe("m7 governance orchestration", () => {
     ]);
   });
 
+  it("timestamps accepted audits after provider enqueue and sorts lifecycle event ids monotonically", async () => {
+    const requestedAt = new Date("2026-08-27T00:00:00.000Z");
+    const acceptedAt = new Date("2026-08-27T00:00:05.000Z");
+    const timestamps = [requestedAt, acceptedAt];
+    const ports = recordingPorts();
+    ports.clock = { now: () => timestamps.shift() ?? acceptedAt };
+    const service = createGovernanceService(ports);
+
+    await expect(
+      service.requestExport(governedPrincipal(), exportRequest()),
+    ).resolves.toMatchObject({ ok: true, job: { status: "accepted" } });
+
+    expect(ports.provider.exportCalls).toEqual([
+      expect.objectContaining({ requestedAt: requestedAt.toISOString() }),
+    ]);
+    expect(ports.journal.events.map((event) => event.occurredAt)).toEqual([
+      requestedAt.toISOString(),
+      acceptedAt.toISOString(),
+    ]);
+    expect(ports.journal.events.map((event) => event.eventId)).toEqual(
+      [...ports.journal.events]
+        .sort((left, right) => left.eventId.localeCompare(right.eventId))
+        .map((event) => event.eventId),
+    );
+  });
+
   it("returns idempotency conflict when the same key is reused for different payload", async () => {
     const ports = recordingPorts();
     const service = createGovernanceService(ports);
@@ -406,6 +432,30 @@ describe("m7 governance orchestration", () => {
     expect(ports.journal.records()).toEqual([
       expect.objectContaining({ status: "failed" }),
     ]);
+  });
+
+  it("timestamps provider failure audits after provider rejection and keeps equal-time lifecycle ids sortable", async () => {
+    const requestedAt = new Date("2026-08-27T00:00:00.000Z");
+    const failedAt = new Date("2026-08-27T00:00:00.000Z");
+    const timestamps = [requestedAt, failedAt];
+    const ports = recordingPorts();
+    ports.clock = { now: () => timestamps.shift() ?? failedAt };
+    ports.provider.failExport = new Error("provider rejected");
+    const service = createGovernanceService(ports);
+
+    await expect(
+      service.requestExport(governedPrincipal(), exportRequest()),
+    ).resolves.toEqual({ ok: false, code: "service_unavailable" });
+
+    expect(ports.journal.events.map((event) => event.occurredAt)).toEqual([
+      requestedAt.toISOString(),
+      failedAt.toISOString(),
+    ]);
+    expect(
+      [...ports.journal.events]
+        .sort((left, right) => left.eventId.localeCompare(right.eventId))
+        .map((event) => event.eventType),
+    ).toEqual(["export.intent", "export.provider_failed"]);
   });
 
   it("returns failed existing status on retry after provider failure without re-enqueue", async () => {

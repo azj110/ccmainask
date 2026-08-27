@@ -90,6 +90,8 @@ export const plainSqsCommands: SqsCommandConstructors = {
   GetQueueAttributesCommand: PlainCommand,
 };
 
+const REDSHIFT_CANCEL_TIMEOUT_MS = 5_000;
+
 export type RuntimeDependencies = {
   auth: AuthDependencies;
   operationalSummaryRepository: RedshiftOperationalSummaryRepository;
@@ -1092,6 +1094,7 @@ export class RedshiftDataApiSqlExecutor implements SqlExecutor {
       client: AwsCommandClient;
       commands?: RedshiftDataCommandConstructors;
       config: RedshiftDataApiConfig;
+      cancelTimeoutMs?: number;
       sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
     },
   ) {}
@@ -1124,9 +1127,7 @@ export class RedshiftDataApiSqlExecutor implements SqlExecutor {
       return await this.collectResults<T>(execute.Id, signal);
     } catch (error) {
       controller.abort();
-      if (!options?.abortSignal?.aborted) {
-        await this.tryCancel(execute.Id);
-      }
+      await this.tryCancel(execute.Id);
       throw error;
     }
   }
@@ -1191,9 +1192,14 @@ export class RedshiftDataApiSqlExecutor implements SqlExecutor {
 
   private async tryCancel(id: string): Promise<void> {
     const commands = this.input.commands ?? plainRedshiftCommands;
+    const timeoutMs = Math.max(
+      0,
+      this.input.cancelTimeoutMs ?? REDSHIFT_CANCEL_TIMEOUT_MS,
+    );
     try {
       await this.input.client.send(
         new commands.CancelStatementCommand({ Id: id }),
+        { abortSignal: AbortSignal.timeout(timeoutMs) },
       );
     } catch {
       return;
