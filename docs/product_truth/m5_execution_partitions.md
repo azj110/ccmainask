@@ -5,7 +5,7 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 ## Validation Snapshot
 
 - Source interaction rows: 204
-- Status totals: conforming=31, missing=122, partial=51
+- Status totals: conforming=40, missing=105, partial=59
 - Category totals: action=27, back=3, clickable=24, drill=20, export=9, filter=38, hover_focus=14, keyboard=1, modal=14, navigation=13, selectable=11, selection=9, settings=11, typable=10
 - Layer totals: configuration=27, frontend-accessibility=15, frontend-feature=67, frontend-shell=54, product-security=41
 - Partition bundles below retain the fixed delivery ordering for this worktree; counts distinguish reviewed rows from still-open rows.
@@ -66,8 +66,9 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 
 ### 3. Governed Configuration And Report Builder Surfaces
 
-- Missing/partial rows: 27
-- Status: missing=27
+- Rows: 27
+- Open rows: 18
+- Status: conforming=9, missing=10, partial=8
 - Categories: selectable=11, settings=6, typable=10
 - Dependency layer: Depends on shell route completion. This partition owns non-blocked settings/selectable/typable surfaces only; blocked prototype saves/emails/exports remain excluded.
 - Disjoint file ownership:

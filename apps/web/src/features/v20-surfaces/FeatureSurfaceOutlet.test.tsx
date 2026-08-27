@@ -6,7 +6,14 @@ import { FeatureSurfaceOutlet } from "./FeatureSurfaceOutlet.js";
 const REFERENCE_NOW = new Date("2026-08-27T00:00:00+05:30");
 
 function renderView(
-  view: "compliance" | "conversion" | "advised" | "pipeline" | "slm",
+  view:
+    | "compliance"
+    | "conversion"
+    | "advised"
+    | "pipeline"
+    | "slm"
+    | "reports"
+    | "settings",
 ) {
   return renderToStaticMarkup(
     <FeatureSurfaceOutlet
@@ -71,5 +78,21 @@ describe("FeatureSurfaceOutlet", () => {
     expect(html).toContain("Input Metrics");
     expect(html).toContain("Detailed SLM Conversion Report");
     expect(html).toContain("Full Detail View");
+  });
+
+  it("renders the draft-only reports surface shell", () => {
+    const html = renderView("reports");
+
+    expect(html).toContain("Custom Report Builder");
+    expect(html).toContain("Governed persistence unavailable");
+    expect(html).toContain("Report preview schema");
+  });
+
+  it("renders the draft-only settings surface shell", () => {
+    const html = renderView("settings");
+
+    expect(html).toContain("Access control");
+    expect(html).toContain("KPI status bands");
+    expect(html).toContain("Insight diagnostics");
   });
 });

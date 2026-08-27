@@ -134,6 +134,143 @@ export function EmptyState({
   );
 }
 
+export function SurfaceNotice({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <aside className="surface-notice" role="note">
+      <b>{title}</b>
+      <div>{children}</div>
+    </aside>
+  );
+}
+
+export function SurfaceFieldset({
+  legend,
+  note,
+  children,
+}: {
+  legend: string;
+  note?: string;
+  children: ReactNode;
+}) {
+  return (
+    <fieldset className="surface-fieldset">
+      <legend>{legend}</legend>
+      {note ? <p className="surface-fieldset__note">{note}</p> : null}
+      <div className="surface-form-grid">{children}</div>
+    </fieldset>
+  );
+}
+
+export function SurfaceField({
+  inputId,
+  label,
+  description,
+  children,
+}: {
+  inputId: string;
+  label: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  const descriptionId = description ? `${inputId}-desc` : undefined;
+
+  return (
+    <div className="surface-form-field">
+      <label htmlFor={inputId}>{label}</label>
+      {children}
+      {description ? (
+        <p className="surface-form-field__description" id={descriptionId}>
+          {description}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function SurfaceSelectField({
+  id,
+  label,
+  value,
+  options,
+  description,
+  disabled = false,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  description?: string;
+  disabled?: boolean;
+  onChange?: (value: string) => void;
+}) {
+  const descriptionId = description ? `${id}-desc` : undefined;
+
+  return (
+    <SurfaceField description={description} inputId={id} label={label}>
+      <select
+        aria-describedby={descriptionId}
+        disabled={disabled}
+        id={id}
+        value={value}
+        onChange={(event) => onChange?.(event.target.value)}
+      >
+        {options.map((option) => (
+          <option
+            key={`${id}-${option.value}-${option.label}`}
+            value={option.value}
+          >
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </SurfaceField>
+  );
+}
+
+export function SurfaceInputField({
+  id,
+  label,
+  value,
+  description,
+  placeholder,
+  inputMode,
+  maxLength,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  description?: string;
+  placeholder?: string;
+  inputMode?: "decimal" | "numeric" | "text";
+  maxLength?: number;
+  onChange?: (value: string) => void;
+}) {
+  const descriptionId = description ? `${id}-desc` : undefined;
+
+  return (
+    <SurfaceField description={description} inputId={id} label={label}>
+      <input
+        aria-describedby={descriptionId}
+        id={id}
+        inputMode={inputMode}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        type="text"
+        value={value}
+        onChange={(event) => onChange?.(event.target.value)}
+      />
+    </SurfaceField>
+  );
+}
+
 export function TableShell({
   columns,
   emptyMessage,

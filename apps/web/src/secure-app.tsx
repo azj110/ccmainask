@@ -799,11 +799,7 @@ export function AppScreen({
         shellState={shellState}
         summary={runtimeSnapshot.summary}
       />
-    ) : shellState.view === "compliance" ||
-      shellState.view === "conversion" ||
-      shellState.view === "advised" ||
-      shellState.view === "pipeline" ||
-      shellState.view === "slm" ? (
+    ) : shellState.view !== "doctor" ? (
       <FeatureSurfaceOutlet state={shellState} />
     ) : undefined;
   const liveWindow =
