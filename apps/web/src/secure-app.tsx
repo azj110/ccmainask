@@ -31,6 +31,7 @@ type FetchLike = (
 type AuthMessage =
   | "invalid_credentials"
   | "login_unavailable"
+  | "logout_unconfirmed"
   | "session_expired"
   | "session_unavailable";
 
@@ -324,6 +325,8 @@ function formatAuthMessage(message: AuthMessage | null): string | null {
       return "Unable to sign in with the provided credentials.";
     case "login_unavailable":
       return "Sign-in is temporarily unavailable. Try again.";
+    case "logout_unconfirmed":
+      return "Logout could not be confirmed. Sign in again.";
     case "session_expired":
       return "Your session expired. Sign in again.";
     case "session_unavailable":
@@ -860,6 +863,8 @@ export class AppRuntime {
 
   private activeSummaryRequestId = 0;
 
+  private activeAuthOperationGeneration = 0;
+
   constructor({ authority, fetch }: RuntimeDependencies) {
     this.authority = authority;
     this.fetchImpl = fetch ?? globalThis.fetch.bind(globalThis);
@@ -899,6 +904,8 @@ export class AppRuntime {
   }
 
   async bootstrapSession(): Promise<void> {
+    const authGeneration = this.activeAuthOperationGeneration + 1;
+    this.activeAuthOperationGeneration = authGeneration;
     this.snapshot = {
       ...this.snapshot,
       auth: {
@@ -917,6 +924,10 @@ export class AppRuntime {
         credentials: "include",
         method: "GET",
       });
+
+      if (authGeneration !== this.activeAuthOperationGeneration) {
+        return;
+      }
 
       if (response.status === 401) {
         this.abortSummaryRequest();
@@ -954,6 +965,10 @@ export class AppRuntime {
 
       const principal = parsePrincipalEnvelope(await response.json());
 
+      if (authGeneration !== this.activeAuthOperationGeneration) {
+        return;
+      }
+
       if (!principal) {
         this.abortSummaryRequest();
         this.snapshot = {
@@ -982,6 +997,10 @@ export class AppRuntime {
       this.emit();
       await this.refreshSummary();
     } catch {
+      if (authGeneration !== this.activeAuthOperationGeneration) {
+        return;
+      }
+
       this.abortSummaryRequest();
       this.snapshot = {
         ...this.snapshot,
@@ -1006,6 +1025,8 @@ export class AppRuntime {
       return;
     }
 
+    const authGeneration = this.activeAuthOperationGeneration + 1;
+    this.activeAuthOperationGeneration = authGeneration;
     this.snapshot = {
       ...this.snapshot,
       auth: {
@@ -1030,6 +1051,10 @@ export class AppRuntime {
         },
         body: JSON.stringify({ username, password }),
       });
+
+      if (authGeneration !== this.activeAuthOperationGeneration) {
+        return;
+      }
 
       if (response.status !== 200) {
         this.abortSummaryRequest();
@@ -1058,6 +1083,10 @@ export class AppRuntime {
       }
 
       const principal = parsePrincipalEnvelope(await response.json());
+
+      if (authGeneration !== this.activeAuthOperationGeneration) {
+        return;
+      }
 
       if (!principal) {
         this.abortSummaryRequest();
@@ -1099,6 +1128,10 @@ export class AppRuntime {
       this.emit();
       await this.refreshSummary();
     } catch {
+      if (authGeneration !== this.activeAuthOperationGeneration) {
+        return;
+      }
+
       this.abortSummaryRequest();
       this.snapshot = {
         ...this.snapshot,
@@ -1122,21 +1155,13 @@ export class AppRuntime {
   }
 
   async logout(): Promise<void> {
+    const authGeneration = this.activeAuthOperationGeneration + 1;
+    this.activeAuthOperationGeneration = authGeneration;
     this.abortSummaryRequest();
-
-    try {
-      await this.fetchImpl("/auth/logout", {
-        method: "POST",
-        credentials: "include",
-      });
-    } catch {
-      // Fail closed: local auth state is cleared regardless of transport outcome.
-    }
-
     this.snapshot = {
       auth: {
         status: "unauthenticated",
-        message: null,
+        message: "logout_unconfirmed",
         principal: null,
       },
       login: {
@@ -1149,6 +1174,30 @@ export class AppRuntime {
       },
     };
     this.emit();
+
+    try {
+      const response = await this.fetchImpl("/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+      if (response.status === 204) {
+        if (authGeneration !== this.activeAuthOperationGeneration) {
+          return;
+        }
+
+        this.snapshot = {
+          ...this.snapshot,
+          auth: {
+            status: "unauthenticated",
+            message: null,
+            principal: null,
+          },
+        };
+        this.emit();
+      }
+    } catch {
+      return;
+    }
   }
 
   async reconcile(shellState: ShellUrlState): Promise<void> {

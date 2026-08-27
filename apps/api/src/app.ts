@@ -714,8 +714,13 @@ function mountAuthRoutes(app: express.Express, auth: AuthDependencies): void {
   });
 
   app.post("/auth/logout", async (request, response) => {
-    await revokeSession(readSessionCookie(request, auth), auth);
     response.setHeader("Set-Cookie", expireSessionCookie(auth));
+    try {
+      await revokeSession(readSessionCookie(request, auth), auth);
+    } catch {
+      response.status(503).json({ error: "service_unavailable" });
+      return;
+    }
     response.status(204).send();
   });
 
