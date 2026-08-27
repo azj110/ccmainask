@@ -3,8 +3,10 @@ import { decidePolicy } from "@aster/auth";
 import {
   GovernedActionEmailJobStatusSchema,
   GovernedActionEmailRequestSchema,
+  GovernedExportFormatSchema,
   GovernedExportJobStatusSchema,
   GovernedExportRequestSchema,
+  GovernanceIdSchema,
   type GovernedActionEmailJobStatus,
   type GovernedActionEmailRequest,
   type GovernedExportFormat,
@@ -19,6 +21,7 @@ import {
   assertSupportedFilters,
   UnsupportedOperationalSummaryFilterError,
 } from "@aster/data";
+import { z } from "zod";
 
 export type GovernanceResultCode =
   | "invalid_request"
@@ -196,6 +199,59 @@ export type GovernanceService = {
   ): Promise<GovernanceCommandResult<GovernedActionEmailJobStatus>>;
 };
 
+const StrictInstantSchema = z.string().datetime().refine(parseStrictInstant, {
+  message: "must be an exact ISO instant",
+});
+
+const GovernedExportConfigSchema = z
+  .object({
+    reportId: GovernanceIdSchema,
+    allowedFormats: z.array(GovernedExportFormatSchema).min(1),
+    containsPhi: z.boolean(),
+    enabled: z.boolean(),
+    effectiveFrom: StrictInstantSchema,
+    effectiveUntil: StrictInstantSchema.nullable(),
+    providerTemplateId: GovernanceIdSchema,
+    recipientGroupId: GovernanceIdSchema,
+  })
+  .strict()
+  .superRefine((config, ctx) => {
+    addEffectiveOrderIssue(config.effectiveFrom, config.effectiveUntil, ctx);
+  });
+
+const GovernedActionEmailConfigSchema = z
+  .object({
+    actionId: GovernanceIdSchema,
+    containsPatientDetail: z.boolean(),
+    enabled: z.boolean(),
+    effectiveFrom: StrictInstantSchema,
+    effectiveUntil: StrictInstantSchema.nullable(),
+    providerTemplateId: GovernanceIdSchema,
+    recipientGroupId: GovernanceIdSchema,
+  })
+  .strict()
+  .superRefine((config, ctx) => {
+    addEffectiveOrderIssue(config.effectiveFrom, config.effectiveUntil, ctx);
+  });
+
+const HashSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+const ExportJobRecordSchema = GovernedExportJobStatusSchema.extend({
+  kind: z.literal("export"),
+  idempotencyKeyHash: HashSchema,
+  requestHash: HashSchema,
+  actorUserId: z.string().trim().min(1),
+  containsPhi: z.boolean(),
+}).strict();
+
+const ActionEmailJobRecordSchema = GovernedActionEmailJobStatusSchema.extend({
+  kind: z.literal("action_email"),
+  idempotencyKeyHash: HashSchema,
+  requestHash: HashSchema,
+  actorUserId: z.string().trim().min(1),
+  containsPatientDetail: z.boolean(),
+}).strict();
+
 export function createGovernanceService(
   dependencies: Partial<GovernanceDependencies>,
 ): GovernanceService {
@@ -235,17 +291,18 @@ export function createGovernanceService(
         scope: request.scope,
         requestedAt,
       });
+      const parsedConfig = parseExportConfig(config);
       if (
-        !config ||
-        config.reportId !== request.reportId ||
-        !isEffective(config, requestedAt)
+        !parsedConfig ||
+        parsedConfig.reportId !== request.reportId ||
+        !isEffective(parsedConfig, requestedAt)
       ) {
         return { ok: false, code: "not_found" };
       }
-      if (!config.allowedFormats.includes(request.format)) {
+      if (!parsedConfig.allowedFormats.includes(request.format)) {
         return { ok: false, code: "forbidden" };
       }
-      if (config.containsPhi) {
+      if (parsedConfig.containsPhi) {
         const phiDecision = decidePolicy(
           principal,
           exportPolicyRequest(request, true),
@@ -256,7 +313,12 @@ export function createGovernanceService(
         }
       }
 
-      const job = exportJobRecord(principal, request, requestedAt, config);
+      const job = exportJobRecord(
+        principal,
+        request,
+        requestedAt,
+        parsedConfig,
+      );
       const reservation = await reserveJob(deps, job, requestedAt);
       if (!reservation.ok) {
         return { ok: false, code: reservation.code };
@@ -283,8 +345,8 @@ export function createGovernanceService(
           period: request.period,
           filters: request.filters,
           requestedAt,
-          providerTemplateId: config.providerTemplateId,
-          recipientGroupId: config.recipientGroupId,
+          providerTemplateId: parsedConfig.providerTemplateId,
+          recipientGroupId: parsedConfig.recipientGroupId,
         });
       } catch {
         await persistProviderFailed(deps, job, requestedAt);
@@ -331,14 +393,15 @@ export function createGovernanceService(
         scope: request.scope,
         requestedAt,
       });
+      const parsedConfig = parseActionEmailConfig(config);
       if (
-        !config ||
-        config.actionId !== request.actionId ||
-        !isEffective(config, requestedAt)
+        !parsedConfig ||
+        parsedConfig.actionId !== request.actionId ||
+        !isEffective(parsedConfig, requestedAt)
       ) {
         return { ok: false, code: "not_found" };
       }
-      if (config.containsPatientDetail) {
+      if (parsedConfig.containsPatientDetail) {
         const detailDecision = decidePolicy(
           principal,
           actionEmailPolicyRequest(request, true),
@@ -349,7 +412,12 @@ export function createGovernanceService(
         }
       }
 
-      const job = actionEmailJobRecord(principal, request, requestedAt, config);
+      const job = actionEmailJobRecord(
+        principal,
+        request,
+        requestedAt,
+        parsedConfig,
+      );
       const reservation = await reserveJob(deps, job, requestedAt);
       if (!reservation.ok) {
         return { ok: false, code: reservation.code };
@@ -375,8 +443,8 @@ export function createGovernanceService(
           period: request.period,
           filters: request.filters,
           requestedAt,
-          providerTemplateId: config.providerTemplateId,
-          recipientGroupId: config.recipientGroupId,
+          providerTemplateId: parsedConfig.providerTemplateId,
+          recipientGroupId: parsedConfig.recipientGroupId,
         });
       } catch {
         await persistProviderFailed(deps, job, requestedAt);
@@ -405,17 +473,21 @@ export function createGovernanceService(
       if (!job || job.kind !== "export") {
         return { ok: false, code: "not_found" };
       }
+      const parsedJob = parseExportJobRecord(job, principal);
+      if (!parsedJob) {
+        return { ok: false, code: "not_found" };
+      }
 
       const decision = decidePolicy(
         principal,
-        exportJobPolicyRequest(job),
+        exportJobPolicyRequest(parsedJob),
         deps.rolePolicy,
       );
       if (!decision.allowed) {
         return { ok: false, code: "forbidden" };
       }
 
-      return { ok: true, job: publicExportJob(job) };
+      return { ok: true, job: publicExportJob(parsedJob) };
     },
 
     async getActionEmailStatus(principal, jobId) {
@@ -427,19 +499,77 @@ export function createGovernanceService(
       if (!job || job.kind !== "action_email") {
         return { ok: false, code: "not_found" };
       }
+      const parsedJob = parseActionEmailJobRecord(job, principal);
+      if (!parsedJob) {
+        return { ok: false, code: "not_found" };
+      }
 
       const decision = decidePolicy(
         principal,
-        actionEmailJobPolicyRequest(job),
+        actionEmailJobPolicyRequest(parsedJob),
         deps.rolePolicy,
       );
       if (!decision.allowed) {
         return { ok: false, code: "forbidden" };
       }
 
-      return { ok: true, job: publicActionEmailJob(job) };
+      return { ok: true, job: publicActionEmailJob(parsedJob) };
     },
   };
+}
+
+function parseExportConfig(value: unknown): GovernedExportConfig | null {
+  const parsed = GovernedExportConfigSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+function parseActionEmailConfig(
+  value: unknown,
+): GovernedActionEmailConfig | null {
+  const parsed = GovernedActionEmailConfigSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+function parseExportJobRecord(
+  value: unknown,
+  principal: Principal,
+): Extract<GovernanceJobRecord, { kind: "export" }> | null {
+  const parsed = ExportJobRecordSchema.safeParse(value);
+  if (!parsed.success || parsed.data.actorUserId !== principal.userId) {
+    return null;
+  }
+  return parsed.data;
+}
+
+function parseActionEmailJobRecord(
+  value: unknown,
+  principal: Principal,
+): Extract<GovernanceJobRecord, { kind: "action_email" }> | null {
+  const parsed = ActionEmailJobRecordSchema.safeParse(value);
+  if (!parsed.success || parsed.data.actorUserId !== principal.userId) {
+    return null;
+  }
+  return parsed.data;
+}
+
+function addEffectiveOrderIssue(
+  effectiveFrom: string,
+  effectiveUntil: string | null,
+  ctx: z.RefinementCtx,
+): void {
+  if (effectiveUntil === null) {
+    return;
+  }
+  const from = parseStrictInstant(effectiveFrom);
+  const until = parseStrictInstant(effectiveUntil);
+  if (!from || !until || from.getTime() < until.getTime()) {
+    return;
+  }
+  ctx.addIssue({
+    code: "custom",
+    message: "effectiveUntil must be after effectiveFrom",
+    path: ["effectiveUntil"],
+  });
 }
 
 function assertDependency(value: unknown, name: string): asserts value {

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   authenticate,
+  createCookieConfig,
   createSessionToken,
   decidePolicy,
   hashPassword,
@@ -27,6 +28,23 @@ describe("package surface", () => {
 });
 
 describe("credential and session primitives", () => {
+  it("uses strict same-site cookies only for production", () => {
+    expect(createCookieConfig("production")).toMatchObject({
+      httpOnly: true,
+      secure: true,
+      sameSite: "strict",
+      path: "/",
+    });
+    expect(createCookieConfig("test")).toMatchObject({
+      secure: false,
+      sameSite: "lax",
+    });
+    expect(createCookieConfig("development")).toMatchObject({
+      secure: false,
+      sameSite: "lax",
+    });
+  });
+
   it("hashes passphrases with random scrypt salts and verifies without storing plaintext", async () => {
     const passphrase = "test passphrase only";
     const first = await hashPassword(passphrase);

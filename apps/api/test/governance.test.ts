@@ -347,7 +347,7 @@ describe("m7 governed export and action-email API routes", () => {
   });
 
   it("fails production construction without governance ports and rate-limit boundary", async () => {
-    const auth = await createTestAuthDependencies();
+    const auth = productionAuth(await createTestAuthDependencies());
     const operationalSummaryRepository = new FakeOperationalSummaryRepository(
       validResponse(),
     );
@@ -408,6 +408,20 @@ function productionConfig() {
     releaseId: "release-1",
     allowedOrigin: "https://command.example.com",
     authSessionSecret: "0123456789abcdef0123456789abcdef",
+  };
+}
+
+function productionAuth(
+  auth: Awaited<ReturnType<typeof createTestAuthDependencies>>,
+): Awaited<ReturnType<typeof createTestAuthDependencies>> {
+  return {
+    ...auth,
+    sessionSecret: productionConfig().authSessionSecret,
+    cookie: {
+      ...auth.cookie,
+      secure: true,
+      sameSite: "strict",
+    },
   };
 }
 
