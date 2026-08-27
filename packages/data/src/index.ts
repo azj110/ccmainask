@@ -15,6 +15,7 @@ export type SqlExecutor = {
   query<T>(
     text: string,
     parameters: readonly SqlParameter[],
+    options?: { abortSignal?: AbortSignal },
   ): Promise<readonly T[]>;
 };
 

@@ -16,6 +16,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@aster/contracts": "0.1.0"
+    "@aster/contracts": "0.1.0",
+    "zod": "4.1.5"
   }
 }

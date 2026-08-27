@@ -8,6 +8,7 @@ import {
   aws_cloudwatch as cloudwatch,
   aws_cloudwatch_actions as cloudwatchActions,
   aws_cloudfront_origins as cloudfrontOrigins,
+  aws_dynamodb as dynamodb,
   aws_ec2 as ec2,
   aws_ecr as ecr,
   aws_ecs as ecs,
@@ -19,6 +20,7 @@ import {
   aws_route53_targets as route53Targets,
   aws_s3 as s3,
   aws_secretsmanager as secretsmanager,
+  aws_sqs as sqs,
   aws_sns as sns,
   aws_wafv2 as wafv2,
 } from "aws-cdk-lib";
@@ -35,6 +37,14 @@ type ApiRuntimeResources = {
   loadBalancer: elbv2.ApplicationLoadBalancer;
   service: ecs.FargateService;
   targetGroup: elbv2.ApplicationTargetGroup;
+};
+
+type RuntimeDataResources = {
+  authTable: dynamodb.Table;
+  governanceTable: dynamodb.Table;
+  governanceConfigTable: dynamodb.Table;
+  exportQueue: sqs.Queue;
+  actionEmailQueue: sqs.Queue;
 };
 
 export class AsterFoundationStack extends Stack {
@@ -75,11 +85,13 @@ export class AsterFoundationStack extends Stack {
         )
       : undefined;
     const logKey = this.createApiLogKey();
+    const data = this.createRuntimeDataResources();
     const runtime = this.createApiRuntime(
       web.distribution,
       accessLogsBucket,
       logKey,
       repository,
+      data,
       this.config.runtime,
     );
 
@@ -90,6 +102,17 @@ export class AsterFoundationStack extends Stack {
 
     new CfnOutput(this, "ApiLoadBalancerDnsName", {
       value: runtime.loadBalancer.loadBalancerDnsName,
+    });
+    new CfnOutput(this, "AuthTableName", { value: data.authTable.tableName });
+    new CfnOutput(this, "GovernanceTableName", {
+      value: data.governanceTable.tableName,
+    });
+    new CfnOutput(this, "GovernanceConfigTableName", {
+      value: data.governanceConfigTable.tableName,
+    });
+    new CfnOutput(this, "ExportQueueUrl", { value: data.exportQueue.queueUrl });
+    new CfnOutput(this, "ActionEmailQueueUrl", {
+      value: data.actionEmailQueue.queueUrl,
     });
   }
 
@@ -136,6 +159,91 @@ export class AsterFoundationStack extends Stack {
       enableKeyRotation: true,
       removalPolicy: this.config.removalPolicy,
     });
+  }
+
+  private createRuntimeDataResources(): RuntimeDataResources {
+    const dataKey = new kms.Key(this, "RuntimeDataKey", {
+      alias: `alias/aster-command-center-${this.config.stage}-runtime-data`,
+      enableKeyRotation: true,
+      removalPolicy: this.config.removalPolicy,
+    });
+    const queueKey = new kms.Key(this, "RuntimeQueueKey", {
+      alias: `alias/aster-command-center-${this.config.stage}-queues`,
+      enableKeyRotation: true,
+      removalPolicy: this.config.removalPolicy,
+    });
+    const tableProps = {
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      encryption: dynamodb.TableEncryption.CUSTOMER_MANAGED,
+      encryptionKey: dataKey,
+      partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
+      pointInTimeRecovery: true,
+      removalPolicy: this.config.removalPolicy,
+      sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
+      timeToLiveAttribute: "ttl",
+      deletionProtection: this.config.deletionProtection,
+    };
+
+    const authTable = new dynamodb.Table(this, "AuthTable", tableProps);
+    authTable.addGlobalSecondaryIndex({
+      indexName: "gsi1",
+      partitionKey: { name: "gsi1pk", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "gsi1sk", type: dynamodb.AttributeType.STRING },
+    });
+    const governanceTable = new dynamodb.Table(
+      this,
+      "GovernanceTable",
+      tableProps,
+    );
+    governanceTable.addGlobalSecondaryIndex({
+      indexName: "gsi1",
+      partitionKey: { name: "gsi1pk", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "gsi1sk", type: dynamodb.AttributeType.STRING },
+    });
+    const governanceConfigTable = new dynamodb.Table(
+      this,
+      "GovernanceConfigTable",
+      tableProps,
+    );
+
+    const exportDlq = new sqs.Queue(this, "ExportDlq", {
+      encryption: sqs.QueueEncryption.KMS,
+      encryptionMasterKey: queueKey,
+      fifo: true,
+      retentionPeriod: Duration.days(14),
+    });
+    const actionEmailDlq = new sqs.Queue(this, "ActionEmailDlq", {
+      encryption: sqs.QueueEncryption.KMS,
+      encryptionMasterKey: queueKey,
+      fifo: true,
+      retentionPeriod: Duration.days(14),
+    });
+    const exportQueue = new sqs.Queue(this, "ExportQueue", {
+      contentBasedDeduplication: false,
+      deadLetterQueue: { maxReceiveCount: 3, queue: exportDlq },
+      encryption: sqs.QueueEncryption.KMS,
+      encryptionMasterKey: queueKey,
+      fifo: true,
+      retentionPeriod: Duration.days(4),
+      visibilityTimeout: Duration.minutes(5),
+    });
+    const actionEmailQueue = new sqs.Queue(this, "ActionEmailQueue", {
+      contentBasedDeduplication: false,
+      deadLetterQueue: { maxReceiveCount: 3, queue: actionEmailDlq },
+      encryption: sqs.QueueEncryption.KMS,
+      encryptionMasterKey: queueKey,
+      fifo: true,
+      retentionPeriod: Duration.days(4),
+      visibilityTimeout: Duration.minutes(5),
+    });
+
+    return {
+      authTable,
+      governanceTable,
+      governanceConfigTable,
+      exportQueue,
+      actionEmailQueue,
+    };
   }
 
   private createWebDistribution(accessLogsBucket: s3.Bucket): WebResources {
@@ -382,6 +490,7 @@ function handler(event) {
     accessLogsBucket: s3.IBucket,
     logKey: kms.IKey,
     repository: ecr.IRepository,
+    data: RuntimeDataResources,
     runtimeConfig: RuntimeConfig,
   ): ApiRuntimeResources {
     const vpc = new ec2.Vpc(this, "Vpc", {
@@ -466,14 +575,37 @@ function handler(event) {
       ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER,
       endpointSecurityGroup,
     );
+    this.addInterfaceEndpoint(
+      vpc,
+      "SqsEndpoint",
+      ec2.InterfaceVpcEndpointAwsService.SQS,
+      endpointSecurityGroup,
+    );
+    this.addInterfaceEndpoint(
+      vpc,
+      "RedshiftDataEndpoint",
+      new ec2.InterfaceVpcEndpointAwsService(
+        `com.amazonaws.${this.config.region}.redshift-data`,
+      ),
+      endpointSecurityGroup,
+    );
     vpc.addGatewayEndpoint("S3Endpoint", {
       service: ec2.GatewayVpcEndpointAwsService.S3,
+      subnets: [{ subnetType: ec2.SubnetType.PRIVATE_ISOLATED }],
+    });
+    vpc.addGatewayEndpoint("DynamoDbEndpoint", {
+      service: ec2.GatewayVpcEndpointAwsService.DYNAMODB,
       subnets: [{ subnetType: ec2.SubnetType.PRIVATE_ISOLATED }],
     });
     taskSecurityGroup.addEgressRule(
       ec2.Peer.prefixList(runtimeConfig.s3PrefixListId),
       ec2.Port.tcp(443),
       "allow ECR image layer pulls through the S3 gateway endpoint",
+    );
+    taskSecurityGroup.addEgressRule(
+      ec2.Peer.prefixList(runtimeConfig.dynamodbPrefixListId),
+      ec2.Port.tcp(443),
+      "allow DynamoDB access through the gateway endpoint",
     );
 
     const loadBalancerSecurityGroup = new ec2.SecurityGroup(
@@ -518,8 +650,7 @@ function handler(event) {
     });
     const taskRole = new iam.Role(this, "ApiTaskRole", {
       assumedBy: new iam.ServicePrincipal("ecs-tasks.amazonaws.com"),
-      description:
-        "Runtime role intentionally has no data-plane grants until reviewed production repositories exist",
+      description: "Runtime role for API data-plane access",
     });
 
     const apiLogGroup = new logs.LogGroup(this, "ApiLogGroup", {
@@ -538,6 +669,20 @@ function handler(event) {
       runtimeConfig.authSessionSecretArn,
     );
     authSessionSecret.grantRead(executionRole);
+    data.authTable.grantReadWriteData(taskRole);
+    data.governanceTable.grantReadWriteData(taskRole);
+    data.governanceConfigTable.grantReadData(taskRole);
+    data.exportQueue.grantSendMessages(taskRole);
+    data.actionEmailQueue.grantSendMessages(taskRole);
+    this.grantRedshiftData(taskRole, runtimeConfig);
+    if (runtimeConfig.redshift.secretArn) {
+      const redshiftSecret = secretsmanager.Secret.fromSecretCompleteArn(
+        this,
+        "RedshiftSecret",
+        runtimeConfig.redshift.secretArn,
+      );
+      redshiftSecret.grantRead(taskRole);
+    }
 
     const taskDefinition = new ecs.FargateTaskDefinition(
       this,
@@ -554,8 +699,35 @@ function handler(event) {
       environment: {
         ALLOWED_ORIGIN: this.resolveAllowedOrigin(distribution),
         APP_RELEASE_ID: runtimeConfig.apiImageDigest,
+        ASTER_ACTION_EMAIL_QUEUE_URL: data.actionEmailQueue.queueUrl,
+        ASTER_AUTH_TABLE_NAME: data.authTable.tableName,
+        ASTER_EXPORT_QUEUE_URL: data.exportQueue.queueUrl,
+        ASTER_GOVERNANCE_CONFIG_TABLE_NAME:
+          data.governanceConfigTable.tableName,
+        ASTER_GOVERNANCE_TABLE_NAME: data.governanceTable.tableName,
+        ASTER_GOVERNANCE_RATE_LIMIT_MAX: String(
+          runtimeConfig.governanceRateLimit.maxRequests,
+        ),
+        ASTER_GOVERNANCE_RATE_LIMIT_WINDOW_SECONDS: String(
+          runtimeConfig.governanceRateLimit.windowSeconds,
+        ),
+        ASTER_ROLE_IDS: "unit_operator",
+        AWS_ACCOUNT_ID: this.config.account,
+        AWS_REGION: this.config.region,
         NODE_ENV: "production",
         PORT: "3000",
+        REDSHIFT_DATABASE: runtimeConfig.redshift.database,
+        REDSHIFT_MODE: runtimeConfig.redshift.mode,
+        ...(runtimeConfig.redshift.mode === "serverless"
+          ? {
+              REDSHIFT_SECRET_ARN: runtimeConfig.redshift.secretArn,
+              REDSHIFT_WORKGROUP_NAME: runtimeConfig.redshift.workgroupName,
+            }
+          : {
+              REDSHIFT_CLUSTER_IDENTIFIER:
+                runtimeConfig.redshift.clusterIdentifier,
+              REDSHIFT_SECRET_ARN: runtimeConfig.redshift.secretArn,
+            }),
       },
       image: ecs.ContainerImage.fromRegistry(
         repository.repositoryUriForDigest(runtimeConfig.apiImageDigest),
@@ -623,6 +795,8 @@ function handler(event) {
       circuitBreaker: { rollback: true },
       cluster,
       desiredCount: this.config.capacity.desired,
+      maxHealthyPercent: 200,
+      minHealthyPercent: 100,
       securityGroups: [taskSecurityGroup],
       taskDefinition,
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
@@ -659,6 +833,27 @@ function handler(event) {
       service,
       subnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
     });
+  }
+
+  private grantRedshiftData(
+    taskRole: iam.Role,
+    runtimeConfig: RuntimeConfig,
+  ): void {
+    const redshiftResource =
+      runtimeConfig.redshift.mode === "serverless"
+        ? `arn:aws:redshift-serverless:${this.config.region}:${this.config.account}:workgroup/${runtimeConfig.redshift.workgroupName}`
+        : `arn:aws:redshift:${this.config.region}:${this.config.account}:cluster:${runtimeConfig.redshift.clusterIdentifier}`;
+    taskRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "redshift-data:CancelStatement",
+          "redshift-data:DescribeStatement",
+          "redshift-data:ExecuteStatement",
+          "redshift-data:GetStatementResult",
+        ],
+        resources: [redshiftResource],
+      }),
+    );
   }
 
   private createWaf(loadBalancer: elbv2.ApplicationLoadBalancer): void {

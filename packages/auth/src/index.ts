@@ -307,10 +307,17 @@ export async function restoreSession(
   const boundedIdleExpiry = new Date(
     Math.min(nextIdleExpiry.getTime(), new Date(session.expiresAt).getTime()),
   );
-  await dependencies.sessions.updateIdleExpiry(
-    session.sessionId,
-    boundedIdleExpiry,
-  );
+  try {
+    await dependencies.sessions.updateIdleExpiry(
+      session.sessionId,
+      boundedIdleExpiry,
+    );
+  } catch (error) {
+    if (isConditionalFailure(error)) {
+      return null;
+    }
+    throw error;
+  }
 
   return {
     principal: PrincipalSchema.parse(principal),
@@ -340,10 +347,17 @@ export async function revokeSession(
     return;
   }
 
-  await dependencies.sessions.revoke(
-    session.sessionId,
-    dependencies.clock.now(),
-  );
+  try {
+    await dependencies.sessions.revoke(
+      session.sessionId,
+      dependencies.clock.now(),
+    );
+  } catch (error) {
+    if (isConditionalFailure(error)) {
+      return;
+    }
+    throw error;
+  }
 }
 
 export function decidePolicy(
@@ -600,4 +614,13 @@ function canonicalizeUsername(username: string): string {
 
 function addSeconds(date: Date, seconds: number): Date {
   return new Date(date.getTime() + seconds * 1000);
+}
+
+function isConditionalFailure(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    String(error.name).includes("Conditional")
+  );
 }

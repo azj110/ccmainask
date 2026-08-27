@@ -15,6 +15,8 @@
   "references": [
     { "path": "../../packages/contracts" },
     { "path": "../../packages/auth" },
-    { "path": "../../packages/data" }
+    { "path": "../../packages/data" },
+    { "path": "../../packages/governance" },
+    { "path": "../../packages/runtime" }
   ]
 }

@@ -1,0 +1,29 @@
+{
+  "name": "@aster/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aster/auth": "0.1.0",
+    "@aster/contracts": "0.1.0",
+    "@aster/data": "0.1.0",
+    "@aster/governance": "0.1.0",
+    "@aws-sdk/client-dynamodb": "3.1119.0",
+    "@aws-sdk/client-redshift-data": "3.1119.0",
+    "@aws-sdk/client-sqs": "3.1119.0",
+    "@aws-sdk/lib-dynamodb": "3.1119.0",
+    "zod": "4.1.5"
+  }
+}

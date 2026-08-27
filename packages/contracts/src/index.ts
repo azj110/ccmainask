@@ -278,7 +278,7 @@ export const SessionRecordSchema = z.object({
   revokedAt: z.string().datetime().nullable(),
 });
 
-const GovernanceIdSchema = z
+export const GovernanceIdSchema = z
   .string()
   .trim()
   .min(1)

@@ -22,6 +22,7 @@ import type {
   GovernanceResultCode,
   GovernanceService,
 } from "@aster/governance";
+import type { ReadinessCheck } from "@aster/runtime";
 
 const EnvSchema = z.object({
   NODE_ENV: z
@@ -46,6 +47,12 @@ export type ApiDependencies = {
   operationalSummaryRepository?: OperationalSummaryRepository;
   governanceService?: GovernanceService;
   governanceRateLimiter?: GovernanceRateLimiter;
+  readinessChecks?: ReadinessCheck[];
+  readiness?: {
+    cacheTtlMs?: number;
+    timeoutMs?: number;
+    now?: () => number;
+  };
 };
 
 export type GovernanceRateLimiter = {
@@ -106,17 +113,31 @@ export function createApp(
   if (config.env === "production" && !dependencies.governanceRateLimiter) {
     throw new Error("governance rate-limit boundary is required in production");
   }
+  if (
+    config.env === "production" &&
+    (!dependencies.readinessChecks || dependencies.readinessChecks.length === 0)
+  ) {
+    throw new Error("readiness dependency checks are required in production");
+  }
 
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "16kb" }));
+  const readiness = createReadinessProbe(
+    config.env,
+    dependencies.readinessChecks ?? [],
+    dependencies.readiness,
+  );
 
   app.get("/health", (_request, response) => {
     response.status(200).json({ status: "ok" });
   });
 
-  app.get("/ready", (_request, response) => {
-    // Dependency checks stay deferred until live downstream dependencies exist.
+  app.get("/ready", async (_request, response) => {
+    if (!(await readiness.check())) {
+      response.status(503).json({ status: "not_ready" });
+      return;
+    }
     response.status(200).json({ status: "ready" });
   });
 
@@ -152,6 +173,75 @@ export function createApp(
   }
 
   return app;
+}
+
+function createReadinessProbe(
+  env: ApiConfig["env"],
+  checks: ReadinessCheck[],
+  options: ApiDependencies["readiness"] = {},
+) {
+  const cacheTtlMs = Math.min(Math.max(options.cacheTtlMs ?? 1000, 100), 5000);
+  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 2000, 100), 5000);
+  const now = options.now ?? Date.now;
+  let cached: { expiresAt: number; ready: boolean } | null = null;
+  let inFlight: Promise<boolean> | null = null;
+
+  return {
+    async check(): Promise<boolean> {
+      if (env !== "production") {
+        return true;
+      }
+      const current = now();
+      if (cached && cached.expiresAt > current) {
+        return cached.ready;
+      }
+      if (inFlight) {
+        return inFlight;
+      }
+      inFlight = runReadinessChecks(checks, timeoutMs).then((ready) => {
+        cached = {
+          ready,
+          expiresAt: now() + cacheTtlMs,
+        };
+        inFlight = null;
+        return ready;
+      });
+      return inFlight;
+    },
+  };
+}
+
+async function runReadinessChecks(
+  checks: ReadinessCheck[],
+  timeoutMs: number,
+): Promise<boolean> {
+  const controller = new AbortController();
+  const readinessPromise = Promise.all(
+    checks.map((check) => check.check(controller.signal)),
+  );
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  try {
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+        reject(new Error("readiness timed out"));
+      }, timeoutMs);
+    });
+    await Promise.race([readinessPromise, timeoutPromise]);
+    return true;
+  } catch {
+    if (timedOut) {
+      await Promise.allSettled([readinessPromise]);
+    }
+    return false;
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+    controller.abort();
+  }
 }
 
 function mountGovernanceRoutes(

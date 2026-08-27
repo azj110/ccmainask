@@ -22,6 +22,9 @@ const albOriginHostname = "api-origin.command.example.com";
 const albOriginHostedZoneId = "Z0123456789ABCDEFGHIJ";
 const albOriginHostedZoneName = "command.example.com";
 const s3PrefixListId = "pl-0123456789abcdef0";
+const dynamodbPrefixListId = "pl-11111111111111111";
+const redshiftSecretArn =
+  "arn:aws:secretsmanager:ap-south-1:417675911859:secret:redshift-AbCdEf";
 
 describe("AsterFoundationStack", () => {
   it("defaults apiRuntimeReady=false and only requires runtime inputs when explicitly enabled", () => {
@@ -164,6 +167,11 @@ describe("AsterFoundationStack", () => {
         webDomainNames: ["command.example.com"],
         cloudFrontCertificateArn,
         s3PrefixListId,
+        dynamodbPrefixListId,
+        redshiftMode: "serverless",
+        redshiftDatabase: "astercc",
+        redshiftWorkgroupName: "wg-prod",
+        redshiftSecretArn,
       }),
     ).toThrow("alarmTopicArn");
   });
@@ -328,6 +336,8 @@ describe("AsterFoundationStack", () => {
           Enable: true,
           Rollback: true,
         },
+        MaximumPercent: 200,
+        MinimumHealthyPercent: 100,
       }),
       NetworkConfiguration: {
         AwsvpcConfiguration: Match.objectLike({
@@ -341,7 +351,19 @@ describe("AsterFoundationStack", () => {
           Environment: Match.arrayWith([
             { Name: "ALLOWED_ORIGIN", Value: "https://command.example.com" },
             { Name: "APP_RELEASE_ID", Value: digest },
+            { Name: "ASTER_GOVERNANCE_RATE_LIMIT_MAX", Value: "30" },
+            {
+              Name: "ASTER_GOVERNANCE_RATE_LIMIT_WINDOW_SECONDS",
+              Value: "60",
+            },
+            { Name: "ASTER_ROLE_IDS", Value: "unit_operator" },
+            { Name: "AWS_ACCOUNT_ID", Value: AUTHORITATIVE_ACCOUNT },
+            { Name: "AWS_REGION", Value: AUTHORITATIVE_REGION },
             { Name: "NODE_ENV", Value: "production" },
+            { Name: "REDSHIFT_DATABASE", Value: "astercc" },
+            { Name: "REDSHIFT_MODE", Value: "serverless" },
+            { Name: "REDSHIFT_SECRET_ARN", Value: redshiftSecretArn },
+            { Name: "REDSHIFT_WORKGROUP_NAME", Value: "wg-prod" },
           ]),
           Secrets: Match.arrayWith([
             Match.objectLike({
@@ -490,6 +512,166 @@ describe("AsterFoundationStack", () => {
     ).toThrow("albOriginHostedZoneId");
   });
 
+  it("fails closed for missing runtime data-plane context", () => {
+    expect(() =>
+      buildFoundationConfig({
+        account: AUTHORITATIVE_ACCOUNT,
+        region: AUTHORITATIVE_REGION,
+        stage: "nonprod",
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+        s3PrefixListId,
+      }),
+    ).toThrow("dynamodbPrefixListId");
+
+    expect(() =>
+      buildFoundationConfig({
+        account: AUTHORITATIVE_ACCOUNT,
+        region: AUTHORITATIVE_REGION,
+        stage: "nonprod",
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+        s3PrefixListId,
+        dynamodbPrefixListId,
+      }),
+    ).toThrow("redshiftMode");
+  });
+
+  it("creates encrypted runtime tables, FIFO queues, scoped grants, and bootstrap outputs", () => {
+    const template = Template.fromStack(
+      createStack("prod", {
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn:
+          "arn:aws:secretsmanager:ap-south-1:417675911859:secret:aster/prod/auth-session-AbCdEf",
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+        alarmTopicArn: "arn:aws:sns:ap-south-1:417675911859:aster-prod-alerts",
+      }),
+    );
+
+    template.resourceCountIs("AWS::DynamoDB::Table", 3);
+    template.hasResourceProperties("AWS::DynamoDB::Table", {
+      BillingMode: "PAY_PER_REQUEST",
+      DeletionProtectionEnabled: true,
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+      SSESpecification: Match.objectLike({ SSEEnabled: true }),
+      TimeToLiveSpecification: {
+        AttributeName: "ttl",
+        Enabled: true,
+      },
+    });
+    template.resourceCountIs("AWS::SQS::Queue", 4);
+    template.hasResourceProperties("AWS::SQS::Queue", {
+      FifoQueue: true,
+      KmsMasterKeyId: Match.anyValue(),
+      RedrivePolicy: Match.anyValue(),
+    });
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: Match.arrayWith(["sqs:SendMessage"]),
+            Resource: Match.anyValue(),
+          }),
+          Match.objectLike({
+            Action: Match.arrayWith(["redshift-data:ExecuteStatement"]),
+            Resource:
+              "arn:aws:redshift-serverless:ap-south-1:417675911859:workgroup/wg-prod",
+          }),
+        ]),
+      },
+    });
+
+    const serialized = JSON.stringify(template.toJSON());
+    expect(serialized).toContain("AuthTableName");
+    expect(serialized).toContain("GovernanceConfigTableName");
+    expect(serialized).toContain("ExportQueueUrl");
+    expect(serialized).toContain("ActionEmailQueueUrl");
+    expect(serialized).not.toContain("redshift-data:GetClusterCredentials");
+  });
+
+  it("requires provisioned Redshift secret auth and bounded governance rate limits", () => {
+    expect(() =>
+      nonprodConfig({
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+        redshiftMode: "provisioned",
+        redshiftWorkgroupName: "",
+        redshiftClusterIdentifier: "prod-cluster",
+        redshiftSecretArn: "",
+      }),
+    ).toThrow("redshiftSecretArn");
+    expect(() =>
+      nonprodConfig({
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+        governanceRateLimitMax: "0",
+      }),
+    ).toThrow("governanceRateLimitMax");
+    expect(() =>
+      nonprodConfig({
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+        governanceRateLimitWindowSeconds: "3601",
+      }),
+    ).toThrow("governanceRateLimitWindowSeconds");
+
+    const config = nonprodConfig({
+      apiRuntimeReady: true,
+      apiImageDigest: digest,
+      authSessionSecretArn,
+      albCertificateArn,
+      albOriginHostname,
+      albOriginHostedZoneId,
+      albOriginHostedZoneName,
+      redshiftMode: "provisioned",
+      redshiftWorkgroupName: "",
+      redshiftClusterIdentifier: "prod-cluster",
+      redshiftSecretArn,
+      governanceRateLimitMax: "12",
+      governanceRateLimitWindowSeconds: "120",
+    });
+
+    expect(config.runtime?.redshift).toEqual({
+      mode: "provisioned",
+      database: "astercc",
+      clusterIdentifier: "prod-cluster",
+      secretArn: redshiftSecretArn,
+    });
+    expect(config.runtime?.governanceRateLimit).toEqual({
+      maxRequests: 12,
+      windowSeconds: 120,
+    });
+  });
+
   it("adds managed WAF rule groups, rate limiting, and optional SNS alarm wiring in runtime mode", () => {
     const template = Template.fromStack(
       createStack("nonprod", {
@@ -578,7 +760,11 @@ describe("AsterFoundationStack", () => {
     template.hasResourceProperties("AWS::EC2::VPCEndpoint", {
       VpcEndpointType: "Gateway",
     });
-    expect(JSON.stringify(templateJson)).toContain(".s3");
+    const serialized = JSON.stringify(templateJson);
+    expect(serialized).toContain(".s3");
+    expect(serialized).toContain(".dynamodb");
+    expect(serialized).toContain(".sqs");
+    expect(serialized).toContain(".redshift-data");
 
     expect(
       egressResources.some(
@@ -673,6 +859,11 @@ function nonprodConfig(
     region: AUTHORITATIVE_REGION,
     stage: "nonprod",
     s3PrefixListId,
+    dynamodbPrefixListId,
+    redshiftMode: "serverless",
+    redshiftDatabase: "astercc",
+    redshiftWorkgroupName: "wg-prod",
+    redshiftSecretArn,
     ...overrides,
   });
 }
@@ -687,6 +878,11 @@ function prodConfig(
     webDomainNames: ["command.example.com"],
     cloudFrontCertificateArn,
     s3PrefixListId,
+    dynamodbPrefixListId,
+    redshiftMode: "serverless",
+    redshiftDatabase: "astercc",
+    redshiftWorkgroupName: "wg-prod",
+    redshiftSecretArn,
     ...overrides,
   });
 }

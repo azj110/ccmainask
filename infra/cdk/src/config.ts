@@ -17,6 +17,24 @@ export type RuntimeConfig = {
   albOriginHostedZoneId: string;
   albOriginHostedZoneName: string;
   s3PrefixListId: string;
+  dynamodbPrefixListId: string;
+  redshift:
+    | {
+        mode: "serverless";
+        database: string;
+        workgroupName: string;
+        secretArn: string;
+      }
+    | {
+        mode: "provisioned";
+        database: string;
+        clusterIdentifier: string;
+        secretArn: string;
+      };
+  governanceRateLimit: {
+    maxRequests: number;
+    windowSeconds: number;
+  };
   alarmTopicArn?: string;
 };
 
@@ -71,6 +89,23 @@ export function configFromContext(scope: Construct): FoundationConfig {
       "albOriginHostedZoneName",
     ),
     s3PrefixListId: readOptionalContext(scope, "s3PrefixListId"),
+    dynamodbPrefixListId: readOptionalContext(scope, "dynamodbPrefixListId"),
+    redshiftMode: readOptionalContext(scope, "redshiftMode"),
+    redshiftDatabase: readOptionalContext(scope, "redshiftDatabase"),
+    redshiftWorkgroupName: readOptionalContext(scope, "redshiftWorkgroupName"),
+    redshiftClusterIdentifier: readOptionalContext(
+      scope,
+      "redshiftClusterIdentifier",
+    ),
+    redshiftSecretArn: readOptionalContext(scope, "redshiftSecretArn"),
+    governanceRateLimitMax: readOptionalContext(
+      scope,
+      "governanceRateLimitMax",
+    ),
+    governanceRateLimitWindowSeconds: readOptionalContext(
+      scope,
+      "governanceRateLimitWindowSeconds",
+    ),
     alarmTopicArn: readOptionalContext(scope, "alarmTopicArn"),
     wafRateLimit: readOptionalContext(scope, "wafRateLimit"),
   });
@@ -90,6 +125,14 @@ export function buildFoundationConfig(input: {
   albOriginHostedZoneId?: string;
   albOriginHostedZoneName?: string;
   s3PrefixListId?: string;
+  dynamodbPrefixListId?: string;
+  redshiftMode?: string;
+  redshiftDatabase?: string;
+  redshiftWorkgroupName?: string;
+  redshiftClusterIdentifier?: string;
+  redshiftSecretArn?: string;
+  governanceRateLimitMax?: string;
+  governanceRateLimitWindowSeconds?: string;
   alarmTopicArn?: string;
   wafRateLimit?: number | string;
 }): FoundationConfig {
@@ -107,6 +150,15 @@ export function buildFoundationConfig(input: {
         albOriginHostedZoneId: input.albOriginHostedZoneId,
         albOriginHostedZoneName: input.albOriginHostedZoneName,
         s3PrefixListId: input.s3PrefixListId,
+        dynamodbPrefixListId: input.dynamodbPrefixListId,
+        redshiftMode: input.redshiftMode,
+        redshiftDatabase: input.redshiftDatabase,
+        redshiftWorkgroupName: input.redshiftWorkgroupName,
+        redshiftClusterIdentifier: input.redshiftClusterIdentifier,
+        redshiftSecretArn: input.redshiftSecretArn,
+        governanceRateLimitMax: input.governanceRateLimitMax,
+        governanceRateLimitWindowSeconds:
+          input.governanceRateLimitWindowSeconds,
         apiImageDigest: input.apiImageDigest,
         authSessionSecretArn: input.authSessionSecretArn,
         prod,
@@ -175,6 +227,14 @@ function buildRuntimeConfig(input: {
   albOriginHostedZoneId?: string;
   albOriginHostedZoneName?: string;
   s3PrefixListId?: string;
+  dynamodbPrefixListId?: string;
+  redshiftMode?: string;
+  redshiftDatabase?: string;
+  redshiftWorkgroupName?: string;
+  redshiftClusterIdentifier?: string;
+  redshiftSecretArn?: string;
+  governanceRateLimitMax?: string;
+  governanceRateLimitWindowSeconds?: string;
   apiImageDigest?: string;
   authSessionSecretArn?: string;
   prod: boolean;
@@ -220,6 +280,22 @@ function buildRuntimeConfig(input: {
   if (!/^pl-[a-f0-9]{8,}$/.test(s3PrefixListId)) {
     throw new Error("s3PrefixListId must be an AWS managed prefix list ID");
   }
+  const dynamodbPrefixListId = assertRequiredValue(
+    input.dynamodbPrefixListId,
+    "dynamodbPrefixListId is required when apiRuntimeReady=true",
+  );
+  if (!/^pl-[a-f0-9]{8,}$/.test(dynamodbPrefixListId)) {
+    throw new Error(
+      "dynamodbPrefixListId must be an AWS managed prefix list ID",
+    );
+  }
+  const redshift = buildRedshiftRuntimeConfig(input);
+  const governanceRateLimit = {
+    maxRequests: parseGovernanceRateLimitMax(input.governanceRateLimitMax),
+    windowSeconds: parseGovernanceRateLimitWindowSeconds(
+      input.governanceRateLimitWindowSeconds,
+    ),
+  };
 
   if (input.prod && !input.alarmTopicArn) {
     throw new Error(
@@ -238,8 +314,124 @@ function buildRuntimeConfig(input: {
     albOriginHostedZoneId,
     albOriginHostedZoneName,
     s3PrefixListId,
+    dynamodbPrefixListId,
+    redshift,
+    governanceRateLimit,
     alarmTopicArn: input.alarmTopicArn,
   };
+}
+
+function buildRedshiftRuntimeConfig(input: {
+  account: string;
+  region: string;
+  redshiftMode?: string;
+  redshiftDatabase?: string;
+  redshiftWorkgroupName?: string;
+  redshiftClusterIdentifier?: string;
+  redshiftSecretArn?: string;
+}): RuntimeConfig["redshift"] {
+  const mode = assertRequiredValue(
+    input.redshiftMode,
+    "redshiftMode is required when apiRuntimeReady=true",
+  );
+  if (mode !== "serverless" && mode !== "provisioned") {
+    throw new Error("redshiftMode must be serverless or provisioned");
+  }
+  const database = assertRequiredValue(
+    input.redshiftDatabase,
+    "redshiftDatabase is required when apiRuntimeReady=true",
+  );
+  if (!/^[A-Za-z][A-Za-z0-9_$]{0,126}$/.test(database)) {
+    throw new Error("redshiftDatabase must be a concrete database name");
+  }
+
+  if (mode === "serverless") {
+    const workgroupName = assertRequiredValue(
+      input.redshiftWorkgroupName,
+      "redshiftWorkgroupName is required for serverless runtime",
+    );
+    if (!/^[A-Za-z0-9_.-]{3,128}$/.test(workgroupName)) {
+      throw new Error("redshiftWorkgroupName must be concrete");
+    }
+    const secretArn = assertRequiredValue(
+      input.redshiftSecretArn,
+      "redshiftSecretArn is required for serverless runtime",
+    );
+    assertSecretArn(
+      secretArn,
+      input.account,
+      input.region,
+      "redshiftSecretArn",
+    );
+    if (input.redshiftClusterIdentifier) {
+      throw new Error(
+        "serverless runtime must not set provisioned Redshift identifiers",
+      );
+    }
+    return { mode, database, workgroupName, secretArn };
+  }
+
+  const clusterIdentifier = assertRequiredValue(
+    input.redshiftClusterIdentifier,
+    "redshiftClusterIdentifier is required for provisioned runtime",
+  );
+  if (!/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(clusterIdentifier)) {
+    throw new Error("redshiftClusterIdentifier must be concrete");
+  }
+  if (input.redshiftWorkgroupName) {
+    throw new Error(
+      "provisioned runtime must not set serverless Redshift workgroup",
+    );
+  }
+  const secretArn = assertRequiredValue(
+    input.redshiftSecretArn,
+    "redshiftSecretArn is required for provisioned runtime",
+  );
+  assertSecretArn(secretArn, input.account, input.region, "redshiftSecretArn");
+  return {
+    mode,
+    database,
+    clusterIdentifier,
+    secretArn,
+  };
+}
+
+function parseGovernanceRateLimitMax(value: string | undefined): number {
+  if (value === undefined) {
+    return 30;
+  }
+  const parsed = Number.parseInt(value, 10);
+  if (
+    !Number.isInteger(parsed) ||
+    String(parsed) !== value ||
+    parsed < 1 ||
+    parsed > 200
+  ) {
+    throw new Error(
+      "governanceRateLimitMax must be an integer between 1 and 200",
+    );
+  }
+  return parsed;
+}
+
+function parseGovernanceRateLimitWindowSeconds(
+  value: string | undefined,
+): number {
+  if (value === undefined) {
+    return 60;
+  }
+  const parsed = Number.parseInt(value, 10);
+  if (
+    !Number.isInteger(parsed) ||
+    String(parsed) !== value ||
+    parsed < 10 ||
+    parsed > 3600
+  ) {
+    throw new Error(
+      "governanceRateLimitWindowSeconds must be an integer between 10 and 3600",
+    );
+  }
+  return parsed;
 }
 
 function assertRequiredValue(
@@ -262,6 +454,7 @@ function assertSecretArn(
   secretArn: string,
   account: string,
   region: string,
+  label = "authSessionSecretArn",
 ): void {
   const prefix = `arn:aws:secretsmanager:${region}:${account}:secret:`;
   if (
@@ -269,7 +462,7 @@ function assertSecretArn(
     !/-[A-Za-z0-9]{6}$/.test(secretArn.slice(prefix.length))
   ) {
     throw new Error(
-      "authSessionSecretArn must be a complete Secrets Manager ARN in the configured account and region",
+      `${label} must be a complete Secrets Manager ARN in the configured account and region`,
     );
   }
 }
