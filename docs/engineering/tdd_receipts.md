@@ -1,5 +1,12 @@
 # TDD Receipts
 
+## M8 release gate Windows command hotfix - 2026-08-27
+
+- Real clean-main release generation initially failed before gates with `npm --version failed`; bare `npm` and then `npm.cmd` could not run under Windows `spawnSync(..., shell:false)`.
+- Fix: Windows npm/npx commands execute through `process.execPath` plus the absolute `npm_execpath`/sibling `npx-cli.js`; non-Windows, Git, Docker, and Node remain direct; shell stays disabled; error text exposes command name/status only.
+- Parent focused tests: `22` deployment gate tests passed. Actual npm-context probe returned npm `11.9.0`, a `40`-character commit, and boolean clean-tree state. Direct Node without npm context fails closed.
+- Independent static/no-write review passed all code criteria; its overall verdict was FAIL only because the read-only sandbox could not create Vitest/Vite temp files (`EPERM`). Parent execution is the test evidence.
+
 ## M5 partition-3 Reports and Settings draft surfaces - 2026-08-27
 
 - Scope: implemented local draft/preview-only Reports, Settings, and Conversion configuration surfaces for the `27` partition-3 interactions. No API, persistence, export, email, admin write, storage, clipboard, or governed action was enabled.
