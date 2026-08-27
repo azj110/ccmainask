@@ -8,6 +8,15 @@ import { preflightMigrationDirectory } from "./redshift-migration-gate.mjs";
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
 const shaPattern = /^[a-f0-9]{64}$/;
 const commitPattern = /^[a-f0-9]{40}$/;
+const spawnMaxBuffer = 128 * 1024 * 1024;
+const allowedSpawnErrorCodes = new Set([
+  "EACCES",
+  "ENOENT",
+  "ENOBUFS",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UNKNOWN",
+]);
 
 export async function buildReleaseEvidence(input = {}, deps = {}) {
   const root = input.root ?? process.cwd();
@@ -22,7 +31,8 @@ export async function buildReleaseEvidence(input = {}, deps = {}) {
     commandResultText(await commandRunner(["git", "rev-parse", "HEAD"]));
   const cleanTree =
     input.cleanTree ??
-    commandResultText(await commandRunner(["git", "status", "--porcelain"])) === "";
+    commandResultText(await commandRunner(["git", "status", "--porcelain"])) ===
+      "";
   const migrationManifest =
     input.migrationManifest ??
     (await preflightMigrationDirectory({
@@ -249,14 +259,14 @@ async function runLocalEvidenceCommands(root, runner) {
     secretScan: ["npm", "run", "scan:secrets"],
     historyScan: ["node", "scripts/security/history-secret-scan.mjs", "--json"],
     npmAudit: ["npm", "audit", "--omit=dev"],
-    npmSbom: ["npm", "sbom", "--json"],
+    npmSbom: ["npm", "sbom", "--sbom-format", "cyclonedx"],
   };
   const checks = {};
   for (const [key, command] of Object.entries(commands)) {
     const receipt = await runner(command, { cwd: root, shell: false });
     checks[key] = receiptEvidence(receipt);
     if (key === "dockerBuild") {
-      checks[key].imageTag = command[4];
+      checks[key].imageTag = command[3];
     }
   }
   return checks;
@@ -356,7 +366,11 @@ export function resolveExecutable(command, options = {}) {
   const env = options.env ?? process.env;
   const processExecPath = options.processExecPath ?? process.execPath;
   if ((command === "npm" || command === "npx") && platform === "win32") {
-    const script = resolveNpmCliScript(command, env?.npm_execpath, processExecPath);
+    const script = resolveNpmCliScript(
+      command,
+      env?.npm_execpath,
+      processExecPath,
+    );
     if (!script) {
       return {
         executable: processExecPath,
@@ -388,7 +402,10 @@ function resolveNpmCliScript(command, npmExecPath, processExecPath) {
   if (typeof processExecPath !== "string" || !processExecPath) {
     return undefined;
   }
-  if (!path.isAbsolute(normalizedPath) || !normalizedPath.toLowerCase().endsWith(".js")) {
+  if (
+    !path.isAbsolute(normalizedPath) ||
+    !normalizedPath.toLowerCase().endsWith(".js")
+  ) {
     return undefined;
   }
   if (command === "npx") {
@@ -410,8 +427,13 @@ function commandResultText(value) {
   return "";
 }
 
-async function runSyncCommand(command, options = {}) {
-  const { spawnSync } = await import("node:child_process");
+export function decideGeneratedLocalExitCode(validation) {
+  return validation?.localCommandStatus === "passed" ? 0 : 1;
+}
+
+export async function runSyncCommand(command, options = {}) {
+  const spawnSync =
+    options.spawnSync ?? (await import("node:child_process")).spawnSync;
   const [rawCommand, ...args] = command;
   const {
     executable,
@@ -435,15 +457,18 @@ async function runSyncCommand(command, options = {}) {
     const result = spawnSync(executable, [...argsPrefix, ...args], {
       cwd: options.cwd,
       encoding: "utf8",
+      maxBuffer: spawnMaxBuffer,
       shell: false,
     });
     const commandName = displayName;
     if (result.error) {
+      const errorCode = safeSpawnErrorCode(result.error);
       return {
         commandName,
         status: result.status ?? 1,
+        errorCode,
         stdout: "",
-        stderr: `${commandName} failed with status ${result.status ?? 1}`,
+        stderr: `${commandName} failed with error ${errorCode}`,
       };
     }
     return {
@@ -460,6 +485,14 @@ async function runSyncCommand(command, options = {}) {
       stderr: `${displayName} failed with status 1`,
     };
   }
+}
+
+function safeSpawnErrorCode(error) {
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String(error.code)
+      : "UNKNOWN";
+  return allowedSpawnErrorCodes.has(code) ? code : "UNKNOWN";
 }
 
 function sha256(value) {
@@ -485,6 +518,7 @@ async function main() {
     process.stdout.write(
       `${JSON.stringify({ evidence, validation: report }, null, 2)}\n`,
     );
+    process.exitCode = decideGeneratedLocalExitCode(report);
     return;
   }
   const evidence = JSON.parse(await readFile(args.evidence, "utf8"));
