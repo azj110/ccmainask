@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
-import { DEFAULT_SHELL_STATE } from "../../apps/web/src/shell/url-state.js";
+import { createDefaultShellState } from "../../apps/web/src/shell/url-state.js";
+import { E2E_FIXED_NOW_ISO } from "./fixture.js";
 
 export const E2E_USERNAME = "m4.e2e.operator";
 export const E2E_PHRASE = "m4 browser api policy data e2e only";
@@ -28,30 +29,33 @@ export const ADMIN_E2E_CREDENTIALS: E2ECredentials = {
   password: E2E_ADMIN_PHRASE,
 };
 
+export const E2E_SHELL_STATE = createDefaultShellState(
+  new Date(E2E_FIXED_NOW_ISO),
+);
+
 export function getDefaultSummaryPath(): string {
   const searchParams = new URLSearchParams();
 
   searchParams.set("orgId", "aster-india");
-  searchParams.set("clusterId", DEFAULT_SHELL_STATE.cluster ?? "");
-  searchParams.set("period", DEFAULT_SHELL_STATE.period);
-  searchParams.set("from", DEFAULT_SHELL_STATE.from);
-  searchParams.set("to", DEFAULT_SHELL_STATE.to);
+  searchParams.set("clusterId", E2E_SHELL_STATE.cluster ?? "");
+  searchParams.set("period", E2E_SHELL_STATE.period);
+  searchParams.set("from", E2E_SHELL_STATE.from);
+  searchParams.set("to", E2E_SHELL_STATE.to);
   searchParams.set("caseMix", "All");
 
-  return `/api/units/${DEFAULT_SHELL_STATE.unit}/operational-summary?${searchParams.toString()}`;
+  return `/api/units/${E2E_SHELL_STATE.unit}/operational-summary?${searchParams.toString()}`;
 }
 
 function isDefaultSummaryResponse(urlText: string): boolean {
   const url = new URL(urlText);
 
   return (
-    url.pathname ===
-      `/api/units/${DEFAULT_SHELL_STATE.unit}/operational-summary` &&
+    url.pathname === `/api/units/${E2E_SHELL_STATE.unit}/operational-summary` &&
     url.searchParams.get("orgId") === "aster-india" &&
-    url.searchParams.get("clusterId") === DEFAULT_SHELL_STATE.cluster &&
-    url.searchParams.get("period") === DEFAULT_SHELL_STATE.period &&
-    url.searchParams.get("from") === DEFAULT_SHELL_STATE.from &&
-    url.searchParams.get("to") === DEFAULT_SHELL_STATE.to &&
+    url.searchParams.get("clusterId") === E2E_SHELL_STATE.cluster &&
+    url.searchParams.get("period") === E2E_SHELL_STATE.period &&
+    url.searchParams.get("from") === E2E_SHELL_STATE.from &&
+    url.searchParams.get("to") === E2E_SHELL_STATE.to &&
     url.searchParams.get("caseMix") === "All"
   );
 }

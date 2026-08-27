@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture.js";
 import {
   ADMIN_E2E_CREDENTIALS,
   REPORTS_E2E_CREDENTIALS,
