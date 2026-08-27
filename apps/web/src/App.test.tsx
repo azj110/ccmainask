@@ -1,4 +1,5 @@
 import type { OperationalSummaryResponse, Principal } from "@aster/contracts";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { AppScreen, createAppRuntime, type AppRuntime } from "./secure-app.js";
@@ -459,13 +460,145 @@ describe("Aster secure operational summary app", () => {
     const submit = runtime.submitLogin();
     await flushMicrotasks();
 
-    void runtime.logout();
+    const logoutOperation = runtime.logout();
     await flushMicrotasks();
     expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
     expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
     expect(runtime.getSnapshot().auth.principal).toBeNull();
     expect(runtime.getSnapshot().login.password).toBe("");
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
+
+    login.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await submit;
+    await flushMicrotasks();
+    logout.resolve(new Response(null, { status: 204 }));
+    await logoutOperation;
+
+    const html = renderApp(runtime);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/login",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
     expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).not.toContain("Test Operator");
+    expect(html).not.toContain("14.5");
+  });
+
+  it("does not send a same-turn queued login after logout intent", async () => {
+    const login = deferredResponse();
+    const logout = deferredResponse();
+    const calls: FetchCall[] = [];
+    const fetchMock: typeof fetch = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        calls.push({ url, init });
+
+        if (url === "/auth/session") {
+          return createResponse({ error: "unauthenticated" }, 401);
+        }
+
+        if (url === "/auth/login") {
+          return login.promise;
+        }
+
+        if (url === "/auth/logout") {
+          return logout.promise;
+        }
+
+        if (url.includes("/api/units/HITECH/operational-summary")) {
+          return createResponse(createSummaryResponse(), 200);
+        }
+
+        throw new Error(`Unexpected fetch: ${url}`);
+      },
+    );
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+
+    const submit = runtime.submitLogin();
+    const logoutOperation = runtime.logout();
+    await flushMicrotasks();
+    const urlsBeforeSettling = calls.map((call) => call.url);
+
+    login.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    logout.resolve(new Response(null, { status: 204 }));
+    await submit;
+    await logoutOperation;
+    await flushMicrotasks();
+
+    const html = renderApp(runtime);
+    expect(urlsBeforeSettling).toEqual(["/auth/session", "/auth/logout"]);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().login.password).toBe("");
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).not.toContain("Test Operator");
+    expect(html).not.toContain("14.5");
+  });
+
+  it("sends logout only after the pending login response has settled", async () => {
+    const login = deferredResponse();
+    const logout = deferredResponse();
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+      () => login.promise,
+      () => logout.promise,
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+    const submit = runtime.submitLogin();
+    await flushMicrotasks();
+
+    const logoutOperation = runtime.logout();
+    await flushMicrotasks();
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/login",
+    ]);
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().login.password).toBe("");
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
 
     login.resolve(
       new Response(JSON.stringify({ principal: createPrincipal() }), {
@@ -476,27 +609,149 @@ describe("Aster secure operational summary app", () => {
     await submit;
     await flushMicrotasks();
 
-    const html = renderApp(runtime);
     expect(calls.map((call) => call.url)).toEqual([
       "/auth/session",
       "/auth/login",
       "/auth/logout",
     ]);
-    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
     expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
-    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
+
+    logout.resolve(new Response(null, { status: 204 }));
+    await logoutOperation;
+
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
     expect(runtime.getSnapshot().summary.status).toBe("idle");
-    expect(html).not.toContain("Test Operator");
-    expect(html).not.toContain("14.5");
   });
 
-  it("does not let a stale logout 204 overwrite a newer login operation", async () => {
-    const firstLogout = deferredResponse();
+  it("blocks login while logout revocation is pending and unlocks after it settles", async () => {
+    const logout = deferredResponse();
     const login = deferredResponse();
     const { fetchMock, calls } = createQueuedFetch([
       () => createResponse({ error: "unauthenticated" }, 401),
-      () => firstLogout.promise,
+      () => logout.promise,
       () => login.promise,
+      () => createResponse(createSummaryResponse(), 200),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    const logoutOperation = runtime.logout();
+    await flushMicrotasks();
+
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+    await runtime.submitLogin();
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
+
+    logout.resolve(new Response(null, { status: 204 }));
+    await logoutOperation;
+    const submit = runtime.submitLogin();
+    await flushMicrotasks();
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+      "/auth/login",
+    ]);
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
+
+    login.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await submit;
+  });
+
+  it("returns the same pending logout operation for duplicate logout calls", async () => {
+    const logout = deferredResponse();
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+      () => logout.promise,
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+
+    const firstLogout = runtime.logout();
+    const secondLogout = runtime.logout();
+    await flushMicrotasks();
+
+    expect(secondLogout).toBe(firstLogout);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
+
+    logout.resolve(new Response(null, { status: 204 }));
+    await firstLogout;
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
+  });
+
+  it("deduplicates repeated login submits while the login request is pending", async () => {
+    const login = deferredResponse();
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+      () => login.promise,
+      () => createResponse(createSummaryResponse(), 200),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+
+    const firstSubmit = runtime.submitLogin();
+    const secondSubmit = runtime.submitLogin();
+    await flushMicrotasks();
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/login",
+    ]);
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
+
+    login.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await firstSubmit;
+    await secondSubmit;
+  });
+
+  it("keeps login blocked while a stale logout operation is pending", async () => {
+    const firstLogout = deferredResponse();
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+      () => firstLogout.promise,
+      () => createResponse({ principal: createPrincipal() }, 200),
       () => createResponse(createSummaryResponse(), 200),
     ]);
     const runtime = createAppRuntime({
@@ -514,17 +769,15 @@ describe("Aster secure operational summary app", () => {
     const submit = runtime.submitLogin();
     await flushMicrotasks();
 
-    login.resolve(
-      new Response(JSON.stringify({ principal: createPrincipal() }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
     await submit;
     await flushMicrotasks();
 
     firstLogout.resolve(new Response(null, { status: 204 }));
     await staleLogout;
+    await flushMicrotasks();
+    const unlockedSubmit = runtime.submitLogin();
+    await flushMicrotasks();
+    await unlockedSubmit;
     await flushMicrotasks();
 
     const html = renderApp(runtime);
@@ -542,6 +795,344 @@ describe("Aster secure operational summary app", () => {
     expect(runtime.getSnapshot().summary.status).toBe("success");
     expect(html).toContain("Test Operator");
     expect(html).toContain("14.5");
+  });
+
+  it("serializes logout requested by the first synchronous login emit", async () => {
+    const login = deferredResponse();
+    const logout = deferredResponse();
+    const calls: FetchCall[] = [];
+    const fetchMock: typeof fetch = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        calls.push({ url, init });
+
+        if (url === "/auth/session") {
+          return createResponse({ error: "unauthenticated" }, 401);
+        }
+
+        if (url === "/auth/login") {
+          return login.promise;
+        }
+
+        if (url === "/auth/logout") {
+          return logout.promise;
+        }
+
+        throw new Error(`Unexpected fetch: ${url}`);
+      },
+    );
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    let didRequestLogout = false;
+    let reentrantLogout: Promise<void> | null = null;
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+    runtime.subscribe(() => {
+      const snapshot = runtime.getSnapshot();
+      if (
+        !didRequestLogout &&
+        snapshot.auth.status === "unauthenticated" &&
+        snapshot.auth.message === null &&
+        snapshot.login.isSubmitting
+      ) {
+        didRequestLogout = true;
+        reentrantLogout = runtime.logout();
+      }
+    });
+
+    const submit = runtime.submitLogin();
+    await flushMicrotasks();
+
+    expect(didRequestLogout).toBe(true);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/login",
+    ]);
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().login.password).toBe("");
+
+    login.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await submit;
+    await flushMicrotasks();
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/login",
+      "/auth/logout",
+    ]);
+
+    logout.resolve(new Response(null, { status: 204 }));
+    await reentrantLogout;
+
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
+  });
+
+  it("deduplicates login and logout requested by the synchronous logout purge emit", async () => {
+    const logout = deferredResponse();
+    const login = deferredResponse();
+    const calls: FetchCall[] = [];
+    const fetchMock: typeof fetch = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        calls.push({ url, init });
+
+        if (url === "/auth/session") {
+          return createResponse({ error: "unauthenticated" }, 401);
+        }
+
+        if (url === "/auth/logout") {
+          return logout.promise;
+        }
+
+        if (url === "/auth/login") {
+          return login.promise;
+        }
+
+        throw new Error(`Unexpected fetch: ${url}`);
+      },
+    );
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    let didReenter = false;
+    let reentrantLogin: Promise<void> | null = null;
+    let duplicateLogout: Promise<void> | null = null;
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+    runtime.subscribe(() => {
+      const snapshot = runtime.getSnapshot();
+      if (!didReenter && snapshot.auth.message === "logout_unconfirmed") {
+        didReenter = true;
+        runtime.updatePassword("test passphrase only");
+        reentrantLogin = runtime.submitLogin();
+        duplicateLogout = runtime.logout();
+      }
+    });
+
+    const firstLogout = runtime.logout();
+    await flushMicrotasks();
+
+    expect(didReenter).toBe(true);
+    expect(duplicateLogout).toBe(firstLogout);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
+
+    logout.resolve(new Response(null, { status: 204 }));
+    await firstLogout;
+    await duplicateLogout;
+    await reentrantLogin;
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
+  });
+
+  it("allows a login chained from duplicate logout after logout cleanup", async () => {
+    const logout = deferredResponse();
+    const login = deferredResponse();
+    const calls: FetchCall[] = [];
+    const fetchMock: typeof fetch = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        calls.push({ url, init });
+
+        if (url === "/auth/session") {
+          return createResponse({ error: "unauthenticated" }, 401);
+        }
+
+        if (url === "/auth/logout") {
+          return logout.promise;
+        }
+
+        if (url === "/auth/login") {
+          return login.promise;
+        }
+
+        if (url.includes("/api/units/HITECH/operational-summary")) {
+          return createResponse(createSummaryResponse(), 200);
+        }
+
+        throw new Error(`Unexpected fetch: ${url}`);
+      },
+    );
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    let didReenter = false;
+    let duplicateLogout: Promise<void> | null = null;
+    let chainedLogin: Promise<void> | null = null;
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+    runtime.subscribe(() => {
+      const snapshot = runtime.getSnapshot();
+      if (!didReenter && snapshot.auth.message === "logout_unconfirmed") {
+        didReenter = true;
+        duplicateLogout = runtime.logout();
+        chainedLogin = duplicateLogout.then(() => {
+          runtime.updatePassword("test passphrase only");
+          return runtime.submitLogin();
+        });
+      }
+    });
+
+    const firstLogout = runtime.logout();
+    await flushMicrotasks();
+
+    expect(didReenter).toBe(true);
+    expect(duplicateLogout).toBe(firstLogout);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+
+    logout.resolve(new Response(null, { status: 204 }));
+    await flushMicrotasks();
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+      "/auth/login",
+    ]);
+
+    login.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await firstLogout;
+    await duplicateLogout;
+    await chainedLogin;
+    await flushMicrotasks();
+
+    const urls = calls.map((call) => call.url);
+    expect(urls).toEqual([
+      "/auth/session",
+      "/auth/logout",
+      "/auth/login",
+      expect.stringContaining("/api/units/HITECH/operational-summary"),
+    ]);
+    expect(urls.filter((url) => url === "/auth/login")).toHaveLength(1);
+    expect(runtime.getSnapshot().auth.status).toBe("authenticated");
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
+  });
+
+  it("refuses bootstrap requested by the synchronous logout purge emit", async () => {
+    const logout = deferredResponse();
+    const calls: FetchCall[] = [];
+    const fetchMock: typeof fetch = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        calls.push({ url, init });
+
+        if (url === "/auth/session") {
+          return createResponse({ error: "unauthenticated" }, 401);
+        }
+
+        if (url === "/auth/logout") {
+          return logout.promise;
+        }
+
+        throw new Error(`Unexpected fetch: ${url}`);
+      },
+    );
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    let didBootstrap = false;
+    let reentrantBootstrap: Promise<void> | null = null;
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.subscribe(() => {
+      const snapshot = runtime.getSnapshot();
+      if (!didBootstrap && snapshot.auth.message === "logout_unconfirmed") {
+        didBootstrap = true;
+        reentrantBootstrap = runtime.bootstrapSession();
+      }
+    });
+
+    const logoutOperation = runtime.logout();
+    await flushMicrotasks();
+
+    expect(didBootstrap).toBe(true);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(true);
+
+    logout.resolve(new Response(null, { status: 204 }));
+    await logoutOperation;
+    await reentrantBootstrap;
+    await flushMicrotasks();
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
+  });
+
+  it("does not discard mutation cleanup through a rejecting finally child", () => {
+    const source = readFileSync(new URL("./secure-app.tsx", import.meta.url), {
+      encoding: "utf8",
+    });
+
+    expect(source).not.toMatch(/void\s+\w+Mutation\.finally\(/);
   });
 
   it("shows a generic login failure and clears the password field", async () => {
