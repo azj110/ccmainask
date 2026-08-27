@@ -1,5 +1,15 @@
 # TDD Receipts
 
+## M5 interaction implementation-gap ledger - 2026-08-27
+
+- RED command: `npx.cmd vitest run scripts/product-truth/m5-interaction-gap-ledger.test.ts`
+- RED result: exit `1`; the new validator-facing test failed because `docs/product_truth/m5_interaction_implementation_ledger.csv` was absent (`expected false to be true`), before any implementation-gap ledger or validator was added.
+- GREEN focused command: `npx.cmd vitest run scripts/product-truth/m5-interaction-gap-ledger.test.ts`
+- GREEN focused result: exit `0`; `6` validator tests passed for missing row, duplicate ID, unknown status, missing evidence/gap, source mismatch, and the real ledger.
+- GREEN ledger validation: `node scripts/product-truth/m5-interaction-gap-ledger.mjs` exited `0`; `204` rows, final reviewed status totals `conforming=4`, `partial=31`, `missing=169`. The initial 41 `REPLACED-SECURELY` rows were corrected from `intentionally_blocked` to `missing` because the insecure prototype is blocked but its governed replacement remains required.
+- GREEN product-truth flow: `npm.cmd run test:data` exited `0`; `4` product-truth/security suites passed with `15` tests.
+- GREEN gates: `npm.cmd test`, `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd run build`, `npm.cmd run format:check`, `npm.cmd run validate:product-truth`, `npm.cmd run scan:secrets`, and `npm.cmd run diff:check` all exited `0`.
+
 ## Initial foundation attempt — 2026-08-27
 
 Status: superseded by the verified 2026-08-27 reruns below. These entries are preserved as historical record only.

@@ -17,7 +17,7 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "format:check": "prettier . --check",
-    "test:data": "vitest run scripts/product-truth/metric-contracts.test.ts scripts/product-truth/interaction-ledger.test.ts scripts/security/secret-scan.test.ts",
+    "test:data": "vitest run scripts/product-truth/metric-contracts.test.ts scripts/product-truth/interaction-ledger.test.ts scripts/product-truth/m5-interaction-gap-ledger.test.ts scripts/security/secret-scan.test.ts",
     "test:integration": "vitest run packages/contracts/test/contracts.test.ts packages/rules/src/rules.test.ts apps/api/test/app.test.ts apps/web/src/App.test.tsx",
     "pretest:e2e": "npm run build",
     "test:e2e": "node node_modules/@playwright/test/cli.js test --config=playwright.config.mjs tests/e2e",
