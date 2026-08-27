@@ -932,7 +932,16 @@ export class DynamoGovernanceConfigRepository
     ) {
       return null;
     }
-    return parsed.data;
+    return {
+      reportId: parsed.data.reportId,
+      allowedFormats: parsed.data.allowedFormats,
+      containsPhi: parsed.data.containsPhi,
+      enabled: parsed.data.enabled,
+      effectiveFrom: parsed.data.effectiveFrom,
+      effectiveUntil: parsed.data.effectiveUntil,
+      providerTemplateId: parsed.data.providerTemplateId,
+      recipientGroupId: parsed.data.recipientGroupId,
+    };
   }
 
   async findActionEmailConfig(request: {
@@ -964,7 +973,15 @@ export class DynamoGovernanceConfigRepository
     ) {
       return null;
     }
-    return parsed.data;
+    return {
+      actionId: parsed.data.actionId,
+      containsPatientDetail: parsed.data.containsPatientDetail,
+      enabled: parsed.data.enabled,
+      effectiveFrom: parsed.data.effectiveFrom,
+      effectiveUntil: parsed.data.effectiveUntil,
+      providerTemplateId: parsed.data.providerTemplateId,
+      recipientGroupId: parsed.data.recipientGroupId,
+    };
   }
 
   private async clientSend(

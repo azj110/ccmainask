@@ -100,6 +100,44 @@ describe("m7 governance orchestration", () => {
     expect(ports.provider.actionEmailCalls).toEqual([]);
   });
 
+  it("rejects malformed governance config before sensitivity authorization or provider work", async () => {
+    const ports = recordingPorts();
+    const service = createGovernanceService(ports);
+
+    ports.config.exportConfigs.set("download-conversion-report", {
+      ...ports.config.exportConfigs.get("download-conversion-report")!,
+      containsPhi: "false",
+    } as unknown as Parameters<typeof ports.config.exportConfigs.set>[1]);
+    await expect(
+      service.requestExport(governedPrincipal(), exportRequest()),
+    ).resolves.toEqual({ ok: false, code: "not_found" });
+
+    ports.config.actionEmailConfigs.set("email-owner", {
+      ...ports.config.actionEmailConfigs.get("email-owner")!,
+      containsPatientDetail: "false",
+    } as unknown as Parameters<typeof ports.config.actionEmailConfigs.set>[1]);
+    await expect(
+      service.requestActionEmail(governedPrincipal(), actionEmailRequest()),
+    ).resolves.toEqual({ ok: false, code: "not_found" });
+
+    expect(ports.journal.events).toEqual([]);
+    expect(ports.provider.exportCalls).toEqual([]);
+    expect(ports.provider.actionEmailCalls).toEqual([]);
+  });
+
+  it("rejects mismatched action config identity before provider work", async () => {
+    const ports = recordingPorts();
+    const service = createGovernanceService(ports);
+
+    ports.config.returnMismatchedActionId = true;
+
+    await expect(
+      service.requestActionEmail(governedPrincipal(), actionEmailRequest()),
+    ).resolves.toEqual({ ok: false, code: "not_found" });
+    expect(ports.journal.events).toEqual([]);
+    expect(ports.provider.actionEmailCalls).toEqual([]);
+  });
+
   it("denies PHI exports unless the principal has explicit permission and capability scope", async () => {
     const ports = recordingPorts();
     ports.config.exportConfigs.set("patient-detail-export", {
@@ -457,6 +495,46 @@ describe("m7 governance orchestration", () => {
     expect(result).toEqual({ ok: false, code: "not_found" });
   });
 
+  it("rejects cross-actor job records returned from the journal before policy evaluation", async () => {
+    const ports = recordingPorts();
+    const service = createGovernanceService(ports);
+    const created = await service.requestExport(
+      governedPrincipal(),
+      exportRequest(),
+    );
+    if (!created.ok) {
+      throw new Error("fixture export failed");
+    }
+    ports.journal.returnCrossActorStatus = true;
+
+    const result = await service.getExportStatus(
+      governedPrincipal({ userId: "same-scope-other-user" }),
+      created.job.jobId,
+    );
+
+    expect(result).toEqual({ ok: false, code: "not_found" });
+  });
+
+  it("rejects malformed job records returned from the journal before policy evaluation", async () => {
+    const ports = recordingPorts();
+    const service = createGovernanceService(ports);
+    const created = await service.requestActionEmail(
+      governedPrincipal(),
+      actionEmailRequest(),
+    );
+    if (!created.ok) {
+      throw new Error("fixture action email failed");
+    }
+    ports.journal.returnMalformedStatus = true;
+
+    const result = await service.getActionEmailStatus(
+      governedPrincipal(),
+      created.job.jobId,
+    );
+
+    expect(result).toEqual({ ok: false, code: "not_found" });
+  });
+
   it("fails closed when required production ports are absent", () => {
     expect(() =>
       createGovernanceService({
@@ -493,6 +571,7 @@ class RecordingConfigRepository implements GovernanceConfigRepository {
   readonly exportLookups: unknown[] = [];
   readonly actionEmailLookups: unknown[] = [];
   returnMismatchedExportId = false;
+  returnMismatchedActionId = false;
   readonly exportConfigs = new Map([
     [
       "download-conversion-report",
@@ -541,7 +620,10 @@ class RecordingConfigRepository implements GovernanceConfigRepository {
       request && typeof request === "object" && "actionId" in request
         ? String(request.actionId)
         : "";
-    return this.actionEmailConfigs.get(actionId) ?? null;
+    const config = this.actionEmailConfigs.get(actionId) ?? null;
+    return config && this.returnMismatchedActionId
+      ? { ...config, actionId: "different-action" }
+      : config;
   }
 }
 
@@ -553,6 +635,8 @@ class RecordingGovernanceJournal implements GovernanceJournalStore {
   failAccepted = false;
   failProviderFailed = false;
   returnMismatchedExistingRequestHash = false;
+  returnCrossActorStatus = false;
+  returnMalformedStatus = false;
 
   constructor(private readonly sequence: string[]) {}
 
@@ -591,7 +675,25 @@ class RecordingGovernanceJournal implements GovernanceJournalStore {
     actorUserId: string,
   ) {
     const job = this.byJobId.get(jobId);
-    return job?.kind === kind && job.actorUserId === actorUserId ? job : null;
+    if (!job || job.kind !== kind) {
+      return null;
+    }
+    if (this.returnCrossActorStatus) {
+      return job;
+    }
+    if (this.returnMalformedStatus) {
+      if (job.kind === "action_email") {
+        return {
+          ...job,
+          containsPatientDetail: "false",
+        } as unknown as GovernanceJobRecord;
+      }
+      return {
+        ...job,
+        containsPhi: "false",
+      } as unknown as GovernanceJobRecord;
+    }
+    return job.actorUserId === actorUserId ? job : null;
   }
 
   async persistAcceptedWithAudit(

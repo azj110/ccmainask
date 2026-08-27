@@ -462,7 +462,7 @@ export function createCookieConfig(
     name: "aster_sid",
     httpOnly: true,
     secure: env === "production",
-    sameSite: "lax",
+    sameSite: env === "production" ? "strict" : "lax",
     maxAgeSeconds: 60 * 60 * 8,
     path: "/",
   });

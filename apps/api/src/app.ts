@@ -1,6 +1,7 @@
 import express from "express";
 import { z } from "zod";
 import {
+  AuthCookieConfigSchema,
   OperationalSummaryQuerySchema,
   OperationalSummaryResponseSchema,
 } from "@aster/contracts";
@@ -97,6 +98,9 @@ export function createApp(
   if (config.env === "production" && !dependencies.auth) {
     throw new Error("auth dependencies are required in production");
   }
+  if (config.env === "production" && dependencies.auth) {
+    assertProductionAuthBoundary(config, dependencies.auth);
+  }
   if (
     config.env === "production" &&
     !dependencies.operationalSummaryRepository
@@ -173,6 +177,33 @@ export function createApp(
   }
 
   return app;
+}
+
+function assertProductionAuthBoundary(
+  config: ApiConfig,
+  auth: AuthDependencies,
+): void {
+  if (
+    !config.authSessionSecret ||
+    auth.sessionSecret !== config.authSessionSecret
+  ) {
+    throw new Error(
+      "production auth session secret must match validated config",
+    );
+  }
+
+  const cookie = AuthCookieConfigSchema.safeParse(auth.cookie);
+  if (
+    !cookie.success ||
+    cookie.data.secure !== true ||
+    cookie.data.httpOnly !== true ||
+    cookie.data.path !== "/" ||
+    cookie.data.sameSite !== "strict"
+  ) {
+    throw new Error(
+      "production auth cookie policy must be secure, httpOnly, strict sameSite, and root path",
+    );
+  }
 }
 
 function createReadinessProbe(

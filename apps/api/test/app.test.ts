@@ -89,13 +89,61 @@ describe("api foundation", () => {
           allowedOrigin: "https://command.example.com",
           authSessionSecret: "0123456789abcdef0123456789abcdef",
         },
-        { auth },
+        { auth: productionAuth(auth) },
       ),
     ).toThrow(/operational summary/i);
   });
 
-  it("requires readiness checks in production and fails closed until they pass", async () => {
+  it("rejects production auth dependencies with a divergent session secret", async () => {
     const auth = await createTestAuthDependencies();
+    const dependencies = {
+      ...productionDependencies(auth),
+      auth: {
+        ...productionAuth(auth),
+        sessionSecret: "different-session-secret-32-bytes",
+      },
+    };
+
+    expect(() => createApp(productionConfig(), dependencies)).toThrow(
+      /session secret/i,
+    );
+  });
+
+  it("rejects production auth dependencies with a weakened cookie boundary", async () => {
+    const auth = await createTestAuthDependencies();
+    const production = productionAuth(auth);
+
+    for (const cookie of [
+      { ...production.cookie, secure: false },
+      { ...production.cookie, httpOnly: false as true },
+      { ...production.cookie, sameSite: "lax" as const },
+      { ...production.cookie, path: "/app" as "/" },
+    ]) {
+      expect(() =>
+        createApp(productionConfig(), {
+          ...productionDependencies(auth),
+          auth: { ...production, cookie },
+        }),
+      ).toThrow(/cookie/i);
+    }
+  });
+
+  it("keeps nonproduction auth dependency overrides available", async () => {
+    const auth = await createTestAuthDependencies();
+
+    expect(() =>
+      createApp(testConfig(), {
+        auth: {
+          ...auth,
+          sessionSecret: "different-session-secret-32-bytes",
+          cookie: { ...auth.cookie, secure: false, sameSite: "lax" },
+        },
+      }),
+    ).not.toThrow();
+  });
+
+  it("requires readiness checks in production and fails closed until they pass", async () => {
+    const auth = productionAuth(await createTestAuthDependencies());
     const repository = new FakeOperationalSummaryRepository(validResponse());
     const governance = {
       async requestExport() {
@@ -709,7 +757,7 @@ function productionDependencies(
   auth: Awaited<ReturnType<typeof createTestAuthDependencies>>,
 ): ApiDependencies {
   return {
-    auth,
+    auth: productionAuth(auth),
     operationalSummaryRepository: new FakeOperationalSummaryRepository(
       validResponse(),
     ),
@@ -738,6 +786,20 @@ function productionDependencies(
         async check() {},
       },
     ],
+  };
+}
+
+function productionAuth(
+  auth: Awaited<ReturnType<typeof createTestAuthDependencies>>,
+): Awaited<ReturnType<typeof createTestAuthDependencies>> {
+  return {
+    ...auth,
+    sessionSecret: productionConfig().authSessionSecret,
+    cookie: {
+      ...auth.cookie,
+      secure: true,
+      sameSite: "strict",
+    },
   };
 }
 
