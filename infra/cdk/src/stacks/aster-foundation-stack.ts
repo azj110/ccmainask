@@ -16,8 +16,6 @@ import {
   aws_iam as iam,
   aws_kms as kms,
   aws_logs as logs,
-  aws_route53 as route53,
-  aws_route53_targets as route53Targets,
   aws_s3 as s3,
   aws_secretsmanager as secretsmanager,
   aws_sqs as sqs,
@@ -30,6 +28,7 @@ import type { FoundationConfig, RuntimeConfig } from "../config.js";
 type WebResources = {
   bucket: s3.Bucket;
   distribution: cloudfront.Distribution;
+  viewerRequestFunction: cloudfront.Function;
 };
 
 type ApiRuntimeResources = {
@@ -95,8 +94,12 @@ export class AsterFoundationStack extends Stack {
       this.config.runtime,
     );
 
-    this.createAlbOriginAlias(runtime.loadBalancer, this.config.runtime);
-    this.attachApiBehaviors(web.distribution, this.config.runtime);
+    this.attachApiBehaviors(
+      web.distribution,
+      web.viewerRequestFunction,
+      runtime.loadBalancer,
+      this.config.runtime,
+    );
     this.createWaf(runtime.loadBalancer);
     this.createAlarms(runtime, alarmTopic);
 
@@ -125,6 +128,7 @@ export class AsterFoundationStack extends Stack {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
+      autoDeleteObjects: this.config.stage !== "prod",
       lifecycleRules: [
         {
           expiration: Duration.days(this.config.stage === "prod" ? 365 : 90),
@@ -144,9 +148,9 @@ export class AsterFoundationStack extends Stack {
       lifecycleRules: [
         {
           description:
-            "Bound retained images to avoid unbounded repository growth",
-          maxImageCount: this.config.stage === "prod" ? 30 : 10,
-          tagStatus: ecr.TagStatus.ANY,
+            "Expire only untagged images; tagged digests are retained",
+          maxImageAge: Duration.days(this.config.stage === "prod" ? 30 : 7),
+          tagStatus: ecr.TagStatus.UNTAGGED,
         },
       ],
       removalPolicy: this.config.removalPolicy,
@@ -251,6 +255,7 @@ export class AsterFoundationStack extends Stack {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
+      autoDeleteObjects: this.config.stage !== "prod",
       publicReadAccess: false,
       removalPolicy: this.config.removalPolicy,
       serverAccessLogsBucket: accessLogsBucket,
@@ -301,6 +306,7 @@ export class AsterFoundationStack extends Stack {
           `
 function handler(event) {
   var request = event.request;
+  request.headers['x-aster-viewer-ip'] = { value: event.viewer.ip };
   var uri = request.uri;
   var reserved = ['/api', '/auth', '/m2', '/health', '/ready', '/version'];
 
@@ -396,7 +402,11 @@ function handler(event) {
       }),
     );
 
-    return { bucket: webBucket, distribution };
+    return {
+      bucket: webBucket,
+      distribution,
+      viewerRequestFunction: spaRewriteFunction,
+    };
   }
 
   private createS3OacOrigin(bucket: s3.Bucket): cloudfront.IOrigin {
@@ -405,6 +415,8 @@ function handler(event) {
 
   private attachApiBehaviors(
     distribution: cloudfront.Distribution,
+    viewerRequestFunction: cloudfront.Function,
+    loadBalancer: elbv2.IApplicationLoadBalancer,
     runtimeConfig: RuntimeConfig,
   ): void {
     const originRequestPolicy = new cloudfront.OriginRequestPolicy(
@@ -417,6 +429,7 @@ function handler(event) {
           "Content-Type",
           "Origin",
           "Referer",
+          "x-aster-viewer-ip",
           "X-Aster-CSRF",
           "X-CSRF-Token",
           "X-Governed-Mutation",
@@ -425,7 +438,7 @@ function handler(event) {
         queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.all(),
       },
     );
-    const albOrigin = this.createAlbOrigin(runtimeConfig.albOriginHostname);
+    const albOrigin = this.createAlbOrigin(loadBalancer, runtimeConfig);
 
     for (const pathPattern of [
       "api",
@@ -441,48 +454,32 @@ function handler(event) {
       distribution.addBehavior(pathPattern, albOrigin, {
         allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
         cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+        functionAssociations: [
+          {
+            eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
+            function: viewerRequestFunction,
+          },
+        ],
         originRequestPolicy,
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
       });
     }
   }
 
-  private createAlbOriginAlias(
-    loadBalancer: elbv2.ApplicationLoadBalancer,
+  private createAlbOrigin(
+    loadBalancer: elbv2.IApplicationLoadBalancer,
     runtimeConfig: RuntimeConfig,
-  ): void {
-    const hostedZone = route53.HostedZone.fromHostedZoneAttributes(
-      this,
-      "ApiOriginHostedZone",
+  ): cloudfront.IOrigin {
+    return cloudfrontOrigins.VpcOrigin.withApplicationLoadBalancer(
+      loadBalancer,
       {
-        hostedZoneId: runtimeConfig.albOriginHostedZoneId,
-        zoneName: runtimeConfig.albOriginHostedZoneName,
+        domainName: runtimeConfig.albOriginHostname,
+        httpsPort: 443,
+        originId: "ApiAlbOrigin",
+        originSslProtocols: [cloudfront.OriginSslPolicy.TLS_V1_2],
+        protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
       },
     );
-    const target = route53.RecordTarget.fromAlias(
-      new route53Targets.LoadBalancerTarget(loadBalancer),
-    );
-
-    new route53.ARecord(this, "ApiOriginAliasA", {
-      recordName: runtimeConfig.albOriginHostname,
-      target,
-      zone: hostedZone,
-    });
-    new route53.AaaaRecord(this, "ApiOriginAliasAaaa", {
-      recordName: runtimeConfig.albOriginHostname,
-      target,
-      zone: hostedZone,
-    });
-  }
-
-  private createAlbOrigin(originHostname: string): cloudfront.IOrigin {
-    return new cloudfrontOrigins.HttpOrigin(originHostname, {
-      httpPort: 80,
-      httpsPort: 443,
-      originId: "ApiAlbOrigin",
-      originSslProtocols: [cloudfront.OriginSslPolicy.TLS_V1_2],
-      protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
-    });
   }
 
   private createApiRuntime(
@@ -589,10 +586,17 @@ function handler(event) {
       ),
       endpointSecurityGroup,
     );
-    vpc.addGatewayEndpoint("S3Endpoint", {
+    const s3Endpoint = vpc.addGatewayEndpoint("S3Endpoint", {
       service: ec2.GatewayVpcEndpointAwsService.S3,
       subnets: [{ subnetType: ec2.SubnetType.PRIVATE_ISOLATED }],
     });
+    s3Endpoint.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["s3:GetObject"],
+        principals: [new iam.AnyPrincipal()],
+        resources: ["arn:aws:s3:::prod-ap-south-1-starport-layer-bucket/*"],
+      }),
+    );
     vpc.addGatewayEndpoint("DynamoDbEndpoint", {
       service: ec2.GatewayVpcEndpointAwsService.DYNAMODB,
       subnets: [{ subnetType: ec2.SubnetType.PRIVATE_ISOLATED }],
@@ -613,19 +617,15 @@ function handler(event) {
       "AlbSecurityGroup",
       {
         allowAllOutbound: false,
-        description: "Public ALB ingress and API target egress",
+        description:
+          "Internal ALB ingress from CloudFront VPC origin and API target egress",
         vpc,
       },
     );
     loadBalancerSecurityGroup.addIngressRule(
-      ec2.Peer.anyIpv4(),
-      ec2.Port.tcp(80),
-      "public HTTP redirect ingress",
-    );
-    loadBalancerSecurityGroup.addIngressRule(
-      ec2.Peer.anyIpv4(),
+      ec2.Peer.prefixList(runtimeConfig.cloudFrontOriginPrefixListId),
       ec2.Port.tcp(443),
-      "public HTTPS listener ingress",
+      "allow CloudFront VPC origin traffic to the HTTPS listener",
     );
     loadBalancerSecurityGroup.connections.allowTo(
       taskSecurityGroup,
@@ -761,10 +761,10 @@ function handler(event) {
 
     const loadBalancer = new elbv2.ApplicationLoadBalancer(this, "ApiAlb", {
       deletionProtection: this.config.deletionProtection,
-      internetFacing: true,
+      internetFacing: false,
       securityGroup: loadBalancerSecurityGroup,
       vpc,
-      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+      vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
     });
     loadBalancer.logAccessLogs(accessLogsBucket, "alb/api");
 
@@ -795,15 +795,10 @@ function handler(event) {
         ),
       ],
       defaultTargetGroups: [targetGroup],
+      open: false,
       port: 443,
       protocol: elbv2.ApplicationProtocol.HTTPS,
-    });
-    loadBalancer.addRedirect({
-      open: true,
-      sourcePort: 80,
-      sourceProtocol: elbv2.ApplicationProtocol.HTTP,
-      targetPort: 443,
-      targetProtocol: elbv2.ApplicationProtocol.HTTPS,
+      sslPolicy: elbv2.SslPolicy.RECOMMENDED_TLS,
     });
 
     const service = new ecs.FargateService(this, "ApiService", {
@@ -874,6 +869,11 @@ function handler(event) {
   }
 
   private createWaf(loadBalancer: elbv2.ApplicationLoadBalancer): void {
+    // CDK does not case-convert SingleHeader inside this deep WAF statement union;
+    // runtime synthesis validation requires the CloudFormation property name.
+    const viewerIpHeader = {
+      Name: "x-aster-viewer-ip",
+    } as unknown as wafv2.CfnWebACL.SingleHeaderProperty;
     const webAcl = new wafv2.CfnWebACL(this, "ApiWebAcl", {
       defaultAction: { allow: {} },
       rules: [
@@ -927,11 +927,44 @@ function handler(event) {
         },
         {
           action: { block: {} },
-          name: "IpRateLimit",
+          name: "MissingViewerIpHeader",
           priority: 3,
           statement: {
+            notStatement: {
+              statement: {
+                sizeConstraintStatement: {
+                  comparisonOperator: "GT",
+                  fieldToMatch: {
+                    singleHeader: viewerIpHeader,
+                  },
+                  size: 0,
+                  textTransformations: [
+                    {
+                      priority: 0,
+                      type: "NONE",
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          visibilityConfig: {
+            cloudWatchMetricsEnabled: true,
+            metricName: "api-missing-viewer-ip-header",
+            sampledRequestsEnabled: true,
+          },
+        },
+        {
+          action: { block: {} },
+          name: "IpRateLimit",
+          priority: 4,
+          statement: {
             rateBasedStatement: {
-              aggregateKeyType: "IP",
+              aggregateKeyType: "FORWARDED_IP",
+              forwardedIpConfig: {
+                fallbackBehavior: "MATCH",
+                headerName: "X-Aster-Viewer-IP",
+              },
               limit: this.config.wafRateLimit,
             },
           },
@@ -1009,6 +1042,7 @@ function handler(event) {
           statistic: "Minimum",
         }),
         threshold: this.config.capacity.min,
+        treatMissingData: cloudwatch.TreatMissingData.BREACHING,
       }),
     ];
 
