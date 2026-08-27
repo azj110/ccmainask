@@ -20,8 +20,7 @@ export type RuntimeConfig = {
   authSessionSecretArn: string;
   albCertificateArn: string;
   albOriginHostname: string;
-  albOriginHostedZoneId: string;
-  albOriginHostedZoneName: string;
+  cloudFrontOriginPrefixListId: string;
   s3PrefixListId: string;
   dynamodbPrefixListId: string;
   redshift:
@@ -119,10 +118,9 @@ export function configFromContext(scope: Construct): FoundationConfig {
     ),
     albCertificateArn: readOptionalContext(scope, "albCertificateArn"),
     albOriginHostname: readOptionalContext(scope, "albOriginHostname"),
-    albOriginHostedZoneId: readOptionalContext(scope, "albOriginHostedZoneId"),
-    albOriginHostedZoneName: readOptionalContext(
+    cloudFrontOriginPrefixListId: readOptionalContext(
       scope,
-      "albOriginHostedZoneName",
+      "cloudFrontOriginPrefixListId",
     ),
     s3PrefixListId: readOptionalContext(scope, "s3PrefixListId"),
     dynamodbPrefixListId: readOptionalContext(scope, "dynamodbPrefixListId"),
@@ -166,8 +164,7 @@ export function buildFoundationConfig(input: {
   cloudFrontCertificateArn?: string;
   albCertificateArn?: string;
   albOriginHostname?: string;
-  albOriginHostedZoneId?: string;
-  albOriginHostedZoneName?: string;
+  cloudFrontOriginPrefixListId?: string;
   s3PrefixListId?: string;
   dynamodbPrefixListId?: string;
   redshiftMode?: string;
@@ -191,8 +188,7 @@ export function buildFoundationConfig(input: {
         alarmTopicArn: input.alarmTopicArn,
         albCertificateArn: input.albCertificateArn,
         albOriginHostname: input.albOriginHostname,
-        albOriginHostedZoneId: input.albOriginHostedZoneId,
-        albOriginHostedZoneName: input.albOriginHostedZoneName,
+        cloudFrontOriginPrefixListId: input.cloudFrontOriginPrefixListId,
         s3PrefixListId: input.s3PrefixListId,
         dynamodbPrefixListId: input.dynamodbPrefixListId,
         redshiftMode: input.redshiftMode,
@@ -291,8 +287,7 @@ function buildRuntimeConfig(input: {
   alarmTopicArn?: string;
   albCertificateArn?: string;
   albOriginHostname?: string;
-  albOriginHostedZoneId?: string;
-  albOriginHostedZoneName?: string;
+  cloudFrontOriginPrefixListId?: string;
   s3PrefixListId?: string;
   dynamodbPrefixListId?: string;
   redshiftMode?: string;
@@ -355,19 +350,16 @@ function buildRuntimeConfig(input: {
     input.albOriginHostname,
     "albOriginHostname is required when apiRuntimeReady=true",
   );
-  const albOriginHostedZoneId = assertRequiredValue(
-    input.albOriginHostedZoneId,
-    "albOriginHostedZoneId is required when apiRuntimeReady=true",
+  assertDnsName(albOriginHostname, "albOriginHostname");
+  const cloudFrontOriginPrefixListId = assertRequiredValue(
+    input.cloudFrontOriginPrefixListId,
+    "cloudFrontOriginPrefixListId is required when apiRuntimeReady=true",
   );
-  const albOriginHostedZoneName = assertRequiredValue(
-    input.albOriginHostedZoneName,
-    "albOriginHostedZoneName is required when apiRuntimeReady=true",
-  );
-  assertAlbOriginDns(
-    albOriginHostname,
-    albOriginHostedZoneId,
-    albOriginHostedZoneName,
-  );
+  if (!/^pl-[a-f0-9]{8,}$/.test(cloudFrontOriginPrefixListId)) {
+    throw new Error(
+      "cloudFrontOriginPrefixListId must be an AWS managed prefix list ID",
+    );
+  }
   const s3PrefixListId = assertRequiredValue(
     input.s3PrefixListId,
     "s3PrefixListId is required when apiRuntimeReady=true",
@@ -418,8 +410,7 @@ function buildRuntimeConfig(input: {
     authSessionSecretArn,
     albCertificateArn,
     albOriginHostname,
-    albOriginHostedZoneId,
-    albOriginHostedZoneName,
+    cloudFrontOriginPrefixListId,
     s3PrefixListId,
     dynamodbPrefixListId,
     redshift,
@@ -813,29 +804,6 @@ function assertAlbCertificateArn(
   }
 }
 
-function assertAlbOriginDns(
-  hostname: string,
-  hostedZoneId: string,
-  hostedZoneName: string,
-): void {
-  assertDnsName(hostedZoneName, "albOriginHostedZoneName");
-  assertDnsName(hostname, "albOriginHostname");
-  if (hostedZoneId.trim() === "") {
-    throw new Error(
-      "albOriginHostedZoneId is required when apiRuntimeReady=true",
-    );
-  }
-
-  const normalizedHostname = stripTrailingDot(hostname);
-  const normalizedHostedZoneName = stripTrailingDot(hostedZoneName);
-  if (
-    normalizedHostname === normalizedHostedZoneName ||
-    !normalizedHostname.endsWith(`.${normalizedHostedZoneName}`)
-  ) {
-    throw new Error("albOriginHostname must belong to albOriginHostedZoneName");
-  }
-}
-
 function assertDnsName(value: string, label: string): void {
   if (
     value.includes("://") ||
@@ -907,6 +875,11 @@ function assertDomainInputs(input: {
       "webDomainNames are required when cloudFrontCertificateArn is supplied",
     );
   }
+  if ((input.webDomainNames?.length ?? 0) > 1) {
+    throw new Error(
+      "webDomainNames supports at most one domain until API allowlisting exists",
+    );
+  }
   for (const domainName of input.webDomainNames ?? []) {
     assertDnsName(domainName, "webDomainNames");
   }
@@ -960,8 +933,13 @@ function parseWafRateLimit(
   if (value === undefined) {
     return prod ? 2000 : 1000;
   }
-  const parsed = typeof value === "number" ? value : Number.parseInt(value, 10);
-  if (!Number.isInteger(parsed) || parsed < 100 || parsed > 20000) {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (
+    !Number.isInteger(parsed) ||
+    (typeof value === "string" && String(parsed) !== value) ||
+    parsed < 100 ||
+    parsed > 20000
+  ) {
     throw new Error("wafRateLimit must be an integer between 100 and 20000");
   }
   return parsed;

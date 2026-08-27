@@ -36,12 +36,11 @@ npm --workspace apps/api run dev
 npm --workspace apps/web run dev
 ```
 
-Runtime-true CDK synth also requires an immutable API image digest, in-region secret and ALB certificate ARNs, and a Route53 alias contract:
+Runtime-true CDK synth also requires an immutable API image digest, in-region secret and ALB certificate ARNs, the concrete ALB origin TLS hostname, and regional prefix-list IDs:
 
 ```bash
 -c albOriginHostname=api-origin.command.example.com
--c albOriginHostedZoneId=<route53-hosted-zone-id>
--c albOriginHostedZoneName=command.example.com
+-c cloudFrontOriginPrefixListId=<cloudfront-origin-facing-prefix-list-id>
 -c s3PrefixListId=<ap-south-1-s3-prefix-list-id>
 -c dynamodbPrefixListId=<ap-south-1-dynamodb-prefix-list-id>
 -c redshiftMode=serverless
@@ -52,7 +51,9 @@ Runtime-true CDK synth also requires an immutable API image digest, in-region se
 -c governanceRateLimitWindowSeconds=60
 ```
 
-That runtime-true synth is template smoke only; it does not verify live DNS, hosted-zone ownership, ACM issuance, or certificate SAN coverage.
+That runtime-true synth is template smoke only; it does not verify live DNS, ACM issuance, certificate SAN coverage, prefix-list freshness, ALB reachability, or deploy readiness.
+
+Before first deploy, verify there is no prior public protected ALB from an out-of-band or earlier template. If one exists, do a staged deployment that first disables deletion protection and verifies cleanup, then replace it with the internal ALB with deletion protection re-enabled. No AWS deployment has been performed from this branch.
 
 ### Product-truth validation modes
 
@@ -78,7 +79,7 @@ curl http://127.0.0.1:3000/version
 
 No microservices, Redux, Redis, Kubernetes, generated boilerplate, or speculative packages are included.
 
-See `docs/engineering/m8_aws_cdk_foundation.md` and `docs/engineering/production_runtime.md` for the AWS CDK/runtime contract. `apiRuntimeReady=false` remains the default smoke mode; runtime mode is fail-closed until image digest, DNS/cert, Redshift, queue/table endpoint, and secret context are supplied.
+See `docs/engineering/m8_aws_cdk_foundation.md` and `docs/engineering/production_runtime.md` for the AWS CDK/runtime contract. `apiRuntimeReady=false` remains the default smoke mode; runtime mode is fail-closed until image digest, ALB origin TLS hostname, certificate, CloudFront-origin prefix list, Redshift, queue/table endpoint, and secret context are supplied.
 
 ## PHI Rule
 

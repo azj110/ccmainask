@@ -1,7 +1,7 @@
 import { App, RemovalPolicy, aws_logs as logs } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -31,8 +31,7 @@ const albCertificateArn =
 const cloudFrontCertificateArn =
   "arn:aws:acm:us-east-1:417675911859:certificate/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const albOriginHostname = "api-origin.command.example.com";
-const albOriginHostedZoneId = "Z0123456789ABCDEFGHIJ";
-const albOriginHostedZoneName = "command.example.com";
+const cloudFrontOriginPrefixListId = "pl-22222222222222222";
 const s3PrefixListId = "pl-0123456789abcdef0";
 const dynamodbPrefixListId = "pl-11111111111111111";
 const redshiftSecretArn =
@@ -187,8 +186,7 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
+        cloudFrontOriginPrefixListId,
         s3PrefixListId: "not-a-prefix-list",
       }),
     ).toThrow("s3PrefixListId");
@@ -204,10 +202,9 @@ describe("AsterFoundationStack", () => {
           "arn:aws:secretsmanager:ap-south-1:417675911859:secret:aster/prod/auth-session-AbCdEf",
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
         webDomainNames: ["command.example.com"],
         cloudFrontCertificateArn,
+        cloudFrontOriginPrefixListId,
         s3PrefixListId,
         dynamodbPrefixListId,
         redshiftMode: "serverless",
@@ -244,8 +241,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
       }),
     ).toThrow("releaseEvidenceDigest must match releaseEvidenceManifest");
   });
@@ -260,8 +255,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
       }),
     ).toThrow("releaseEvidenceManifest schemaVersion");
 
@@ -280,8 +273,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
       }),
     ).toThrow("digest does not match evidence");
 
@@ -295,8 +286,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
       }),
     ).toThrow("absolute JSON file");
 
@@ -310,8 +299,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
       }),
     ).toThrow("outside the Git worktree");
 
@@ -332,8 +319,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
       });
       expect(config.runtime?.releaseEvidenceDigest).toBe(releaseEvidenceDigest);
       expect(JSON.stringify(config)).not.toContain(manifestPath);
@@ -351,8 +336,6 @@ describe("AsterFoundationStack", () => {
           "arn:aws:secretsmanager:ap-south-1:417675911859:secret:aster/prod/auth-session-AbCdEf",
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
         alarmTopicArn: "arn:aws:sns:ap-south-1:417675911859:aster-prod-alerts",
         prodApprovalReference: undefined,
       }),
@@ -366,8 +349,6 @@ describe("AsterFoundationStack", () => {
           "arn:aws:secretsmanager:ap-south-1:417675911859:secret:aster/prod/auth-session-AbCdEf",
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
         alarmTopicArn: "arn:aws:sns:ap-south-1:417675911859:aster-prod-alerts",
         rollbackReferenceDigest: undefined,
       }),
@@ -393,8 +374,8 @@ describe("AsterFoundationStack", () => {
             rules: Match.arrayWith([
               Match.objectLike({
                 selection: Match.objectLike({
-                  countNumber: 30,
-                  countType: "imageCountMoreThan",
+                  countType: "sinceImagePushed",
+                  tagStatus: "untagged",
                 }),
               }),
             ]),
@@ -402,6 +383,12 @@ describe("AsterFoundationStack", () => {
         ),
       }),
     });
+    expect(JSON.stringify(template.toJSON())).not.toContain(
+      '"tagStatus":"tagged"',
+    );
+    expect(JSON.stringify(template.toJSON())).not.toContain(
+      '"tagStatus":"any"',
+    );
   });
 
   it("keeps static web assets private behind CloudFront OAC with security headers, logging, and scoped SPA fallback", () => {
@@ -460,6 +447,15 @@ describe("AsterFoundationStack", () => {
     expect(serialized).toContain("/api");
     expect(serialized).toContain("/auth");
     expect(serialized).not.toContain("CustomErrorResponses");
+
+    const functionCode = findOnlyCloudFrontFunctionCode(template.toJSON());
+    expect(functionCode).toContain("x-aster-viewer-ip");
+    expect(functionCode).toContain(
+      "request.headers['x-aster-viewer-ip'] = { value: event.viewer.ip };",
+    );
+    expect(functionCode).not.toContain(
+      "if (!request.headers['x-aster-viewer-ip'])",
+    );
   });
 
   it("creates no ECS, task definition, ALB, listener, or secret injection resources when apiRuntimeReady=false", () => {
@@ -477,7 +473,7 @@ describe("AsterFoundationStack", () => {
     template.resourceCountIs("AWS::Route53::RecordSet", 0);
   });
 
-  it("creates HTTPS-only ALB routing behind CloudFront with non-cached same-origin API/auth behaviors when runtime is enabled", () => {
+  it("creates internal HTTPS-only ALB routing through CloudFront VPC origin with non-cached same-origin API/auth behaviors when runtime is enabled", () => {
     const template = Template.fromStack(
       createStack("nonprod", {
         apiRuntimeReady: true,
@@ -490,8 +486,7 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
+        cloudFrontOriginPrefixListId,
         webDomainNames: ["command.example.com"],
         cloudFrontCertificateArn,
       }),
@@ -506,29 +501,17 @@ describe("AsterFoundationStack", () => {
             Value: "true",
           },
         ]),
-        Scheme: "internet-facing",
+        Scheme: "internal",
       },
     );
-    template.resourceCountIs("AWS::ElasticLoadBalancingV2::Listener", 2);
+    template.resourceCountIs("AWS::ElasticLoadBalancingV2::Listener", 1);
     template.hasResourceProperties("AWS::ElasticLoadBalancingV2::Listener", {
       Certificates: Match.anyValue(),
       Port: 443,
       Protocol: "HTTPS",
+      SslPolicy: "ELBSecurityPolicy-TLS13-1-2-2021-06",
     });
-    template.hasResourceProperties("AWS::ElasticLoadBalancingV2::Listener", {
-      DefaultActions: Match.arrayWith([
-        Match.objectLike({
-          RedirectConfig: Match.objectLike({
-            Port: "443",
-            Protocol: "HTTPS",
-            StatusCode: "HTTP_301",
-          }),
-          Type: "redirect",
-        }),
-      ]),
-      Port: 80,
-      Protocol: "HTTP",
-    });
+    template.resourceCountIs("AWS::CloudFront::VpcOrigin", 1);
     template.hasResourceProperties("AWS::ElasticLoadBalancingV2::TargetGroup", {
       HealthCheckPath: "/ready",
       TargetType: "ip",
@@ -598,6 +581,7 @@ describe("AsterFoundationStack", () => {
           Headers: Match.arrayWith([
             "Content-Type",
             "Origin",
+            "x-aster-viewer-ip",
             "X-Aster-CSRF",
             "X-CSRF-Token",
             "X-Governed-Mutation",
@@ -619,6 +603,9 @@ describe("AsterFoundationStack", () => {
               "POST",
               "DELETE",
             ],
+            FunctionAssociations: Match.arrayWith([
+              Match.objectLike({ EventType: "viewer-request" }),
+            ]),
             PathPattern: "api/*",
             TargetOriginId: "ApiAlbOrigin",
             ViewerProtocolPolicy: "redirect-to-https",
@@ -633,6 +620,9 @@ describe("AsterFoundationStack", () => {
               "POST",
               "DELETE",
             ],
+            FunctionAssociations: Match.arrayWith([
+              Match.objectLike({ EventType: "viewer-request" }),
+            ]),
             PathPattern: "auth/*",
             TargetOriginId: "ApiAlbOrigin",
             ViewerProtocolPolicy: "redirect-to-https",
@@ -656,33 +646,48 @@ describe("AsterFoundationStack", () => {
         ]),
         Origins: Match.arrayWith([
           Match.objectLike({
-            CustomOriginConfig: Match.objectLike({
-              OriginProtocolPolicy: "https-only",
-            }),
             DomainName: albOriginHostname,
             Id: "ApiAlbOrigin",
+            VpcOriginConfig: Match.objectLike({
+              VpcOriginId: Match.anyValue(),
+            }),
           }),
         ]),
       }),
     });
-    template.hasResourceProperties("AWS::Route53::RecordSet", {
-      HostedZoneId: albOriginHostedZoneId,
-      Name: `${albOriginHostname}.`,
-      Type: "A",
-      AliasTarget: Match.objectLike({
-        DNSName: Match.anyValue(),
-        HostedZoneId: Match.anyValue(),
+    template.hasResourceProperties("AWS::CloudFront::VpcOrigin", {
+      VpcOriginEndpointConfig: Match.objectLike({
+        HTTPSPort: 443,
+        OriginProtocolPolicy: "https-only",
+        OriginSSLProtocols: ["TLSv1.2"],
       }),
     });
-    template.hasResourceProperties("AWS::Route53::RecordSet", {
-      HostedZoneId: albOriginHostedZoneId,
-      Name: `${albOriginHostname}.`,
-      Type: "AAAA",
-      AliasTarget: Match.objectLike({
-        DNSName: Match.anyValue(),
-        HostedZoneId: Match.anyValue(),
-      }),
-    });
+    template.resourceCountIs("AWS::Route53::RecordSet", 0);
+
+    const templateJson = template.toJSON();
+    const albGroupId = findSecurityGroupIdByDescription(
+      templateJson,
+      "Internal ALB ingress from CloudFront VPC origin and API target egress",
+    );
+    const albIngress = findSecurityGroupIngress(templateJson, albGroupId);
+    expect(
+      albIngress.some(
+        (resource) =>
+          referencesLogicalId(resource.GroupId, albGroupId) &&
+          resource.SourcePrefixListId === cloudFrontOriginPrefixListId &&
+          resource.IpProtocol === "tcp" &&
+          resource.ToPort === 443,
+      ),
+    ).toBe(true);
+    expect(
+      albIngress.some(
+        (resource) =>
+          resource.CidrIp === "0.0.0.0/0" ||
+          resource.CidrIpv6 === "::/0" ||
+          resource.CidrIp === "10.84.0.0/16" ||
+          resource.ToPort === 80,
+      ),
+    ).toBe(false);
   });
 
   it("fails closed for missing or invalid runtime origin DNS inputs", () => {
@@ -699,7 +704,6 @@ describe("AsterFoundationStack", () => {
       "*.command.example.com",
       "https://api-origin.command.example.com",
       "api-origin.command.example.com/path",
-      "api-origin.other.example.com",
     ]) {
       expect(() =>
         nonprodConfig({
@@ -708,28 +712,9 @@ describe("AsterFoundationStack", () => {
           authSessionSecretArn,
           albCertificateArn,
           albOriginHostname,
-          albOriginHostedZoneId,
-          albOriginHostedZoneName,
         }),
       ).toThrow("albOriginHostname");
     }
-
-    expect(() =>
-      nonprodConfig({
-        apiRuntimeReady: true,
-        apiImageDigest: digest,
-        releaseEvidenceDigest,
-        webAssetManifestDigest,
-        migrationManifestDigest,
-        releaseEvidenceManifest,
-        unsignedLocalTemplateSmoke: true,
-        authSessionSecretArn,
-        albCertificateArn,
-        albOriginHostname,
-        albOriginHostedZoneId: "",
-        albOriginHostedZoneName,
-      }),
-    ).toThrow("albOriginHostedZoneId");
   });
 
   it("fails closed for missing runtime data-plane context", () => {
@@ -748,8 +733,56 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
+        s3PrefixListId,
+        dynamodbPrefixListId,
+        redshiftMode: "serverless",
+        redshiftDatabase: "astercc",
+        redshiftWorkgroupName: "wg-prod",
+        redshiftSecretArn,
+      }),
+    ).toThrow("cloudFrontOriginPrefixListId");
+
+    expect(() =>
+      buildFoundationConfig({
+        account: AUTHORITATIVE_ACCOUNT,
+        region: AUTHORITATIVE_REGION,
+        stage: "nonprod",
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        cloudFrontOriginPrefixListId: "vpc-cidr",
+        s3PrefixListId,
+        dynamodbPrefixListId,
+        redshiftMode: "serverless",
+        redshiftDatabase: "astercc",
+        redshiftWorkgroupName: "wg-prod",
+        redshiftSecretArn,
+      }),
+    ).toThrow("cloudFrontOriginPrefixListId");
+
+    expect(() =>
+      buildFoundationConfig({
+        account: AUTHORITATIVE_ACCOUNT,
+        region: AUTHORITATIVE_REGION,
+        stage: "nonprod",
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        cloudFrontOriginPrefixListId,
         s3PrefixListId,
       }),
     ).toThrow("dynamodbPrefixListId");
@@ -769,8 +802,7 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
+        cloudFrontOriginPrefixListId,
         s3PrefixListId,
         dynamodbPrefixListId,
       }),
@@ -786,8 +818,6 @@ describe("AsterFoundationStack", () => {
           "arn:aws:secretsmanager:ap-south-1:417675911859:secret:aster/prod/auth-session-AbCdEf",
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
         alarmTopicArn: "arn:aws:sns:ap-south-1:417675911859:aster-prod-alerts",
       }),
     ).toThrow("prod runtime is blocked");
@@ -801,8 +831,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
         redshiftMode: "provisioned",
         redshiftWorkgroupName: "",
         redshiftClusterIdentifier: "prod-cluster",
@@ -816,8 +844,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
         governanceRateLimitMax: "0",
       }),
     ).toThrow("governanceRateLimitMax");
@@ -828,8 +854,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
         governanceRateLimitWindowSeconds: "3601",
       }),
     ).toThrow("governanceRateLimitWindowSeconds");
@@ -840,8 +864,6 @@ describe("AsterFoundationStack", () => {
       authSessionSecretArn,
       albCertificateArn,
       albOriginHostname,
-      albOriginHostedZoneId,
-      albOriginHostedZoneName,
       redshiftMode: "provisioned",
       redshiftWorkgroupName: "",
       redshiftClusterIdentifier: "prod-cluster",
@@ -870,8 +892,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
         alarmTopicArn:
           "arn:aws:sns:ap-south-1:417675911859:aster-nonprod-alerts",
       }),
@@ -908,10 +928,41 @@ describe("AsterFoundationStack", () => {
           },
         }),
         Match.objectLike({
+          Action: { Block: {} },
+          Name: "MissingViewerIpHeader",
+          Priority: 3,
+          Statement: {
+            NotStatement: {
+              Statement: {
+                SizeConstraintStatement: {
+                  ComparisonOperator: "GT",
+                  FieldToMatch: {
+                    SingleHeader: {
+                      Name: "x-aster-viewer-ip",
+                    },
+                  },
+                  Size: 0,
+                  TextTransformations: [
+                    {
+                      Priority: 0,
+                      Type: "NONE",
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+        Match.objectLike({
           Name: "IpRateLimit",
+          Priority: 4,
           Statement: {
             RateBasedStatement: Match.objectLike({
-              AggregateKeyType: "IP",
+              AggregateKeyType: "FORWARDED_IP",
+              ForwardedIPConfig: {
+                FallbackBehavior: "MATCH",
+                HeaderName: "X-Aster-Viewer-IP",
+              },
               Limit: 1000,
             }),
           },
@@ -920,6 +971,10 @@ describe("AsterFoundationStack", () => {
     });
     template.resourceCountIs("AWS::WAFv2::WebACLAssociation", 1);
     template.resourceCountIs("AWS::CloudWatch::Alarm", 4);
+    template.hasResourceProperties("AWS::CloudWatch::Alarm", {
+      MetricName: "RunningTaskCount",
+      TreatMissingData: "breaching",
+    });
     template.hasResourceProperties("AWS::CloudWatch::Alarm", {
       AlarmActions: [
         "arn:aws:sns:ap-south-1:417675911859:aster-nonprod-alerts",
@@ -935,8 +990,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
       }),
     );
     const templateJson = template.toJSON();
@@ -948,6 +1001,19 @@ describe("AsterFoundationStack", () => {
     const egressResources = findSecurityGroupEgress(templateJson, taskGroupId);
 
     template.hasResourceProperties("AWS::EC2::VPCEndpoint", {
+      VpcEndpointType: "Gateway",
+    });
+    template.hasResourceProperties("AWS::EC2::VPCEndpoint", {
+      PolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: "s3:GetObject",
+            Effect: "Allow",
+            Principal: { AWS: "*" },
+            Resource: "arn:aws:s3:::prod-ap-south-1-starport-layer-bucket/*",
+          }),
+        ]),
+      }),
       VpcEndpointType: "Gateway",
     });
     const serialized = JSON.stringify(templateJson);
@@ -997,6 +1063,37 @@ describe("AsterFoundationStack", () => {
     ).toBe(false);
   });
 
+  it("only enables S3 auto-delete object cleanup for nonprod DESTROY buckets", () => {
+    const nonprodTemplate = Template.fromStack(createStack("nonprod"));
+    const prodTemplate = Template.fromStack(createStack("prod"));
+
+    nonprodTemplate.resourceCountIs("Custom::S3AutoDeleteObjects", 2);
+    prodTemplate.resourceCountIs("Custom::S3AutoDeleteObjects", 0);
+  });
+
+  it("fails closed until API allowlisting exists for multiple web domains and strictly parses WAF rate limits", () => {
+    expect(() =>
+      buildFoundationConfig({
+        account: AUTHORITATIVE_ACCOUNT,
+        region: AUTHORITATIVE_REGION,
+        stage: "nonprod",
+        webDomainNames: ["command.example.com", "admin.command.example.com"],
+        cloudFrontCertificateArn,
+      }),
+    ).toThrow("webDomainNames supports at most one domain");
+
+    for (const wafRateLimit of ["100.5", "100abc"]) {
+      expect(() =>
+        buildFoundationConfig({
+          account: AUTHORITATIVE_ACCOUNT,
+          region: AUTHORITATIVE_REGION,
+          stage: "nonprod",
+          wafRateLimit,
+        }),
+      ).toThrow("wafRateLimit");
+    }
+  });
+
   it("does not create GitHub OIDC providers or deploy roles in any mode", () => {
     const falseTemplate = Template.fromStack(createStack("nonprod"));
     const trueTemplate = Template.fromStack(
@@ -1006,8 +1103,6 @@ describe("AsterFoundationStack", () => {
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
-        albOriginHostedZoneId,
-        albOriginHostedZoneName,
       }),
     );
 
@@ -1017,6 +1112,29 @@ describe("AsterFoundationStack", () => {
     const serialized = JSON.stringify(trueTemplate.toJSON());
     expect(serialized).not.toContain("token.actions.githubusercontent.com");
     expect(serialized).not.toContain("AssumeRoleWithWebIdentity");
+  });
+
+  it("keeps current operator docs free of obsolete ALB hosted-zone inputs", () => {
+    const repoRoot = path.resolve(process.cwd(), "../..");
+    const currentDocs = [
+      readFileSync(path.join(repoRoot, "README.md"), "utf8"),
+      readFileSync(
+        path.join(repoRoot, "docs/engineering/m8_aws_cdk_foundation.md"),
+        "utf8",
+      ),
+    ].join("\n");
+    const obsoleteKeys = [
+      "albOrigin" + "HostedZoneId",
+      "albOrigin" + "HostedZoneName",
+    ];
+
+    for (const obsoleteKey of obsoleteKeys) {
+      expect(currentDocs).not.toContain(obsoleteKey);
+    }
+    expect(currentDocs).toContain("cloudFrontOriginPrefixListId");
+    expect(currentDocs).toContain("albOriginHostname");
+    expect(currentDocs).toMatch(/before first deploy/i);
+    expect(currentDocs).not.toMatch(/public\s+listener/i);
   });
 });
 
@@ -1048,6 +1166,7 @@ function nonprodConfig(
     account: AUTHORITATIVE_ACCOUNT,
     region: AUTHORITATIVE_REGION,
     stage: "nonprod",
+    cloudFrontOriginPrefixListId,
     s3PrefixListId,
     dynamodbPrefixListId,
     redshiftMode: "serverless",
@@ -1069,6 +1188,7 @@ function prodConfig(
     stage: "prod",
     webDomainNames: ["command.example.com"],
     cloudFrontCertificateArn,
+    cloudFrontOriginPrefixListId,
     s3PrefixListId,
     dynamodbPrefixListId,
     redshiftMode: "serverless",
@@ -1253,6 +1373,84 @@ function findSecurityGroupEgress(
       : [];
 
   return [...detachedEgress, ...inlineEgress];
+}
+
+function findSecurityGroupIngress(
+  templateJson: unknown,
+  logicalId: string,
+): Array<{
+  CidrIp?: string;
+  CidrIpv6?: string;
+  GroupId?: unknown;
+  IpProtocol?: string;
+  SourcePrefixListId?: string;
+  ToPort?: number;
+}> {
+  const resources =
+    (templateJson as { Resources?: Record<string, unknown> }).Resources ?? {};
+
+  const detachedIngress = Object.values(resources)
+    .filter((resource) => {
+      const maybeResource = resource as {
+        Type?: string;
+        Properties?: {
+          GroupId?: unknown;
+        };
+      };
+      return (
+        maybeResource.Type === "AWS::EC2::SecurityGroupIngress" &&
+        referencesLogicalId(maybeResource.Properties?.GroupId, logicalId)
+      );
+    })
+    .map(
+      (resource) =>
+        ((resource as { Properties?: Record<string, unknown> }).Properties ??
+          {}) as {
+          CidrIp?: string;
+          CidrIpv6?: string;
+          GroupId?: unknown;
+          IpProtocol?: string;
+          SourcePrefixListId?: string;
+          ToPort?: number;
+        },
+    );
+  const securityGroup = resources[logicalId] as
+    | {
+        Type?: string;
+        Properties?: {
+          SecurityGroupIngress?: Array<{
+            CidrIp?: string;
+            CidrIpv6?: string;
+            IpProtocol?: string;
+            SourcePrefixListId?: string;
+            ToPort?: number;
+          }>;
+        };
+      }
+    | undefined;
+  const inlineIngress =
+    securityGroup?.Type === "AWS::EC2::SecurityGroup"
+      ? (securityGroup.Properties?.SecurityGroupIngress ?? []).map((entry) => ({
+          ...entry,
+          GroupId: { Ref: logicalId },
+        }))
+      : [];
+
+  return [...detachedIngress, ...inlineIngress];
+}
+
+function findOnlyCloudFrontFunctionCode(templateJson: unknown): string {
+  const resources =
+    (templateJson as { Resources?: Record<string, unknown> }).Resources ?? {};
+  const functions = Object.values(resources).filter(
+    (resource) =>
+      (resource as { Type?: string }).Type === "AWS::CloudFront::Function",
+  );
+  expect(functions).toHaveLength(1);
+  return String(
+    (functions[0] as { Properties?: { FunctionCode?: string } }).Properties
+      ?.FunctionCode ?? "",
+  );
 }
 
 function referencesLogicalId(value: unknown, logicalId: string): boolean {

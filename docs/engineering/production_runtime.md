@@ -70,8 +70,8 @@ The API image builds only `apps/api` and the runtime package closure. The runtim
 Required external bootstrap inputs still blocked:
 
 - Real immutable API image digest in ECR.
-- Real ACM certificates and Route53 hosted zone ownership.
-- Current `ap-south-1` S3 and DynamoDB prefix-list IDs.
+- Real ACM certificates and DNS/SAN ownership for the CloudFront and ALB origin hostnames.
+- Current CloudFront-origin-facing, `ap-south-1` S3, and DynamoDB prefix-list IDs.
 - Auth users/password hashes/principal records.
 - Governance config approvals for exact scopes.
 - Redshift database/workgroup or cluster and grants.

@@ -10,6 +10,7 @@ export default tseslint.config(
       "**/dist/**",
       "**/dist-ts/**",
       "**/coverage/**",
+      "infra/cdk/cdk.out/**",
       "node_modules/**",
     ],
   },
