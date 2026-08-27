@@ -12,7 +12,11 @@ import {
   type FoundationConfig,
   type StageName,
 } from "../src/config.js";
-import { AsterFoundationStack } from "../src/stacks/aster-foundation-stack.js";
+import {
+  API_CONTAINER_STOP_TIMEOUT_SECONDS,
+  API_TARGET_DEREGISTRATION_DELAY_SECONDS,
+  AsterFoundationStack,
+} from "../src/stacks/aster-foundation-stack.js";
 
 const digest =
   "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -391,6 +395,47 @@ describe("AsterFoundationStack", () => {
     );
   });
 
+  it("retains prod export and action queues and DLQs on delete and replacement", () => {
+    const app = new App();
+    const config: FoundationConfig = {
+      ...nonprodConfig({
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+      }),
+      deletionProtection: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+      stage: "prod",
+      terminationProtection: true,
+    };
+    const templateJson = Template.fromStack(
+      new AsterFoundationStack(app, "queue-retention-prod-template", config, {
+        env: {
+          account: config.account,
+          region: config.region,
+        },
+      }),
+    ).toJSON();
+
+    const queueResources = Object.values(templateJson.Resources).filter(
+      (resource): resource is Record<string, unknown> =>
+        (resource as { Type?: unknown }).Type === "AWS::SQS::Queue",
+    );
+
+    expect(queueResources).toHaveLength(4);
+    for (const resource of queueResources) {
+      expect(resource).toMatchObject({
+        DeletionPolicy: "Retain",
+        UpdateReplacePolicy: "Retain",
+      });
+    }
+  });
+
   it("keeps static web assets private behind CloudFront OAC with security headers, logging, and scoped SPA fallback", () => {
     const template = Template.fromStack(createStack("nonprod"));
 
@@ -516,6 +561,18 @@ describe("AsterFoundationStack", () => {
       HealthCheckPath: "/ready",
       TargetType: "ip",
     });
+    template.hasResourceProperties("AWS::ElasticLoadBalancingV2::TargetGroup", {
+      TargetGroupAttributes: Match.arrayWith([
+        {
+          Key: "deregistration_delay.timeout_seconds",
+          Value: String(API_TARGET_DEREGISTRATION_DELAY_SECONDS),
+        },
+      ]),
+    });
+    expect(API_TARGET_DEREGISTRATION_DELAY_SECONDS).toBe(60);
+    expect(API_CONTAINER_STOP_TIMEOUT_SECONDS).toBeGreaterThan(
+      API_TARGET_DEREGISTRATION_DELAY_SECONDS,
+    );
     template.hasResourceProperties("AWS::ECS::Service", {
       DeploymentConfiguration: Match.objectLike({
         DeploymentCircuitBreaker: {
@@ -534,6 +591,7 @@ describe("AsterFoundationStack", () => {
     template.hasResourceProperties("AWS::ECS::TaskDefinition", {
       ContainerDefinitions: Match.arrayWith([
         Match.objectLike({
+          StopTimeout: API_CONTAINER_STOP_TIMEOUT_SECONDS,
           Environment: Match.arrayWith([
             { Name: "ALLOWED_ORIGIN", Value: "https://command.example.com" },
             { Name: "APP_RELEASE_ID", Value: digest },

@@ -178,6 +178,21 @@ export function validateGeneratedLocalEvidence(evidence, expected = {}) {
       evidence.checks?.[check]?.status !== "passed" ||
       !shaPattern.test(String(evidence.checks?.[check]?.sha256 ?? "")),
   );
+  if (evidence.cleanTree !== true) {
+    failedChecks.push("cleanTree");
+  }
+  if (!/^24\./.test(String(evidence.nodeVersion ?? ""))) {
+    failedChecks.push("nodeVersion");
+  }
+  if (!/^11\./.test(String(evidence.npmVersion ?? ""))) {
+    failedChecks.push("npmVersion");
+  }
+  if (
+    evidence.sbom?.status !== "passed" ||
+    !shaPattern.test(String(evidence.sbom?.sha256 ?? ""))
+  ) {
+    failedChecks.push("npmSbom");
+  }
   const blockers = [
     "external_registry_digest_required",
     "external_signing_verification_required",
@@ -186,7 +201,7 @@ export function validateGeneratedLocalEvidence(evidence, expected = {}) {
     blockers.push("docker_image_digest_required_for_deploy_ready");
   }
   for (const check of failedChecks) {
-    blockers.push(`${check}_not_passed`);
+    blockers.push(localEvidenceBlocker(check));
   }
   return {
     schemaVersion: "aster-release-local-validation/v1",
@@ -203,6 +218,21 @@ export function validateGeneratedLocalEvidence(evidence, expected = {}) {
     ],
     signing: evidence.signing,
   };
+}
+
+function localEvidenceBlocker(check) {
+  switch (check) {
+    case "cleanTree":
+      return "clean_tree_required";
+    case "nodeVersion":
+      return "node_24_required";
+    case "npmVersion":
+      return "npm_11_required";
+    case "npmSbom":
+      return "npm_sbom_not_passed";
+    default:
+      return `${check}_not_passed`;
+  }
 }
 
 function assertPassed(value, label) {
