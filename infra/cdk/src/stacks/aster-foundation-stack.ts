@@ -699,6 +699,7 @@ function handler(event) {
       environment: {
         ALLOWED_ORIGIN: this.resolveAllowedOrigin(distribution),
         APP_RELEASE_ID: runtimeConfig.apiImageDigest,
+        APP_RELEASE_EVIDENCE_DIGEST: runtimeConfig.releaseEvidenceDigest,
         ASTER_ACTION_EMAIL_QUEUE_URL: data.actionEmailQueue.queueUrl,
         ASTER_AUTH_TABLE_NAME: data.authTable.tableName,
         ASTER_EXPORT_QUEUE_URL: data.exportQueue.queueUrl,
@@ -717,7 +718,22 @@ function handler(event) {
         NODE_ENV: "production",
         PORT: "3000",
         REDSHIFT_DATABASE: runtimeConfig.redshift.database,
+        REDSHIFT_MIGRATION_MANIFEST_DIGEST:
+          runtimeConfig.migrationManifestDigest,
         REDSHIFT_MODE: runtimeConfig.redshift.mode,
+        WEB_ASSET_MANIFEST_DIGEST: runtimeConfig.webAssetManifestDigest,
+        ...(runtimeConfig.prodApprovalReference
+          ? {
+              ASTER_PROD_APPROVAL_REFERENCE:
+                runtimeConfig.prodApprovalReference,
+            }
+          : {}),
+        ...(runtimeConfig.rollbackReferenceDigest
+          ? {
+              ASTER_ROLLBACK_REFERENCE_DIGEST:
+                runtimeConfig.rollbackReferenceDigest,
+            }
+          : {}),
         ...(runtimeConfig.redshift.mode === "serverless"
           ? {
               REDSHIFT_SECRET_ARN: runtimeConfig.redshift.secretArn,
@@ -846,6 +862,7 @@ function handler(event) {
     taskRole.addToPolicy(
       new iam.PolicyStatement({
         actions: [
+          "redshift-data:BatchExecuteStatement",
           "redshift-data:CancelStatement",
           "redshift-data:DescribeStatement",
           "redshift-data:ExecuteStatement",

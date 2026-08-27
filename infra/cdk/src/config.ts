@@ -1,4 +1,7 @@
 import { RemovalPolicy, aws_logs as logs } from "aws-cdk-lib";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
 import type { Construct } from "constructs";
 
 export type StageName = "nonprod" | "prod";
@@ -11,6 +14,9 @@ export type CapacityConfig = {
 
 export type RuntimeConfig = {
   apiImageDigest: string;
+  releaseEvidenceDigest: string;
+  webAssetManifestDigest: string;
+  migrationManifestDigest: string;
   authSessionSecretArn: string;
   albCertificateArn: string;
   albOriginHostname: string;
@@ -35,6 +41,8 @@ export type RuntimeConfig = {
     maxRequests: number;
     windowSeconds: number;
   };
+  prodApprovalReference?: string;
+  rollbackReferenceDigest?: string;
   alarmTopicArn?: string;
 };
 
@@ -61,6 +69,8 @@ export const AUTHORITATIVE_REGION = "ap-south-1";
 
 const imageDigestPattern = /^sha256:[a-f0-9]{64}$/;
 const accountPattern = /^[0-9]{12}$/;
+const sha256Pattern = /^[a-f0-9]{64}$/;
+const maxReleaseEvidenceManifestBytes = 1024 * 1024;
 
 export function configFromContext(scope: Construct): FoundationConfig {
   const stageContext = readRequiredContext(scope, "stage");
@@ -75,6 +85,32 @@ export function configFromContext(scope: Construct): FoundationConfig {
     region: readRequiredContext(scope, "region"),
     apiRuntimeReady: readOptionalContext(scope, "apiRuntimeReady"),
     apiImageDigest: readOptionalContext(scope, "apiImageDigest"),
+    releaseEvidenceDigest: readOptionalContext(scope, "releaseEvidenceDigest"),
+    webAssetManifestDigest: readOptionalContext(
+      scope,
+      "webAssetManifestDigest",
+    ),
+    migrationManifestDigest: readOptionalContext(
+      scope,
+      "migrationManifestDigest",
+    ),
+    releaseEvidenceManifest: readReleaseEvidenceContext(
+      scope,
+      "releaseEvidenceManifest",
+    ),
+    releaseEvidenceManifestPath: readOptionalContext(
+      scope,
+      "releaseEvidenceManifestPath",
+    ),
+    unsignedLocalTemplateSmoke: readOptionalContext(
+      scope,
+      "unsignedLocalTemplateSmoke",
+    ),
+    prodApprovalReference: readOptionalContext(scope, "prodApprovalReference"),
+    rollbackReferenceDigest: readOptionalContext(
+      scope,
+      "rollbackReferenceDigest",
+    ),
     authSessionSecretArn: readOptionalContext(scope, "authSessionSecretArn"),
     webDomainNames: parseCsv(readOptionalContext(scope, "webDomainNames")),
     cloudFrontCertificateArn: readOptionalContext(
@@ -117,6 +153,14 @@ export function buildFoundationConfig(input: {
   region: string;
   apiRuntimeReady?: boolean | string;
   apiImageDigest?: string;
+  releaseEvidenceDigest?: string;
+  webAssetManifestDigest?: string;
+  migrationManifestDigest?: string;
+  releaseEvidenceManifest?: unknown;
+  releaseEvidenceManifestPath?: string;
+  unsignedLocalTemplateSmoke?: boolean | string;
+  prodApprovalReference?: string;
+  rollbackReferenceDigest?: string;
   authSessionSecretArn?: string;
   webDomainNames?: string[];
   cloudFrontCertificateArn?: string;
@@ -160,6 +204,18 @@ export function buildFoundationConfig(input: {
         governanceRateLimitWindowSeconds:
           input.governanceRateLimitWindowSeconds,
         apiImageDigest: input.apiImageDigest,
+        releaseEvidenceDigest: input.releaseEvidenceDigest,
+        webAssetManifestDigest: input.webAssetManifestDigest,
+        migrationManifestDigest: input.migrationManifestDigest,
+        releaseEvidenceManifest:
+          input.releaseEvidenceManifest ??
+          readReleaseEvidenceFile(input.releaseEvidenceManifestPath),
+        unsignedLocalTemplateSmoke: parseBooleanContext(
+          input.unsignedLocalTemplateSmoke,
+          "unsignedLocalTemplateSmoke",
+        ),
+        prodApprovalReference: input.prodApprovalReference,
+        rollbackReferenceDigest: input.rollbackReferenceDigest,
         authSessionSecretArn: input.authSessionSecretArn,
         prod,
         region: input.region,
@@ -207,6 +263,17 @@ function readOptionalContext(
     : undefined;
 }
 
+function readReleaseEvidenceContext(
+  scope: Construct,
+  key: string,
+): unknown | undefined {
+  const value = scope.node.tryGetContext(key);
+  if (typeof value === "string" && value.trim() !== "") {
+    return JSON.parse(value);
+  }
+  return value;
+}
+
 function assertAccountAndRegion(account: string, region: string): void {
   if (!accountPattern.test(account)) {
     throw new Error("CDK context account must be a 12 digit AWS account ID");
@@ -236,13 +303,41 @@ function buildRuntimeConfig(input: {
   governanceRateLimitMax?: string;
   governanceRateLimitWindowSeconds?: string;
   apiImageDigest?: string;
+  releaseEvidenceDigest?: string;
+  webAssetManifestDigest?: string;
+  migrationManifestDigest?: string;
+  releaseEvidenceManifest?: unknown;
+  unsignedLocalTemplateSmoke: boolean;
+  prodApprovalReference?: string;
+  rollbackReferenceDigest?: string;
   authSessionSecretArn?: string;
   prod: boolean;
   region: string;
 }): RuntimeConfig {
-  const apiImageDigest = assertRequiredValue(
+  const releaseEvidence = validateReleaseEvidenceManifest(
+    input.releaseEvidenceManifest,
+    input.prod,
+    input.unsignedLocalTemplateSmoke,
+  );
+  assertOptionalMatches(
     input.apiImageDigest,
-    "apiImageDigest is required when apiRuntimeReady=true",
+    releaseEvidence.apiImageDigest,
+    "apiImageDigest",
+  );
+  assertOptionalMatches(
+    input.releaseEvidenceDigest,
+    releaseEvidence.releaseEvidenceDigest,
+    "releaseEvidenceDigest",
+  );
+  assertOptionalMatches(
+    input.webAssetManifestDigest,
+    releaseEvidence.webAssetManifestDigest,
+    "webAssetManifestDigest",
+  );
+  assertOptionalMatches(
+    input.migrationManifestDigest,
+    releaseEvidence.migrationManifestDigest,
+    "migrationManifestDigest",
   );
   const authSessionSecretArn = assertRequiredValue(
     input.authSessionSecretArn,
@@ -252,7 +347,7 @@ function buildRuntimeConfig(input: {
     input.albCertificateArn,
     "albCertificateArn is required when apiRuntimeReady=true",
   );
-  assertImageDigest(apiImageDigest);
+  assertImageDigest(releaseEvidence.apiImageDigest);
   assertSecretArn(authSessionSecretArn, input.account, input.region);
   assertAlbCertificateArn(albCertificateArn, input.account, input.region);
 
@@ -302,12 +397,24 @@ function buildRuntimeConfig(input: {
       "alarmTopicArn is required for prod when apiRuntimeReady=true",
     );
   }
+  const prodApprovalReference = input.prod
+    ? assertApprovalReference(input.prodApprovalReference)
+    : undefined;
+  const rollbackReferenceDigest = input.prod
+    ? assertRequiredSha256(
+        input.rollbackReferenceDigest,
+        "rollbackReferenceDigest is required for prod when apiRuntimeReady=true",
+      )
+    : undefined;
   if (input.alarmTopicArn) {
     assertAlarmTopicArn(input.alarmTopicArn, input.account, input.region);
   }
 
   return {
-    apiImageDigest,
+    apiImageDigest: releaseEvidence.apiImageDigest,
+    releaseEvidenceDigest: releaseEvidence.releaseEvidenceDigest,
+    webAssetManifestDigest: releaseEvidence.webAssetManifestDigest,
+    migrationManifestDigest: releaseEvidence.migrationManifestDigest,
     authSessionSecretArn,
     albCertificateArn,
     albOriginHostname,
@@ -317,6 +424,8 @@ function buildRuntimeConfig(input: {
     dynamodbPrefixListId,
     redshift,
     governanceRateLimit,
+    prodApprovalReference,
+    rollbackReferenceDigest,
     alarmTopicArn: input.alarmTopicArn,
   };
 }
@@ -448,6 +557,231 @@ function assertImageDigest(apiImageDigest: string): void {
   if (!imageDigestPattern.test(apiImageDigest)) {
     throw new Error("apiImageDigest must be an immutable sha256 image digest");
   }
+}
+
+function assertRequiredSha256(
+  value: string | undefined,
+  message: string,
+): string {
+  const digest = assertRequiredValue(value, message);
+  if (!sha256Pattern.test(digest)) {
+    throw new Error(message.replace("is required", "must be a sha256 digest"));
+  }
+  return digest;
+}
+
+function assertOptionalMatches(
+  supplied: string | undefined,
+  derived: string,
+  label: string,
+): void {
+  if (supplied !== undefined && supplied !== derived) {
+    throw new Error(`${label} must match releaseEvidenceManifest`);
+  }
+}
+
+function readReleaseEvidenceFile(filePath: string | undefined): unknown {
+  if (!filePath) {
+    return undefined;
+  }
+  if (!path.isAbsolute(filePath)) {
+    throw new Error(
+      "releaseEvidenceManifestPath must be an absolute JSON file",
+    );
+  }
+  if (path.extname(filePath).toLowerCase() !== ".json") {
+    throw new Error(
+      "releaseEvidenceManifestPath must be an absolute JSON file",
+    );
+  }
+  const stats = statSync(filePath);
+  if (!stats.isFile() || stats.size > maxReleaseEvidenceManifestBytes) {
+    throw new Error(
+      "releaseEvidenceManifestPath must be a bounded regular JSON file",
+    );
+  }
+  const realFile = realpathSync(filePath);
+  const repoRoot = findRepoRoot(process.cwd());
+  if (repoRoot && isWithin(realFile, repoRoot)) {
+    throw new Error(
+      "releaseEvidenceManifestPath must point outside the Git worktree",
+    );
+  }
+  return JSON.parse(readFileSync(filePath, "utf8"));
+}
+
+function validateReleaseEvidenceManifest(
+  value: unknown,
+  prod: boolean,
+  unsignedLocalTemplateSmoke: boolean,
+): {
+  apiImageDigest: string;
+  releaseEvidenceDigest: string;
+  webAssetManifestDigest: string;
+  migrationManifestDigest: string;
+} {
+  if (!value || typeof value !== "object") {
+    throw new Error(
+      "releaseEvidenceManifest is required when apiRuntimeReady=true",
+    );
+  }
+  const container = value as Record<string, unknown>;
+  if (container.schemaVersion !== "aster-cdk-release-evidence-manifest/v1") {
+    throw new Error("releaseEvidenceManifest schemaVersion is invalid");
+  }
+  const evidence = container.evidence as Record<string, unknown> | undefined;
+  if (!evidence || evidence.schemaVersion !== "aster-release-evidence/v1") {
+    throw new Error("releaseEvidenceManifest schemaVersion is invalid");
+  }
+  if (prod) {
+    throw new Error(
+      "prod runtime is blocked until release evidence signature verification exists",
+    );
+  }
+  if (
+    (evidence.signing as { status?: string } | undefined)?.status !==
+    "external_required"
+  ) {
+    throw new Error("release evidence signing status is invalid");
+  }
+  if (!unsignedLocalTemplateSmoke) {
+    throw new Error(
+      "unsignedLocalTemplateSmoke=true is required for nonprod unsigned runtime template smoke",
+    );
+  }
+
+  const apiImageDigest = String(evidence.dockerImageDigest ?? "");
+  const webAssetManifestDigest = String(
+    (evidence.webBundle as { manifestSha256?: unknown } | undefined)
+      ?.manifestSha256 ?? "",
+  );
+  const migrationManifestDigest = String(
+    evidence.migrationManifestSha256 ?? "",
+  );
+  const releaseEvidenceDigest = sha256Json(evidence);
+  assertImageDigest(apiImageDigest);
+  if (!sha256Pattern.test(webAssetManifestDigest)) {
+    throw new Error(
+      "webAssetManifestDigest must be derived from release evidence",
+    );
+  }
+  if (!sha256Pattern.test(migrationManifestDigest)) {
+    throw new Error(
+      "migrationManifestDigest must be derived from release evidence",
+    );
+  }
+  if (container.releaseEvidenceDigest !== releaseEvidenceDigest) {
+    throw new Error("releaseEvidenceManifest digest does not match evidence");
+  }
+  const recomputedMigrationManifestDigest = recomputeMigrationManifestDigest(
+    evidence.migrationManifest,
+  );
+  if (migrationManifestDigest !== recomputedMigrationManifestDigest) {
+    throw new Error("migrationManifestDigest must match migration manifest");
+  }
+  validateRequiredTreeDigest(evidence.migrationTree, "migrationTree");
+  return {
+    apiImageDigest,
+    releaseEvidenceDigest,
+    webAssetManifestDigest,
+    migrationManifestDigest: recomputedMigrationManifestDigest,
+  };
+}
+
+function recomputeMigrationManifestDigest(value: unknown): string {
+  if (!value || typeof value !== "object") {
+    throw new Error("migrationManifest is required in release evidence");
+  }
+  const manifest = value as Record<string, unknown>;
+  if (manifest.schemaVersion !== "aster-redshift-migration-manifest/v1") {
+    throw new Error("migrationManifest schemaVersion is invalid");
+  }
+  const digest = sha256Json({
+    schemaVersion: manifest.schemaVersion,
+    target: manifest.target,
+    migrations: manifest.migrations,
+  });
+  if (manifest.manifestSha256 !== digest) {
+    throw new Error("migrationManifest digest does not match content");
+  }
+  return digest;
+}
+
+function validateRequiredTreeDigest(value: unknown, label: string): void {
+  if (!value || typeof value !== "object") {
+    throw new Error(`${label} must be a tree digest object`);
+  }
+  const tree = value as Record<string, unknown>;
+  if (!Array.isArray(tree.files) || tree.fileCount !== tree.files.length) {
+    throw new Error(`${label} file list is inconsistent`);
+  }
+  const digest = sha256Json(tree.files);
+  if (tree.manifestSha256 !== digest) {
+    throw new Error(`${label} digest does not match content`);
+  }
+}
+
+function findRepoRoot(start: string): string | undefined {
+  let current = path.resolve(start);
+  while (true) {
+    const packageJson = path.join(current, "package.json");
+    if (existsSync(packageJson)) {
+      try {
+        const parsed = JSON.parse(readFileSync(packageJson, "utf8")) as {
+          name?: string;
+        };
+        if (parsed.name === "aster-command-center") {
+          return realpathSync(current);
+        }
+      } catch {
+        return undefined;
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return undefined;
+    }
+    current = parent;
+  }
+}
+
+function isWithin(candidate: string, root: string): boolean {
+  const relative = path.relative(root, candidate);
+  return (
+    relative === "" ||
+    (!relative.startsWith("..") && !path.isAbsolute(relative))
+  );
+}
+
+function sha256Json(value: unknown): string {
+  return createHash("sha256")
+    .update(JSON.stringify(sortJson(value)))
+    .digest("hex");
+}
+
+function sortJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortJson);
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, entry]) => [key, sortJson(entry)]),
+    );
+  }
+  return value;
+}
+
+function assertApprovalReference(value: string | undefined): string {
+  const reference = assertRequiredValue(
+    value,
+    "prodApprovalReference is required for prod when apiRuntimeReady=true",
+  );
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/.test(reference)) {
+    throw new Error("prodApprovalReference must be a concrete approval id");
+  }
+  return reference;
 }
 
 function assertSecretArn(
@@ -597,6 +931,13 @@ function parseCsv(value: string | undefined): string[] {
 }
 
 function parseApiRuntimeReady(value: boolean | string | undefined): boolean {
+  return parseBooleanContext(value, "apiRuntimeReady");
+}
+
+function parseBooleanContext(
+  value: boolean | string | undefined,
+  label: string,
+): boolean {
   if (value === undefined) {
     return false;
   }
@@ -609,7 +950,7 @@ function parseApiRuntimeReady(value: boolean | string | undefined): boolean {
   if (value === "false") {
     return false;
   }
-  throw new Error("apiRuntimeReady must be either true or false");
+  throw new Error(`${label} must be either true or false`);
 }
 
 function parseWafRateLimit(
