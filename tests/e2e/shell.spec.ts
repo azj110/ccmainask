@@ -25,7 +25,7 @@ test("exposes every top-level v20 shell route and canonicalizes the command alia
     {
       label: "Compliance",
       title: "Prescription Capture Compliance",
-      note: "Governed compliance metrics are not connected in this worktree.",
+      note: "Authoritative department and doctor masters are unavailable in this worktree.",
     },
     {
       label: "Conversion",
@@ -35,17 +35,17 @@ test("exposes every top-level v20 shell route and canonicalizes the command alia
     {
       label: "Advised",
       title: "Admission Advisory",
-      note: "Governed advised workflow records are not connected in this worktree.",
+      note: "Governed advised detail is not connected in this worktree.",
     },
     {
       label: "Pipeline",
       title: "Admission Pipeline",
-      note: "Governed pipeline records are not connected in this worktree.",
+      note: "Pipeline filters are shell-only in this worktree.",
     },
     {
       label: "SLM Performance",
       title: "SLM Conversion Analysis",
-      note: "Governed SLM records are not connected in this worktree.",
+      note: "Governed period-on-period SLM metrics are not connected in this worktree.",
     },
     {
       label: "Reports",
@@ -70,7 +70,7 @@ test("exposes every top-level v20 shell route and canonicalizes the command alia
   }
 });
 
-test("restores navigation and filters through browser history and shell back", async ({
+test("restores navigation and filters through browser history and shell navigation", async ({
   page,
 }) => {
   await page.goto("/");
@@ -95,15 +95,11 @@ test("restores navigation and filters through browser history and shell back", a
     .click();
   await expect(page.locator(".pet-chip")).toContainText("OP to PET");
 
-  await page.getByRole("button", { name: "Open doctor view" }).click();
+  await page.getByRole("button", { name: "Pipeline" }).click();
   await expect(
-    page.getByRole("heading", { name: "Doctor performance", level: 1 }),
+    page.getByRole("heading", { name: "Admission Pipeline", level: 1 }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", {
-      name: "Back to Prescription Capture Compliance",
-    }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/view=pipeline/);
 
   await page.goBack();
   await expect(
@@ -121,12 +117,14 @@ test("restores navigation and filters through browser history and shell back", a
 
   await page.goForward();
   await expect(
-    page.getByRole("heading", { name: "Doctor performance", level: 1 }),
+    page.getByRole("heading", { name: "Admission Pipeline", level: 1 }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: /Back to Prescription Capture Compliance/ })
-    .click();
-  await expect(page).toHaveURL(/view=compliance/);
+  await expect(
+    page.getByLabel("Payor").getByRole("button", {
+      name: "CTI",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(page).not.toHaveURL(/comparison=|basis=/);
 });
 
