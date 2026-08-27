@@ -24,8 +24,8 @@ function createPrincipal(overrides?: Partial<Principal>): Principal {
       authorizedUnits: [
         {
           orgId: SHELL_AUTHORITY.group.id,
-          clusterId: "cluster-alpha",
-          unitId: "unit-01",
+          clusterId: "south",
+          unitId: "HITECH",
         },
       ],
       patientDetail: false,
@@ -54,8 +54,8 @@ function createResponse(
 function createSummaryResponse(
   overrides?: Partial<OperationalSummaryResponse>,
 ): OperationalSummaryResponse {
-  const unitId = overrides?.scope?.unitId ?? "unit-01";
-  const clusterId = overrides?.scope?.clusterId ?? "cluster-alpha";
+  const unitId = overrides?.scope?.unitId ?? "HITECH";
+  const clusterId = overrides?.scope?.clusterId ?? "south";
   const orgId = overrides?.scope?.orgId ?? SHELL_AUTHORITY.group.id;
 
   return {
@@ -316,8 +316,8 @@ describe("Aster secure operational summary app", () => {
           authorizedUnits: [
             {
               orgId: SHELL_AUTHORITY.group.id,
-              clusterId: "cluster-beta",
-              unitId: "unit-03",
+              clusterId: "north",
+              unitId: "DELHI",
             },
           ],
         },
@@ -366,13 +366,13 @@ describe("Aster secure operational summary app", () => {
     await runtime.bootstrapSession();
 
     const request = calls.find((call) =>
-      call.url.startsWith("/api/units/unit-01/operational-summary?"),
+      call.url.startsWith("/api/units/HITECH/operational-summary?"),
     );
 
     expect(request).toBeDefined();
     const url = new URL(`https://aster.local${request?.url ?? ""}`);
     expect(url.searchParams.get("orgId")).toBe(SHELL_AUTHORITY.group.id);
-    expect(url.searchParams.get("clusterId")).toBe("cluster-alpha");
+    expect(url.searchParams.get("clusterId")).toBe("south");
     expect(url.searchParams.get("period")).toBe("MTD");
     expect(url.searchParams.getAll("payorIds")).toEqual(["payor-a", "payor-b"]);
     expect(url.searchParams.getAll("payorGroupIds")).toEqual([
@@ -410,7 +410,8 @@ describe("Aster secure operational summary app", () => {
     expect(html).toContain("984");
     expect(html).toContain("5.2");
     expect(html).toContain("Generated");
-    expect(html).not.toContain("Not configured");
+    expect(html).toContain("Target");
+    expect(html).toContain("Not configured");
   });
 
   it("renders authenticated non-overview shell content when the summary override is not applicable", () => {
@@ -582,13 +583,13 @@ describe("Aster secure operational summary app", () => {
                   authorizedUnits: [
                     {
                       orgId: SHELL_AUTHORITY.group.id,
-                      clusterId: "cluster-alpha",
-                      unitId: "unit-01",
+                      clusterId: "south",
+                      unitId: "HITECH",
                     },
                     {
                       orgId: SHELL_AUTHORITY.group.id,
-                      clusterId: "cluster-beta",
-                      unitId: "unit-03",
+                      clusterId: "north",
+                      unitId: "DELHI",
                     },
                   ],
                 },
@@ -598,11 +599,11 @@ describe("Aster secure operational summary app", () => {
           );
         }
 
-        if (url.includes("/api/units/unit-01/operational-summary")) {
+        if (url.includes("/api/units/HITECH/operational-summary")) {
           return first.promise;
         }
 
-        if (url.includes("/api/units/unit-03/operational-summary")) {
+        if (url.includes("/api/units/DELHI/operational-summary")) {
           return second.promise;
         }
 
@@ -620,8 +621,8 @@ describe("Aster secure operational summary app", () => {
 
     const nextScope: ShellUrlState = {
       ...DEFAULT_SHELL_STATE,
-      cluster: "cluster-beta",
-      unit: "unit-03",
+      cluster: "north",
+      unit: "DELHI",
     };
     const reconcile = runtime.reconcile(nextScope);
 
@@ -631,18 +632,18 @@ describe("Aster secure operational summary app", () => {
           createSummaryResponse({
             scope: {
               orgId: SHELL_AUTHORITY.group.id,
-              clusterId: "cluster-beta",
-              unitId: "unit-03",
+              clusterId: "north",
+              unitId: "DELHI",
             },
             metrics: createSummaryResponse({
               scope: {
                 orgId: SHELL_AUTHORITY.group.id,
-                clusterId: "cluster-beta",
-                unitId: "unit-03",
+                clusterId: "north",
+                unitId: "DELHI",
               },
             }).metrics.map((metric) => ({
               ...metric,
-              scope: { level: "unit", scopeId: "unit-03" as const },
+              scope: { level: "unit", scopeId: "DELHI" as const },
               value: metric.metricId === "U2" ? 303 : metric.value,
             })),
           }),
@@ -663,8 +664,8 @@ describe("Aster secure operational summary app", () => {
     await Promise.resolve();
 
     const html = renderApp(runtime, nextScope);
-    expect(calls.some((call) => call.url.includes("unit-01"))).toBe(true);
-    expect(calls.some((call) => call.url.includes("unit-03"))).toBe(true);
+    expect(calls.some((call) => call.url.includes("HITECH"))).toBe(true);
+    expect(calls.some((call) => call.url.includes("DELHI"))).toBe(true);
     expect(runtime.getSnapshot().summary.status).toBe("success");
     expect(html).toContain("303");
     expect(html).not.toContain(">126<");

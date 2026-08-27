@@ -16,56 +16,56 @@ function flattenDoctors(units: ShellUnit[]): ShellDoctor[] {
 
 export const SHELL_AUTHORITY: ShellAuthority = {
   group: {
-    id: "group-aster",
-    label: "Authorized Group",
+    id: "aster-india",
+    label: "Aster India",
   },
   clusters: [
     {
-      id: "cluster-alpha",
-      label: "Cluster Alpha",
+      id: "south",
+      label: "South Cluster",
       units: [
         {
-          id: "unit-01",
-          label: "Unit 01",
-          clusterId: "cluster-alpha",
+          id: "HITECH",
+          label: "Hitech City",
+          clusterId: "south",
           petEnabled: true,
           doctors: [
             {
-              id: "doctor-01",
-              label: "Doctor 01",
-              unitId: "unit-01",
+              id: "doctor-hitech-01",
+              label: "Hitech Doctor 01",
+              unitId: "HITECH",
             },
           ],
         },
         {
-          id: "unit-02",
-          label: "Unit 02",
-          clusterId: "cluster-alpha",
+          id: "KOCHI",
+          label: "Kochi",
+          clusterId: "south",
           petEnabled: false,
           doctors: [
             {
-              id: "doctor-02",
-              label: "Doctor 02",
-              unitId: "unit-02",
+              id: "doctor-kochi-01",
+              label: "Kochi Doctor 01",
+              unitId: "KOCHI",
             },
           ],
         },
       ],
     },
     {
-      id: "cluster-beta",
-      label: "Cluster Beta",
+      id: "north",
+      label: "North Cluster",
       units: [
         {
-          id: "unit-03",
-          label: "Unit 03",
-          clusterId: "cluster-beta",
+          id: "DELHI",
+          label: "Delhi",
+          clusterId: "north",
           petEnabled: true,
           doctors: [
             {
-              id: "doctor-03",
-              label: "Doctor 03",
-              unitId: "unit-03",
+              id: "doctor-delhi-01",
+              label: "Delhi Doctor 01",
+              unitId: "DELHI",
             },
           ],
         },
