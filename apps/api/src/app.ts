@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import express from "express";
 import { z } from "zod";
 import {
@@ -33,6 +34,7 @@ const EnvSchema = z.object({
   APP_RELEASE_ID: z.string().min(1).optional(),
   ALLOWED_ORIGIN: z.string().url().optional(),
   AUTH_SESSION_SECRET: z.string().optional(),
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(3).default(0),
 });
 
 export type ApiConfig = {
@@ -41,6 +43,7 @@ export type ApiConfig = {
   releaseId: string;
   allowedOrigin: string;
   authSessionSecret: string | null;
+  trustedProxyHops: number;
 };
 
 export type ApiDependencies = {
@@ -48,11 +51,17 @@ export type ApiDependencies = {
   operationalSummaryRepository?: OperationalSummaryRepository;
   governanceService?: GovernanceService;
   governanceRateLimiter?: GovernanceRateLimiter;
+  diagnostics?: {
+    log(event: ApiDiagnosticEvent): void;
+  };
   readinessChecks?: ReadinessCheck[];
   readiness?: {
     cacheTtlMs?: number;
+    staleTtlMs?: number;
+    unhealthyBackoffMs?: number;
     timeoutMs?: number;
     now?: () => number;
+    log?: (event: ApiDiagnosticEvent) => void;
   };
 };
 
@@ -61,6 +70,31 @@ export type GovernanceRateLimiter = {
     principal: AuthenticatedSession["principal"];
     route: "export.create" | "action_email.create";
   }): Promise<boolean>;
+};
+
+export type ApiDiagnosticEvent = {
+  event:
+    | "readiness_check_failed"
+    | "operational_summary_failed"
+    | "governance_failed";
+  routeId: string;
+  releaseId: string;
+  requestId: string;
+  errorClass: string;
+};
+
+type DiagnosticLogger = {
+  log(event: ApiDiagnosticEvent): void;
+};
+
+type RouteRequestIdFactory = () => string;
+
+type ReadinessDiagnosticEvent = {
+  event: "readiness_check_failed";
+  routeId: "GET /ready";
+  requestId: string;
+  releaseId: string;
+  errorClass: string;
 };
 
 export function validateEnv(env: NodeJS.ProcessEnv): ApiConfig {
@@ -88,6 +122,7 @@ export function validateEnv(env: NodeJS.ProcessEnv): ApiConfig {
     releaseId: parsed.APP_RELEASE_ID ?? `local-${parsed.NODE_ENV}`,
     allowedOrigin: parsed.ALLOWED_ORIGIN ?? "http://localhost:5173",
     authSessionSecret: parsed.AUTH_SESSION_SECRET ?? null,
+    trustedProxyHops: parsed.TRUSTED_PROXY_HOPS,
   };
 }
 
@@ -126,11 +161,20 @@ export function createApp(
 
   const app = express();
   app.disable("x-powered-by");
+  if (config.trustedProxyHops > 0) {
+    app.set("trust proxy", config.trustedProxyHops);
+  }
   app.use(express.json({ limit: "16kb" }));
+  const diagnostics = createDiagnosticLogger(
+    dependencies.diagnostics?.log ?? dependencies.readiness?.log,
+  );
+  let routeDiagnosticCounter = 0;
+  const nextRouteRequestId = () => `request-${(routeDiagnosticCounter += 1)}`;
   const readiness = createReadinessProbe(
     config.env,
+    config.releaseId,
     dependencies.readinessChecks ?? [],
-    dependencies.readiness,
+    { ...dependencies.readiness, log: diagnostics.log },
   );
 
   app.get("/health", (_request, response) => {
@@ -158,8 +202,11 @@ export function createApp(
   if (dependencies.auth && dependencies.operationalSummaryRepository) {
     mountOperationalSummaryRoutes(
       app,
+      config,
       dependencies.auth,
       dependencies.operationalSummaryRepository,
+      diagnostics,
+      nextRouteRequestId,
     );
   }
   if (
@@ -173,6 +220,8 @@ export function createApp(
       dependencies.auth,
       dependencies.governanceService,
       dependencies.governanceRateLimiter,
+      diagnostics,
+      nextRouteRequestId,
     );
   }
 
@@ -208,14 +257,29 @@ function assertProductionAuthBoundary(
 
 function createReadinessProbe(
   env: ApiConfig["env"],
+  releaseId: string,
   checks: ReadinessCheck[],
   options: ApiDependencies["readiness"] = {},
 ) {
   const cacheTtlMs = Math.min(Math.max(options.cacheTtlMs ?? 1000, 100), 5000);
+  const staleTtlMs = Math.min(
+    Math.max(options.staleTtlMs ?? 15_000, cacheTtlMs),
+    60_000,
+  );
+  const unhealthyBackoffMs = Math.min(
+    Math.max(options.unhealthyBackoffMs ?? staleTtlMs, cacheTtlMs),
+    60_000,
+  );
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 2000, 100), 5000);
   const now = options.now ?? Date.now;
-  let cached: { expiresAt: number; ready: boolean } | null = null;
+  const log = options.log ?? defaultDiagnosticLog;
+  let cached: {
+    refreshAfter: number;
+    staleUntil: number;
+    ready: boolean;
+  } | null = null;
   let inFlight: Promise<boolean> | null = null;
+  let requestCounter = 0;
 
   return {
     async check(): Promise<boolean> {
@@ -223,49 +287,87 @@ function createReadinessProbe(
         return true;
       }
       const current = now();
-      if (cached && cached.expiresAt > current) {
+      if (cached && cached.refreshAfter > current) {
         return cached.ready;
       }
-      if (inFlight) {
-        return inFlight;
+      if (cached?.ready && cached.staleUntil > current) {
+        startRefresh();
+        return cached.ready;
       }
-      inFlight = runReadinessChecks(checks, timeoutMs).then((ready) => {
-        cached = {
-          ready,
-          expiresAt: now() + cacheTtlMs,
-        };
-        inFlight = null;
-        return ready;
-      });
-      return inFlight;
+
+      return startRefresh();
     },
   };
+
+  function startRefresh(): Promise<boolean> {
+    if (inFlight) {
+      return inFlight;
+    }
+    const requestId = `ready-${(requestCounter += 1)}`;
+    inFlight = runReadinessChecks(checks, timeoutMs, {
+      requestId,
+      releaseId,
+      log,
+    }).then((ready) => {
+      const refreshedAt = now();
+      const retryAfterMs = ready ? cacheTtlMs : unhealthyBackoffMs;
+      cached = {
+        ready,
+        refreshAfter: refreshedAt + retryAfterMs,
+        staleUntil: ready ? refreshedAt + staleTtlMs : refreshedAt + cacheTtlMs,
+      };
+      inFlight = null;
+      return ready;
+    });
+    return inFlight;
+  }
 }
 
 async function runReadinessChecks(
   checks: ReadinessCheck[],
   timeoutMs: number,
+  diagnostics: {
+    requestId: string;
+    releaseId: string;
+    log(event: ReadinessDiagnosticEvent): void;
+  },
 ): Promise<boolean> {
   const controller = new AbortController();
   const readinessPromise = Promise.all(
-    checks.map((check) => check.check(controller.signal)),
+    checks.map(async (check) => {
+      try {
+        await check.check(controller.signal);
+      } catch (error) {
+        diagnostics.log({
+          event: "readiness_check_failed",
+          routeId: "GET /ready",
+          requestId: diagnostics.requestId,
+          releaseId: diagnostics.releaseId,
+          errorClass: errorClass(error),
+        });
+        throw error;
+      }
+    }),
   );
+  readinessPromise.catch(() => undefined);
   let timeout: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
   try {
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timeout = setTimeout(() => {
-        timedOut = true;
         controller.abort();
+        diagnostics.log({
+          event: "readiness_check_failed",
+          routeId: "GET /ready",
+          requestId: diagnostics.requestId,
+          releaseId: diagnostics.releaseId,
+          errorClass: "TimeoutError",
+        });
         reject(new Error("readiness timed out"));
       }, timeoutMs);
     });
     await Promise.race([readinessPromise, timeoutPromise]);
     return true;
   } catch {
-    if (timedOut) {
-      await Promise.allSettled([readinessPromise]);
-    }
     return false;
   } finally {
     if (timeout) {
@@ -275,136 +377,199 @@ async function runReadinessChecks(
   }
 }
 
+function sanitizeDiagnosticValue(value: string): string {
+  return value.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 80) || "unknown";
+}
+
+function errorClass(error: unknown): string {
+  if (error instanceof Error && error.name) {
+    return sanitizeDiagnosticValue(error.name);
+  }
+  return "Error";
+}
+
+function createDiagnosticLogger(
+  log: ((event: ApiDiagnosticEvent) => void) | undefined,
+): DiagnosticLogger {
+  return {
+    log: log ?? defaultDiagnosticLog,
+  };
+}
+
+function defaultDiagnosticLog(event: ApiDiagnosticEvent): void {
+  console.error(JSON.stringify(event));
+}
+
 function mountGovernanceRoutes(
   app: express.Express,
   config: ApiConfig,
   auth: AuthDependencies,
   governance: GovernanceService,
   rateLimiter: GovernanceRateLimiter,
+  diagnostics: DiagnosticLogger,
+  nextRouteRequestId: RouteRequestIdFactory,
 ): void {
   app.post(
     "/api/v1/governance/exports",
-    governanceRoute(async (request, response) => {
-      const session = await restoreSession(
-        readSessionCookie(request, auth),
-        auth,
-      );
-      if (!session) {
-        response.status(401).json({ error: "unauthenticated" });
-        return;
-      }
-      if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
-        response.status(403).json({ error: "forbidden" });
-        return;
-      }
-      if (
-        !(await rateLimiter.consume({
-          principal: session.principal,
-          route: "export.create",
-        }))
-      ) {
-        response.status(429).json({ error: "rate_limited" });
-        return;
-      }
+    governanceRoute(
+      config,
+      "POST /api/v1/governance/exports",
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const session = await restoreSession(
+          readSessionCookie(request, auth),
+          auth,
+        );
+        if (!session) {
+          response.status(401).json({ error: "unauthenticated" });
+          return;
+        }
+        if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        if (
+          !(await rateLimiter.consume({
+            principal: session.principal,
+            route: "export.create",
+          }))
+        ) {
+          response.status(429).json({ error: "rate_limited" });
+          return;
+        }
 
-      const result = await governance.requestExport(
-        session.principal,
-        request.body,
-      );
-      sendGovernanceResult(response, result, 202);
-    }),
+        const result = await governance.requestExport(
+          session.principal,
+          request.body,
+        );
+        sendGovernanceResult(response, result, 202);
+      },
+    ),
   );
 
   app.get(
     "/api/v1/governance/exports/:jobId",
-    governanceRoute(async (request, response) => {
-      const session = await restoreSession(
-        readSessionCookie(request, auth),
-        auth,
-      );
-      if (!session) {
-        response.status(401).json({ error: "unauthenticated" });
-        return;
-      }
+    governanceRoute(
+      config,
+      "GET /api/v1/governance/exports/:jobId",
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const session = await restoreSession(
+          readSessionCookie(request, auth),
+          auth,
+        );
+        if (!session) {
+          response.status(401).json({ error: "unauthenticated" });
+          return;
+        }
 
-      const jobId = request.params.jobId;
-      if (typeof jobId !== "string" || !jobId) {
-        response.status(400).json({ error: "invalid_request" });
-        return;
-      }
+        const jobId = request.params.jobId;
+        if (typeof jobId !== "string" || !jobId) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
 
-      const result = await governance.getExportStatus(session.principal, jobId);
-      sendGovernanceResult(response, result, 200);
-    }),
+        const result = await governance.getExportStatus(
+          session.principal,
+          jobId,
+        );
+        sendGovernanceResult(response, result, 200);
+      },
+    ),
   );
 
   app.post(
     "/api/v1/governance/action-emails",
-    governanceRoute(async (request, response) => {
-      const session = await restoreSession(
-        readSessionCookie(request, auth),
-        auth,
-      );
-      if (!session) {
-        response.status(401).json({ error: "unauthenticated" });
-        return;
-      }
-      if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
-        response.status(403).json({ error: "forbidden" });
-        return;
-      }
-      if (
-        !(await rateLimiter.consume({
-          principal: session.principal,
-          route: "action_email.create",
-        }))
-      ) {
-        response.status(429).json({ error: "rate_limited" });
-        return;
-      }
+    governanceRoute(
+      config,
+      "POST /api/v1/governance/action-emails",
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const session = await restoreSession(
+          readSessionCookie(request, auth),
+          auth,
+        );
+        if (!session) {
+          response.status(401).json({ error: "unauthenticated" });
+          return;
+        }
+        if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        if (
+          !(await rateLimiter.consume({
+            principal: session.principal,
+            route: "action_email.create",
+          }))
+        ) {
+          response.status(429).json({ error: "rate_limited" });
+          return;
+        }
 
-      const result = await governance.requestActionEmail(
-        session.principal,
-        request.body,
-      );
-      sendGovernanceResult(response, result, 202);
-    }),
+        const result = await governance.requestActionEmail(
+          session.principal,
+          request.body,
+        );
+        sendGovernanceResult(response, result, 202);
+      },
+    ),
   );
 
   app.get(
     "/api/v1/governance/action-emails/:jobId",
-    governanceRoute(async (request, response) => {
-      const session = await restoreSession(
-        readSessionCookie(request, auth),
-        auth,
-      );
-      if (!session) {
-        response.status(401).json({ error: "unauthenticated" });
-        return;
-      }
+    governanceRoute(
+      config,
+      "GET /api/v1/governance/action-emails/:jobId",
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const session = await restoreSession(
+          readSessionCookie(request, auth),
+          auth,
+        );
+        if (!session) {
+          response.status(401).json({ error: "unauthenticated" });
+          return;
+        }
 
-      const jobId = request.params.jobId;
-      if (typeof jobId !== "string" || !jobId) {
-        response.status(400).json({ error: "invalid_request" });
-        return;
-      }
+        const jobId = request.params.jobId;
+        if (typeof jobId !== "string" || !jobId) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
 
-      const result = await governance.getActionEmailStatus(
-        session.principal,
-        jobId,
-      );
-      sendGovernanceResult(response, result, 200);
-    }),
+        const result = await governance.getActionEmailStatus(
+          session.principal,
+          jobId,
+        );
+        sendGovernanceResult(response, result, 200);
+      },
+    ),
   );
 }
 
 function governanceRoute(
+  config: ApiConfig,
+  routeId: string,
+  diagnostics: DiagnosticLogger,
+  nextRouteRequestId: RouteRequestIdFactory,
   handler: express.RequestHandler,
 ): express.RequestHandler {
   return async (request, response, next) => {
     try {
       await handler(request, response, next);
-    } catch {
+    } catch (error) {
+      diagnostics.log({
+        event: "governance_failed",
+        routeId,
+        releaseId: config.releaseId,
+        requestId: nextRouteRequestId(),
+        errorClass: errorClass(error),
+      });
       if (!response.headersSent) {
         response.status(503).json({ error: "service_unavailable" });
       }
@@ -414,9 +579,13 @@ function governanceRoute(
 
 function mountOperationalSummaryRoutes(
   app: express.Express,
+  config: ApiConfig,
   auth: AuthDependencies,
   operationalSummaryRepository: OperationalSummaryRepository,
+  diagnostics: DiagnosticLogger,
+  nextRouteRequestId: RouteRequestIdFactory,
 ): void {
+  const routeId = "GET /api/units/:unitId/operational-summary";
   app.get(
     "/api/units/:unitId/operational-summary",
     async (request, response) => {
@@ -481,6 +650,13 @@ function mountOperationalSummaryRoutes(
         );
         const parsed = OperationalSummaryResponseSchema.safeParse(result);
         if (!parsed.success) {
+          diagnostics.log({
+            event: "operational_summary_failed",
+            routeId,
+            releaseId: config.releaseId,
+            requestId: nextRouteRequestId(),
+            errorClass: "ContractValidationError",
+          });
           response.status(503).json({ error: "service_unavailable" });
           return;
         }
@@ -491,6 +667,13 @@ function mountOperationalSummaryRoutes(
           response.status(422).json({ error: "unsupported_filter" });
           return;
         }
+        diagnostics.log({
+          event: "operational_summary_failed",
+          routeId,
+          releaseId: config.releaseId,
+          requestId: nextRouteRequestId(),
+          errorClass: errorClass(error),
+        });
         response.status(503).json({ error: "service_unavailable" });
       }
     },
@@ -505,7 +688,13 @@ function mountAuthRoutes(app: express.Express, auth: AuthDependencies): void {
       return;
     }
 
-    const result = await authenticate(body.data, auth);
+    const loginSourceId = deriveLoginSourceId(request, auth.sessionSecret);
+    if (!loginSourceId) {
+      response.status(503).json({ error: "service_unavailable" });
+      return;
+    }
+
+    const result = await authenticate(body.data, auth, { loginSourceId });
     if (result.status !== "authenticated") {
       if (result.status === "invalid_credentials") {
         response.status(401).json({ error: "invalid_credentials" });
@@ -746,6 +935,19 @@ function readSessionCookie(
   }
 
   return null;
+}
+
+function deriveLoginSourceId(
+  request: express.Request,
+  sessionSecret: string,
+): string | null {
+  if (!request.ip) {
+    return null;
+  }
+  return createHmac("sha256", sessionSecret)
+    .update("aster-login-source:v1\0")
+    .update(request.ip)
+    .digest("hex");
 }
 
 function serializeSessionCookie(

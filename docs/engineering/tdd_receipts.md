@@ -1,5 +1,25 @@
 # TDD Receipts
 
+## Runtime/security three-blocker correction - 2026-08-27
+
+- Scope: fixed only the final secret-scan fixture-prefix blocker and the two requested documentation blockers in the dirty runtime branch. No commit, push, network, AWS, deployment, frontend/package/CDK, auth, governance, readiness, runtime source, or package edits were made.
+- Secret scan regression receipt: prefix fixture allowlisting was replaced by exact deterministic fixture value matching while retaining ARN and placeholder handling. RED command `npm.cmd exec -- vitest run scripts/security/secret-scan.test.ts` exited `1`; the new credential-looking `0123456789abcdef...` prefix sibling was incorrectly ignored. Final focused command `npm.cmd exec -- vitest run scripts/security/secret-scan.test.ts` exited `0`; `7` scanner/history tests passed and reports stayed value-redacted.
+- Aggregate checks: `npm.cmd test` exited `0` with `312` tests passed. `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd run format:check`, `npm.cmd run scan:secrets`, `npm.cmd run scan:history-secrets`, and `npm.cmd run diff:check` exited `0`. Current scan reported `0 findings`; history scan reported `findingCount:0` and digest `9b9bd05f62cf9a85991b3a6cb2bc4152e89d88c8988a1906e0b27a3a476a3d65`. `diff:check` emitted only the existing user-level Git ignore permission warning.
+- Production remains NO-GO: bootstrap must still create canonical `USER#ID#<userId>/PRINCIPAL` records without credential material; durable governance provider/outbox reconciliation is not implemented; provider/email/export workers remain blocked; and no live AWS/DB/CDK origin verification was performed.
+
+## Integrated-main runtime/security audit remediation - 2026-08-27
+
+- Scope: remediated only isolated worktree runtime/security findings under `packages/runtime`, `packages/auth`, `packages/governance`, `apps/api`, `scripts/security`, and related runtime/security docs/tests. No commit, push, AWS, live DB, provider/email/export execution, deployment, package manifest edit, CDK edit, or networked dependency audit was performed.
+- Redshift RED: `npx.cmd vitest run packages/runtime/test/runtime.test.ts -t "Redshift Data API SQL executor"` exited `1`; `2` intended assertions failed because parameters still used nested `stringValue`/`booleanValue`/numeric objects. GREEN rerun exited `0`; `19` tests passed.
+- Session restoration RED: `npx.cmd vitest run packages/auth/test/index.test.ts packages/runtime/test/runtime.test.ts -t "stale|strongly consistent|bootstrap user"` exited `1`; `3` intended assertions failed for stale principal acceptance, GSI lookup, and missing bootstrap write contract. GREEN rerun exited `0`; `4` tests passed.
+- Login throttle RED/GREEN: auth focused RED exited `1` with `1` intended global-lock failure; auth GREEN passed `4` source-bucket tests, followed by a focused malformed-source guard. API focused RED exited `1` with `1` intended different-source lock failure; API GREEN passed `3` route tests. Runtime source-key GREEN passed `3` repository tests.
+- Governance RED: `npx.cmd vitest run packages/governance/test/governance.test.ts -t "truthful pending"` exited `1`; the service still returned `service_unavailable` after provider enqueue plus accepted-persistence failure. GREEN rerun exited `0`; `1` test passed and the public status remains truthfully `pending`.
+- Secret scan RED: `npx.cmd vitest run scripts/security/secret-scan.test.ts` exited `1`; `2` intended assertions failed for missing redaction/provider/unquoted dotenv collection. GREEN rerun exited `0`; `5` scanner/history tests passed.
+- Readiness RED: `npx.cmd vitest run apps/api/test/app.test.ts -t "readiness|stale ready|diagnostics"` exited `1`; `2` intended assertions failed for cache-boundary request blocking and missing diagnostics. GREEN rerun exited `0`; `8` readiness tests passed.
+- Focused owned suite: `npx.cmd vitest run packages/auth/test/index.test.ts packages/runtime/test/runtime.test.ts packages/governance/test/governance.test.ts apps/api/test/app.test.ts scripts/security/secret-scan.test.ts` exited `0`; `143` tests passed.
+- Aggregate gates: `npm.cmd test` exited `0`; `304` tests passed. `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run build`, `npm.cmd run format:check`, `npm.cmd run scan:secrets`, `npm.cmd run scan:history-secrets`, and `git diff --check` exited `0`. History secret scan reported `findingCount:0` and digest `9b9bd05f62cf9a85991b3a6cb2bc4152e89d88c8988a1906e0b27a3a476a3d65`.
+- Blockers retained: durable governance provider/outbox reconciliation is not implemented; provider/email/export workers remain blocked; bootstrap must create canonical `USER#ID#<userId>/PRINCIPAL` records without credential material; no live AWS/DB/CDK origin verification was performed. Current CDK docs still describe an internal ALB behind CloudFront/VPC origin, but this pass did not touch CDK.
+
 ## M8 release gate Windows command hotfix - 2026-08-27
 
 - Real clean-main release generation initially failed before gates with `npm --version failed`; bare `npm` and then `npm.cmd` could not run under Windows `spawnSync(..., shell:false)`.

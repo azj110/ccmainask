@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ExecuteStatementCommandInput } from "@aws-sdk/client-redshift-data";
 import { z } from "zod";
 import {
   createDefaultAuthDependencies,
@@ -15,6 +16,7 @@ import {
   PrincipalSchema,
   SessionRecordSchema,
   type GovernedScope,
+  type Principal,
   type SessionRecord,
 } from "@aster/contracts";
 import {
@@ -482,26 +484,22 @@ export class DynamoUserRepository implements UserRepository {
   }
 
   async findPrincipalByUserId(userId: string) {
-    const result = await this.clientSend("QueryCommand", {
+    const result = await this.clientSend("GetCommand", {
       TableName: this.input.tableName,
-      IndexName: "gsi1",
-      KeyConditionExpression: "gsi1pk = :pk",
-      ExpressionAttributeValues: {
-        ":pk": `USER#ID#${userId}`,
-      },
-      Limit: 1,
+      Key: authPrincipalKey(userId),
+      ConsistentRead: true,
     });
-    const item = (result as { Items?: unknown[] }).Items?.[0];
-    return parseUserCredential(item)?.principal ?? null;
+    return parsePrincipalRecord((result as { Item?: unknown }).Item, userId);
   }
 
   async findLoginFailures(
     username: string,
+    loginSourceId?: string,
   ): Promise<LoginFailureRecord | null> {
     const canonicalUsername = canonicalizeUsername(username);
     const result = await this.clientSend("GetCommand", {
       TableName: this.input.tableName,
-      Key: loginFailureKey(canonicalUsername),
+      Key: loginFailureKey(canonicalUsername, loginSourceId),
       ConsistentRead: true,
     });
     return parseLoginFailure((result as { Item?: unknown }).Item);
@@ -511,9 +509,10 @@ export class DynamoUserRepository implements UserRepository {
     username: string,
     failedAt: Date,
     policy: AuthDependencies["loginRateLimit"],
+    loginSourceId?: string,
   ): Promise<void> {
     const canonicalUsername = canonicalizeUsername(username);
-    const key = loginFailureKey(canonicalUsername);
+    const key = loginFailureKey(canonicalUsername, loginSourceId);
     const nowIso = failedAt.toISOString();
     const cutoffIso = new Date(
       failedAt.getTime() - policy.windowSeconds * 1000,
@@ -571,10 +570,13 @@ export class DynamoUserRepository implements UserRepository {
     }
   }
 
-  async clearLoginFailures(username: string): Promise<void> {
+  async clearLoginFailures(
+    username: string,
+    loginSourceId?: string,
+  ): Promise<void> {
     await this.clientSend("DeleteCommand", {
       TableName: this.input.tableName,
-      Key: loginFailureKey(canonicalizeUsername(username)),
+      Key: loginFailureKey(canonicalizeUsername(username), loginSourceId),
     });
   }
 
@@ -597,6 +599,32 @@ export class DynamoUserRepository implements UserRepository {
     const commands = this.input.commands ?? plainDynamoCommands;
     return this.input.client.send(new commands[commandName](input));
   }
+}
+
+export function createDynamoAuthUserWriteContract(user: UserCredential): {
+  credential: {
+    pk: string;
+    sk: string;
+    username: string;
+    passwordHash: string;
+    principal: Principal;
+  };
+  principal: { pk: string; sk: string; principal: Principal };
+} {
+  const username = canonicalizeUsername(user.username);
+  const principal = PrincipalSchema.parse(user.principal);
+  return {
+    credential: {
+      ...authUserKey(username),
+      username,
+      passwordHash: user.passwordHash,
+      principal,
+    },
+    principal: {
+      ...authPrincipalKey(principal.userId),
+      principal,
+    },
+  };
 }
 
 export class DynamoSessionRepository implements SessionRepository {
@@ -1081,7 +1109,7 @@ export class RedshiftDataApiSqlExecutor implements SqlExecutor {
       ...redshiftTarget(this.input.config),
       Sql: statement.sql,
       Parameters: statement.parameters,
-    };
+    } satisfies ExecuteStatementCommandInput;
     throwIfAborted(signal);
     const execute = (await this.input.client.send(
       new commands.ExecuteStatementCommand(executeInput),
@@ -1487,8 +1515,17 @@ function authUserKey(username: string) {
   return { pk: `USER#USERNAME#${username}`, sk: "CREDENTIAL" };
 }
 
-function loginFailureKey(username: string) {
-  return { pk: `LOGIN_FAILURE#${username}`, sk: "STATE" };
+function authPrincipalKey(userId: string) {
+  return { pk: `USER#ID#${userId}`, sk: "PRINCIPAL" };
+}
+
+function loginFailureKey(username: string, loginSourceId?: string) {
+  return {
+    pk: loginSourceId
+      ? `LOGIN_FAILURE#${username}#SOURCE#${loginSourceId}`
+      : `LOGIN_FAILURE#${username}`,
+    sk: "STATE",
+  };
 }
 
 function sessionKey(sessionId: string) {
@@ -1508,6 +1545,21 @@ function parseUserCredential(item: unknown): UserCredential | null {
     })
     .safeParse(item);
   return parsed.success ? parsed.data : null;
+}
+
+function parsePrincipalRecord(
+  item: unknown,
+  expectedUserId: string,
+): Principal | null {
+  const parsed = z
+    .object({
+      principal: PrincipalSchema,
+    })
+    .safeParse(item);
+  if (!parsed.success || parsed.data.principal.userId !== expectedUserId) {
+    return null;
+  }
+  return parsed.data.principal;
 }
 
 function parseLoginFailure(item: unknown): LoginFailureRecord | null {
@@ -1894,20 +1946,20 @@ function redshiftTarget(config: RedshiftDataApiConfig) {
 
 function redshiftParameterValue(value: SqlParameter) {
   if (value === null) {
-    return { isNull: true };
+    throw new Error(
+      "null SQL parameters are not supported by Redshift Data API binds",
+    );
   }
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {
       throw new Error("SQL parameters must be finite numbers");
     }
-    return Number.isInteger(value)
-      ? { longValue: value }
-      : { doubleValue: value };
+    return value.toString();
   }
   if (typeof value === "boolean") {
-    return { booleanValue: value };
+    return value.toString();
   }
-  return { stringValue: value };
+  return value;
 }
 
 type RedshiftResultPage = {

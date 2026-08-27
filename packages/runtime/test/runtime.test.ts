@@ -7,6 +7,7 @@ import {
   DynamoUserRepository,
   RedshiftDataApiSqlExecutor,
   SqsGovernanceProvider,
+  createDynamoAuthUserWriteContract,
   createProductionRuntimeDependencies,
   validateProductionRuntimeEnv,
   type AwsCommand,
@@ -16,7 +17,7 @@ import type {
   GovernanceAuditEvent,
   GovernanceJobRecord,
 } from "@aster/governance";
-import type { SessionRecord } from "@aster/contracts";
+import type { Principal, SessionRecord } from "@aster/contracts";
 
 describe("production runtime env", () => {
   it("requires exact production identifiers and rejects placeholders", () => {
@@ -119,6 +120,53 @@ describe("DynamoDB auth repositories", () => {
     });
   });
 
+  it("looks up session principals by strongly consistent canonical userId key", async () => {
+    const client = new RecordingClient([
+      { Item: { principal: principal() } },
+      { Item: { principal: principal({ userId: "different-user" }) } },
+    ]);
+    const repository = new DynamoUserRepository({
+      client,
+      tableName: "auth-table",
+    });
+
+    await expect(repository.findPrincipalByUserId("user-1")).resolves.toEqual(
+      principal(),
+    );
+    await expect(
+      repository.findPrincipalByUserId("user-1"),
+    ).resolves.toBeNull();
+    expect(client.inputs[0]).toMatchObject({
+      TableName: "auth-table",
+      Key: { pk: "USER#ID#user-1", sk: "PRINCIPAL" },
+      ConsistentRead: true,
+    });
+    expect(JSON.stringify(client.inputs)).not.toContain("IndexName");
+  });
+
+  it("builds bootstrap user writes with separate credential and principal records", () => {
+    const contract = createDynamoAuthUserWriteContract({
+      username: " Unit.Operator ",
+      passwordHash: "scrypt:v1:hash",
+      principal: principal(),
+    });
+
+    expect(contract).toMatchObject({
+      credential: {
+        pk: "USER#USERNAME#unit.operator",
+        sk: "CREDENTIAL",
+        username: "unit.operator",
+        passwordHash: "scrypt:v1:hash",
+      },
+      principal: {
+        pk: "USER#ID#user-1",
+        sk: "PRINCIPAL",
+        principal: principal(),
+      },
+    });
+    expect(contract.principal).not.toHaveProperty("passwordHash");
+  });
+
   it("throws on malformed login-failure rows but treats absence as no lockout", async () => {
     const repository = new DynamoUserRepository({
       client: new RecordingClient([
@@ -164,6 +212,40 @@ describe("DynamoDB auth repositories", () => {
     );
     expect(JSON.stringify(client.inputs)).toContain("failureCount + :one");
     expect(JSON.stringify(client.inputs)).not.toContain("GetCommand");
+  });
+
+  it("stores source-aware login failures under account plus trusted source keys", async () => {
+    const client = new RecordingClient([{}]);
+    const repository = new DynamoUserRepository({
+      client,
+      tableName: "auth-table",
+    });
+
+    await repository.recordLoginFailure(
+      "Unit.Operator",
+      new Date("2026-08-27T00:00:00.000Z"),
+      {
+        maxFailures: 5,
+        windowSeconds: 300,
+        lockoutSeconds: 900,
+        persistence: "repository_required_for_production",
+      },
+      "a".repeat(64),
+    );
+    await repository.clearLoginFailures("Unit.Operator", "a".repeat(64));
+
+    expect(client.inputs[0]).toMatchObject({
+      Key: {
+        pk: `LOGIN_FAILURE#unit.operator#SOURCE#${"a".repeat(64)}`,
+        sk: "STATE",
+      },
+    });
+    expect(client.inputs[1]).toMatchObject({
+      Key: {
+        pk: `LOGIN_FAILURE#unit.operator#SOURCE#${"a".repeat(64)}`,
+        sk: "STATE",
+      },
+    });
   });
 
   it("locks login failures when a concurrent increment wins the threshold race", async () => {
@@ -597,8 +679,8 @@ describe("Redshift Data API SQL executor", () => {
     expect(client.inputs[0]).toMatchObject({
       Sql: "select * from t where a = :p1 and b = :p2",
       Parameters: [
-        { name: "p1", value: { stringValue: "org" } },
-        { name: "p2", value: { booleanValue: true } },
+        { name: "p1", value: "org" },
+        { name: "p2", value: "true" },
       ],
       WorkgroupName: "wg-prod",
     });
@@ -647,6 +729,27 @@ describe("Redshift Data API SQL executor", () => {
     await expect(
       redshiftExecutor(new RecordingClient([])).query("select $1", [Infinity]),
     ).rejects.toThrow(/finite/);
+  });
+
+  it("stringifies finite primitive SQL parameters and rejects null binds", async () => {
+    const client = new RecordingClient([
+      { Id: "stmt-1" },
+      { Status: "FINISHED" },
+      { ColumnMetadata: [], Records: [] },
+    ]);
+
+    await expect(
+      redshiftExecutor(client).query("select $1, $2, $3", [10, 1.25, false]),
+    ).resolves.toEqual([]);
+
+    expect(client.inputs[0].Parameters).toEqual([
+      { name: "p1", value: "10" },
+      { name: "p2", value: "1.25" },
+      { name: "p3", value: "false" },
+    ]);
+    await expect(
+      redshiftExecutor(new RecordingClient([])).query("select $1", [null]),
+    ).rejects.toThrow(/null SQL parameters/i);
   });
 
   it("fails terminal statements and attempts cleanup on timeout", async () => {
@@ -888,7 +991,7 @@ function validEnv(): NodeJS.ProcessEnv {
   };
 }
 
-function principal() {
+function principal(overrides: Partial<Principal> = {}): Principal {
   return {
     userId: "user-1",
     displayName: "Operator",
@@ -903,6 +1006,7 @@ function principal() {
       actionIds: ["email-owner"],
       admin: false,
     },
+    ...overrides,
   };
 }
 
