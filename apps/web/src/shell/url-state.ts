@@ -58,6 +58,8 @@ export const DEFAULT_SHELL_STATE: ShellUrlState = {
   from: "2026-07-01",
   to: "2026-07-04",
   payor: "all",
+  payorIds: [],
+  payorGroupIds: [],
   caseMix: "all",
   basis: "advised",
   department: "all",
@@ -88,6 +90,22 @@ function isDate(value: string | null): value is string {
     utcDate.getUTCMonth() === month - 1 &&
     utcDate.getUTCDate() === day
   );
+}
+
+function parseRepeatedValues(values: string[]): string[] {
+  const normalized: string[] = [];
+
+  for (const value of values) {
+    const trimmed = value.trim();
+
+    if (!trimmed) {
+      continue;
+    }
+
+    normalized.push(trimmed);
+  }
+
+  return normalized;
 }
 
 function getDefaultClusterId(authority: ShellAuthority): string | null {
@@ -330,6 +348,8 @@ export function parseShellUrlState(
     payor: isAllowed(searchParams.get("payor"), PAYORS)
       ? (searchParams.get("payor") as PayorKey)
       : base.payor,
+    payorIds: parseRepeatedValues(searchParams.getAll("payorIds")),
+    payorGroupIds: parseRepeatedValues(searchParams.getAll("payorGroupIds")),
     caseMix: isAllowed(searchParams.get("caseMix"), CASE_MIXES)
       ? (searchParams.get("caseMix") as CaseMixKey)
       : base.caseMix,
@@ -404,6 +424,14 @@ export function toSearchParams(state: ShellUrlState): URLSearchParams {
 
   if (state.payor !== DEFAULT_SHELL_STATE.payor) {
     params.set("payor", state.payor);
+  }
+
+  for (const payorId of state.payorIds) {
+    params.append("payorIds", payorId);
+  }
+
+  for (const payorGroupId of state.payorGroupIds) {
+    params.append("payorGroupIds", payorGroupId);
   }
 
   if (state.caseMix !== DEFAULT_SHELL_STATE.caseMix) {

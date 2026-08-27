@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import type { FormEvent } from "react";
 import { SHELL_AUTHORITY } from "./shell/authority.js";
-import { AppShell } from "./shell/AppShell.js";
 import type {
   ShellHistoryState,
   ShellUrlState,
@@ -15,6 +15,7 @@ import {
   readHistoryState,
   toUrl,
 } from "./shell/url-state.js";
+import { AppScreen, createAppRuntime } from "./secure-app.js";
 
 type ShellLocation = {
   historyState: ShellHistoryState;
@@ -39,11 +40,21 @@ function readLocationState(): ShellLocation {
 }
 
 export function App() {
+  const [runtime] = useState(() =>
+    createAppRuntime({
+      authority: SHELL_AUTHORITY,
+    }),
+  );
   const [locationState, setLocationState] = useState<ShellLocation>(() =>
     readLocationState(),
   );
   const [isLoading, setIsLoading] = useState<boolean>(
     typeof window !== "undefined",
+  );
+  const runtimeSnapshot = useSyncExternalStore(
+    runtime.subscribe.bind(runtime),
+    runtime.getSnapshot.bind(runtime),
+    runtime.getSnapshot.bind(runtime),
   );
 
   const commitShellState = useCallback(
@@ -75,6 +86,14 @@ export function App() {
     setLocationState(readLocationState());
     setIsLoading(false);
   }, []);
+
+  useEffect(() => {
+    void runtime.bootstrapSession();
+  }, [runtime]);
+
+  useEffect(() => {
+    void runtime.reconcile(locationState.shellState);
+  }, [locationState.shellState, runtime]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -140,16 +159,38 @@ export function App() {
     }
   };
 
+  const handleSubmitLogin = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void runtime.submitLogin();
+  };
+
   return (
-    <AppShell
+    <AppScreen
       authority={SHELL_AUTHORITY}
       historyState={locationState.historyState}
-      isLoading={isLoading}
+      isShellLoading={isLoading}
       onGoBack={handleGoBack}
+      onLogout={() => {
+        void runtime.logout();
+      }}
       onNavigateView={handleNavigateView}
       onOpenDoctorView={handleOpenDoctorView}
+      onPasswordChange={(password) => {
+        runtime.updatePassword(password);
+      }}
+      onRetrySession={() => {
+        void runtime.bootstrapSession();
+      }}
+      onRetrySummary={() => {
+        void runtime.retrySummary();
+      }}
       onStateChange={handleStateChange}
-      state={locationState.shellState}
+      onSubmitLogin={handleSubmitLogin}
+      onUsernameChange={(username) => {
+        runtime.updateUsername(username);
+      }}
+      runtimeSnapshot={runtimeSnapshot}
+      shellState={locationState.shellState}
     />
   );
 }

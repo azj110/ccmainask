@@ -35,6 +35,8 @@ export type ShellUrlState = ShellScopeSelection & {
   from: string;
   to: string;
   payor: PayorKey;
+  payorIds: string[];
+  payorGroupIds: string[];
   caseMix: CaseMixKey;
   basis: BasisKey;
   department: DepartmentKey;

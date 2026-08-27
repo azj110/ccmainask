@@ -1,42 +1,723 @@
+import type { OperationalSummaryResponse, Principal } from "@aster/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { AppShell } from "./shell/AppShell.js";
+import { describe, expect, it, vi } from "vitest";
+import { AppScreen, createAppRuntime, type AppRuntime } from "./secure-app.js";
 import { SHELL_AUTHORITY } from "./shell/authority.js";
-import { DEFAULT_SHELL_STATE } from "./shell/url-state.js";
+import {
+  DEFAULT_HISTORY_STATE,
+  DEFAULT_SHELL_STATE,
+} from "./shell/url-state.js";
+import type { ShellUrlState } from "./shell/types.js";
 
-describe("Aster shell", () => {
-  it("renders the v20 shell landmarks and truthful placeholders", () => {
-    const html = renderToStaticMarkup(
-      <AppShell authority={SHELL_AUTHORITY} state={DEFAULT_SHELL_STATE} />,
-    );
+type FetchCall = {
+  url: string;
+  init: RequestInit | undefined;
+};
 
-    expect(html).toContain("Skip to content");
-    expect(html).toContain("Command Center");
-    expect(html).toContain("Dashboard views");
-    expect(html).toContain("Daily Operations Briefing");
-    expect(html).toContain("OP to PET");
-    expect(html).toContain("not connected");
-    expect(html).toContain("Not configured");
-    expect(html).toContain('aria-current="page"');
-    expect(html).not.toMatch(
-      /\b(?:patient(?:\s+id)?|uhid|mrn)\s*[:#-]?\s*[a-z]*\d[a-z0-9-]*/i,
-    );
-    expect(html).not.toMatch(/>0<\/dd>/);
+function createPrincipal(overrides?: Partial<Principal>): Principal {
+  return {
+    userId: "user-unit",
+    displayName: "Test Operator",
+    roleId: "unit_operator",
+    permissions: ["dashboard.read"],
+    scope: {
+      authorizedUnits: [
+        {
+          orgId: SHELL_AUTHORITY.group.id,
+          clusterId: "cluster-alpha",
+          unitId: "unit-01",
+        },
+      ],
+      patientDetail: false,
+      reportIds: [],
+      exportIds: [],
+      admin: false,
+    },
+    ...overrides,
+  };
+}
+
+function createResponse(
+  body: Record<string, unknown>,
+  status = 200,
+): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        "Content-Type": "application/json",
+      },
+    }),
+  );
+}
+
+function createSummaryResponse(
+  overrides?: Partial<OperationalSummaryResponse>,
+): OperationalSummaryResponse {
+  const unitId = overrides?.scope?.unitId ?? "unit-01";
+  const clusterId = overrides?.scope?.clusterId ?? "cluster-alpha";
+  const orgId = overrides?.scope?.orgId ?? SHELL_AUTHORITY.group.id;
+
+  return {
+    scope: {
+      orgId,
+      clusterId,
+      unitId,
+    },
+    period: {
+      preset: "MTD",
+      from: "2026-07-01",
+      to: "2026-07-04",
+      timezone: "Asia/Kolkata",
+    },
+    filtersApplied: {
+      payorIds: [],
+      payorGroupIds: [],
+      caseMix: "All",
+    },
+    capabilities: {
+      pet: "enabled",
+    },
+    metrics: [
+      {
+        metricId: "U1",
+        metricVersion: "v1",
+        scope: { level: "unit", scopeId: unitId },
+        period: {
+          preset: "MTD",
+          from: "2026-07-01",
+          to: "2026-07-04",
+          timezone: "Asia/Kolkata",
+        },
+        filtersApplied: {
+          payorIds: [],
+          payorGroupIds: [],
+          caseMix: "All",
+        },
+        quality: { status: "current" },
+        value: 14.5,
+        numerator: 145,
+        denominator: 1000,
+      },
+      {
+        metricId: "U2",
+        metricVersion: "v1",
+        scope: { level: "unit", scopeId: unitId },
+        period: {
+          preset: "MTD",
+          from: "2026-07-01",
+          to: "2026-07-04",
+          timezone: "Asia/Kolkata",
+        },
+        filtersApplied: {
+          payorIds: [],
+          payorGroupIds: [],
+          caseMix: "All",
+        },
+        quality: { status: "current" },
+        value: 126,
+        numerator: 126,
+        denominator: 126,
+      },
+      {
+        metricId: "U3",
+        metricVersion: "v1",
+        scope: { level: "unit", scopeId: unitId },
+        period: {
+          preset: "MTD",
+          from: "2026-07-01",
+          to: "2026-07-04",
+          timezone: "Asia/Kolkata",
+        },
+        filtersApplied: {
+          payorIds: [],
+          payorGroupIds: [],
+          caseMix: "All",
+        },
+        quality: { status: "current" },
+        value: 984,
+        numerator: 984,
+        denominator: 984,
+      },
+      {
+        metricId: "U15",
+        metricVersion: "v1",
+        scope: { level: "unit", scopeId: unitId },
+        period: {
+          preset: "MTD",
+          from: "2026-07-01",
+          to: "2026-07-04",
+          timezone: "Asia/Kolkata",
+        },
+        filtersApplied: {
+          payorIds: [],
+          payorGroupIds: [],
+          caseMix: "All",
+        },
+        quality: { status: "current" },
+        value: 5.2,
+        numerator: 52,
+        denominator: 1000,
+      },
+    ],
+    generatedAt: "2026-08-27T10:00:00.000Z",
+    sourceStatus: "live",
+    ...overrides,
+  };
+}
+
+function createQueuedFetch(
+  handlers: Array<(url: string, init?: RequestInit) => Promise<Response>>,
+) {
+  const calls: FetchCall[] = [];
+  const fetchMock: typeof fetch = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      calls.push({ url, init });
+      const handler = handlers.shift();
+
+      if (!handler) {
+        throw new Error(`Unexpected fetch: ${url}`);
+      }
+
+      return handler(url, init);
+    },
+  );
+
+  return { calls, fetchMock };
+}
+
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<Response>((res, rej) => {
+    resolve = res;
+    reject = rej;
   });
 
-  it("renders doctor placeholder view without leaking undefined metadata", () => {
+  return { promise, resolve, reject };
+}
+
+function renderApp(runtime: AppRuntime, shellState = DEFAULT_SHELL_STATE) {
+  return renderToStaticMarkup(
+    <AppScreen
+      authority={SHELL_AUTHORITY}
+      historyState={DEFAULT_HISTORY_STATE}
+      runtimeSnapshot={runtime.getSnapshot()}
+      shellState={shellState}
+    />,
+  );
+}
+
+async function flushMicrotasks() {
+  for (let index = 0; index < 6; index += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe("Aster secure operational summary app", () => {
+  it("bootstraps 401, logs in, renders shell, and logs out to the login form", async () => {
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () => createResponse(createSummaryResponse(), 200),
+      () => Promise.resolve(new Response(null, { status: 204 })),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(renderApp(runtime)).toContain("Sign in");
+    expect(renderApp(runtime)).not.toContain("Dashboard views");
+
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+    await runtime.submitLogin();
+    await flushMicrotasks();
+
+    const htmlAfterLogin = renderApp(runtime);
+    expect(htmlAfterLogin).toContain("Command Center");
+    expect(htmlAfterLogin).toContain("Test Operator");
+    expect(htmlAfterLogin).toContain("OP to IP %");
+    expect(htmlAfterLogin).toContain("Admission Volume");
+
+    await runtime.logout();
+
+    const htmlAfterLogout = renderApp(runtime);
+    expect(htmlAfterLogout).toContain("Sign in");
+    expect(htmlAfterLogout).not.toContain("Dashboard views");
+    expect(htmlAfterLogout).not.toContain("14.5");
+  });
+
+  it("shows a generic login failure and clears the password field", async () => {
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+      () => createResponse({ error: "invalid_credentials" }, 401),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.updateUsername("unknown.user");
+    runtime.updatePassword("wrong-secret");
+
+    await runtime.submitLogin();
+
+    expect(runtime.getSnapshot().auth.message).toBe("invalid_credentials");
+    expect(runtime.getSnapshot().login.password).toBe("");
+    expect(runtime.getSnapshot().login.username).toBe("unknown.user");
+    expect(calls[1]?.url).toBe("/auth/login");
+    expect(String(calls[1]?.init?.body ?? "")).not.toContain("unknown.user?");
+    expect(calls[1]?.url).not.toContain("password");
+    expect(renderApp(runtime)).toContain(
+      "Unable to sign in with the provided credentials.",
+    );
+  });
+
+  it("does not fetch protected data before authentication succeeds", async () => {
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("/auth/session");
+    expect(renderApp(runtime)).not.toContain("Admission Volume");
+  });
+
+  it.each([
+    [
+      "missing dashboard.read permission",
+      createPrincipal({ permissions: ["report.read"] }),
+    ],
+    [
+      "mismatched authorized tuple",
+      createPrincipal({
+        scope: {
+          ...createPrincipal().scope,
+          authorizedUnits: [
+            {
+              orgId: SHELL_AUTHORITY.group.id,
+              clusterId: "cluster-beta",
+              unitId: "unit-03",
+            },
+          ],
+        },
+      }),
+    ],
+  ])(
+    "fails closed for %s without fetching the summary",
+    async (_, principal) => {
+      const { fetchMock, calls } = createQueuedFetch([
+        () => createResponse({ principal }, 200),
+        () => createResponse({ principal }, 200),
+      ]);
+      const runtime = createAppRuntime({
+        authority: SHELL_AUTHORITY,
+        fetch: fetchMock,
+      });
+
+      runtime.reconcile(DEFAULT_SHELL_STATE);
+      await runtime.bootstrapSession();
+
+      expect(calls.map((call) => call.url)).toEqual(["/auth/session"]);
+      expect(runtime.getSnapshot().summary.status).toBe("forbidden");
+      expect(renderApp(runtime)).toContain(
+        "You do not have access to this unit.",
+      );
+    },
+  );
+
+  it("serializes repeated payor keys and case mix for the summary request", async () => {
+    const shellState: ShellUrlState = {
+      ...DEFAULT_SHELL_STATE,
+      payorIds: ["payor-a", "payor-b"],
+      payorGroupIds: ["group-a", "group-b"],
+      caseMix: "medical",
+    };
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () => createResponse(createSummaryResponse(), 200),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(shellState);
+    await runtime.bootstrapSession();
+
+    const request = calls.find((call) =>
+      call.url.startsWith("/api/units/unit-01/operational-summary?"),
+    );
+
+    expect(request).toBeDefined();
+    const url = new URL(`https://aster.local${request?.url ?? ""}`);
+    expect(url.searchParams.get("orgId")).toBe(SHELL_AUTHORITY.group.id);
+    expect(url.searchParams.get("clusterId")).toBe("cluster-alpha");
+    expect(url.searchParams.get("period")).toBe("MTD");
+    expect(url.searchParams.getAll("payorIds")).toEqual(["payor-a", "payor-b"]);
+    expect(url.searchParams.getAll("payorGroupIds")).toEqual([
+      "group-a",
+      "group-b",
+    ]);
+    expect(url.searchParams.get("caseMix")).toBe("Medical");
+    expect(url.toString()).not.toMatch(/patient|mrn|uhid|password/i);
+  });
+
+  it("renders a validated operational summary using only server values", async () => {
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () =>
+        createResponse(
+          createSummaryResponse({
+            generatedAt: "2026-08-27T12:00:00.000Z",
+          }),
+          200,
+        ),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+
+    const html = renderApp(runtime);
+    expect(html).toContain("Operational Summary");
+    expect(html).toContain("14.5");
+    expect(html).toContain("126");
+    expect(html).toContain("984");
+    expect(html).toContain("5.2");
+    expect(html).toContain("Generated");
+    expect(html).not.toContain("Not configured");
+  });
+
+  it("renders authenticated non-overview shell content when the summary override is not applicable", () => {
     const html = renderToStaticMarkup(
-      <AppShell
+      <AppScreen
         authority={SHELL_AUTHORITY}
-        state={{
+        historyState={DEFAULT_HISTORY_STATE}
+        runtimeSnapshot={{
+          auth: {
+            status: "authenticated",
+            message: null,
+            principal: createPrincipal(),
+          },
+          login: {
+            username: "",
+            password: "",
+            isSubmitting: false,
+          },
+          summary: {
+            status: "idle",
+          },
+        }}
+        shellState={{
           ...DEFAULT_SHELL_STATE,
-          view: "doctor",
-          doctor: "doctor-void",
+          view: "compliance",
         }}
       />,
     );
 
-    expect(html).toContain("Doctor detail not connected");
-    expect(html).not.toContain("undefined");
+    expect(html).toContain("Prescription Capture Compliance");
+    expect(html).toContain("Compliance data not connected");
+    expect(html).toContain("Doctor route");
+    expect(html).not.toContain("Operational Summary");
   });
+
+  it("rejects invalid extra-field responses instead of rendering them", async () => {
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () =>
+        createResponse({
+          ...createSummaryResponse(),
+          patientId: "pt-123",
+        }),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+
+    const html = renderApp(runtime);
+    expect(runtime.getSnapshot().summary.status).toBe("error");
+    expect(html).toContain("Summary data is unavailable right now.");
+    expect(html).not.toContain("pt-123");
+    expect(html).not.toContain("14.5");
+  });
+
+  it("renders safe quality copy without exposing raw server reasons", async () => {
+    const maliciousReason =
+      "admission_feed_missing MRN-445566 patient Jane Doe oncology";
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () =>
+        createResponse(
+          createSummaryResponse({
+            capabilities: { pet: "not_eligible" },
+            metrics: [
+              createSummaryResponse().metrics[0],
+              {
+                ...createSummaryResponse().metrics[1],
+                quality: {
+                  status: "unavailable",
+                  reason: maliciousReason,
+                },
+                value: null,
+                numerator: null,
+                denominator: null,
+              },
+              {
+                ...createSummaryResponse().metrics[2],
+                quality: {
+                  status: "partial",
+                  reason: maliciousReason,
+                },
+              },
+              {
+                ...createSummaryResponse().metrics[3],
+                quality: {
+                  status: "unavailable",
+                  reason: maliciousReason,
+                },
+                value: null,
+                numerator: null,
+                denominator: null,
+              },
+            ],
+          }),
+        ),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+
+    const html = renderApp(runtime);
+    expect(html).toContain("Unavailable");
+    expect(html).toContain("Source unavailable");
+    expect(html).toContain("Partially available");
+    expect(html).toContain("PET is not eligible for this unit.");
+    expect(html).not.toContain("admission_feed_missing");
+    expect(html).not.toContain(maliciousReason);
+  });
+
+  it("clears protected metrics and returns to login on summary session expiry", async () => {
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () => createResponse(createSummaryResponse(), 200),
+      () => createResponse({ error: "unauthenticated" }, 401),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    expect(renderApp(runtime)).toContain("14.5");
+
+    await runtime.reconcile({
+      ...DEFAULT_SHELL_STATE,
+      to: "2026-07-05",
+    });
+
+    const html = renderApp(runtime);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("session_expired");
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).toContain("Your session expired. Sign in again.");
+    expect(html).not.toContain("14.5");
+  });
+
+  it("prevents a stale summary response from overwriting a newer scope", async () => {
+    const first = deferredResponse();
+    const second = deferredResponse();
+    const calls: FetchCall[] = [];
+    const fetchMock: typeof fetch = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        calls.push({ url, init });
+
+        if (url === "/auth/session") {
+          return createResponse(
+            {
+              principal: createPrincipal({
+                scope: {
+                  ...createPrincipal().scope,
+                  authorizedUnits: [
+                    {
+                      orgId: SHELL_AUTHORITY.group.id,
+                      clusterId: "cluster-alpha",
+                      unitId: "unit-01",
+                    },
+                    {
+                      orgId: SHELL_AUTHORITY.group.id,
+                      clusterId: "cluster-beta",
+                      unitId: "unit-03",
+                    },
+                  ],
+                },
+              }),
+            },
+            200,
+          );
+        }
+
+        if (url.includes("/api/units/unit-01/operational-summary")) {
+          return first.promise;
+        }
+
+        if (url.includes("/api/units/unit-03/operational-summary")) {
+          return second.promise;
+        }
+
+        throw new Error(`Unexpected fetch ${url}`);
+      },
+    );
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    const bootstrap = runtime.bootstrapSession();
+    await flushMicrotasks();
+
+    const nextScope: ShellUrlState = {
+      ...DEFAULT_SHELL_STATE,
+      cluster: "cluster-beta",
+      unit: "unit-03",
+    };
+    const reconcile = runtime.reconcile(nextScope);
+
+    second.resolve(
+      new Response(
+        JSON.stringify(
+          createSummaryResponse({
+            scope: {
+              orgId: SHELL_AUTHORITY.group.id,
+              clusterId: "cluster-beta",
+              unitId: "unit-03",
+            },
+            metrics: createSummaryResponse({
+              scope: {
+                orgId: SHELL_AUTHORITY.group.id,
+                clusterId: "cluster-beta",
+                unitId: "unit-03",
+              },
+            }).metrics.map((metric) => ({
+              ...metric,
+              scope: { level: "unit", scopeId: "unit-03" as const },
+              value: metric.metricId === "U2" ? 303 : metric.value,
+            })),
+          }),
+        ),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    await reconcile;
+
+    first.resolve(
+      new Response(JSON.stringify(createSummaryResponse()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await bootstrap;
+    await Promise.resolve();
+
+    const html = renderApp(runtime, nextScope);
+    expect(calls.some((call) => call.url.includes("unit-01"))).toBe(true);
+    expect(calls.some((call) => call.url.includes("unit-03"))).toBe(true);
+    expect(runtime.getSnapshot().summary.status).toBe("success");
+    expect(html).toContain("303");
+    expect(html).not.toContain(">126<");
+  });
+
+  it.each([
+    ["403 forbidden", 403, "forbidden", "You do not have access to this unit."],
+    [
+      "422 mapping unavailable",
+      422,
+      "mapping_unavailable",
+      "Unit mapping is unavailable right now.",
+    ],
+    [
+      "503 data unavailable",
+      503,
+      "data_unavailable",
+      "Summary data is unavailable right now.",
+    ],
+  ] as const)(
+    "renders a safe summary state for %s responses and clears prior metrics",
+    async (_, status, expectedCode, expectedMessage) => {
+      const rawErrorBody =
+        "MRN-778899 patient John Doe admission blocked due to payer";
+      const { fetchMock } = createQueuedFetch([
+        () => createResponse({ principal: createPrincipal() }, 200),
+        () => createResponse(createSummaryResponse(), 200),
+        () => createResponse({ error: rawErrorBody }, status),
+      ]);
+      const runtime = createAppRuntime({
+        authority: SHELL_AUTHORITY,
+        fetch: fetchMock,
+      });
+
+      runtime.reconcile(DEFAULT_SHELL_STATE);
+      await runtime.bootstrapSession();
+      expect(renderApp(runtime)).toContain("14.5");
+
+      await runtime.reconcile({
+        ...DEFAULT_SHELL_STATE,
+        to: "2026-07-05",
+      });
+
+      const html = renderApp(runtime);
+      expect(runtime.getSnapshot().summary).toMatchObject({
+        status: "error",
+        code: expectedCode,
+      });
+      expect(html).toContain("Summary unavailable");
+      expect(html).toContain(expectedMessage);
+      expect(html).not.toContain("14.5");
+      expect(html).not.toContain("Admission Volume");
+      expect(html).not.toContain(rawErrorBody);
+    },
+  );
 });

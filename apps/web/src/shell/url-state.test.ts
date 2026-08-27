@@ -12,7 +12,7 @@ describe("shell URL state", () => {
   it("preserves supported query parameters when they are authorized", () => {
     const state = parseShellUrlState(
       new URLSearchParams(
-        "view=compliance&scopeLevel=doctor&cluster=cluster-alpha&unit=unit-01&doctor=doctor-01&period=YTD&from=2026-07-01&to=2026-07-31&payor=cti&caseMix=medical&basis=op&department=surgery&serviceLine=slm-alpha",
+        "view=compliance&scopeLevel=doctor&cluster=cluster-alpha&unit=unit-01&doctor=doctor-01&period=YTD&from=2026-07-01&to=2026-07-31&payor=cti&payorIds=payor-a&payorIds=payor-b&payorGroupIds=group-a&payorGroupIds=group-b&caseMix=medical&basis=op&department=surgery&serviceLine=slm-alpha",
       ),
       SHELL_AUTHORITY,
     );
@@ -27,6 +27,8 @@ describe("shell URL state", () => {
       from: "2026-07-01",
       to: "2026-07-31",
       payor: "cti",
+      payorIds: ["payor-a", "payor-b"],
+      payorGroupIds: ["group-a", "group-b"],
       caseMix: "medical",
       basis: "op",
       department: "surgery",
@@ -156,10 +158,12 @@ describe("shell URL state", () => {
       unit: "unit-01",
       doctor: "doctor-01",
       payor: "non-cti",
+      payorIds: ["payor-a", "payor-b"],
+      payorGroupIds: ["group-a"],
     });
 
     expect(params.toString()).toBe(
-      "view=doctor&scopeLevel=doctor&cluster=cluster-alpha&unit=unit-01&doctor=doctor-01&payor=non-cti",
+      "view=doctor&scopeLevel=doctor&cluster=cluster-alpha&unit=unit-01&doctor=doctor-01&payor=non-cti&payorIds=payor-a&payorIds=payor-b&payorGroupIds=group-a",
     );
   });
 });
