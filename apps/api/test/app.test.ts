@@ -845,8 +845,39 @@ describe("auth routes and policy enforcement", () => {
       .set("Cookie", cookie)
       .expect(200, { status: "permitted" });
 
-    await request(app).post("/auth/logout").set("Cookie", cookie).expect(204);
+    const logout = await request(app)
+      .post("/auth/logout")
+      .set("Cookie", cookie)
+      .expect(204);
+    expect(expiredSessionCookie(logout)).toContain("aster_sid=");
+    expect(expiredSessionCookie(logout)).toContain("HttpOnly");
+    expect(expiredSessionCookie(logout)).toContain("Max-Age=0");
+
     await request(app).get("/auth/session").set("Cookie", cookie).expect(401);
+  });
+
+  it("expires the session cookie and returns a generic failure when logout revocation throws", async () => {
+    const auth = await createTestAuthDependencies();
+    const failingAuth = withFailingSessionRevoke(
+      auth,
+      new Error("redshift patient detail leaked"),
+    );
+    const app = createApp(testConfig(), { auth: failingAuth });
+    const cookie = await loginCookie(app, "unit.operator");
+
+    const logout = await request(app)
+      .post("/auth/logout")
+      .set("Cookie", cookie)
+      .expect(503, { error: "service_unavailable" });
+
+    expect(expiredSessionCookie(logout)).toContain("aster_sid=");
+    expect(expiredSessionCookie(logout)).toContain("Path=/");
+    expect(expiredSessionCookie(logout)).toContain("HttpOnly");
+    expect(expiredSessionCookie(logout)).toContain("SameSite=Lax");
+    expect(expiredSessionCookie(logout)).toContain("Max-Age=0");
+    expect(JSON.stringify(logout.body)).not.toMatch(
+      /redshift|patient|detail|leaked/i,
+    );
   });
 
   it("fails closed for expired and revoked sessions", async () => {
@@ -970,6 +1001,40 @@ async function loginCookie(
     return cookie;
   }
   throw new Error("missing set-cookie header");
+}
+
+function expiredSessionCookie(response: request.Response): string {
+  const cookie = response.headers["set-cookie"];
+  if (Array.isArray(cookie) && cookie[0]) {
+    return cookie[0];
+  }
+  if (typeof cookie === "string") {
+    return cookie;
+  }
+  throw new Error("missing set-cookie header");
+}
+
+function withFailingSessionRevoke(
+  auth: Awaited<ReturnType<typeof createTestAuthDependencies>>,
+  error: Error,
+): Awaited<ReturnType<typeof createTestAuthDependencies>> {
+  return {
+    ...auth,
+    sessions: {
+      async create(record) {
+        await auth.sessions.create(record);
+      },
+      async findByTokenHash(tokenHash) {
+        return auth.sessions.findByTokenHash(tokenHash);
+      },
+      async updateIdleExpiry(sessionId, idleExpiresAt) {
+        await auth.sessions.updateIdleExpiry(sessionId, idleExpiresAt);
+      },
+      async revoke() {
+        throw error;
+      },
+    },
+  };
 }
 
 class FakeOperationalSummaryRepository implements OperationalSummaryRepository {

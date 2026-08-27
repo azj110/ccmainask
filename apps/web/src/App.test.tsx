@@ -276,6 +276,274 @@ describe("Aster secure operational summary app", () => {
     expect(htmlAfterLogout).not.toContain("14.5");
   });
 
+  it("clears protected state but warns when logout revocation returns a non-ok status", async () => {
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () => createResponse(createSummaryResponse(), 200),
+      () => createResponse({ error: "redshift patient detail leaked" }, 503),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime)).toContain("14.5");
+
+    await runtime.logout();
+
+    const html = renderApp(runtime);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).toContain("Logout could not be confirmed. Sign in again.");
+    expect(html).not.toContain("Test Operator");
+    expect(html).not.toContain("14.5");
+    expect(html).not.toContain("redshift patient detail leaked");
+  });
+
+  it("clears protected state before a never-settling logout revocation request resolves", async () => {
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () => createResponse(createSummaryResponse(), 200),
+      () => new Promise<Response>(() => {}),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime)).toContain("Test Operator");
+    expect(renderApp(runtime)).toContain("14.5");
+
+    runtime.updatePassword("typed patient detail");
+    void runtime.logout();
+
+    const html = renderApp(runtime);
+    expect(calls[2]?.url).toBe("/auth/logout");
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().login.password).toBe("");
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).toContain("Logout could not be confirmed. Sign in again.");
+    expect(html).not.toContain("Test Operator");
+    expect(html).not.toContain("14.5");
+    expect(html).not.toContain("typed patient detail");
+  });
+
+  it("clears protected state but warns when logout revocation returns non-204 2xx", async () => {
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () => createResponse(createSummaryResponse(), 200),
+      () => createResponse({ status: "accepted" }, 202),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime)).toContain("14.5");
+
+    await runtime.logout();
+
+    const html = renderApp(runtime);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).toContain("Logout could not be confirmed. Sign in again.");
+    expect(html).not.toContain("Test Operator");
+    expect(html).not.toContain("14.5");
+  });
+
+  it("clears protected state but warns when logout revocation has a transport failure", async () => {
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () => createResponse(createSummaryResponse(), 200),
+      () => Promise.reject(new Error("network patient detail leaked")),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime)).toContain("14.5");
+
+    await runtime.logout();
+
+    const html = renderApp(runtime);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).toContain("Logout could not be confirmed. Sign in again.");
+    expect(html).not.toContain("Test Operator");
+    expect(html).not.toContain("14.5");
+    expect(html).not.toContain("network patient detail leaked");
+  });
+
+  it("does not restore an in-flight session check that resolves after logout", async () => {
+    const session = deferredResponse();
+    const logout = deferredResponse();
+    const { fetchMock, calls } = createQueuedFetch([
+      () => session.promise,
+      () => logout.promise,
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    const bootstrap = runtime.bootstrapSession();
+    await flushMicrotasks();
+
+    void runtime.logout();
+    await flushMicrotasks();
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+
+    session.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await bootstrap;
+    await flushMicrotasks();
+
+    const html = renderApp(runtime);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).not.toContain("Test Operator");
+    expect(html).not.toContain("14.5");
+  });
+
+  it("does not restore an in-flight login that resolves after logout", async () => {
+    const login = deferredResponse();
+    const logout = deferredResponse();
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+      () => login.promise,
+      () => logout.promise,
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+    const submit = runtime.submitLogin();
+    await flushMicrotasks();
+
+    void runtime.logout();
+    await flushMicrotasks();
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().login.password).toBe("");
+    expect(runtime.getSnapshot().login.isSubmitting).toBe(false);
+
+    login.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await submit;
+    await flushMicrotasks();
+
+    const html = renderApp(runtime);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/login",
+      "/auth/logout",
+    ]);
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(runtime.getSnapshot().auth.message).toBe("logout_unconfirmed");
+    expect(runtime.getSnapshot().auth.principal).toBeNull();
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
+    expect(html).not.toContain("Test Operator");
+    expect(html).not.toContain("14.5");
+  });
+
+  it("does not let a stale logout 204 overwrite a newer login operation", async () => {
+    const firstLogout = deferredResponse();
+    const login = deferredResponse();
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ error: "unauthenticated" }, 401),
+      () => firstLogout.promise,
+      () => login.promise,
+      () => createResponse(createSummaryResponse(), 200),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile(DEFAULT_SHELL_STATE);
+    await runtime.bootstrapSession();
+    const staleLogout = runtime.logout();
+    await flushMicrotasks();
+
+    runtime.updateUsername("unit.operator");
+    runtime.updatePassword("test passphrase only");
+    const submit = runtime.submitLogin();
+    await flushMicrotasks();
+
+    login.resolve(
+      new Response(JSON.stringify({ principal: createPrincipal() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await submit;
+    await flushMicrotasks();
+
+    firstLogout.resolve(new Response(null, { status: 204 }));
+    await staleLogout;
+    await flushMicrotasks();
+
+    const html = renderApp(runtime);
+    expect(calls.map((call) => call.url)).toEqual([
+      "/auth/session",
+      "/auth/logout",
+      "/auth/login",
+      expect.stringContaining("/api/units/HITECH/operational-summary"),
+    ]);
+    expect(runtime.getSnapshot().auth.status).toBe("authenticated");
+    expect(runtime.getSnapshot().auth.message).toBeNull();
+    expect(runtime.getSnapshot().auth.principal?.displayName).toBe(
+      "Test Operator",
+    );
+    expect(runtime.getSnapshot().summary.status).toBe("success");
+    expect(html).toContain("Test Operator");
+    expect(html).toContain("14.5");
+  });
+
   it("shows a generic login failure and clears the password field", async () => {
     const { fetchMock, calls } = createQueuedFetch([
       () => createResponse({ error: "unauthenticated" }, 401),
