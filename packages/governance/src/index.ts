@@ -349,7 +349,7 @@ export function createGovernanceService(
           recipientGroupId: parsedConfig.recipientGroupId,
         });
       } catch {
-        await persistProviderFailed(deps, job, requestedAt);
+        await persistProviderFailed(deps, job, deps.clock.now().toISOString());
         return { ok: false, code: "service_unavailable" };
       }
 
@@ -357,7 +357,11 @@ export function createGovernanceService(
       try {
         await deps.journal.persistAcceptedWithAudit(
           job,
-          auditEvent("export.accepted", acceptedJob, requestedAt),
+          auditEvent(
+            "export.accepted",
+            acceptedJob,
+            deps.clock.now().toISOString(),
+          ),
         );
       } catch {
         return { ok: true, job: publicExportJob(job) };
@@ -447,7 +451,7 @@ export function createGovernanceService(
           recipientGroupId: parsedConfig.recipientGroupId,
         });
       } catch {
-        await persistProviderFailed(deps, job, requestedAt);
+        await persistProviderFailed(deps, job, deps.clock.now().toISOString());
         return { ok: false, code: "service_unavailable" };
       }
 
@@ -455,7 +459,11 @@ export function createGovernanceService(
       try {
         await deps.journal.persistAcceptedWithAudit(
           job,
-          auditEvent("action_email.accepted", acceptedJob, requestedAt),
+          auditEvent(
+            "action_email.accepted",
+            acceptedJob,
+            deps.clock.now().toISOString(),
+          ),
         );
       } catch {
         return { ok: true, job: publicActionEmailJob(job) };
@@ -845,7 +853,7 @@ function auditEvent(
   occurredAt: string,
 ): GovernanceAuditEvent {
   return {
-    eventId: `${job.jobId}:${eventType}`,
+    eventId: `${job.jobId}:${lifecycleSequence(eventType)}:${eventType}`,
     eventType,
     jobId: job.jobId,
     actorUserId: job.actorUserId,
@@ -862,6 +870,12 @@ function providerFailedEventType(job: GovernanceJobRecord) {
   return job.kind === "export"
     ? "export.provider_failed"
     : "action_email.provider_failed";
+}
+
+function lifecycleSequence(
+  eventType: GovernanceAuditEvent["eventType"],
+): string {
+  return eventType.endsWith(".intent") ? "0" : "1";
 }
 
 function idempotencyHash(
