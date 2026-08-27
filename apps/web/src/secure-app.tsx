@@ -865,6 +865,10 @@ export class AppRuntime {
 
   private activeAuthOperationGeneration = 0;
 
+  private pendingLoginMutation: Promise<void> | null = null;
+
+  private pendingLogoutMutation: Promise<void> | null = null;
+
   constructor({ authority, fetch }: RuntimeDependencies) {
     this.authority = authority;
     this.fetchImpl = fetch ?? globalThis.fetch.bind(globalThis);
@@ -904,6 +908,10 @@ export class AppRuntime {
   }
 
   async bootstrapSession(): Promise<void> {
+    if (this.pendingLoginMutation || this.pendingLogoutMutation) {
+      return;
+    }
+
     const authGeneration = this.activeAuthOperationGeneration + 1;
     this.activeAuthOperationGeneration = authGeneration;
     this.snapshot = {
@@ -1017,16 +1025,53 @@ export class AppRuntime {
     }
   }
 
-  async submitLogin(): Promise<void> {
+  submitLogin(): Promise<void> {
+    if (this.pendingLogoutMutation) {
+      return Promise.resolve();
+    }
+
+    if (this.pendingLoginMutation) {
+      return this.pendingLoginMutation;
+    }
+
     const username = this.snapshot.login.username.trim();
     const password = this.snapshot.login.password;
 
     if (!username || !password) {
-      return;
+      return Promise.resolve();
     }
 
     const authGeneration = this.activeAuthOperationGeneration + 1;
     this.activeAuthOperationGeneration = authGeneration;
+    const loginMutation = Promise.resolve().then(() =>
+      this.performLogin(username, password, authGeneration),
+    );
+    this.pendingLoginMutation = loginMutation;
+    void loginMutation.then(
+      () => {
+        if (this.pendingLoginMutation === loginMutation) {
+          this.pendingLoginMutation = null;
+        }
+      },
+      () => {
+        if (this.pendingLoginMutation === loginMutation) {
+          this.pendingLoginMutation = null;
+        }
+      },
+    );
+
+    return loginMutation;
+  }
+
+  private async performLogin(
+    username: string,
+    password: string,
+    authGeneration: number,
+  ): Promise<void> {
+    if (authGeneration !== this.activeAuthOperationGeneration) {
+      return;
+    }
+
     this.snapshot = {
       ...this.snapshot,
       auth: {
@@ -1154,8 +1199,42 @@ export class AppRuntime {
     }
   }
 
-  async logout(): Promise<void> {
+  logout(): Promise<void> {
+    if (this.pendingLogoutMutation) {
+      return this.pendingLogoutMutation;
+    }
+
+    const pendingLoginMutation = this.pendingLoginMutation;
     const authGeneration = this.activeAuthOperationGeneration + 1;
+    let startLogoutSend: () => void = () => undefined;
+    const logoutMutation = new Promise<void>((resolve, reject) => {
+      startLogoutSend = () => {
+        void this.sendLogout(authGeneration, pendingLoginMutation).then(
+          resolve,
+          reject,
+        );
+      };
+    });
+    this.pendingLogoutMutation = logoutMutation;
+    void logoutMutation.then(
+      () => {
+        if (this.pendingLogoutMutation === logoutMutation) {
+          this.pendingLogoutMutation = null;
+        }
+      },
+      () => {
+        if (this.pendingLogoutMutation === logoutMutation) {
+          this.pendingLogoutMutation = null;
+        }
+      },
+    );
+    this.purgeLogout(authGeneration);
+    startLogoutSend();
+
+    return logoutMutation;
+  }
+
+  private purgeLogout(authGeneration: number): void {
     this.activeAuthOperationGeneration = authGeneration;
     this.abortSummaryRequest();
     this.snapshot = {
@@ -1167,24 +1246,33 @@ export class AppRuntime {
       login: {
         ...this.snapshot.login,
         password: "",
-        isSubmitting: false,
+        isSubmitting: true,
       },
       summary: {
         status: "idle",
       },
     };
     this.emit();
+  }
+
+  private async sendLogout(
+    authGeneration: number,
+    pendingLoginMutation: Promise<void> | null,
+  ): Promise<void> {
+    if (pendingLoginMutation) {
+      await pendingLoginMutation.catch(() => undefined);
+    }
 
     try {
       const response = await this.fetchImpl("/auth/logout", {
         method: "POST",
         credentials: "include",
       });
-      if (response.status === 204) {
-        if (authGeneration !== this.activeAuthOperationGeneration) {
-          return;
-        }
 
+      if (
+        response.status === 204 &&
+        authGeneration === this.activeAuthOperationGeneration
+      ) {
         this.snapshot = {
           ...this.snapshot,
           auth: {
@@ -1192,12 +1280,30 @@ export class AppRuntime {
             message: null,
             principal: null,
           },
+          login: {
+            ...this.snapshot.login,
+            isSubmitting: false,
+          },
         };
         this.emit();
+        return;
       }
     } catch {
+      // Keep logout_unconfirmed visible for transport failures.
+    }
+
+    if (authGeneration !== this.activeAuthOperationGeneration) {
       return;
     }
+
+    this.snapshot = {
+      ...this.snapshot,
+      login: {
+        ...this.snapshot.login,
+        isSubmitting: false,
+      },
+    };
+    this.emit();
   }
 
   async reconcile(shellState: ShellUrlState): Promise<void> {
