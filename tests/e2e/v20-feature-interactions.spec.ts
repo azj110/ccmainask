@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixture.js";
 import {
   ADMIN_E2E_CREDENTIALS,
   expectLoginScreen,

@@ -1,16 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture.js";
 import { getDatePresetRange } from "../../apps/web/src/shell/date.js";
-import { DEFAULT_SHELL_STATE } from "../../apps/web/src/shell/url-state.js";
 import {
   ADMIN_E2E_CREDENTIALS,
   DEFAULT_E2E_CREDENTIALS,
+  E2E_SHELL_STATE,
   REPORTS_E2E_CREDENTIALS,
   expectLoginScreen,
   login,
   loginAndWaitForSummary,
 } from "./auth-helper.js";
 
-const LAST_30_DAYS = getDatePresetRange("last-30-days", DEFAULT_SHELL_STATE.to);
+const LAST_30_DAYS = getDatePresetRange("last-30-days", E2E_SHELL_STATE.to);
 
 test("exposes only authorized default-user routes and canonicalizes the command alias", async ({
   page,
@@ -366,7 +366,7 @@ test("doctor back button returns to the exact named parent after drill-local cha
   page,
 }) => {
   const parentState = {
-    ...DEFAULT_SHELL_STATE,
+    ...E2E_SHELL_STATE,
     view: "conversion",
     cluster: "south",
     unit: "HITECH",

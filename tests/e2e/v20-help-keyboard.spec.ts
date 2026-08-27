@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture.js";
 import { expectLoginScreen, login } from "./auth-helper.js";
 
 const PIPELINE_NOT_MARKED_TOOLTIP =
