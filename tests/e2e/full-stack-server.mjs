@@ -20,6 +20,7 @@ export const E2E_PHRASE = "m4 browser api policy data e2e only";
 const host = "127.0.0.1";
 const port = 4183;
 const fixedNow = new Date("2026-08-27T00:00:00.000Z");
+const defaultSummaryWindow = getDefaultSummaryWindow(fixedNow);
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const webDist = join(repoRoot, "apps", "web", "dist");
 const indexHtml = join(webDist, "index.html");
@@ -145,8 +146,8 @@ class E2EOperationalSummaryRepository {
       query.orgId !== "aster-india" ||
       query.clusterId !== "south" ||
       query.period !== "MTD" ||
-      query.from !== "2026-07-01" ||
-      query.to !== "2026-07-04" ||
+      query.from !== defaultSummaryWindow.from ||
+      query.to !== defaultSummaryWindow.to ||
       query.payorIds.length !== 0 ||
       query.payorGroupIds.length !== 0 ||
       query.caseMix !== "All"
@@ -226,6 +227,25 @@ function metric(
     value,
     numerator,
     denominator,
+  };
+}
+
+function getDefaultSummaryWindow(now) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      day: "2-digit",
+      month: "2-digit",
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+    })
+      .formatToParts(now)
+      .filter((part) => part.type !== "literal")
+      .map((part) => [part.type, part.value]),
+  );
+
+  return {
+    from: `${parts.year}-${parts.month}-01`,
+    to: `${parts.year}-${parts.month}-${parts.day}`,
   };
 }
 

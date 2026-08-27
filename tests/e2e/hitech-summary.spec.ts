@@ -2,11 +2,11 @@ import { expect, test } from "@playwright/test";
 import {
   E2E_USERNAME,
   expectLoginScreen,
+  getDefaultSummaryPath,
   loginAndWaitForSummary,
 } from "./auth-helper.js";
 
-const hitechSummaryPath =
-  "/api/units/HITECH/operational-summary?orgId=aster-india&clusterId=south&period=MTD&from=2026-07-01&to=2026-07-04&caseMix=All";
+const hitechSummaryPath = getDefaultSummaryPath();
 
 test("traces authenticated browser to API policy and aggregate data for HITECH", async ({
   page,

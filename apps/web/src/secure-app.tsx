@@ -799,6 +799,14 @@ export function AppScreen({
         summary={runtimeSnapshot.summary}
       />
     ) : undefined;
+  const liveWindow =
+    shellState.view === "overview" &&
+    runtimeSnapshot.summary.status === "success"
+      ? {
+          from: runtimeSnapshot.summary.response.period.from,
+          to: runtimeSnapshot.summary.response.period.to,
+        }
+      : undefined;
 
   return (
     <AppShell
@@ -806,6 +814,7 @@ export function AppScreen({
       contentOverride={contentOverride}
       historyState={historyState}
       isLoading={isShellLoading}
+      liveWindow={liveWindow}
       onGoBack={onGoBack}
       onLogout={onLogout}
       onNavigateView={onNavigateView}

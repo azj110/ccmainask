@@ -4,10 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 import { AppScreen, createAppRuntime, type AppRuntime } from "./secure-app.js";
 import { SHELL_AUTHORITY } from "./shell/authority.js";
 import {
+  createDefaultShellState,
   DEFAULT_HISTORY_STATE,
   DEFAULT_SHELL_STATE,
 } from "./shell/url-state.js";
 import type { ShellUrlState } from "./shell/types.js";
+
+const REFERENCE_NOW = new Date("2026-08-27T00:00:00+05:30");
+const REFERENCE_SHELL_STATE = createDefaultShellState(REFERENCE_NOW);
 
 type FetchCall = {
   url: string;
@@ -54,9 +58,19 @@ function createResponse(
 function createSummaryResponse(
   overrides?: Partial<OperationalSummaryResponse>,
 ): OperationalSummaryResponse {
-  const unitId = overrides?.scope?.unitId ?? "HITECH";
-  const clusterId = overrides?.scope?.clusterId ?? "south";
-  const orgId = overrides?.scope?.orgId ?? SHELL_AUTHORITY.group.id;
+  const scope = overrides?.scope;
+  const period = overrides?.period;
+  const filtersApplied = overrides?.filtersApplied;
+  const unitId = scope?.unitId ?? "HITECH";
+  const clusterId = scope?.clusterId ?? "south";
+  const orgId = scope?.orgId ?? SHELL_AUTHORITY.group.id;
+  const from = period?.from ?? REFERENCE_SHELL_STATE.from;
+  const to = period?.to ?? REFERENCE_SHELL_STATE.to;
+  const preset = period?.preset ?? "MTD";
+  const timezone = period?.timezone ?? "Asia/Kolkata";
+  const payorIds = filtersApplied?.payorIds ?? [];
+  const payorGroupIds = filtersApplied?.payorGroupIds ?? [];
+  const caseMix = filtersApplied?.caseMix ?? "All";
 
   return {
     scope: {
@@ -65,15 +79,15 @@ function createSummaryResponse(
       unitId,
     },
     period: {
-      preset: "MTD",
-      from: "2026-07-01",
-      to: "2026-07-04",
-      timezone: "Asia/Kolkata",
+      preset,
+      from,
+      to,
+      timezone,
     },
     filtersApplied: {
-      payorIds: [],
-      payorGroupIds: [],
-      caseMix: "All",
+      payorIds,
+      payorGroupIds,
+      caseMix,
     },
     capabilities: {
       pet: "enabled",
@@ -84,15 +98,15 @@ function createSummaryResponse(
         metricVersion: "v1",
         scope: { level: "unit", scopeId: unitId },
         period: {
-          preset: "MTD",
-          from: "2026-07-01",
-          to: "2026-07-04",
-          timezone: "Asia/Kolkata",
+          preset,
+          from,
+          to,
+          timezone,
         },
         filtersApplied: {
-          payorIds: [],
-          payorGroupIds: [],
-          caseMix: "All",
+          payorIds,
+          payorGroupIds,
+          caseMix,
         },
         quality: { status: "current" },
         value: 14.5,
@@ -104,15 +118,15 @@ function createSummaryResponse(
         metricVersion: "v1",
         scope: { level: "unit", scopeId: unitId },
         period: {
-          preset: "MTD",
-          from: "2026-07-01",
-          to: "2026-07-04",
-          timezone: "Asia/Kolkata",
+          preset,
+          from,
+          to,
+          timezone,
         },
         filtersApplied: {
-          payorIds: [],
-          payorGroupIds: [],
-          caseMix: "All",
+          payorIds,
+          payorGroupIds,
+          caseMix,
         },
         quality: { status: "current" },
         value: 126,
@@ -124,15 +138,15 @@ function createSummaryResponse(
         metricVersion: "v1",
         scope: { level: "unit", scopeId: unitId },
         period: {
-          preset: "MTD",
-          from: "2026-07-01",
-          to: "2026-07-04",
-          timezone: "Asia/Kolkata",
+          preset,
+          from,
+          to,
+          timezone,
         },
         filtersApplied: {
-          payorIds: [],
-          payorGroupIds: [],
-          caseMix: "All",
+          payorIds,
+          payorGroupIds,
+          caseMix,
         },
         quality: { status: "current" },
         value: 984,
@@ -144,15 +158,15 @@ function createSummaryResponse(
         metricVersion: "v1",
         scope: { level: "unit", scopeId: unitId },
         period: {
-          preset: "MTD",
-          from: "2026-07-01",
-          to: "2026-07-04",
-          timezone: "Asia/Kolkata",
+          preset,
+          from,
+          to,
+          timezone,
         },
         filtersApplied: {
-          payorIds: [],
-          payorGroupIds: [],
-          caseMix: "All",
+          payorIds,
+          payorGroupIds,
+          caseMix,
         },
         quality: { status: "current" },
         value: 5.2,
@@ -346,9 +360,11 @@ describe("Aster secure operational summary app", () => {
     },
   );
 
-  it("serializes repeated payor keys and case mix for the summary request", async () => {
+  it("serializes repeated payor keys and case mix for the summary request without unsupported comparison or basis", async () => {
     const shellState: ShellUrlState = {
       ...DEFAULT_SHELL_STATE,
+      comparison: "qoq",
+      basis: "op",
       payorIds: ["payor-a", "payor-b"],
       payorGroupIds: ["group-a", "group-b"],
       caseMix: "medical",
@@ -380,7 +396,31 @@ describe("Aster secure operational summary app", () => {
       "group-b",
     ]);
     expect(url.searchParams.get("caseMix")).toBe("Medical");
+    expect(url.searchParams.has("comparison")).toBe(false);
+    expect(url.searchParams.has("basis")).toBe(false);
     expect(url.toString()).not.toMatch(/patient|mrn|uhid|password/i);
+  });
+
+  it("does not fetch the protected summary after authentication on unavailable non-overview routes", async () => {
+    const { fetchMock, calls } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+
+    runtime.reconcile({
+      ...REFERENCE_SHELL_STATE,
+      view: "pipeline",
+      filterPayor: "ehs",
+      filterLeadAge: "8-14-days",
+      filterChallenge: "awaiting-tpa-approvals",
+    });
+    await runtime.bootstrapSession();
+
+    expect(calls.map((call) => call.url)).toEqual(["/auth/session"]);
+    expect(runtime.getSnapshot().summary.status).toBe("idle");
   });
 
   it("renders a validated operational summary using only server values", async () => {
@@ -414,6 +454,49 @@ describe("Aster secure operational summary app", () => {
     expect(html).toContain("Not configured");
   });
 
+  it("derives the overview masthead window from the live payload and renders unsupported controls as unavailable", () => {
+    const html = renderToStaticMarkup(
+      <AppScreen
+        authority={SHELL_AUTHORITY}
+        historyState={DEFAULT_HISTORY_STATE}
+        runtimeSnapshot={{
+          auth: {
+            status: "authenticated",
+            message: null,
+            principal: createPrincipal(),
+          },
+          login: {
+            username: "",
+            password: "",
+            isSubmitting: false,
+          },
+          summary: {
+            status: "success",
+            response: createSummaryResponse({
+              period: {
+                preset: "MTD",
+                from: "2026-08-01",
+                to: "2026-08-27",
+                timezone: "Asia/Kolkata",
+              },
+            }),
+          },
+        }}
+        shellState={{
+          ...REFERENCE_SHELL_STATE,
+          from: "2026-06-01",
+          to: "2026-06-30",
+          basis: "op",
+          comparison: "qoq",
+        }}
+      />,
+    );
+
+    expect(html).toContain("1 Aug - 27 Aug 2026");
+    expect(html).not.toContain("1-4 Jul 2026");
+    expect(html).toContain("Unavailable in live overview");
+  });
+
   it("renders authenticated non-overview shell content when the summary override is not applicable", () => {
     const html = renderToStaticMarkup(
       <AppScreen
@@ -445,6 +528,9 @@ describe("Aster secure operational summary app", () => {
     expect(html).toContain("Compliance data not connected");
     expect(html).toContain("Doctor route");
     expect(html).not.toContain("Operational Summary");
+    expect(html).toContain("Data unavailable");
+    expect(html).not.toContain("Medicine");
+    expect(html).toContain('aria-label="Doctor availability"');
   });
 
   it("rejects invalid extra-field responses instead of rendering them", async () => {
@@ -549,7 +635,7 @@ describe("Aster secure operational summary app", () => {
 
     await runtime.reconcile({
       ...DEFAULT_SHELL_STATE,
-      to: "2026-07-05",
+      to: "2026-08-28",
     });
 
     const html = renderApp(runtime);
@@ -706,7 +792,7 @@ describe("Aster secure operational summary app", () => {
 
       await runtime.reconcile({
         ...DEFAULT_SHELL_STATE,
-        to: "2026-07-05",
+        to: "2026-08-28",
       });
 
       const html = renderApp(runtime);

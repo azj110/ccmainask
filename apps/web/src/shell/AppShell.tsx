@@ -1,28 +1,34 @@
-import type { ChangeEvent, MouseEvent, ReactNode } from "react";
+import type {
+  ChangeEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+} from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   getClusterById,
   getDoctorById,
-  getDoctorsForUnit,
-  getScopeTrail,
-  getUnitById,
   getUnitsForCluster,
   SHELL_CLUSTERS,
 } from "./authority.js";
 import { getPetEligibleUnits, isPetShellVisible } from "./capabilities.js";
+import { getDatePresetRange, prettyDateRange } from "./date.js";
 import type {
-  BasisKey,
   CaseMixKey,
-  DepartmentKey,
-  PeriodKey,
-  PayorKey,
+  ChallengeKey,
+  DatePresetKey,
+  LeadAgeKey,
+  RoutePayorKey,
   ScopeLevel,
-  ServiceLineKey,
   ShellAuthority,
   ShellHistoryState,
   ShellUrlState,
   ShellView,
 } from "./types.js";
-import { toUrl, transitionScopeLevel } from "./url-state.js";
+import {
+  DEFAULT_SHELL_STATE,
+  toUrl,
+  transitionScopeLevel,
+} from "./url-state.js";
 import { ContentOutlet, VIEW_META } from "./views.js";
 
 const NAV_ITEMS: Array<{ key: ShellView; label: string }> = [
@@ -32,6 +38,63 @@ const NAV_ITEMS: Array<{ key: ShellView; label: string }> = [
   { key: "advised", label: "Advised" },
   { key: "pipeline", label: "Pipeline" },
   { key: "slm", label: "SLM Performance" },
+  { key: "reports", label: "Reports" },
+  { key: "settings", label: "Settings" },
+];
+
+const GLOBAL_PAYOR_OPTIONS: Array<{
+  value: ShellUrlState["payor"];
+  label: string;
+}> = [
+  { value: "all", label: "All" },
+  { value: "cti", label: "CTI" },
+  { value: "non-cti", label: "Non-CTI" },
+];
+
+const CASE_MIX_OPTIONS: Array<{ value: CaseMixKey; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "medical", label: "Medical (MM)" },
+  { value: "surgical", label: "Surgical" },
+];
+
+const DATE_PRESET_OPTIONS: Array<{ value: DatePresetKey; label: string }> = [
+  { value: "today", label: "Today" },
+  { value: "yesterday", label: "Yesterday" },
+  { value: "last-7-days", label: "Last 7 days" },
+  { value: "last-30-days", label: "Last 30 days" },
+  { value: "this-month", label: "This month" },
+  { value: "last-month", label: "Last month" },
+  { value: "this-quarter", label: "This quarter" },
+  { value: "this-year", label: "This year" },
+  { value: "custom-range", label: "Custom range" },
+];
+
+const ROUTE_PAYOR_OPTIONS: Array<{ value: RoutePayorKey; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "cash-self-pay", label: "Cash / Self-pay" },
+  { value: "ehs", label: "EHS" },
+  { value: "cghs", label: "CGHS" },
+  { value: "aarogyasri", label: "Aarogyasri" },
+  { value: "tpa-star-health", label: "TPA - Star Health" },
+];
+
+const LEAD_AGE_OPTIONS: Array<{ value: LeadAgeKey; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "0-1-day", label: "0-1 day" },
+  { value: "2-7-days", label: "2-7 days" },
+  { value: "8-14-days", label: "8-14 days" },
+  { value: "14-days-1-month", label: "14 days-1 month" },
+  { value: "more-than-1-month", label: "More than 1 month" },
+];
+
+const CHALLENGE_OPTIONS: Array<{ value: ChallengeKey; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "no-decision-yet", label: "No decision yet" },
+  { value: "not-marked", label: "Not marked" },
+  { value: "surgery-date-set", label: "Surgery date set" },
+  { value: "awaiting-test-results", label: "Awaiting test results" },
+  { value: "awaiting-tpa-approvals", label: "Awaiting TPA approvals" },
+  { value: "under-mm", label: "Under MM" },
 ];
 
 type AppShellProps = {
@@ -40,6 +103,7 @@ type AppShellProps = {
   historyState?: ShellHistoryState;
   isLoading?: boolean;
   contentOverride?: ReactNode;
+  liveWindow?: Pick<ShellUrlState, "from" | "to">;
   principalName?: string;
   onNavigateView?: (view: ShellView) => void;
   onStateChange?: (patch: Partial<ShellUrlState>) => void;
@@ -64,6 +128,106 @@ function buildHref(state: ShellUrlState, patch: Partial<ShellUrlState>) {
   });
 }
 
+function dateTriggerLabel(state: ShellUrlState): string {
+  const preset = DATE_PRESET_OPTIONS.find(
+    (option) => option.value === state.datePreset,
+  );
+
+  if (!preset || preset.value === "custom-range") {
+    return prettyDateRange(state.from, state.to);
+  }
+
+  return `${preset.label} | ${prettyDateRange(state.from, state.to)}`;
+}
+
+function SegmentedField<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: Array<{ value: T; label: string }>;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="filter-field filter-field-segmented">
+      <span>{label}</span>
+      <div className="segmented" role="group" aria-label={label}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            aria-pressed={value === option.value}
+            className={value === option.value ? "on" : undefined}
+            type="button"
+            onClick={() => {
+              if (value !== option.value) {
+                onChange(option.value);
+              }
+            }}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function UnavailableSelectField({
+  label,
+  ariaLabel,
+  message,
+}: {
+  label: string;
+  ariaLabel: string;
+  message: string;
+}) {
+  return (
+    <Field label={label}>
+      <select aria-label={ariaLabel} disabled value={message}>
+        <option value={message}>{message}</option>
+      </select>
+    </Field>
+  );
+}
+
+function SelectField({
+  label,
+  ariaLabel,
+  value,
+  disabled = false,
+  options,
+  onChange,
+}: {
+  label: string;
+  ariaLabel: string;
+  value: string;
+  disabled?: boolean;
+  options: Array<{ value: string; label: string }>;
+  onChange?: (value: string) => void;
+}) {
+  return (
+    <Field label={label}>
+      <select
+        aria-label={ariaLabel}
+        disabled={disabled}
+        value={value}
+        onChange={(event: ChangeEvent<HTMLSelectElement>) =>
+          onChange?.(event.target.value)
+        }
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
 function ScopeSelector({
   authority,
   state,
@@ -73,10 +237,15 @@ function ScopeSelector({
   const isClusterScope = state.scopeLevel === "cluster";
   const isDoctorScope = state.scopeLevel === "doctor";
   const units = state.cluster ? getUnitsForCluster(state.cluster) : [];
-  const doctors = state.unit ? getDoctorsForUnit(state.unit) : [];
+  const doctors =
+    state.scopeLevel === "group"
+      ? []
+      : state.scopeLevel === "cluster"
+        ? units.flatMap((unit) => unit.doctors)
+        : (units.find((unit) => unit.id === state.unit)?.doctors ?? []);
 
   return (
-    <div className="filterbar" aria-label="Global filters">
+    <div className="filterbar" aria-label="Scope filters">
       <Field label="Scope level">
         <select
           aria-label="Scope level"
@@ -102,33 +271,26 @@ function ScopeSelector({
           aria-label="Cluster"
           value={state.cluster ?? ""}
           disabled={isGroupScope}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            (() => {
-              const cluster = getClusterById(event.target.value);
+          onChange={(event: ChangeEvent<HTMLSelectElement>) => {
+            const cluster = getClusterById(event.target.value);
 
-              if (!cluster) {
-                return;
-              }
+            if (!cluster) {
+              return;
+            }
 
-              const currentUnit = getUnitById(state.unit);
-              const nextUnit =
-                currentUnit && currentUnit.clusterId === cluster.id
-                  ? currentUnit
-                  : (cluster.units[0] ?? null);
-
-              onStateChange?.({
-                cluster: cluster.id,
-                unit:
-                  state.scopeLevel === "cluster"
-                    ? null
-                    : (nextUnit?.id ?? null),
-                doctor:
-                  state.scopeLevel === "doctor"
-                    ? (nextUnit?.doctors[0]?.id ?? null)
-                    : null,
-              });
-            })()
-          }
+            const nextUnit = cluster.units[0] ?? null;
+            onStateChange?.({
+              cluster: cluster.id,
+              unit:
+                state.scopeLevel === "cluster"
+                  ? null
+                  : (nextUnit?.id ?? DEFAULT_SHELL_STATE.unit),
+              doctor:
+                state.scopeLevel === "doctor"
+                  ? (nextUnit?.doctors[0]?.id ?? null)
+                  : null,
+            });
+          }}
         >
           <option value="">Not scoped</option>
           {SHELL_CLUSTERS.map((cluster) => (
@@ -143,27 +305,21 @@ function ScopeSelector({
           aria-label="Unit"
           value={state.unit ?? ""}
           disabled={isGroupScope || isClusterScope}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            (() => {
-              const unit = getUnitById(event.target.value);
+          onChange={(event: ChangeEvent<HTMLSelectElement>) => {
+            const unit = units.find(
+              (candidate) => candidate.id === event.target.value,
+            );
 
-              if (!unit) {
-                return;
-              }
+            if (!unit) {
+              return;
+            }
 
-              const currentDoctor = getDoctorById(state.doctor);
-              const nextDoctor =
-                currentDoctor && currentDoctor.unitId === unit.id
-                  ? currentDoctor
-                  : (unit.doctors[0] ?? null);
-
-              onStateChange?.({
-                cluster: unit.clusterId,
-                unit: unit.id,
-                doctor: isDoctorScope ? (nextDoctor?.id ?? null) : null,
-              });
-            })()
-          }
+            onStateChange?.({
+              cluster: unit.clusterId,
+              unit: unit.id,
+              doctor: isDoctorScope ? (unit.doctors[0]?.id ?? null) : null,
+            });
+          }}
         >
           <option value="">Not scoped</option>
           {units.map((unit) => (
@@ -178,22 +334,21 @@ function ScopeSelector({
           aria-label="Doctor"
           value={state.doctor ?? ""}
           disabled={!isDoctorScope}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            (() => {
-              const doctor = getDoctorById(event.target.value || null);
-              const unit = doctor ? getUnitById(doctor.unitId) : null;
+          onChange={(event: ChangeEvent<HTMLSelectElement>) => {
+            const doctor = doctors.find(
+              (candidate) => candidate.id === event.target.value,
+            );
 
-              if (!doctor || !unit) {
-                return;
-              }
+            if (!doctor) {
+              return;
+            }
 
-              onStateChange?.({
-                cluster: unit.clusterId,
-                unit: unit.id,
-                doctor: doctor.id,
-              });
-            })()
-          }
+            onStateChange?.({
+              cluster: state.cluster,
+              unit: doctor.unitId,
+              doctor: doctor.id,
+            });
+          }}
         >
           {!isDoctorScope ? <option value="">Not scoped</option> : null}
           {doctors.map((doctor) => (
@@ -211,120 +366,441 @@ function GlobalFilterBar({
   state,
   onStateChange,
 }: Pick<AppShellProps, "state" | "onStateChange">) {
+  const dialogId = useId();
+  const titleId = `${dialogId}-title`;
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [isDateOpen, setIsDateOpen] = useState(false);
+  const [draftRange, setDraftRange] = useState({
+    from: state.from,
+    to: state.to,
+  });
+  const dateReference = DEFAULT_SHELL_STATE.to;
+  const baseUnavailableMessage =
+    state.view === "overview"
+      ? "Unavailable in live overview"
+      : "Unavailable in this view";
+  const comparisonUnavailableMessage =
+    state.view === "overview"
+      ? "Unavailable in live overview"
+      : "Unavailable in this view";
+
+  const closeDatePanel = () => {
+    setIsDateOpen(false);
+    if (typeof window === "undefined") {
+      queueMicrotask(() => {
+        triggerRef.current?.focus();
+      });
+      return;
+    }
+
+    window.setTimeout(() => {
+      triggerRef.current?.focus();
+    }, 0);
+  };
+
+  useEffect(() => {
+    setDraftRange({ from: state.from, to: state.to });
+  }, [state.from, state.to]);
+
+  useEffect(() => {
+    if (!isDateOpen) {
+      return;
+    }
+
+    const initialFocusTarget = panelRef.current?.querySelector<HTMLElement>(
+      "[data-initial-focus='true']",
+    );
+    initialFocusTarget?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDatePanel();
+      }
+    };
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target;
+
+      if (!(target instanceof Node)) {
+        return;
+      }
+
+      if (
+        panelRef.current?.contains(target) ||
+        triggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+
+      closeDatePanel();
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [isDateOpen]);
+
   return (
-    <div className="filterbar filterbar-secondary">
-      <Field label="Period">
-        <select
-          aria-label="Period"
-          value={state.period}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            onStateChange?.({
-              period: event.target.value as PeriodKey,
-            })
-          }
+    <div className="filterbar filterbar-secondary" aria-label="Global filters">
+      <UnavailableSelectField
+        ariaLabel="Base availability"
+        label="Base"
+        message={baseUnavailableMessage}
+      />
+      <UnavailableSelectField
+        ariaLabel="Period availability"
+        label="Period"
+        message={comparisonUnavailableMessage}
+      />
+      <SegmentedField
+        label="Payor"
+        options={GLOBAL_PAYOR_OPTIONS}
+        value={state.payor}
+        onChange={(payor) => onStateChange?.({ payor })}
+      />
+      <SegmentedField
+        label="Case Mix"
+        options={CASE_MIX_OPTIONS}
+        value={state.caseMix}
+        onChange={(caseMix) => onStateChange?.({ caseMix })}
+      />
+      <div className="filter-field filter-field-date">
+        <span>Date</span>
+        <button
+          ref={triggerRef}
+          aria-controls={dialogId}
+          aria-expanded={isDateOpen}
+          aria-haspopup="dialog"
+          aria-label="Date range"
+          className="date-trigger"
+          type="button"
+          onClick={() => {
+            setDraftRange({ from: state.from, to: state.to });
+            setIsDateOpen((open) => !open);
+          }}
         >
-          <option value="MTD">MTD</option>
-          <option value="QTD">QTD</option>
-          <option value="YTD">YTD</option>
-          <option value="CUSTOM">Custom</option>
-        </select>
-      </Field>
-      <Field label="Date from">
-        <input
-          aria-label="Date from"
-          type="date"
-          value={state.from}
-          onChange={(event: ChangeEvent<HTMLInputElement>) =>
-            onStateChange?.({ from: event.target.value })
-          }
-        />
-      </Field>
-      <Field label="Date to">
-        <input
-          aria-label="Date to"
-          type="date"
-          value={state.to}
-          onChange={(event: ChangeEvent<HTMLInputElement>) =>
-            onStateChange?.({ to: event.target.value })
-          }
-        />
-      </Field>
-      <Field label="Payor">
-        <select
-          aria-label="Payor"
-          value={state.payor}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            onStateChange?.({
-              payor: event.target.value as PayorKey,
-            })
-          }
-        >
-          <option value="all">All</option>
-          <option value="cti">CTI</option>
-          <option value="non-cti">Non-CTI</option>
-        </select>
-      </Field>
-      <Field label="Case mix">
-        <select
-          aria-label="Case mix"
-          value={state.caseMix}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            onStateChange?.({
-              caseMix: event.target.value as CaseMixKey,
-            })
-          }
-        >
-          <option value="all">All</option>
-          <option value="medical">Medical</option>
-          <option value="surgical">Surgical</option>
-        </select>
-      </Field>
-      <Field label="Basis">
-        <select
-          aria-label="Basis"
-          value={state.basis}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            onStateChange?.({
-              basis: event.target.value as BasisKey,
-            })
-          }
-        >
-          <option value="advised">Advised</option>
-          <option value="op">OP</option>
-        </select>
-      </Field>
-      <Field label="Department">
-        <select
-          aria-label="Department"
-          value={state.department}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            onStateChange?.({
-              department: event.target.value as DepartmentKey,
-            })
-          }
-        >
-          <option value="all">All</option>
-          <option value="medicine">Medicine</option>
-          <option value="surgery">Surgery</option>
-          <option value="cardiology">Cardiology</option>
-        </select>
-      </Field>
-      <Field label="SLM service">
-        <select
-          aria-label="SLM service"
-          value={state.serviceLine}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-            onStateChange?.({
-              serviceLine: event.target.value as ServiceLineKey,
-            })
-          }
-        >
-          <option value="all">All</option>
-          <option value="slm-alpha">SLM Alpha</option>
-          <option value="slm-beta">SLM Beta</option>
-        </select>
-      </Field>
+          <span>{dateTriggerLabel(state)}</span>
+          <span className="date-trigger__caret" aria-hidden="true">
+            v
+          </span>
+        </button>
+        {isDateOpen ? (
+          <div
+            id={dialogId}
+            ref={panelRef}
+            aria-labelledby={titleId}
+            aria-modal="false"
+            className="date-panel"
+            role="dialog"
+          >
+            <h2 id={titleId} className="date-panel__title">
+              Date range
+            </h2>
+            <div className="date-presets">
+              {DATE_PRESET_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  aria-pressed={state.datePreset === option.value}
+                  className={
+                    state.datePreset === option.value ? "on" : undefined
+                  }
+                  data-initial-focus={
+                    state.datePreset === option.value &&
+                    option.value !== "custom-range"
+                      ? "true"
+                      : undefined
+                  }
+                  type="button"
+                  onClick={() => {
+                    if (option.value === "custom-range") {
+                      onStateChange?.({
+                        datePreset: "custom-range",
+                        period: "CUSTOM",
+                      });
+                      return;
+                    }
+
+                    const nextRange = getDatePresetRange(
+                      option.value,
+                      dateReference,
+                    );
+
+                    if (!nextRange) {
+                      return;
+                    }
+
+                    onStateChange?.(nextRange);
+                    closeDatePanel();
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <div className="date-custom">
+              <div className="date-custom__title">Custom range</div>
+              <div className="date-range-grid">
+                <Field label="Date from">
+                  <input
+                    aria-label="Date from"
+                    data-initial-focus={
+                      state.datePreset === "custom-range" ? "true" : undefined
+                    }
+                    type="date"
+                    value={draftRange.from}
+                    onChange={(event) =>
+                      setDraftRange((current) => ({
+                        ...current,
+                        from: event.target.value,
+                      }))
+                    }
+                  />
+                </Field>
+                <Field label="Date to">
+                  <input
+                    aria-label="Date to"
+                    type="date"
+                    value={draftRange.to}
+                    onChange={(event) =>
+                      setDraftRange((current) => ({
+                        ...current,
+                        to: event.target.value,
+                      }))
+                    }
+                  />
+                </Field>
+              </div>
+              <div className="date-panel__actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftRange({ from: state.from, to: state.to });
+                    closeDatePanel();
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="primary"
+                  type="button"
+                  onClick={() => {
+                    if (!draftRange.from || !draftRange.to) {
+                      return;
+                    }
+
+                    const nextRange =
+                      draftRange.from <= draftRange.to
+                        ? draftRange
+                        : {
+                            from: draftRange.to,
+                            to: draftRange.from,
+                          };
+
+                    onStateChange?.({
+                      ...nextRange,
+                      period: "CUSTOM",
+                      datePreset: "custom-range",
+                    });
+                    closeDatePanel();
+                  }}
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
     </div>
+  );
+}
+
+function PageFilterBar({
+  state,
+  onStateChange,
+}: Pick<AppShellProps, "state" | "onStateChange">) {
+  if (
+    state.view === "overview" ||
+    state.view === "doctor" ||
+    state.view === "settings"
+  ) {
+    return null;
+  }
+
+  if (state.view === "compliance") {
+    return (
+      <>
+        <div
+          className="filterbar filterbar-page"
+          aria-label="Compliance filters"
+        >
+          <UnavailableSelectField
+            ariaLabel="Department availability"
+            label="Department"
+            message="Data unavailable"
+          />
+          <UnavailableSelectField
+            ariaLabel="Doctor availability"
+            label="Doctor"
+            message="Data unavailable"
+          />
+          <UnavailableSelectField
+            ariaLabel="Coordinator availability"
+            label="Coordinator"
+            message="Unavailable"
+          />
+        </div>
+        <p className="filterbar-note">
+          Authoritative department and doctor masters are unavailable in this
+          worktree.
+        </p>
+      </>
+    );
+  }
+
+  if (state.view === "conversion") {
+    return (
+      <>
+        <div
+          className="filterbar filterbar-page"
+          aria-label="Conversion filters"
+        >
+          <UnavailableSelectField
+            ariaLabel="Department availability"
+            label="Department"
+            message="Data unavailable"
+          />
+          <UnavailableSelectField
+            ariaLabel="Doctor availability"
+            label="Doctor"
+            message="Data unavailable"
+          />
+          <SelectField
+            ariaLabel="Conversion payor filter"
+            label="Payor"
+            options={ROUTE_PAYOR_OPTIONS}
+            value={state.filterPayor}
+            onChange={(filterPayor) =>
+              onStateChange?.({ filterPayor: filterPayor as RoutePayorKey })
+            }
+          />
+        </div>
+        <p className="filterbar-note">
+          Department and doctor masters are unavailable in this worktree.
+        </p>
+      </>
+    );
+  }
+
+  if (state.view === "pipeline") {
+    return (
+      <>
+        <div className="filterbar filterbar-page" aria-label="Pipeline filters">
+          <UnavailableSelectField
+            ariaLabel="Department availability"
+            label="Department"
+            message="Data unavailable"
+          />
+          <UnavailableSelectField
+            ariaLabel="Doctor availability"
+            label="Doctor"
+            message="Data unavailable"
+          />
+          <SelectField
+            ariaLabel="Pipeline payor filter"
+            label="Payor"
+            options={ROUTE_PAYOR_OPTIONS}
+            value={state.filterPayor}
+            onChange={(filterPayor) =>
+              onStateChange?.({ filterPayor: filterPayor as RoutePayorKey })
+            }
+          />
+          <SelectField
+            ariaLabel="Lead age filter"
+            label="Lead age"
+            options={LEAD_AGE_OPTIONS}
+            value={state.filterLeadAge}
+            onChange={(filterLeadAge) =>
+              onStateChange?.({ filterLeadAge: filterLeadAge as LeadAgeKey })
+            }
+          />
+          <SelectField
+            ariaLabel="Challenge filter"
+            label="Challenge"
+            options={CHALLENGE_OPTIONS}
+            value={state.filterChallenge}
+            onChange={(filterChallenge) =>
+              onStateChange?.({
+                filterChallenge: filterChallenge as ChallengeKey,
+              })
+            }
+          />
+        </div>
+        <p className="filterbar-note">
+          Pipeline filters are shell-only in this worktree.
+        </p>
+      </>
+    );
+  }
+
+  if (state.view === "slm") {
+    return (
+      <>
+        <div className="filterbar filterbar-page" aria-label="SLM filters">
+          <UnavailableSelectField
+            ariaLabel="Department availability"
+            label="Department"
+            message="Data unavailable"
+          />
+          <UnavailableSelectField
+            ariaLabel="Doctor availability"
+            label="Doctor"
+            message="Data unavailable"
+          />
+          <SelectField
+            ariaLabel="SLM payor filter"
+            label="Payor"
+            options={ROUTE_PAYOR_OPTIONS}
+            value={state.filterPayor}
+            onChange={(filterPayor) =>
+              onStateChange?.({ filterPayor: filterPayor as RoutePayorKey })
+            }
+          />
+          <UnavailableSelectField
+            ariaLabel="SLM availability"
+            label="SLM"
+            message="Data unavailable"
+          />
+        </div>
+        <p className="filterbar-note">
+          Department, doctor, and SLM masters are unavailable in this worktree.
+        </p>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="filterbar filterbar-page" aria-label="Reports filters">
+        <UnavailableSelectField
+          ariaLabel="Department availability"
+          label="Department"
+          message="Data unavailable"
+        />
+        <UnavailableSelectField
+          ariaLabel="Doctor availability"
+          label="Doctor"
+          message="Data unavailable"
+        />
+      </div>
+      <p className="filterbar-note">
+        Report preview and generation are unavailable in this worktree.
+      </p>
+    </>
   );
 }
 
@@ -334,6 +810,7 @@ export function AppShell({
   historyState,
   isLoading = false,
   contentOverride,
+  liveWindow,
   principalName,
   onNavigateView,
   onStateChange,
@@ -342,12 +819,29 @@ export function AppShell({
   onLogout,
 }: AppShellProps) {
   const meta = VIEW_META[state.view];
-  const scopeTrail = getScopeTrail(state).join(" / ");
+  const scopeTrail =
+    state.scopeLevel === "group"
+      ? authority.group.label
+      : [
+          authority.group.label,
+          getClusterById(state.cluster)?.label,
+          getUnitsForCluster(state.cluster).find(
+            (unit) => unit.id === state.unit,
+          )?.label,
+          getDoctorById(state.doctor)?.label,
+        ]
+          .filter(Boolean)
+          .join(" / ");
   const eligibleUnits = getPetEligibleUnits(state, authority);
   const showPetShell = isPetShellVisible(state, authority);
   const doctor = getDoctorById(state.doctor);
-  const activeUnit = getUnitById(state.unit);
-
+  const activeUnit = getUnitsForCluster(state.cluster).find(
+    (unit) => unit.id === state.unit,
+  );
+  const windowText = prettyDateRange(
+    liveWindow?.from ?? state.from,
+    liveWindow?.to ?? state.to,
+  );
   return (
     <>
       <a className="skip-link" href="#content">
@@ -399,7 +893,7 @@ export function AppShell({
               <div className="window-chip" aria-label="Reporting window">
                 <span className="dot" />
                 <span>
-                  <b>{meta.windowLabel}</b>
+                  <b>{windowText}</b>
                 </span>
               </div>
               {showPetShell ? (
@@ -424,18 +918,21 @@ export function AppShell({
           </div>
           <nav className="tabs" aria-label="Dashboard views">
             {NAV_ITEMS.map((item) => (
-              <a
+              <button
                 key={item.key}
                 aria-current={state.view === item.key ? "page" : undefined}
                 className={`nav-btn ${state.view === item.key ? "active" : ""}`}
-                href={buildHref(state, { view: item.key })}
-                onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                type="button"
+                onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
                   event.preventDefault();
-                  onNavigateView?.(item.key);
+                  if (state.view !== item.key) {
+                    onNavigateView?.(item.key);
+                  }
                 }}
+                data-href={buildHref(state, { view: item.key })}
               >
                 {item.label}
-              </a>
+              </button>
             ))}
           </nav>
         </header>
@@ -446,6 +943,7 @@ export function AppShell({
             onStateChange={onStateChange}
           />
           <GlobalFilterBar state={state} onStateChange={onStateChange} />
+          <PageFilterBar state={state} onStateChange={onStateChange} />
           {isLoading ? (
             <section className="content-outlet" aria-labelledby="content-title">
               <div className="sec-title">
@@ -471,8 +969,8 @@ export function AppShell({
             (contentOverride ?? (
               <ContentOutlet
                 authority={authority}
-                state={state}
                 onOpenDoctorView={onOpenDoctorView}
+                state={state}
               />
             ))
           )}
