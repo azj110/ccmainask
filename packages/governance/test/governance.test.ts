@@ -429,7 +429,7 @@ describe("m7 governance orchestration", () => {
     expect(ports.provider.exportCalls).toHaveLength(1);
   });
 
-  it("leaves the job pending when accepted outcome persistence fails after provider acceptance", async () => {
+  it("returns truthful pending status when accepted persistence fails after provider acceptance", async () => {
     const ports = recordingPorts();
     ports.journal.failAccepted = true;
     const service = createGovernanceService(ports);
@@ -439,7 +439,7 @@ describe("m7 governance orchestration", () => {
       exportRequest(),
     );
 
-    expect(result).toEqual({ ok: false, code: "service_unavailable" });
+    expect(result).toMatchObject({ ok: true, job: { status: "pending" } });
     expect(ports.provider.exportCalls).toHaveLength(1);
     expect(ports.journal.events.map((event) => event.eventType)).toEqual([
       "export.intent",

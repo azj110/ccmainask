@@ -152,6 +152,15 @@ describe("credential and session primitives", () => {
     await expect(restoreSession(token, dependencies)).resolves.toBeNull();
   });
 
+  it("fails closed when the canonical principal record is stale for the session userId", async () => {
+    const token = createSessionToken(testSessionSecret);
+    const dependencies = dependenciesWithActiveSession(token, {
+      principal: principal({ userId: "different-user" }),
+    });
+
+    await expect(restoreSession(token, dependencies)).resolves.toBeNull();
+  });
+
   it("preserves non-conditional idle renewal failures", async () => {
     const token = createSessionToken(testSessionSecret);
     const dependencies = dependenciesWithActiveSession(token, {
@@ -185,6 +194,10 @@ describe("credential and session primitives", () => {
 });
 
 describe("login rate limit", () => {
+  const sourceA = "a".repeat(64);
+  const sourceB = "b".repeat(64);
+  const sourceC = "c".repeat(64);
+
   it("locks canonical usernames at the failure boundary and clears failures on success", async () => {
     const dependencies = await dependenciesWithLoginFailures();
 
@@ -230,6 +243,137 @@ describe("login rate limit", () => {
     ).resolves.toEqual({ status: "invalid_credentials" });
 
     expect(dependencies.failureCount("missing.user")).toBe(1);
+  });
+
+  it("bounds failures by account and trusted source without global victim lock", async () => {
+    const dependencies = await dependenciesWithLoginFailures();
+
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: "wrong" },
+        dependencies,
+        { loginSourceId: sourceA },
+      ),
+    ).resolves.toEqual({ status: "invalid_credentials" });
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: "wrong" },
+        dependencies,
+        { loginSourceId: sourceB },
+      ),
+    ).resolves.toEqual({ status: "invalid_credentials" });
+
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: fixturePassphrase() },
+        dependencies,
+        { loginSourceId: sourceC },
+      ),
+    ).resolves.toMatchObject({ status: "authenticated" });
+    expect(dependencies.failureCount("unit.operator")).toBe(0);
+    expect(dependencies.failureCount("unit.operator", sourceA)).toBe(1);
+    expect(dependencies.failureCount("unit.operator", sourceB)).toBe(1);
+  });
+
+  it("fails closed for malformed trusted source ids", async () => {
+    const dependencies = await dependenciesWithLoginFailures();
+
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: fixturePassphrase() },
+        dependencies,
+        { loginSourceId: "raw-client-header" },
+      ),
+    ).resolves.toEqual({ status: "invalid_credentials" });
+    expect(dependencies.failureCount("unit.operator")).toBe(0);
+  });
+
+  it("locks and clears only the failing account/source bucket", async () => {
+    const dependencies = await dependenciesWithLoginFailures();
+
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: "wrong" },
+        dependencies,
+        { loginSourceId: sourceA },
+      ),
+    ).resolves.toEqual({ status: "invalid_credentials" });
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: "wrong" },
+        dependencies,
+        { loginSourceId: sourceA },
+      ),
+    ).resolves.toEqual({ status: "invalid_credentials" });
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: fixturePassphrase() },
+        dependencies,
+        { loginSourceId: sourceA },
+      ),
+    ).resolves.toEqual({ status: "locked" });
+
+    dependencies.advance(60 * 15 * 1000 + 1);
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: fixturePassphrase() },
+        dependencies,
+        { loginSourceId: sourceA },
+      ),
+    ).resolves.toMatchObject({ status: "authenticated" });
+    expect(dependencies.failureCount("unit.operator", sourceA)).toBe(0);
+  });
+
+  it("honors in-horizon username-only legacy locks for sourced logins", async () => {
+    const dependencies = await dependenciesWithLoginFailures();
+    dependencies.seedFailure("unit.operator", {
+      failureCount: 2,
+      firstFailedAt: new Date("2026-08-26T23:59:00.000Z"),
+      lockedUntil: new Date("2026-08-27T00:14:59.000Z"),
+    });
+
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: fixturePassphrase() },
+        dependencies,
+        { loginSourceId: sourceA },
+      ),
+    ).resolves.toEqual({ status: "locked" });
+    expect(dependencies.failureCount("unit.operator", sourceA)).toBe(0);
+  });
+
+  it("ignores corrupt far-future username-only legacy locks without bypassing source bucket locks", async () => {
+    const dependencies = await dependenciesWithLoginFailures();
+    dependencies.seedFailure("unit.operator", {
+      failureCount: 2,
+      firstFailedAt: new Date("2026-08-26T23:59:00.000Z"),
+      lockedUntil: new Date("2099-01-01T00:00:00.000Z"),
+    });
+    dependencies.seedFailure(
+      "unit.operator",
+      {
+        failureCount: 2,
+        firstFailedAt: new Date("2026-08-26T23:59:00.000Z"),
+        lockedUntil: new Date("2026-08-27T01:00:00.000Z"),
+      },
+      sourceA,
+    );
+
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: fixturePassphrase() },
+        dependencies,
+        { loginSourceId: sourceB },
+      ),
+    ).resolves.toMatchObject({ status: "authenticated" });
+
+    await expect(
+      authenticate(
+        { username: "unit.operator", password: fixturePassphrase() },
+        dependencies,
+        { loginSourceId: sourceA },
+      ),
+    ).resolves.toEqual({ status: "locked" });
   });
 });
 
@@ -601,6 +745,7 @@ function dependenciesWithActiveSession(
   options: {
     updateIdleError?: Error;
     revokeError?: Error;
+    principal?: Principal | null;
   } = {},
 ): AuthDependencies {
   const session: SessionRecord = {
@@ -619,7 +764,9 @@ function dependenciesWithActiveSession(
         return null;
       },
       async findPrincipalByUserId() {
-        return principal();
+        return options.principal === undefined
+          ? principal()
+          : options.principal;
       },
       async findLoginFailures() {
         return null;
@@ -674,7 +821,16 @@ function dependenciesWithActiveSession(
 async function dependenciesWithLoginFailures(): Promise<
   AuthDependencies & {
     advance(milliseconds: number): void;
-    failureCount(username: string): number;
+    failureCount(username: string, loginSourceId?: string): number;
+    seedFailure(
+      username: string,
+      failure: {
+        failureCount: number;
+        firstFailedAt: Date;
+        lockedUntil: Date | null;
+      },
+      loginSourceId?: string,
+    ): void;
   }
 > {
   const passwordHash = await hashPassword(fixturePassphrase());
@@ -700,8 +856,8 @@ async function dependenciesWithLoginFailures(): Promise<
       async findPrincipalByUserId() {
         return principal();
       },
-      async findLoginFailures(username) {
-        const failure = failures.get(username);
+      async findLoginFailures(username, loginSourceId) {
+        const failure = failures.get(failureKey(username, loginSourceId));
         return !failure
           ? null
           : {
@@ -709,14 +865,15 @@ async function dependenciesWithLoginFailures(): Promise<
               ...failure,
             };
       },
-      async recordLoginFailure(username, failedAt, policy) {
-        const existing = failures.get(username);
+      async recordLoginFailure(username, failedAt, policy, loginSourceId) {
+        const key = failureKey(username, loginSourceId);
+        const existing = failures.get(key);
         if (
           !existing ||
           failedAt.getTime() - existing.firstFailedAt.getTime() >
             policy.windowSeconds * 1000
         ) {
-          failures.set(username, {
+          failures.set(key, {
             failureCount: 1,
             firstFailedAt: failedAt,
             lockedUntil: null,
@@ -725,7 +882,7 @@ async function dependenciesWithLoginFailures(): Promise<
         }
 
         const failureCount = existing.failureCount + 1;
-        failures.set(username, {
+        failures.set(key, {
           failureCount,
           firstFailedAt: existing.firstFailedAt,
           lockedUntil:
@@ -734,8 +891,8 @@ async function dependenciesWithLoginFailures(): Promise<
               : null,
         });
       },
-      async clearLoginFailures(username) {
-        failures.delete(username);
+      async clearLoginFailures(username, loginSourceId) {
+        failures.delete(failureKey(username, loginSourceId));
       },
     },
     sessions: {
@@ -774,10 +931,27 @@ async function dependenciesWithLoginFailures(): Promise<
     advance(milliseconds: number) {
       now = new Date(now.getTime() + milliseconds);
     },
-    failureCount(username: string): number {
-      return failures.get(username)?.failureCount ?? 0;
+    failureCount(username: string, loginSourceId?: string): number {
+      return (
+        failures.get(failureKey(username, loginSourceId))?.failureCount ?? 0
+      );
+    },
+    seedFailure(
+      username: string,
+      failure: {
+        failureCount: number;
+        firstFailedAt: Date;
+        lockedUntil: Date | null;
+      },
+      loginSourceId?: string,
+    ) {
+      failures.set(failureKey(username, loginSourceId), failure);
     },
   };
+}
+
+function failureKey(username: string, loginSourceId?: string): string {
+  return loginSourceId ? `${username}\u0000${loginSourceId}` : username;
 }
 
 function fixturePassphrase(): string {

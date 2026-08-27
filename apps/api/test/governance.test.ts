@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createGovernanceService } from "@aster/governance";
 import { createTestAuthDependencies } from "./test-auth-fixtures.js";
 import { createApp } from "../src/app.js";
+import type { ApiDependencies } from "../src/app.js";
 import type {
   GovernanceAuditEvent,
   GovernanceConfigRepository,
@@ -253,6 +254,50 @@ describe("m7 governed export and action-email API routes", () => {
     expect(JSON.stringify(response.body)).not.toMatch(/redis|token secret/i);
     expect(ports.config.exportConfigs.size).toBeGreaterThan(0);
     expect(ports.provider.exportCalls).toEqual([]);
+  });
+
+  it("emits exact secret-safe diagnostics for governance failures", async () => {
+    const auth = await createTestAuthDependencies();
+    const ports = recordingPorts();
+    const diagnostics: unknown[] = [];
+    const app = createApp(testConfig(), {
+      auth,
+      operationalSummaryRepository: new FakeOperationalSummaryRepository(
+        validResponse(),
+      ),
+      governanceService: createGovernanceService(ports),
+      governanceRateLimiter: {
+        async consume() {
+          throw Object.assign(new TypeError("redis token secret"), {
+            body: "UHID 123456789",
+          });
+        },
+      },
+      diagnostics: { log: (event: unknown) => diagnostics.push(event) },
+    } as ApiDependencies & {
+      diagnostics: { log(event: unknown): void };
+    });
+    const cookie = await loginCookie(app, "governance.operator");
+
+    await request(app)
+      .post("/api/v1/governance/exports")
+      .set("Cookie", cookie)
+      .set(governanceHeaders())
+      .send(exportRequest())
+      .expect(503, { error: "service_unavailable" });
+
+    expect(diagnostics).toEqual([
+      {
+        event: "governance_failed",
+        routeId: "POST /api/v1/governance/exports",
+        releaseId: "test-release",
+        requestId: "request-1",
+        errorClass: "TypeError",
+      },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toMatch(
+      /redis|token|secret|UHID|123456789/i,
+    );
   });
 
   it("maps throwing governance config lookup to safe JSON service_unavailable", async () => {

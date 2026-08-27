@@ -14,7 +14,11 @@ export function scanGitHistoryPatchContent(input = {}) {
   const findings = [];
   for (const rule of SECRET_RULES) {
     rule.pattern.lastIndex = 0;
-    while (rule.pattern.exec(patch) !== null) {
+    let match;
+    while ((match = rule.pattern.exec(patch)) !== null) {
+      if (rule.allowlisted?.(match)) {
+        continue;
+      }
       findings.push({ ruleId: rule.ruleId });
     }
   }

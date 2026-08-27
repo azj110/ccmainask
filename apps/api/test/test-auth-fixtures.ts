@@ -107,22 +107,25 @@ class InMemoryUserRepository implements UserRepository {
 
   async findLoginFailures(
     username: string,
+    loginSourceId?: string,
   ): Promise<LoginFailureRecord | null> {
-    return this.failures.get(username) ?? null;
+    return this.failures.get(failureKey(username, loginSourceId)) ?? null;
   }
 
   async recordLoginFailure(
     username: string,
     failedAt: Date,
     policy: AuthDependencies["loginRateLimit"],
+    loginSourceId?: string,
   ): Promise<void> {
-    const existing = this.failures.get(username);
+    const key = failureKey(username, loginSourceId);
+    const existing = this.failures.get(key);
     if (
       !existing ||
       failedAt.getTime() - existing.firstFailedAt.getTime() >
         policy.windowSeconds * 1000
     ) {
-      this.failures.set(username, {
+      this.failures.set(key, {
         username,
         failureCount: 1,
         firstFailedAt: failedAt,
@@ -132,7 +135,7 @@ class InMemoryUserRepository implements UserRepository {
     }
 
     const failureCount = existing.failureCount + 1;
-    this.failures.set(username, {
+    this.failures.set(key, {
       username,
       failureCount,
       firstFailedAt: existing.firstFailedAt,
@@ -143,8 +146,11 @@ class InMemoryUserRepository implements UserRepository {
     });
   }
 
-  async clearLoginFailures(username: string): Promise<void> {
-    this.failures.delete(username);
+  async clearLoginFailures(
+    username: string,
+    loginSourceId?: string,
+  ): Promise<void> {
+    this.failures.delete(failureKey(username, loginSourceId));
   }
 
   seedLocked(username: string, now: Date, lockoutSeconds: number): void {
@@ -155,6 +161,10 @@ class InMemoryUserRepository implements UserRepository {
       lockedUntil: new Date(now.getTime() + lockoutSeconds * 1000),
     });
   }
+}
+
+function failureKey(username: string, loginSourceId?: string): string {
+  return loginSourceId ? `${username}\u0000${loginSourceId}` : username;
 }
 
 class InMemorySessionRepository implements SessionRepository {

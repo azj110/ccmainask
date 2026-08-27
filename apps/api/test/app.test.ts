@@ -250,6 +250,47 @@ describe("api foundation", () => {
     expect(calls).toBe(2);
   });
 
+  it("serves stale ready state while one background refresh handles floods", async () => {
+    const auth = await createTestAuthDependencies();
+    const dependencies = productionDependencies(auth);
+    let now = 1000;
+    let calls = 0;
+    let release: (() => void) | undefined;
+    dependencies.readiness = {
+      cacheTtlMs: 100,
+      unhealthyBackoffMs: 100,
+      now: () => now,
+    };
+    dependencies.readinessChecks = [
+      {
+        name: "redshift",
+        async check() {
+          calls += 1;
+          if (calls > 1) {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          }
+        },
+      },
+    ];
+    const app = createApp(productionConfig(), dependencies);
+
+    await request(app).get("/ready").expect(200, { status: "ready" });
+    now = 1200;
+    const first = await request(app).get("/ready").expect(200, {
+      status: "ready",
+    });
+    const second = await request(app).get("/ready").expect(200, {
+      status: "ready",
+    });
+
+    expect(first.body).toEqual({ status: "ready" });
+    expect(second.body).toEqual({ status: "ready" });
+    expect(calls).toBe(2);
+    release?.();
+  });
+
   it("caches readiness failures without exposing dependency details", async () => {
     const auth = await createTestAuthDependencies();
     const dependencies = productionDependencies(auth);
@@ -258,6 +299,7 @@ describe("api foundation", () => {
     let fail = true;
     dependencies.readiness = {
       cacheTtlMs: 100,
+      unhealthyBackoffMs: 100,
       now: () => now,
     };
     dependencies.readinessChecks = [
@@ -282,6 +324,112 @@ describe("api foundation", () => {
     await request(app).get("/ready").expect(200, { status: "ready" });
 
     expect(JSON.stringify(first.body)).not.toMatch(/redshift|password/i);
+    expect(calls).toBe(2);
+  });
+
+  it("emits secret-safe readiness diagnostics for dependency errors", async () => {
+    const auth = await createTestAuthDependencies();
+    const dependencies = productionDependencies(auth);
+    const diagnostics: unknown[] = [];
+    dependencies.readiness = {
+      log: (event) => diagnostics.push(event),
+    };
+    dependencies.readinessChecks = [
+      {
+        name: "redshift",
+        async check() {
+          throw new TypeError("select * from patient where uhid = 'secret'");
+        },
+      },
+    ];
+    const app = createApp(productionConfig(), dependencies);
+
+    await request(app).get("/ready").expect(503, { status: "not_ready" });
+
+    expect(diagnostics).toEqual([
+      {
+        event: "readiness_check_failed",
+        routeId: "GET /ready",
+        requestId: "ready-1",
+        releaseId: "release-1",
+        errorClass: "TypeError",
+      },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toMatch(
+      /select|patient|uhid|secret/i,
+    );
+  });
+
+  it("returns and caches not_ready when a dependency ignores AbortSignal", async () => {
+    const auth = await createTestAuthDependencies();
+    const dependencies = productionDependencies(auth);
+    let aborted = false;
+    let calls = 0;
+    let release: (() => void) | undefined;
+    dependencies.readiness = { timeoutMs: 100 };
+    dependencies.readinessChecks = [
+      {
+        name: "ignored-abort",
+        async check(signal) {
+          calls += 1;
+          signal?.addEventListener("abort", () => {
+            aborted = true;
+          });
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        },
+      },
+    ];
+    const app = createApp(productionConfig(), dependencies);
+
+    const ready = request(app)
+      .get("/ready")
+      .then((response) => response);
+    const response = await Promise.race([ready, delay(300).then(() => null)]);
+    if (!response) {
+      release?.();
+      await ready;
+    }
+
+    expect(response?.status).toBe(503);
+    expect(response?.body).toEqual({ status: "not_ready" });
+    expect(aborted).toBe(true);
+    await request(app).get("/ready").expect(503, { status: "not_ready" });
+    expect(calls).toBe(1);
+    release?.();
+  });
+
+  it("backs off failed readiness checks beyond the default cache edge", async () => {
+    const auth = await createTestAuthDependencies();
+    const dependencies = productionDependencies(auth);
+    let now = 1000;
+    let calls = 0;
+    let fail = true;
+    dependencies.readiness = {
+      now: () => now,
+    };
+    dependencies.readinessChecks = [
+      {
+        name: "redshift",
+        async check() {
+          calls += 1;
+          if (fail) {
+            throw new Error("redshift password detail");
+          }
+        },
+      },
+    ];
+    const app = createApp(productionConfig(), dependencies);
+
+    await request(app).get("/ready").expect(503, { status: "not_ready" });
+    now = 2001;
+    fail = false;
+    await request(app).get("/ready").expect(503, { status: "not_ready" });
+    expect(calls).toBe(1);
+
+    now = 16_001;
+    await request(app).get("/ready").expect(200, { status: "ready" });
     expect(calls).toBe(2);
   });
 
@@ -532,6 +680,44 @@ describe("m4 Hitech operational summary route", () => {
       .expect(503, { error: "service_unavailable" });
   });
 
+  it("emits exact secret-safe diagnostics for operational summary failures", async () => {
+    const auth = await createTestAuthDependencies();
+    const diagnostics: unknown[] = [];
+    const repository = new FakeOperationalSummaryRepository(
+      Object.assign(
+        new TypeError("select * from patient where cookie = 'aster_sid'"),
+        { query: "UHID 123456789" },
+      ),
+    );
+    const app = createApp(testConfig(), {
+      auth,
+      operationalSummaryRepository: repository,
+      diagnostics: { log: (event: unknown) => diagnostics.push(event) },
+    } as ApiDependencies & {
+      diagnostics: { log(event: unknown): void };
+    });
+    const cookie = await loginCookie(app, "unit.operator");
+
+    await request(app)
+      .get("/api/units/HITECH/operational-summary")
+      .query(operationalQuery())
+      .set("Cookie", cookie)
+      .expect(503, { error: "service_unavailable" });
+
+    expect(diagnostics).toEqual([
+      {
+        event: "operational_summary_failed",
+        routeId: "GET /api/units/:unitId/operational-summary",
+        releaseId: "test-release",
+        requestId: "request-1",
+        errorClass: "TypeError",
+      },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toMatch(
+      /select|patient|cookie|aster_sid|UHID|123456789/i,
+    );
+  });
+
   it("rejects invalid repository responses before sending", async () => {
     const auth = await createTestAuthDependencies();
     const repository = new FakeOperationalSummaryRepository({
@@ -585,6 +771,50 @@ describe("auth routes and policy enforcement", () => {
     await request(app)
       .post("/auth/login")
       .send(loginBody("locked.user", testPassphrase()))
+      .expect(423, { error: "login_unavailable" });
+  });
+
+  it("does not let different trusted sources lock a victim account globally", async () => {
+    const auth = withLoginMaxFailures(await createTestAuthDependencies(), 2);
+    const app = createApp(testConfig({ trustedProxyHops: 1 }), { auth });
+
+    await request(app)
+      .post("/auth/login")
+      .set("X-Forwarded-For", "203.0.113.10")
+      .send(loginBody("unit.operator", "wrong passphrase"))
+      .expect(401, { error: "invalid_credentials" });
+    await request(app)
+      .post("/auth/login")
+      .set("X-Forwarded-For", "203.0.113.11")
+      .send(loginBody("unit.operator", "wrong passphrase"))
+      .expect(401, { error: "invalid_credentials" });
+
+    await request(app)
+      .post("/auth/login")
+      .set("X-Forwarded-For", "203.0.113.12")
+      .send(loginBody("unit.operator", testPassphrase()))
+      .expect(200);
+  });
+
+  it("bounds same account and trusted source without trusting body source fields", async () => {
+    const auth = withLoginMaxFailures(await createTestAuthDependencies(), 2);
+    const app = createApp(testConfig({ trustedProxyHops: 1 }), { auth });
+
+    await request(app)
+      .post("/auth/login")
+      .set("X-Forwarded-For", "203.0.113.20")
+      .send({ ...loginBody("unit.operator", "wrong passphrase"), source: "a" })
+      .expect(401, { error: "invalid_credentials" });
+    await request(app)
+      .post("/auth/login")
+      .set("X-Forwarded-For", "203.0.113.20")
+      .send({ ...loginBody("unit.operator", "wrong passphrase"), source: "b" })
+      .expect(401, { error: "invalid_credentials" });
+
+    await request(app)
+      .post("/auth/login")
+      .set("X-Forwarded-For", "203.0.113.20")
+      .send(loginBody("unit.operator", testPassphrase()))
       .expect(423, { error: "login_unavailable" });
   });
 
@@ -688,13 +918,17 @@ describe("auth routes and policy enforcement", () => {
   });
 });
 
-function testConfig() {
+function testConfig(
+  overrides: Partial<ReturnType<typeof productionConfig>> = {},
+) {
   return {
     env: "test" as const,
     port: 0,
     releaseId: "test-release",
     allowedOrigin: "http://localhost:5173",
     authSessionSecret: null,
+    trustedProxyHops: 0,
+    ...overrides,
   };
 }
 
@@ -705,6 +939,7 @@ function productionConfig() {
     releaseId: "release-1",
     allowedOrigin: "https://command.example.com",
     authSessionSecret: "0123456789abcdef0123456789abcdef",
+    trustedProxyHops: 0,
   };
 }
 
@@ -803,6 +1038,19 @@ function productionAuth(
   };
 }
 
+function withLoginMaxFailures(
+  auth: Awaited<ReturnType<typeof createTestAuthDependencies>>,
+  maxFailures: number,
+): Awaited<ReturnType<typeof createTestAuthDependencies>> {
+  return {
+    ...auth,
+    loginRateLimit: {
+      ...auth.loginRateLimit,
+      maxFailures,
+    },
+  };
+}
+
 async function waitUntil(predicate: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (predicate()) {
@@ -811,6 +1059,10 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   throw new Error("condition was not reached");
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function operationalQuery() {

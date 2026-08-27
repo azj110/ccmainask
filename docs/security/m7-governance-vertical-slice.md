@@ -55,7 +55,7 @@ Request flow:
 
 Provider and unexpected governance dependency failures are projected as `service_unavailable` without raw dependency details. Provider enqueue failures are audited as provider failures.
 
-If the provider accepts but the accepted-outcome journal write fails, the service returns `service_unavailable`, does not write `provider_failed`, and leaves the job `pending` for a future parent-approved reconciler. Existing `pending`, `accepted`, and `failed` retries return the current public status without re-enqueue.
+If the provider accepts but the accepted-outcome journal write fails, the service returns the truthful current public status, `pending`, does not write `provider_failed`, and relies on a future parent-approved reconciler/outbox boundary to resolve the job. Existing `pending`, `accepted`, and `failed` retries return the current public status without re-enqueue.
 
 Status reads are actor-owned. A different user, including one with the same scope, receives `not_found` rather than `forbidden` unless an explicit admin/delegation model is added later.
 
@@ -72,4 +72,4 @@ Mutation routes require a restored `aster_sid` session, `Origin` matching `allow
 
 ## Blockers
 
-This is not M7 complete. Real export generation and email sending remain blocked until the parent integration approves governed datasets, output templates, effective-dated report/action config, recipient group mappings, a durable journal implementation, and pending-job reconciliation.
+This is not M7 complete. Real export generation and email sending remain blocked until the parent integration approves governed datasets, output templates, effective-dated report/action config, recipient group mappings, a durable journal implementation, and pending-job reconciliation/outbox handling. No provider/email/export execution is enabled by this slice.

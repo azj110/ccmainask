@@ -360,7 +360,7 @@ export function createGovernanceService(
           auditEvent("export.accepted", acceptedJob, requestedAt),
         );
       } catch {
-        return { ok: false, code: "service_unavailable" };
+        return { ok: true, job: publicExportJob(job) };
       }
 
       return { ok: true, job: publicExportJob(acceptedJob) };
@@ -458,7 +458,7 @@ export function createGovernanceService(
           auditEvent("action_email.accepted", acceptedJob, requestedAt),
         );
       } catch {
-        return { ok: false, code: "service_unavailable" };
+        return { ok: true, job: publicActionEmailJob(job) };
       }
 
       return { ok: true, job: publicActionEmailJob(acceptedJob) };

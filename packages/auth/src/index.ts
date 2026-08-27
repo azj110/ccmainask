@@ -43,6 +43,7 @@ const scryptBlockSize = 8;
 const scryptParallelization = 1;
 const derivedKeyBytes = 64;
 const sessionTokenVersion = "v1";
+const loginSourceIdPattern = /^[a-f0-9]{64}$/;
 const dummyHash =
   "scrypt:v1:16384:8:1:u1RTNAQcy1MvjAWgAZ70Lw:9f2JgmTFOG9__Xz-0uIas0YoVR9WwFnv-bJRas_iYRApURa5HW2rzEOXUL_qUC4lNEqwROCYWNmGjhbUnqH6cQ";
 
@@ -62,13 +63,17 @@ export type LoginFailureRecord = {
 export type UserRepository = {
   findByUsername(username: string): Promise<UserCredential | null>;
   findPrincipalByUserId(userId: string): Promise<Principal | null>;
-  findLoginFailures(username: string): Promise<LoginFailureRecord | null>;
+  findLoginFailures(
+    username: string,
+    loginSourceId?: string,
+  ): Promise<LoginFailureRecord | null>;
   recordLoginFailure(
     username: string,
     failedAt: Date,
     policy: LoginRateLimitPolicy,
+    loginSourceId?: string,
   ): Promise<void>;
-  clearLoginFailures(username: string): Promise<void>;
+  clearLoginFailures(username: string, loginSourceId?: string): Promise<void>;
 };
 
 export type SessionRepository = {
@@ -107,6 +112,10 @@ export type LoginSuccess = {
 
 export type LoginFailure = {
   status: "invalid_credentials" | "locked";
+};
+
+export type LoginContext = {
+  loginSourceId?: string;
 };
 
 export type AuthenticatedSession = {
@@ -211,6 +220,7 @@ export async function verifyPassword(
 export async function authenticate(
   loginInput: unknown,
   dependencies: AuthDependencies,
+  context: LoginContext = {},
 ): Promise<LoginSuccess | LoginFailure> {
   const parsed = LoginRequestSchema.safeParse(loginInput);
   if (!parsed.success) {
@@ -218,8 +228,29 @@ export async function authenticate(
   }
 
   const username = canonicalizeUsername(parsed.data.username);
+  const loginSourceId = parseLoginSourceId(context.loginSourceId);
+  if (context.loginSourceId !== undefined && !loginSourceId) {
+    return { status: "invalid_credentials" };
+  }
   const now = dependencies.clock.now();
-  const failures = await dependencies.users.findLoginFailures(username);
+  const legacyFailures = loginSourceId
+    ? await dependencies.users.findLoginFailures(username)
+    : null;
+  if (
+    legacyFailures?.lockedUntil &&
+    isActiveLegacyLock(
+      legacyFailures.lockedUntil,
+      now,
+      dependencies.loginRateLimit,
+    )
+  ) {
+    return { status: "locked" };
+  }
+
+  const failures = await dependencies.users.findLoginFailures(
+    username,
+    loginSourceId,
+  );
   if (failures?.lockedUntil && failures.lockedUntil.getTime() > now.getTime()) {
     return { status: "locked" };
   }
@@ -236,11 +267,12 @@ export async function authenticate(
       username,
       now,
       dependencies.loginRateLimit,
+      loginSourceId,
     );
     return { status: "invalid_credentials" };
   }
 
-  await dependencies.users.clearLoginFailures(username);
+  await dependencies.users.clearLoginFailures(username, loginSourceId);
 
   const sessionToken = createSessionToken(dependencies.sessionSecret);
   const session = SessionRecordSchema.parse({
@@ -299,7 +331,7 @@ export async function restoreSession(
   const principal = await dependencies.users.findPrincipalByUserId(
     session.userId,
   );
-  if (!principal) {
+  if (!principal || principal.userId !== session.userId) {
     return null;
   }
 
@@ -610,6 +642,26 @@ function signSessionTokenPayload(
 
 function canonicalizeUsername(username: string): string {
   return username.trim().toLowerCase();
+}
+
+function parseLoginSourceId(
+  loginSourceId: string | undefined,
+): string | undefined {
+  const trimmed = loginSourceId?.trim();
+  return trimmed && loginSourceIdPattern.test(trimmed) ? trimmed : undefined;
+}
+
+function isActiveLegacyLock(
+  lockedUntil: Date,
+  now: Date,
+  policy: LoginRateLimitPolicy,
+): boolean {
+  const lockedUntilTime = lockedUntil.getTime();
+  if (!Number.isFinite(lockedUntilTime) || lockedUntilTime <= now.getTime()) {
+    return false;
+  }
+
+  return lockedUntilTime <= addSeconds(now, policy.lockoutSeconds).getTime();
 }
 
 function addSeconds(date: Date, seconds: number): Date {
