@@ -2,6 +2,8 @@ import { createApp, validateEnv } from "./app.js";
 import { createProductionRuntimeDependencies } from "@aster/runtime";
 import { pathToFileURL } from "node:url";
 
+export const APP_SHUTDOWN_FORCE_TIMEOUT_MS = 65_000;
+
 export async function startServer(env: NodeJS.ProcessEnv = process.env) {
   const config = validateEnv(env);
   const dependencies =
@@ -26,7 +28,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
     const forceExit = setTimeout(() => {
       console.error("aster-command-center-api forced shutdown after timeout");
       process.exit(1);
-    }, 10_000);
+    }, APP_SHUTDOWN_FORCE_TIMEOUT_MS);
     forceExit.unref();
     server.close((error) => {
       clearTimeout(forceExit);

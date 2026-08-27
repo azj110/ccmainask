@@ -115,6 +115,23 @@ describe("m8 Redshift migration gate", () => {
     ).toThrow(/unknown applied/);
   });
 
+  it("rejects applied migrations that are not an exact contiguous prefix", async () => {
+    const manifest = await preflightMigrationDirectory({ expected });
+
+    expect(() =>
+      validateAppliedMigrations(manifest, [
+        appliedRow(manifest, manifest.migrations[1]),
+      ]),
+    ).toThrow(/contiguous prefix/);
+
+    expect(() =>
+      validateAppliedMigrations(manifest, [
+        appliedRow(manifest, manifest.migrations[0]),
+        appliedRow(manifest, manifest.migrations[2]),
+      ]),
+    ).toThrow(/contiguous prefix/);
+  });
+
   it("scans only executable SQL tokens and fails unterminated constructs", async () => {
     expect(maskNonExecutableSql("'drop table x'; select 1")).not.toMatch(
       /drop/,
@@ -897,6 +914,33 @@ describe("m8 DynamoDB bootstrap payload gate", () => {
 });
 
 describe("m8 release and rollback gates", () => {
+  it("keeps aggregate CI and hosted workflow running deployment gates, full checkout, Docker build, and history secret scans", async () => {
+    const packageJson = JSON.parse(
+      await readFile(path.join(process.cwd(), "package.json"), "utf8"),
+    );
+    const workflow = await readFile(
+      path.join(process.cwd(), ".github", "workflows", "ci.yml"),
+      "utf8",
+    );
+
+    expect(packageJson.scripts["test:gates"]).toContain(
+      "scripts/deployment/m8-gates.test.ts",
+    );
+    expect(packageJson.scripts["test:gates"]).toContain("test:infra");
+    expect(packageJson.scripts["build:docker"]).toBe(
+      "docker build -f Dockerfile -t aster-command-center:ci .",
+    );
+    expect(packageJson.scripts.ci).toContain("npm run test:gates");
+    expect(packageJson.scripts.ci).toContain("npm run build:docker");
+    expect(packageJson.scripts.ci).toContain("npm run scan:history-secrets");
+    expect(packageJson.scripts.ci).not.toContain("npm run ci");
+    expect(workflow).toMatch(/actions\/checkout@v4\s+with:\s+fetch-depth: 0/);
+    expect(workflow).toContain("npm run test:gates");
+    expect(workflow).toContain("npm run build:docker");
+    expect(workflow).toContain("npm run scan:history-secrets");
+    expect(workflow).not.toContain("docker push");
+  });
+
   it("resolves npm/npx to platform-specific executables", () => {
     const npmExecPath = "C:/tools/npm/bin/npm-cli.js";
     const processExecPath = "C:/node/node.exe";
@@ -1032,6 +1076,65 @@ describe("m8 release and rollback gates", () => {
     expect(validateGeneratedLocalEvidence(evidence).blockers).toContain(
       "docker_image_digest_required_for_deploy_ready",
     );
+  });
+
+  it("fails generated local command status with stable blockers for local environment and npm sbom defects", () => {
+    const evidence = {
+      ...validReleaseEvidence(),
+      cleanTree: false,
+      nodeVersion: "23.11.0",
+      npmVersion: "10.9.0",
+      checks: {
+        ...validReleaseEvidence().checks,
+        npmSbom: { status: "failed", sha256: "not-a-sha" },
+      },
+      sbom: { status: "failed", sha256: "not-a-sha" },
+    };
+
+    const report = validateGeneratedLocalEvidence(evidence);
+
+    expect(report.localCommandStatus).toBe("failed");
+    expect(report.blockers).toEqual(
+      expect.arrayContaining([
+        "clean_tree_required",
+        "node_24_required",
+        "npm_11_required",
+        "npm_sbom_not_passed",
+      ]),
+    );
+  });
+
+  it("fails generated local command status unless npm sbom evidence passed with a valid digest", () => {
+    for (const sbom of [
+      undefined,
+      {},
+      { sha256: sha },
+      { status: "failed", sha256: sha },
+      { status: "skipped", sha256: sha },
+      { status: "unknown", sha256: sha },
+      { status: "passed", sha256: "not-a-sha" },
+    ]) {
+      const report = validateGeneratedLocalEvidence({
+        ...validReleaseEvidence(),
+        sbom,
+      });
+
+      expect(report.localCommandStatus).toBe("failed");
+      expect(report.blockers).toContain("npm_sbom_not_passed");
+    }
+  });
+
+  it("keeps successful generated local evidence local-only and not deploy-ready", () => {
+    const report = validateGeneratedLocalEvidence(validReleaseEvidence());
+
+    expect(report).toMatchObject({
+      status: "local_only_not_deploy_ready",
+      localCommandStatus: "passed",
+    });
+    expect(report.blockers).toEqual([
+      "external_registry_digest_required",
+      "external_signing_verification_required",
+    ]);
   });
 
   it("runs local commands with a 128 MB spawn buffer and sanitized spawn error codes", async () => {
@@ -1540,7 +1643,7 @@ function validReleaseEvidence() {
     migrationManifestSha256: minimalMigrationManifest().manifestSha256,
     secretScan: { sha256: sha },
     historyScan: { sha256: sha },
-    sbom: { sha256: sha },
+    sbom: { status: "passed", sha256: sha },
     signing: { status: "external_required" },
   };
 }

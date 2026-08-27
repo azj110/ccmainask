@@ -12,6 +12,8 @@ jobs:
       ASTER_PRODUCT_TRUTH_MODE: portable
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -36,8 +38,8 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Infra CDK assertions
-        run: npm run test:infra
+      - name: Deployment gates
+        run: npm run test:gates
 
       - name: Foundation template smoke (nonprod)
         run: |
@@ -61,6 +63,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Docker production image build
+        run: npm run build:docker
+
       - name: Portable product-truth validation
         run: npm run validate:product-truth
 
@@ -78,6 +83,9 @@ jobs:
 
       - name: Secret scan
         run: npm run scan:secrets
+
+      - name: History secret scan
+        run: npm run scan:history-secrets
 
       - name: Dependency audit
         run: npm run audit:deps

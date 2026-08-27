@@ -46,6 +46,9 @@ type RuntimeDataResources = {
   actionEmailQueue: sqs.Queue;
 };
 
+export const API_TARGET_DEREGISTRATION_DELAY_SECONDS = 60;
+export const API_CONTAINER_STOP_TIMEOUT_SECONDS = 70;
+
 export class AsterFoundationStack extends Stack {
   public readonly terminationProtectionIntent: boolean;
 
@@ -214,12 +217,14 @@ export class AsterFoundationStack extends Stack {
       encryption: sqs.QueueEncryption.KMS,
       encryptionMasterKey: queueKey,
       fifo: true,
+      removalPolicy: this.config.removalPolicy,
       retentionPeriod: Duration.days(14),
     });
     const actionEmailDlq = new sqs.Queue(this, "ActionEmailDlq", {
       encryption: sqs.QueueEncryption.KMS,
       encryptionMasterKey: queueKey,
       fifo: true,
+      removalPolicy: this.config.removalPolicy,
       retentionPeriod: Duration.days(14),
     });
     const exportQueue = new sqs.Queue(this, "ExportQueue", {
@@ -228,6 +233,7 @@ export class AsterFoundationStack extends Stack {
       encryption: sqs.QueueEncryption.KMS,
       encryptionMasterKey: queueKey,
       fifo: true,
+      removalPolicy: this.config.removalPolicy,
       retentionPeriod: Duration.days(4),
       visibilityTimeout: Duration.minutes(5),
     });
@@ -237,6 +243,7 @@ export class AsterFoundationStack extends Stack {
       encryption: sqs.QueueEncryption.KMS,
       encryptionMasterKey: queueKey,
       fifo: true,
+      removalPolicy: this.config.removalPolicy,
       retentionPeriod: Duration.days(4),
       visibilityTimeout: Duration.minutes(5),
     });
@@ -757,6 +764,7 @@ function handler(event) {
       secrets: {
         AUTH_SESSION_SECRET: ecs.Secret.fromSecretsManager(authSessionSecret),
       },
+      stopTimeout: Duration.seconds(API_CONTAINER_STOP_TIMEOUT_SECONDS),
     });
 
     const loadBalancer = new elbv2.ApplicationLoadBalancer(this, "ApiAlb", {
@@ -772,7 +780,9 @@ function handler(event) {
       this,
       "ApiTargetGroup",
       {
-        deregistrationDelay: Duration.seconds(30),
+        deregistrationDelay: Duration.seconds(
+          API_TARGET_DEREGISTRATION_DELAY_SECONDS,
+        ),
         healthCheck: {
           healthyHttpCodes: "200",
           interval: Duration.seconds(30),

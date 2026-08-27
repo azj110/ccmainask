@@ -131,6 +131,12 @@ export function validateAppliedMigrations(manifest, appliedRows, options = {}) {
     }
   }
 
+  for (let version = 1; version <= byVersion.size; version += 1) {
+    if (!byVersion.has(version)) {
+      throw new Error("applied migrations must be an exact contiguous prefix");
+    }
+  }
+
   return {
     appliedCount: byVersion.size,
     pending: manifest.migrations
