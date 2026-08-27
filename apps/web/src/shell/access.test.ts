@@ -143,6 +143,29 @@ describe("principal-scoped shell access", () => {
     ).toContain("reports");
   });
 
+  it("hides reports and normalizes direct reports URLs when dashboard.read is missing", () => {
+    const principal = createPrincipal({
+      permissions: ["report.read", "export.run"],
+      scope: {
+        ...createPrincipal().scope,
+        reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+        exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+      },
+    });
+
+    expect(getAccessibleViews(principal)).not.toContain("reports");
+    expect(
+      normalizeShellStateForPrincipal(
+        {
+          ...createDefaultShellState(REFERENCE_NOW),
+          view: "reports",
+        },
+        SHELL_AUTHORITY,
+        principal,
+      ).view,
+    ).toBe("overview");
+  });
+
   it.each([
     [
       "missing report.read",
@@ -221,5 +244,27 @@ describe("principal-scoped shell access", () => {
         }),
       ),
     ).toContain("settings");
+  });
+
+  it("hides settings and normalizes direct settings URLs when dashboard.read is missing", () => {
+    const principal = createPrincipal({
+      permissions: ["admin.write"],
+      scope: {
+        ...createPrincipal().scope,
+        admin: true,
+      },
+    });
+
+    expect(getAccessibleViews(principal)).not.toContain("settings");
+    expect(
+      normalizeShellStateForPrincipal(
+        {
+          ...createDefaultShellState(REFERENCE_NOW),
+          view: "settings",
+        },
+        SHELL_AUTHORITY,
+        principal,
+      ).view,
+    ).toBe("overview");
   });
 });
