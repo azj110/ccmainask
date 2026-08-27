@@ -11,13 +11,18 @@ const commitPattern = /^[a-f0-9]{40}$/;
 
 export async function buildReleaseEvidence(input = {}, deps = {}) {
   const root = input.root ?? process.cwd();
-  const git = deps.git ?? defaultGit;
+  const commandRunner = deps.commandRunner ?? deps.git ?? defaultCommandRunner;
   const runner = deps.runner ?? defaultRunner;
   const nodeVersion = deps.nodeVersion ?? process.versions.node;
-  const npmVersion = deps.npmVersion ?? (await git(["npm", "--version"]));
-  const commit = input.commit ?? (await git(["git", "rev-parse", "HEAD"]));
+  const npmVersion =
+    deps.npmVersion ??
+    commandResultText(await commandRunner(["npm", "--version"]));
+  const commit =
+    input.commit ??
+    commandResultText(await commandRunner(["git", "rev-parse", "HEAD"]));
   const cleanTree =
-    input.cleanTree ?? (await git(["git", "status", "--porcelain"])) === "";
+    input.cleanTree ??
+    commandResultText(await commandRunner(["git", "status", "--porcelain"])) === "";
   const migrationManifest =
     input.migrationManifest ??
     (await preflightMigrationDirectory({
@@ -325,29 +330,136 @@ function sortJson(value) {
   return value;
 }
 
-async function defaultGit(command) {
-  const { spawnSync } = await import("node:child_process");
-  const [cmd, ...args] = command;
-  const result = spawnSync(cmd, args, { encoding: "utf8", shell: false });
-  if (result.status !== 0) {
-    throw new Error(result.stderr || `${command.join(" ")} failed`);
+async function defaultCommandRunner(command) {
+  const receipt = await runSyncCommand(command);
+  if (receipt.status !== 0) {
+    throw new Error(
+      `${receipt.commandName} failed with status ${receipt.status}`,
+    );
   }
-  return result.stdout.trim();
+  return receipt.stdout.trim();
 }
 
 async function defaultRunner(command, options = {}) {
-  const { spawnSync } = await import("node:child_process");
-  const [cmd, ...args] = command;
-  const result = spawnSync(cmd, args, {
+  const receipt = await runSyncCommand(command, {
     cwd: options.cwd,
-    encoding: "utf8",
-    shell: false,
   });
   return {
-    status: result.status ?? 1,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
+    status: receipt.status,
+    stdout: receipt.stdout,
+    stderr: receipt.stderr,
   };
+}
+
+export function resolveExecutable(command, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const processExecPath = options.processExecPath ?? process.execPath;
+  if ((command === "npm" || command === "npx") && platform === "win32") {
+    const script = resolveNpmCliScript(command, env?.npm_execpath, processExecPath);
+    if (!script) {
+      return {
+        executable: processExecPath,
+        argsPrefix: [],
+        displayName: command,
+        status: "unavailable",
+      };
+    }
+    return {
+      executable: processExecPath,
+      argsPrefix: [script],
+      displayName: command,
+      status: "ready",
+    };
+  }
+  return {
+    executable: command,
+    argsPrefix: [],
+    displayName: command,
+    status: "ready",
+  };
+}
+
+function resolveNpmCliScript(command, npmExecPath, processExecPath) {
+  if (typeof npmExecPath !== "string") {
+    return undefined;
+  }
+  const normalizedPath = npmExecPath.trim();
+  if (typeof processExecPath !== "string" || !processExecPath) {
+    return undefined;
+  }
+  if (!path.isAbsolute(normalizedPath) || !normalizedPath.toLowerCase().endsWith(".js")) {
+    return undefined;
+  }
+  if (command === "npx") {
+    return path.join(path.dirname(normalizedPath), "npx-cli.js");
+  }
+  if (path.basename(normalizedPath).toLowerCase() !== "npm-cli.js") {
+    return undefined;
+  }
+  return normalizedPath;
+}
+
+function commandResultText(value) {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (value && typeof value === "object" && "stdout" in value) {
+    return String(value.stdout ?? "");
+  }
+  return "";
+}
+
+async function runSyncCommand(command, options = {}) {
+  const { spawnSync } = await import("node:child_process");
+  const [rawCommand, ...args] = command;
+  const {
+    executable,
+    argsPrefix,
+    displayName,
+    status: executableStatus,
+  } = resolveExecutable(rawCommand, {
+    platform: options.platform,
+    env: options.env,
+    processExecPath: options.processExecPath,
+  });
+  if (executableStatus === "unavailable") {
+    return {
+      commandName: displayName,
+      status: 1,
+      stdout: "",
+      stderr: `${displayName} command is unavailable`,
+    };
+  }
+  try {
+    const result = spawnSync(executable, [...argsPrefix, ...args], {
+      cwd: options.cwd,
+      encoding: "utf8",
+      shell: false,
+    });
+    const commandName = displayName;
+    if (result.error) {
+      return {
+        commandName,
+        status: result.status ?? 1,
+        stdout: "",
+        stderr: `${commandName} failed with status ${result.status ?? 1}`,
+      };
+    }
+    return {
+      commandName,
+      status: result.status ?? 1,
+      stdout: result.stdout ?? "",
+      stderr: result.stderr ?? "",
+    };
+  } catch {
+    return {
+      commandName: displayName,
+      status: 1,
+      stdout: "",
+      stderr: `${displayName} failed with status 1`,
+    };
+  }
 }
 
 function sha256(value) {

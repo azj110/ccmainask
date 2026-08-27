@@ -20,6 +20,7 @@ import {
 } from "./bootstrap-payload.mjs";
 import {
   buildReleaseEvidence,
+  resolveExecutable,
   validateGeneratedLocalEvidence,
   validateReleaseEvidence,
 } from "./release-artifact-gate.mjs";
@@ -414,6 +415,69 @@ describe("m8 DynamoDB bootstrap payload gate", () => {
 });
 
 describe("m8 release and rollback gates", () => {
+  it("resolves npm/npx to platform-specific executables", () => {
+    const npmExecPath = "C:/tools/npm/bin/npm-cli.js";
+    const processExecPath = "C:/node/node.exe";
+    expect(resolveExecutable("npm", {
+      platform: "win32",
+      processExecPath,
+      env: { npm_execpath: npmExecPath },
+    })).toEqual({
+      executable: processExecPath,
+      argsPrefix: [npmExecPath],
+      displayName: "npm",
+      status: "ready",
+    });
+    expect(resolveExecutable("npx", {
+      platform: "win32",
+      processExecPath,
+      env: { npm_execpath: npmExecPath },
+    })).toMatchObject({
+      executable: processExecPath,
+      displayName: "npx",
+      status: "ready",
+    });
+    expect(resolveExecutable("npm", { platform: "linux" })).toEqual({
+      executable: "npm",
+      argsPrefix: [],
+      displayName: "npm",
+      status: "ready",
+    });
+    expect(resolveExecutable("npx", { platform: "darwin" })).toEqual({
+      executable: "npx",
+      argsPrefix: [],
+      displayName: "npx",
+      status: "ready",
+    });
+    expect(resolveExecutable("git", { platform: "win32" })).toEqual({
+      executable: "git",
+      argsPrefix: [],
+      displayName: "git",
+      status: "ready",
+    });
+    expect(resolveExecutable("npm", {
+      platform: "win32",
+      processExecPath,
+      env: {},
+    })).toMatchObject({
+      executable: processExecPath,
+      argsPrefix: [],
+      displayName: "npm",
+      status: "unavailable",
+    });
+    const npxResolution = resolveExecutable("npx", {
+      platform: "win32",
+      processExecPath,
+      env: { npm_execpath: npmExecPath },
+    });
+    expect(path.basename(npxResolution.argsPrefix?.[0] ?? "")).toBe("npx-cli.js");
+    const normalizedDirname = (value) =>
+      String(value).replaceAll("\\", "/");
+    expect(normalizedDirname(path.dirname(npxResolution.argsPrefix?.[0] ?? ""))).toBe(
+      normalizedDirname(path.dirname(npmExecPath)),
+    );
+  });
+
   it("validates unsigned release evidence without faking signing", () => {
     const report = validateReleaseEvidence(validReleaseEvidence(), {
       commit: "b".repeat(40),
@@ -469,6 +533,39 @@ describe("m8 release and rollback gates", () => {
     expect(validateGeneratedLocalEvidence(evidence).blockers).toContain(
       "docker_image_digest_required_for_deploy_ready",
     );
+  });
+
+  it("reads cleanTree status from command runner receipt objects", async () => {
+    const evidence = await buildReleaseEvidence(
+      {
+        root: process.cwd(),
+        commit: "b".repeat(40),
+        migrationManifest: minimalMigrationManifest(),
+        webBundleManifest: { manifestSha256: sha },
+        productTruth: { manifestSha256: sha },
+        webSource: { manifestSha256: sha },
+        migrationTree: { manifestSha256: sha },
+      },
+      {
+        commandRunner: async (command) => {
+          if (command[0] === "npm") {
+            return { status: 0, stdout: "11.5.0", stderr: "" };
+          }
+          if (command[1] === "rev-parse") {
+            return { status: 0, stdout: "b".repeat(40), stderr: "" };
+          }
+          if (command[1] === "status") {
+            return { status: 0, stdout: "", stderr: "" };
+          }
+          throw new Error(`unexpected command ${command.join(" ")}`);
+        },
+        nodeVersion: "24.3.0",
+        runner: async (command, options) => {
+          return { status: 0, stdout: "ok", stderr: "" };
+        },
+      },
+    );
+    expect(evidence.cleanTree).toBe(true);
   });
 
   it("requires clean tree, exact commit evidence, native npm SBOM, and immutable digests", () => {
