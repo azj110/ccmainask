@@ -525,8 +525,10 @@ describe("Aster secure operational summary app", () => {
     );
 
     expect(html).toContain("Prescription Capture Compliance");
-    expect(html).toContain("Compliance data not connected");
-    expect(html).toContain("Doctor route");
+    expect(html).toContain("Detailed Compliance Report");
+    expect(html).toContain(
+      "Authoritative department and doctor masters are unavailable in this worktree.",
+    );
     expect(html).not.toContain("Operational Summary");
     expect(html).toContain("Data unavailable");
     expect(html).not.toContain("Medicine");

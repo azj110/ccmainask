@@ -9,6 +9,7 @@ import {
   type QualityState,
 } from "@aster/contracts";
 import type { FormEvent } from "react";
+import { FeatureSurfaceOutlet } from "./features/v20-surfaces/FeatureSurfaceOutlet.js";
 import { AppShell } from "./shell/AppShell.js";
 import type {
   ShellAuthority,
@@ -798,6 +799,12 @@ export function AppScreen({
         shellState={shellState}
         summary={runtimeSnapshot.summary}
       />
+    ) : shellState.view === "compliance" ||
+      shellState.view === "conversion" ||
+      shellState.view === "advised" ||
+      shellState.view === "pipeline" ||
+      shellState.view === "slm" ? (
+      <FeatureSurfaceOutlet state={shellState} />
     ) : undefined;
   const liveWindow =
     shellState.view === "overview" &&

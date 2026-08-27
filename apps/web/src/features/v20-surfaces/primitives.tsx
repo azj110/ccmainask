@@ -1,0 +1,337 @@
+import { useEffect, useId, useRef } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import type {
+  FeatureModalDefinition,
+  FeatureViewMode,
+} from "./feature-state.js";
+
+export function SectionTitle({
+  title,
+  note,
+}: {
+  title: string;
+  note?: string;
+}) {
+  return (
+    <div className="sec-title">
+      <h2>{title}</h2>
+      <div className="rule" />
+      {note ? <span className="note">{note}</span> : null}
+    </div>
+  );
+}
+
+export function SurfaceModeToggle({
+  mode,
+  onChange,
+}: {
+  mode: FeatureViewMode;
+  onChange: (mode: FeatureViewMode) => void;
+}) {
+  return (
+    <div className="surface-mode">
+      <div className="surface-mode__toggle" role="group" aria-label="View mode">
+        <button
+          aria-pressed={mode === "pit"}
+          className={mode === "pit" ? "on" : undefined}
+          type="button"
+          onClick={() => onChange("pit")}
+        >
+          Point in Time
+        </button>
+        <button
+          aria-pressed={mode === "trend"}
+          className={mode === "trend" ? "on" : undefined}
+          type="button"
+          onClick={() => onChange("trend")}
+        >
+          Trendline
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function SurfacePanel({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="surface-panel">
+      <h2 className="surface-panel__title">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+export function MetricCardButton({
+  title,
+  description,
+  tone = "default",
+  onClick,
+}: {
+  title: string;
+  description: string;
+  tone?: "default" | "teal" | "amber" | "red";
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      aria-label={title}
+      className={`surface-card surface-card--${tone}`}
+      type="button"
+      onClick={onClick}
+    >
+      <span className="surface-card__eyebrow">Not connected</span>
+      <span className="surface-card__title">
+        {title}
+        <span className="surface-card__info" aria-hidden="true">
+          i
+        </span>
+      </span>
+      <span className="surface-card__value">Not configured</span>
+      <span className="surface-card__description">{description}</span>
+    </button>
+  );
+}
+
+export function ReadOnlyMetricCard({
+  title,
+  description,
+  tone = "default",
+}: {
+  title: string;
+  description: string;
+  tone?: "default" | "teal" | "amber" | "red";
+}) {
+  return (
+    <article className={`surface-card surface-card--${tone}`}>
+      <p className="surface-card__eyebrow">Not connected</p>
+      <h3 className="surface-card__title">{title}</h3>
+      <p className="surface-card__value">Not configured</p>
+      <p className="surface-card__description">{description}</p>
+    </article>
+  );
+}
+
+export function EmptyState({
+  title,
+  description,
+}: {
+  title: string;
+  description: string;
+}) {
+  return (
+    <div className="surface-empty" role="status">
+      <b>{title}</b>
+      <span>{description}</span>
+    </div>
+  );
+}
+
+export function TableShell({
+  columns,
+  emptyMessage,
+  children,
+}: {
+  columns: ReactNode[];
+  emptyMessage: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="tbl-wrap surface-table-wrap">
+      <table className="surface-table">
+        <thead>
+          <tr>
+            {columns.map((column, index) => (
+              <th key={index}>{column}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {children ?? (
+            <tr>
+              <td className="surface-table__empty" colSpan={columns.length}>
+                {emptyMessage}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function ExpandableUnavailableRow({
+  buttonLabel,
+  description,
+  isOpen,
+  onToggle,
+  colSpan,
+}: {
+  buttonLabel: string;
+  description: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  colSpan: number;
+}) {
+  return (
+    <>
+      <tr className="matrix-row surface-drill-row" onClick={onToggle}>
+        <td colSpan={colSpan}>
+          <button
+            aria-expanded={isOpen}
+            className="surface-drill-row__button"
+            type="button"
+            onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
+              event.stopPropagation();
+              onToggle();
+            }}
+          >
+            <span aria-hidden="true" className="surface-drill-row__caret">
+              {isOpen ? "v" : ">"}
+            </span>
+            {buttonLabel}
+          </button>
+        </td>
+      </tr>
+      {isOpen ? (
+        <tr className="drill-row">
+          <td className="surface-table__empty" colSpan={colSpan}>
+            {description}
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
+export function SurfaceDialog({
+  modal,
+  onClose,
+}: {
+  modal: FeatureModalDefinition | null;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const subtitleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!modal) {
+      return;
+    }
+
+    returnFocusRef.current = document.activeElement as HTMLElement | null;
+
+    const dialog = dialogRef.current;
+    const focusTarget =
+      dialog?.querySelector<HTMLElement>("[data-autofocus='true']") ??
+      closeRef.current;
+    focusTarget?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+
+      if (event.key !== "Tab" || !dialog) {
+        return;
+      }
+
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])",
+        ),
+      ).filter((candidate) => !candidate.hasAttribute("disabled"));
+
+      if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      queueMicrotask(() => {
+        returnFocusRef.current?.focus();
+      });
+    };
+  }, [modal, onClose]);
+
+  if (!modal) {
+    return null;
+  }
+
+  return (
+    <div
+      className="surface-dialog__backdrop"
+      onMouseDown={(event: ReactMouseEvent<HTMLDivElement>) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        ref={dialogRef}
+        aria-describedby={subtitleId}
+        aria-labelledby={titleId}
+        aria-modal="true"
+        className="surface-dialog"
+        role="dialog"
+      >
+        <div className="surface-dialog__header">
+          <div>
+            <h2 id={titleId}>{modal.title}</h2>
+            <p id={subtitleId}>{modal.subtitle}</p>
+          </div>
+          <button
+            ref={closeRef}
+            aria-label="Close dialog"
+            className="surface-dialog__close"
+            type="button"
+            onClick={onClose}
+          >
+            x
+          </button>
+        </div>
+        <div className="surface-dialog__body">
+          <div className="surface-dialog__callout">
+            <b>{modal.bodyTitle}</b>
+            <p>{modal.description}</p>
+          </div>
+          <div className="surface-dialog__actions">
+            <button data-autofocus="true" type="button" onClick={onClose}>
+              Close
+            </button>
+            {modal.actionLabel ? (
+              <button disabled type="button">
+                {modal.actionLabel} unavailable
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

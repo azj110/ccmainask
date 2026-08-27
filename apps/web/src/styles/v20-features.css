@@ -1,0 +1,460 @@
+.surface-route {
+  display: grid;
+  gap: 18px;
+}
+
+.surface-mode {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.surface-mode__toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.surface-mode__toggle button {
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--slate);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  padding: 8px 12px;
+  text-transform: uppercase;
+}
+
+.surface-mode__toggle button.on {
+  background: var(--navy);
+  color: #fff;
+}
+
+.surface-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.surface-panel__title {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.surface-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.surface-grid--metrics {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.surface-grid--split {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.surface-grid--trend {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.surface-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  background: var(--card);
+  text-align: left;
+}
+
+button.surface-card {
+  cursor: pointer;
+}
+
+.surface-card--default {
+  border-left-color: var(--navy-2);
+}
+
+.surface-card--teal {
+  border-left-color: var(--teal);
+}
+
+.surface-card--amber {
+  border-left-color: var(--amber-2);
+}
+
+.surface-card--red {
+  border-left-color: var(--red);
+}
+
+.surface-card__eyebrow,
+.surface-service-card__eyebrow,
+.surface-inline-card__eyebrow {
+  color: var(--slate-2);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.surface-card__title,
+.surface-service-card__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.surface-card__info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  color: var(--slate-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.surface-card__value,
+.surface-service-card__value {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.surface-card__description,
+.surface-service-card__description,
+.surface-inline-card p,
+.surface-dialog__header p {
+  color: var(--slate);
+  margin: 0;
+}
+
+.surface-trend-card,
+.surface-chart-card,
+.surface-inline-card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.surface-trend-card h4,
+.surface-chart-card h3,
+.surface-inline-card h4,
+.surface-dialog__header h2 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.surface-empty {
+  display: grid;
+  gap: 6px;
+  padding: 24px;
+  border: 1.5px dashed var(--line-2);
+  border-radius: var(--radius);
+  color: var(--slate);
+  text-align: center;
+}
+
+.surface-empty b {
+  color: var(--navy);
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.surface-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.surface-action-row button,
+.surface-inline-card button,
+.surface-column-panel__item,
+.surface-inline-link,
+.surface-dialog__actions button,
+.surface-dialog__close,
+.surface-sort-header,
+.surface-drill-row__button,
+.surface-tabs button,
+.surface-service-card {
+  font: inherit;
+}
+
+.surface-action-row button,
+.surface-inline-card button,
+.surface-dialog__actions button,
+.surface-dialog__close,
+.surface-inline-link {
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--navy);
+  cursor: pointer;
+  padding: 10px 14px;
+}
+
+.surface-action-row button:disabled,
+.surface-inline-card button:disabled,
+.surface-dialog__actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.68;
+}
+
+.surface-table-wrap {
+  max-width: 100%;
+}
+
+.surface-table {
+  min-width: 100%;
+}
+
+.surface-table__empty {
+  color: var(--slate);
+  text-align: center;
+  white-space: normal;
+}
+
+.surface-drill-row {
+  cursor: pointer;
+}
+
+.surface-drill-row__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: var(--navy);
+  cursor: pointer;
+  font-weight: 700;
+  padding: 0;
+}
+
+.surface-drill-row__caret {
+  font-family: var(--font-mono);
+}
+
+.surface-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: #eaedf5;
+}
+
+.surface-tabs button {
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--slate);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 9px 14px;
+}
+
+.surface-tabs button.on {
+  background: var(--navy);
+  color: #fff;
+}
+
+.surface-column-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.surface-column-panel__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.surface-column-panel__item.is-locked {
+  color: var(--slate);
+}
+
+.surface-sort-header {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.surface-inline-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+
+.surface-inline-card--warn {
+  border-left: 4px solid var(--red);
+}
+
+.surface-dialog__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(20, 24, 40, 0.5);
+  backdrop-filter: blur(2px);
+}
+
+.surface-dialog {
+  display: grid;
+  gap: 0;
+  width: min(100%, 880px);
+  max-height: min(100vh - 48px, 720px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.surface-dialog__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.surface-dialog__close {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  flex: none;
+}
+
+.surface-dialog__body {
+  display: grid;
+  gap: 14px;
+  overflow: auto;
+  padding: 20px 24px 24px;
+}
+
+.surface-dialog__callout {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid #e7cfa4;
+  border-radius: 12px;
+  background: var(--amber-bg);
+  color: #6e4508;
+}
+
+.surface-dialog__callout p {
+  margin: 0;
+}
+
+.surface-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.surface-service-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.surface-service-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  cursor: pointer;
+  text-align: left;
+}
+
+.surface-service-card.on {
+  border-color: var(--navy-3);
+  box-shadow: inset 0 0 0 1px var(--navy-3);
+}
+
+.surface-slm-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+  .surface-grid--split {
+    grid-template-columns: 1fr;
+  }
+
+  .surface-inline-card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 640px) {
+  .surface-dialog__backdrop {
+    padding: 12px;
+  }
+
+  .surface-dialog {
+    max-height: min(100vh - 24px, 720px);
+  }
+
+  .surface-dialog__header,
+  .surface-dialog__body {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

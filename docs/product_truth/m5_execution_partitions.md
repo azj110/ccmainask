@@ -5,7 +5,7 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 ## Validation Snapshot
 
 - Source interaction rows: 204
-- Status totals: conforming=18, missing=159, partial=27
+- Status totals: conforming=25, missing=128, partial=51
 - Category totals: action=27, back=3, clickable=24, drill=20, export=9, filter=38, hover_focus=14, keyboard=1, modal=14, navigation=13, selectable=11, selection=9, settings=11, typable=10
 - Layer totals: configuration=27, frontend-accessibility=15, frontend-feature=67, frontend-shell=54, product-security=41
 - Partition bundles below retain the fixed delivery ordering for this worktree; counts distinguish reviewed rows from still-open rows.
@@ -49,16 +49,18 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 ### 2. Frontend Feature Interaction Surfaces
 
 - Rows: 67
-- Open rows: 66
-- Status: conforming=1, missing=63, partial=3
+- Open rows: 59
+- Status: conforming=8, missing=32, partial=27
 - Categories: clickable=24, drill=20, modal=14, selection=9
 - Dependency layer: Depends on shell routing/filter contracts, then owns source-specific drill, modal, matrix, card, and checkbox behavior.
 - Disjoint file ownership:
-  - apps/web/src/features/v20-drills/\*\*
-  - apps/web/src/features/v20-modals/\*\*
-  - apps/web/src/features/v20-matrices/\*\*
-  - apps/web/src/features/v20-selection/\*\*
+  - apps/web/src/main.tsx
+  - apps/web/src/secure-app.tsx
+  - apps/web/src/App.test.tsx
+  - apps/web/src/features/v20-surfaces/\*\*
+  - apps/web/src/styles/v20-features.css
   - tests/e2e/v20-feature-interactions.spec.ts
+  - tests/e2e/shell.a11y.spec.ts
 - Interaction IDs:
   - INT-L1042-46708F9794, INT-L1042-7ACFEDE22A, INT-L1042-E13BC14709, INT-L1065-9637A8BDFC, INT-L1079-07D4C82C25, INT-L1079-47D275EE8F, INT-L1095-3FB95F9322, INT-L1099-61FD276EA1, INT-L2409-26A3B3C140, INT-L2463-D9E9588A41, INT-L2518-D38605DD4A, INT-L2572-F4D6DFC53D, INT-L2603-7221D15EE1, INT-L2603-F490A50C07, INT-L2604-5E6E6E9941, INT-L2619-2E75A5650A, INT-L2624-34AF533FBB, INT-L2659-5DE9BCDE1D, INT-L2660-BA02E65503, INT-L2731-9986266CFB, INT-L2759-6FA1B497B1, INT-L2775-45226709E3, INT-L2788-50C96B6417, INT-L2788-66DC058713, INT-L2789-D857FED6AD, INT-L2936-FBB8660E9E, INT-L2964-E9B9A8740E, INT-L2966-56043EED0E, INT-L3005-12F1B10559, INT-L3025-78023BA5CA, INT-L3027-FB44286DFB, INT-L3028-D4BD81CA55, INT-L3041-873DF70BC6, INT-L3042-F42ACB7195, INT-L3045-F9F299513F, INT-L3115-DC3B453268, INT-L3121-8883EEE709, INT-L3148-95EAC24FA1, INT-L3371-2CEB3380CF, INT-L3372-C1E32B7560, INT-L3634-7A8A08AF8F, INT-L4012-42890D7C00, INT-L4037-B380D8D985, INT-L4094-DE2F62809A, INT-L4096-EC21B249D0, INT-L4107-44D35C10C7, INT-L4110-CE37F0FDBC, INT-L4287-39B96E176D, INT-L4517-075AF7BE11, INT-L4535-00BB81DB94, INT-L4605-35D6349E49, INT-L4663-08A6CA83A3, INT-L4668-FFE0E6A17F, INT-L4675-BCDCCD3310, INT-L4744-6FFB3C3AE5, INT-L5141-8CA2CDCAF5, INT-L5142-CBB4D4A84C, INT-L5217-49574C0C01, INT-L5298-B21C8A43BF, INT-L5304-6305F46B31, INT-L5654-315C2929E5, INT-L5682-E89236EF1F, INT-L5723-9A41000F1F, INT-L5782-E8F7609EEC, INT-L6029-62CB75FF24, INT-L6045-A48CFFA803, INT-L6067-D221FC43A8
 
