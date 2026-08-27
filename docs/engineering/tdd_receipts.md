@@ -1,5 +1,31 @@
 # TDD Receipts
 
+## M8 AWS CDK foundation - 2026-08-27
+
+- Scope: bounded m8 security correction only. No commit, push, AWS CLI/API, bootstrap, diff, or deploy commands were run.
+- Dependency status: parent-installed CDK versions were retained: `aws-cdk-lib@2.266.0`, `constructs@10.8.1`, and `aws-cdk@2.1139.0`.
+- RED command: `npm.cmd run test:infra`.
+- RED result: exit `1`; new assertions failed because runtime config did not require `albOriginHostname` / `albOriginHostedZoneId` / `albOriginHostedZoneName`, CloudFront still used ALB DNS for the custom origin, Route53 alias records were absent, and `X-Governed-Mutation` was not forwarded. The CDK upgrade also exposed existing synthesis blockers for `Authorization` in `OriginRequestPolicy` and the hand-rolled S3 origin binding.
+- GREEN command: `npm.cmd run test:infra`.
+- GREEN result: exit `0`; `1` file passed and `10` tests passed. Warnings only: CDK deprecations for ECS `containerInsights` and ALB target-group metric helpers, plus template validation warnings for deterministic offline AZ names in runtime-mode tests.
+- `npm.cmd run lint`: exit `0`.
+- `npm.cmd run typecheck`: first exit `1` on CDK 2.266.0 API drift (`cooldown` removed from `CpuUtilizationScalingProps`) and stale test assumptions for `GroupId.Ref`; rerun exit `0`.
+- `npm.cmd run format:check`: first exit `1` because generated `infra/cdk/cdk.out` from synth was not ignored and `infra/cdk/src/config.ts` needed formatting; rerun exit `0`.
+- `npm.cmd run build`: exit `0`; root TypeScript build, web Vite build, and API TypeScript build completed.
+- `npm.cmd run synth:infra:nonprod -- -c account=417675911859 -c region=ap-south-1 -c apiRuntimeReady=false`: exit `0`; warning only that `minimumProtocolVersion` has no effect without a custom CloudFront certificate.
+- `npm.cmd run synth:infra:prod -- -c account=417675911859 -c region=ap-south-1 -c webDomainNames=command.example.com -c cloudFrontCertificateArn=... -c apiRuntimeReady=false`: exit `0`; prod now fails closed without both inputs and no longer uses CloudFront's legacy default-certificate TLS policy.
+- `npm.cmd run synth:infra:nonprod -- -c account=417675911859 -c region=ap-south-1 -c apiRuntimeReady=true ...`: exit `0` with placeholder shape-only ARNs/domain/zone; warnings only for CDK deprecations and default ECS `minHealthyPercent`.
+- Runtime origin DNS status: runtime-true config now fails closed without a concrete origin hostname, hosted-zone ID, and hosted-zone name; rejects wildcard/protocol/path/out-of-zone hostnames; creates A and AAAA alias records to the ALB; and makes CloudFront use the custom origin hostname.
+- Header status: CloudFront forwards the API's `X-Aster-CSRF` header and `X-Governed-Mutation` along with the existing safe request headers. `Authorization` was removed from the L2 allow-list because `aws-cdk-lib@2.266.0` rejects it in `OriginRequestPolicy`.
+- Deployability status: not claimed. Runtime-true synth with placeholder ARNs/domain/zone is template smoke only and does not prove live DNS, hosted-zone ownership, ACM issuance, certificate SAN coverage, or ALB reachability.
+- Parent RED: runtime-true smoke exited `1` because an incomplete Secrets Manager ARN passed config validation but `Secret.fromSecretCompleteArn` rejected it; prod false-mode also emitted the default-certificate TLS warning.
+- Parent GREEN: config now requires a complete Secrets Manager ARN suffix and mandatory prod web domain/us-east-1 certificate. Final rerun: `10/10` infra tests, lint/typecheck/build/format/secret/diff, `npm audit` with `0` vulnerabilities, false-mode nonprod/prod synth, and runtime-true nonprod/prod template synth all exited `0`. Nonprod without a custom certificate still emits the explicitly accepted default-certificate warning; no production synth does.
+- Final review RED: bare `/m2` was reserved from SPA rewriting but lacked an ALB behavior; runtime used an S3 interface endpoint although private ECR image layers require S3 gateway routing.
+- Final review fix: CloudFront now routes both `m2` and `m2/*`; isolated subnets receive an S3 gateway endpoint and task egress is limited to that endpoint's prefix list on TCP 443. Focused template assertions cover both.
+- Parent correction required and validates an explicit regional `s3PrefixListId`; the CDK L2 gateway endpoint exposes no usable prefix-list token, so no ID is guessed or live-looked-up. This removed the invalid `DestinationPrefixListId: undefined` synthesis warning.
+- Post-review gates: `10/10` infra tests, lint/typecheck/build/format/secret/diff, `npm audit` with `0` vulnerabilities, and false/runtime nonprod/prod synths all exited `0`. Runtime synths used placeholder-format context only; no AWS call or deployment occurred.
+- Final narrow delta review: PASS; both `m2` behaviors, SPA exclusion, S3 gateway route, validated prefix-list egress, `X-Aster-CSRF`, complete secret ARN, and prod custom certificate gates were present with focused assertions.
+
 ## M5 interaction implementation-gap ledger - 2026-08-27
 
 - RED command: `npx.cmd vitest run scripts/product-truth/m5-interaction-gap-ledger.test.ts`

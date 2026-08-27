@@ -7,6 +7,7 @@
     { "path": "./packages/governance" },
     { "path": "./packages/rules" },
     { "path": "./apps/api" },
-    { "path": "./apps/web" }
+    { "path": "./apps/web" },
+    { "path": "./infra/cdk" }
   ]
 }
