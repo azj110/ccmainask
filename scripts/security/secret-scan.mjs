@@ -30,7 +30,7 @@ const TEXT_EXTENSIONS = new Set([
   ".yaml",
 ]);
 
-const SECRET_RULES = [
+export const SECRET_RULES = [
   {
     ruleId: "private-key-block",
     pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g,

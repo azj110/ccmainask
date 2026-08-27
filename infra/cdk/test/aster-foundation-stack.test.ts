@@ -1,5 +1,9 @@
 import { App, RemovalPolicy, aws_logs as logs } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AUTHORITATIVE_ACCOUNT,
@@ -12,6 +16,14 @@ import { AsterFoundationStack } from "../src/stacks/aster-foundation-stack.js";
 
 const digest =
   "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const webAssetManifestDigest =
+  "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const migrationManifest = createMigrationManifest();
+const migrationManifestDigest = migrationManifest.manifestSha256;
+const releaseEvidenceManifest = createReleaseEvidenceManifest();
+const releaseEvidenceDigest = releaseEvidenceManifest.releaseEvidenceDigest;
+const rollbackReferenceDigest =
+  "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const authSessionSecretArn =
   "arn:aws:secretsmanager:ap-south-1:417675911859:secret:aster/nonprod/auth-session-AbCdEf";
 const albCertificateArn =
@@ -61,7 +73,7 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
       }),
-    ).toThrow("apiImageDigest");
+    ).toThrow("releaseEvidenceManifest");
 
     expect(() =>
       buildFoundationConfig({
@@ -70,6 +82,11 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn,
       }),
     ).toThrow("albCertificateArn");
@@ -91,10 +108,15 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
         apiImageDigest: "latest",
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn,
         albCertificateArn,
       }),
-    ).toThrow("sha256");
+    ).toThrow("apiImageDigest must match releaseEvidenceManifest");
 
     expect(() =>
       buildFoundationConfig({
@@ -103,6 +125,11 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn:
           "arn:aws:secretsmanager:us-east-1:417675911859:secret:wrong",
         albCertificateArn,
@@ -116,6 +143,11 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn:
           "arn:aws:secretsmanager:ap-south-1:417675911859:secret:partial",
         albCertificateArn,
@@ -129,6 +161,11 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn,
         albCertificateArn:
           "arn:aws:acm:us-east-1:417675911859:certificate/not-in-region",
@@ -142,6 +179,11 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
@@ -172,8 +214,164 @@ describe("AsterFoundationStack", () => {
         redshiftDatabase: "astercc",
         redshiftWorkgroupName: "wg-prod",
         redshiftSecretArn,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
       }),
-    ).toThrow("alarmTopicArn");
+    ).toThrow("prod runtime is blocked");
+  });
+
+  it("requires one release evidence manifest and rejects mismatched independent digest context", () => {
+    expect(() =>
+      buildFoundationConfig({
+        account: AUTHORITATIVE_ACCOUNT,
+        region: AUTHORITATIVE_REGION,
+        stage: "nonprod",
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+      }),
+    ).toThrow("releaseEvidenceManifest");
+
+    expect(() =>
+      nonprodConfig({
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        releaseEvidenceDigest: "not-a-sha",
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+      }),
+    ).toThrow("releaseEvidenceDigest must match releaseEvidenceManifest");
+  });
+
+  it("requires exact CDK release manifest schema and bounded external JSON paths", () => {
+    expect(() =>
+      nonprodConfig({
+        apiRuntimeReady: true,
+        releaseEvidenceManifest: releaseEvidenceManifest.evidence,
+        unsignedLocalTemplateSmoke: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+      }),
+    ).toThrow("releaseEvidenceManifest schemaVersion");
+
+    expect(() =>
+      nonprodConfig({
+        apiRuntimeReady: true,
+        releaseEvidenceManifest: {
+          ...releaseEvidenceManifest,
+          evidence: {
+            ...releaseEvidenceManifest.evidence,
+            migrationManifestSha256: "f".repeat(64),
+          },
+        },
+        unsignedLocalTemplateSmoke: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+      }),
+    ).toThrow("digest does not match evidence");
+
+    expect(() =>
+      nonprodConfig({
+        apiRuntimeReady: true,
+        releaseEvidenceManifest: undefined,
+        releaseEvidenceManifestPath: "release.json",
+        unsignedLocalTemplateSmoke: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+      }),
+    ).toThrow("absolute JSON file");
+
+    expect(() =>
+      nonprodConfig({
+        apiRuntimeReady: true,
+        releaseEvidenceManifest: undefined,
+        releaseEvidenceManifestPath: path.join(process.cwd(), "package.json"),
+        unsignedLocalTemplateSmoke: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+      }),
+    ).toThrow("outside the Git worktree");
+
+    const temp = mkdtempSync(path.join(tmpdir(), "aster-release-manifest-"));
+    try {
+      const manifestPath = path.join(temp, "release.json");
+      writeFileSync(
+        manifestPath,
+        JSON.stringify(releaseEvidenceManifest),
+        "utf8",
+      );
+      const config = nonprodConfig({
+        apiRuntimeReady: true,
+        releaseEvidenceManifest: undefined,
+        releaseEvidenceManifestPath: manifestPath,
+        unsignedLocalTemplateSmoke: true,
+        apiImageDigest: digest,
+        authSessionSecretArn,
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+      });
+      expect(config.runtime?.releaseEvidenceDigest).toBe(releaseEvidenceDigest);
+      expect(JSON.stringify(config)).not.toContain(manifestPath);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps prod runtime fail-closed until release evidence verification exists", () => {
+    expect(() =>
+      prodConfig({
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn:
+          "arn:aws:secretsmanager:ap-south-1:417675911859:secret:aster/prod/auth-session-AbCdEf",
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+        alarmTopicArn: "arn:aws:sns:ap-south-1:417675911859:aster-prod-alerts",
+        prodApprovalReference: undefined,
+      }),
+    ).toThrow("prod runtime is blocked");
+
+    expect(() =>
+      prodConfig({
+        apiRuntimeReady: true,
+        apiImageDigest: digest,
+        authSessionSecretArn:
+          "arn:aws:secretsmanager:ap-south-1:417675911859:secret:aster/prod/auth-session-AbCdEf",
+        albCertificateArn,
+        albOriginHostname,
+        albOriginHostedZoneId,
+        albOriginHostedZoneName,
+        alarmTopicArn: "arn:aws:sns:ap-south-1:417675911859:aster-prod-alerts",
+        rollbackReferenceDigest: undefined,
+      }),
+    ).toThrow("prod runtime is blocked");
   });
 
   it("sets prod retention, deletion, capacity, and termination protection intent even in false mode", () => {
@@ -284,6 +482,11 @@ describe("AsterFoundationStack", () => {
       createStack("nonprod", {
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
@@ -351,6 +554,10 @@ describe("AsterFoundationStack", () => {
           Environment: Match.arrayWith([
             { Name: "ALLOWED_ORIGIN", Value: "https://command.example.com" },
             { Name: "APP_RELEASE_ID", Value: digest },
+            {
+              Name: "APP_RELEASE_EVIDENCE_DIGEST",
+              Value: releaseEvidenceDigest,
+            },
             { Name: "ASTER_GOVERNANCE_RATE_LIMIT_MAX", Value: "30" },
             {
               Name: "ASTER_GOVERNANCE_RATE_LIMIT_WINDOW_SECONDS",
@@ -361,7 +568,15 @@ describe("AsterFoundationStack", () => {
             { Name: "AWS_REGION", Value: AUTHORITATIVE_REGION },
             { Name: "NODE_ENV", Value: "production" },
             { Name: "REDSHIFT_DATABASE", Value: "astercc" },
+            {
+              Name: "REDSHIFT_MIGRATION_MANIFEST_DIGEST",
+              Value: migrationManifestDigest,
+            },
             { Name: "REDSHIFT_MODE", Value: "serverless" },
+            {
+              Name: "WEB_ASSET_MANIFEST_DIGEST",
+              Value: webAssetManifestDigest,
+            },
             { Name: "REDSHIFT_SECRET_ARN", Value: redshiftSecretArn },
             { Name: "REDSHIFT_WORKGROUP_NAME", Value: "wg-prod" },
           ]),
@@ -503,6 +718,11 @@ describe("AsterFoundationStack", () => {
       nonprodConfig({
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
@@ -520,6 +740,11 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
@@ -536,6 +761,11 @@ describe("AsterFoundationStack", () => {
         stage: "nonprod",
         apiRuntimeReady: true,
         apiImageDigest: digest,
+        releaseEvidenceDigest,
+        webAssetManifestDigest,
+        migrationManifestDigest,
+        releaseEvidenceManifest,
+        unsignedLocalTemplateSmoke: true,
         authSessionSecretArn,
         albCertificateArn,
         albOriginHostname,
@@ -547,8 +777,8 @@ describe("AsterFoundationStack", () => {
     ).toThrow("redshiftMode");
   });
 
-  it("creates encrypted runtime tables, FIFO queues, scoped grants, and bootstrap outputs", () => {
-    const template = Template.fromStack(
+  it("blocks prod runtime resources without verifier support", () => {
+    expect(() =>
       createStack("prod", {
         apiRuntimeReady: true,
         apiImageDigest: digest,
@@ -560,47 +790,7 @@ describe("AsterFoundationStack", () => {
         albOriginHostedZoneName,
         alarmTopicArn: "arn:aws:sns:ap-south-1:417675911859:aster-prod-alerts",
       }),
-    );
-
-    template.resourceCountIs("AWS::DynamoDB::Table", 3);
-    template.hasResourceProperties("AWS::DynamoDB::Table", {
-      BillingMode: "PAY_PER_REQUEST",
-      DeletionProtectionEnabled: true,
-      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
-      SSESpecification: Match.objectLike({ SSEEnabled: true }),
-      TimeToLiveSpecification: {
-        AttributeName: "ttl",
-        Enabled: true,
-      },
-    });
-    template.resourceCountIs("AWS::SQS::Queue", 4);
-    template.hasResourceProperties("AWS::SQS::Queue", {
-      FifoQueue: true,
-      KmsMasterKeyId: Match.anyValue(),
-      RedrivePolicy: Match.anyValue(),
-    });
-    template.hasResourceProperties("AWS::IAM::Policy", {
-      PolicyDocument: {
-        Statement: Match.arrayWith([
-          Match.objectLike({
-            Action: Match.arrayWith(["sqs:SendMessage"]),
-            Resource: Match.anyValue(),
-          }),
-          Match.objectLike({
-            Action: Match.arrayWith(["redshift-data:ExecuteStatement"]),
-            Resource:
-              "arn:aws:redshift-serverless:ap-south-1:417675911859:workgroup/wg-prod",
-          }),
-        ]),
-      },
-    });
-
-    const serialized = JSON.stringify(template.toJSON());
-    expect(serialized).toContain("AuthTableName");
-    expect(serialized).toContain("GovernanceConfigTableName");
-    expect(serialized).toContain("ExportQueueUrl");
-    expect(serialized).toContain("ActionEmailQueueUrl");
-    expect(serialized).not.toContain("redshift-data:GetClusterCredentials");
+    ).toThrow("prod runtime is blocked");
   });
 
   it("requires provisioned Redshift secret auth and bounded governance rate limits", () => {
@@ -864,6 +1054,8 @@ function nonprodConfig(
     redshiftDatabase: "astercc",
     redshiftWorkgroupName: "wg-prod",
     redshiftSecretArn,
+    releaseEvidenceManifest,
+    unsignedLocalTemplateSmoke: true,
     ...overrides,
   });
 }
@@ -883,8 +1075,94 @@ function prodConfig(
     redshiftDatabase: "astercc",
     redshiftWorkgroupName: "wg-prod",
     redshiftSecretArn,
+    releaseEvidenceManifest,
+    unsignedLocalTemplateSmoke: true,
+    prodApprovalReference: "CAB-123",
+    rollbackReferenceDigest,
     ...overrides,
   });
+}
+
+function createReleaseEvidenceManifest() {
+  const evidence = {
+    schemaVersion: "aster-release-evidence/v1",
+    commit: "b".repeat(40),
+    cleanTree: true,
+    nodeVersion: "24.3.0",
+    npmVersion: "11.5.0",
+    dockerImageDigest: digest,
+    webBundle: { manifestSha256: webAssetManifestDigest },
+    migrationTree: createMigrationTree(),
+    migrationManifest,
+    migrationManifestSha256: migrationManifestDigest,
+    signing: { status: "external_required" },
+  };
+  return {
+    schemaVersion: "aster-cdk-release-evidence-manifest/v1",
+    evidence,
+    releaseEvidenceDigest: sha256Json(evidence),
+  };
+}
+
+function createMigrationManifest() {
+  const content = {
+    schemaVersion: "aster-redshift-migration-manifest/v1",
+    target: {
+      stage: "nonprod",
+      account: AUTHORITATIVE_ACCOUNT,
+      region: AUTHORITATIVE_REGION,
+      database: "astercc",
+    },
+    migrations: [
+      {
+        version: 6,
+        prefix: "006",
+        file: "006_m4_hitech_operational_summary.sql",
+        sha256:
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        irreversible: false,
+      },
+    ],
+  };
+  return {
+    ...content,
+    manifestSha256: sha256Json(content),
+  };
+}
+
+function createMigrationTree() {
+  const files = [
+    {
+      file: "006_m4_hitech_operational_summary.sql",
+      sha256:
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    },
+  ];
+  return {
+    fileCount: files.length,
+    files,
+    manifestSha256: sha256Json(files),
+  };
+}
+
+function sha256Json(value: unknown): string {
+  return createHash("sha256")
+    .update(JSON.stringify(sortJson(value)))
+    .digest("hex");
+}
+
+function sortJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortJson);
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, entry]) => [key, sortJson(entry)]),
+    );
+  }
+  return value;
 }
 
 function findSecurityGroupIdByDescription(
