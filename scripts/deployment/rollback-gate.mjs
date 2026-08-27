@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
 const shaPattern = /^[a-f0-9]{64}$/;
+const authoritativeAccount = "417675911859";
+const authoritativeRegion = "ap-south-1";
 
 export function createRollbackDryRunPlan(input) {
   const current = validateReleaseRef(input.current, "current");
@@ -16,6 +18,7 @@ export function createRollbackDryRunPlan(input) {
   ) {
     throw new Error("rollback dry-run requires an explicit approval reference");
   }
+  assertRollbackTargetCompatible(current.target, previous.target);
   assertMigrationCompatible(current.migrations, previous.migrations);
   return {
     schemaVersion: "aster-rollback-dry-run/v1",
@@ -30,6 +33,15 @@ export function createRollbackDryRunPlan(input) {
     previous,
     approval: input.approval,
   };
+}
+
+export function writeRollbackDryRunPlan(
+  input,
+  write = (text) => process.stdout.write(text),
+) {
+  const plan = createRollbackDryRunPlan(input);
+  write(`${JSON.stringify(plan, null, 2)}\n`);
+  return plan;
 }
 
 function validateReleaseRef(value, label) {
@@ -95,6 +107,7 @@ function validateReleaseRef(value, label) {
     migrationManifestDigest,
     releaseEvidenceDigest,
     migrations: deriveMigrationCompatibility(migrationManifest),
+    target: normalizeMigrationTarget(migrationManifest.target, label),
   };
 }
 
@@ -128,6 +141,60 @@ function recomputeMigrationManifestDigest(migrationManifest, label) {
     throw new Error(`${label} migration manifest digest is inconsistent`);
   }
   return digest;
+}
+
+function normalizeMigrationTarget(target, label) {
+  if (!target || typeof target !== "object") {
+    throw new Error(`${label} migration target is required`);
+  }
+  const normalized = {
+    stage: requiredString(target.stage, `${label} migration target stage`),
+    account: requiredString(
+      target.account,
+      `${label} migration target account`,
+    ),
+    region: requiredString(target.region, `${label} migration target region`),
+    database: requiredString(
+      target.database,
+      `${label} migration target database`,
+    ),
+  };
+  if (normalized.stage !== "nonprod" && normalized.stage !== "prod") {
+    throw new Error(`${label} migration target stage must be nonprod or prod`);
+  }
+  if (!/^\d{12}$/.test(normalized.account)) {
+    throw new Error(`${label} migration target account must be 12 digits`);
+  }
+  if (!/^[a-z]{2}-[a-z]+-\d$/.test(normalized.region)) {
+    throw new Error(`${label} migration target region is invalid`);
+  }
+  if (!/^[A-Za-z][A-Za-z0-9_$]{0,126}$/.test(normalized.database)) {
+    throw new Error(`${label} migration target database is invalid`);
+  }
+  if (normalized.stage === "prod") {
+    if (normalized.account !== authoritativeAccount) {
+      throw new Error(`account must be ${authoritativeAccount}`);
+    }
+    if (normalized.region !== authoritativeRegion) {
+      throw new Error(`region must be ${authoritativeRegion}`);
+    }
+  }
+  return normalized;
+}
+
+function assertRollbackTargetCompatible(current, previous) {
+  for (const key of ["stage", "account", "region", "database"]) {
+    if (current[key] !== previous[key]) {
+      throw new Error(`rollback target ${key} must match current release`);
+    }
+  }
+}
+
+function requiredString(value, label) {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(`${label} is required`);
+  }
+  return value.trim();
 }
 
 function assertMigrationCompatible(current, previous) {
@@ -193,8 +260,7 @@ function sortJson(value) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const input = JSON.parse(await readFile(args.input, "utf8"));
-  const plan = createRollbackDryRunPlan(input);
-  process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+  writeRollbackDryRunPlan(input);
 }
 
 function parseArgs(argv) {

@@ -166,6 +166,11 @@ export async function executeMigrationPlan(input) {
   if (input.apply !== true) {
     return planMigrationExecution(input);
   }
+  if (input.validatedAuthority) {
+    assertCarriedMigrationApplyAuthority(input, input.validatedAuthority);
+  } else {
+    await validateMigrationApplyAuthority(input);
+  }
   const batchExecutor = input.batchExecutor ?? input.executor;
   if (!batchExecutor?.executeTransactionBatch || !batchExecutor?.query) {
     throw new Error(
@@ -296,6 +301,113 @@ function validateExpectedTarget(input) {
     throw new Error("database must be a concrete Redshift database name");
   }
   return target;
+}
+
+export function parseCompleteRedshiftSecretArn(secretArn) {
+  const value = required(secretArn, "redshift secret ARN");
+  const match =
+    /^arn:aws:secretsmanager:([a-z]{2}-[a-z]+-\d):(\d{12}):secret:([A-Za-z0-9/_+=.@-]+)-([A-Za-z0-9]{6})$/.exec(
+      value,
+    );
+  if (!match || match[3] === "") {
+    throw new Error("complete Redshift secret ARN is required");
+  }
+  return {
+    arn: value,
+    region: match[1],
+    account: match[2],
+    name: `${match[3]}-${match[4]}`,
+  };
+}
+
+export async function validateMigrationApplyAuthority(input) {
+  const target = validateExpectedTarget(input.expected ?? {});
+  const secret = parseCompleteRedshiftSecretArn(input.secretArn);
+  if (secret.account !== target.account) {
+    throw new Error("Redshift secret account must match target account");
+  }
+  if (secret.region !== target.region) {
+    throw new Error("Redshift secret region must match target region");
+  }
+
+  const identity = await resolveCallerIdentity(input, target.region);
+  const account = required(identity?.Account, "caller account");
+  const arn = required(identity?.Arn, "caller ARN");
+  if (account !== expectedAccount) {
+    throw new Error(`caller account must be ${expectedAccount}`);
+  }
+  if (isRootCallerArn(arn)) {
+    throw new Error("root caller is forbidden for Redshift migration apply");
+  }
+  return {
+    account,
+    arn,
+    target,
+    secret,
+  };
+}
+
+function assertCarriedMigrationApplyAuthority(input, authority) {
+  const target = validateExpectedTarget(input.expected ?? {});
+  const secret = parseCompleteRedshiftSecretArn(input.secretArn);
+  if (authority.account !== target.account) {
+    throw new Error("carried caller account must match target account");
+  }
+  if (authority.target?.stage !== target.stage) {
+    throw new Error("carried authority stage must match target stage");
+  }
+  if (authority.target?.region !== target.region) {
+    throw new Error("carried authority region must match target region");
+  }
+  if (authority.target?.database !== target.database) {
+    throw new Error("carried authority database must match target database");
+  }
+  if (authority.secret?.arn !== secret.arn) {
+    throw new Error("carried authority secret must match Redshift secret ARN");
+  }
+  if (authority.secret?.account !== target.account) {
+    throw new Error("Redshift secret account must match target account");
+  }
+  if (authority.secret?.region !== target.region) {
+    throw new Error("Redshift secret region must match target region");
+  }
+  if (isRootCallerArn(required(authority.arn, "caller ARN"))) {
+    throw new Error("root caller is forbidden for Redshift migration apply");
+  }
+}
+
+async function resolveCallerIdentity(input, region) {
+  if (input.identityProvider) {
+    try {
+      return await input.identityProvider();
+    } catch {
+      throw new Error("caller identity unavailable; aborting before writes");
+    }
+  }
+
+  try {
+    const stsModule = input.stsModule
+      ? input.stsModule
+      : await (input.stsModuleLoader ?? defaultStsModuleLoader)();
+    const client =
+      input.stsClient ??
+      new stsModule.STSClient({ region: input.region ?? region });
+    const command = new stsModule.GetCallerIdentityCommand({});
+    if (input.getCallerIdentity) {
+      return await input.getCallerIdentity({ client, command, stsModule });
+    }
+    return await client.send(command);
+  } catch {
+    throw new Error("caller identity unavailable; aborting before writes");
+  }
+}
+
+async function defaultStsModuleLoader() {
+  return import("@aws-sdk/client-sts");
+}
+
+function isRootCallerArn(arn) {
+  return /^arn:aws:iam::\d{12}:root$/.test(arn);
 }
 
 function assertForwardOnlySql(file, sql) {
@@ -702,9 +814,17 @@ function sortJson(value) {
 }
 
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  await runRedshiftMigrationGate(process.argv.slice(2), {
+    cwd: process.cwd(),
+    stdout: (text) => process.stdout.write(text),
+  });
+}
+
+export async function runRedshiftMigrationGate(argv, dependencies = {}) {
+  const args = parseArgs(argv);
+  const cwd = dependencies.cwd ?? process.cwd();
   const input = {
-    root: process.cwd(),
+    root: cwd,
     migrationsDir: args.migrationsDir,
     expected: {
       stage: args.stage,
@@ -714,18 +834,28 @@ async function main() {
     },
   };
   if (args.apply) {
-    const executor = await createRuntimeRedshiftExecutor(args);
+    const validatedAuthority = await validateMigrationApplyAuthority({
+      expected: input.expected,
+      secretArn: args.secretArn,
+      ...dependencies,
+    });
+    const executor = await createRuntimeRedshiftExecutor(args, {
+      ...dependencies,
+      validatedAuthority,
+    });
     const plan = await executeMigrationPlan({
       ...input,
       apply: true,
+      secretArn: args.secretArn,
       executor,
+      validatedAuthority,
     });
-    process.stdout.write(`${JSON.stringify({ plan }, null, 2)}\n`);
+    dependencies.stdout?.(`${JSON.stringify({ plan }, null, 2)}\n`);
     return;
   }
   const manifest = await preflightMigrationDirectory(input);
   const plan = await planMigrationExecution({ manifest, appliedRows: [] });
-  process.stdout.write(`${JSON.stringify({ manifest, plan }, null, 2)}\n`);
+  dependencies.stdout?.(`${JSON.stringify({ manifest, plan }, null, 2)}\n`);
 }
 
 function parseArgs(argv) {
@@ -748,13 +878,35 @@ function parseArgs(argv) {
   return args;
 }
 
-async function createRuntimeRedshiftExecutor(args) {
+export async function createRuntimeRedshiftExecutor(args, dependencies = {}) {
   for (const key of ["mode", "database", "secretArn", "region"]) {
     if (!args[key]) {
       throw new Error(`--${key} is required with --apply`);
     }
   }
-  const redshiftModule = await import("@aws-sdk/client-redshift-data");
+  const authorityInput = {
+    expected: {
+      stage: args.stage,
+      account: args.account,
+      region: args.region,
+      database: args.database,
+    },
+    secretArn: args.secretArn,
+  };
+  if (dependencies.validatedAuthority) {
+    assertCarriedMigrationApplyAuthority(
+      authorityInput,
+      dependencies.validatedAuthority,
+    );
+  } else {
+    await validateMigrationApplyAuthority({
+      ...authorityInput,
+      ...dependencies,
+    });
+  }
+  const redshiftModule = await (
+    dependencies.redshiftModuleLoader ?? defaultRedshiftModuleLoader
+  )();
   const config = {
     region: args.region,
     database: args.database,
@@ -777,10 +929,16 @@ async function createRuntimeRedshiftExecutor(args) {
         }),
   };
   return new RedshiftDataApiBatchTransactionExecutor({
-    client: new redshiftModule.RedshiftDataClient({ region: args.region }),
+    client:
+      dependencies.redshiftClient ??
+      new redshiftModule.RedshiftDataClient({ region: args.region }),
     commands: redshiftModule,
     config,
   });
+}
+
+async function defaultRedshiftModuleLoader() {
+  return import("@aws-sdk/client-redshift-data");
 }
 
 function requiredArg(value, label) {

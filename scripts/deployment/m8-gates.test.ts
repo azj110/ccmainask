@@ -1,19 +1,24 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  createRuntimeRedshiftExecutor,
   executeMigrationPlan,
   maskNonExecutableSql,
+  parseCompleteRedshiftSecretArn,
   planMigrationExecution,
   preflightMigrationDirectory,
   RedshiftDataApiBatchTransactionExecutor,
   redshiftBatchExecuteStatementMaxSqls,
+  runRedshiftMigrationGate,
   splitSqlStatements,
   validateAppliedMigrations,
+  validateMigrationApplyAuthority,
 } from "./redshift-migration-gate.mjs";
 import {
+  assertBootstrapPayloadSize,
   generateBootstrapPayload,
   payloadMetadata,
   writePayloadToUserPath,
@@ -26,7 +31,10 @@ import {
   validateGeneratedLocalEvidence,
   validateReleaseEvidence,
 } from "./release-artifact-gate.mjs";
-import { createRollbackDryRunPlan } from "./rollback-gate.mjs";
+import {
+  createRollbackDryRunPlan,
+  writeRollbackDryRunPlan,
+} from "./rollback-gate.mjs";
 import { validatePipelineContext } from "./pipeline-context-gate.mjs";
 import { scanGitHistoryPatchContent } from "../security/history-secret-scan.mjs";
 
@@ -36,6 +44,8 @@ const expected = {
   region: "ap-south-1",
   database: "astercc",
 };
+const redshiftSecretArn =
+  "arn:aws:secretsmanager:ap-south-1:417675911859:secret:redshift-AbCdEf";
 const sha = "a".repeat(64);
 const digest = `sha256:${sha}`;
 
@@ -159,6 +169,8 @@ describe("m8 Redshift migration gate", () => {
         apply: true,
         migrationsDir: temp,
         expected,
+        secretArn: redshiftSecretArn,
+        identityProvider: validOperatorIdentity,
         batchExecutor: executor,
       });
       expect(executor.batches).toHaveLength(2);
@@ -195,6 +207,8 @@ describe("m8 Redshift migration gate", () => {
         apply: true,
         migrationsDir: temp,
         expected,
+        secretArn: redshiftSecretArn,
+        identityProvider: validOperatorIdentity,
         batchExecutor: executor,
       });
       expect(plan.pending).toEqual([]);
@@ -291,28 +305,290 @@ describe("m8 Redshift migration gate", () => {
       ),
     ).toThrow(/manifest drift/);
   });
+
+  it("requires authoritative non-root STS caller identity before apply writes", async () => {
+    await expectApplyBlockedBeforeSql(
+      {
+        identityProvider: async () => ({
+          Account: "000000000000",
+          Arn: "arn:aws:sts::000000000000:assumed-role/operator/session",
+        }),
+      },
+      /caller account/,
+    );
+    await expectApplyBlockedBeforeSql(
+      {
+        secretArn:
+          "arn:aws:secretsmanager:ap-south-1:417675911859:secret:redshift",
+      },
+      /complete Redshift secret ARN/,
+    );
+    await expectApplyBlockedBeforeSql(
+      {
+        secretArn:
+          "arn:aws:secretsmanager:ap-south-1:000000000000:secret:redshift-AbCdEf",
+      },
+      /secret account/,
+    );
+    await expectApplyBlockedBeforeSql(
+      {
+        secretArn:
+          "arn:aws:secretsmanager:us-east-1:417675911859:secret:redshift-AbCdEf",
+      },
+      /secret region/,
+    );
+    await expectApplyBlockedBeforeSql(
+      {
+        identityProvider: async () => ({
+          Account: "417675911859",
+          Arn: "arn:aws:iam::417675911859:root",
+        }),
+      },
+      /root caller/,
+    );
+    await expectApplyBlockedBeforeSql(
+      {
+        identityProvider: async () => {
+          throw new Error("metadata unavailable");
+        },
+      },
+      /caller identity unavailable/,
+    );
+  });
+
+  it("validates apply authority before loading the Redshift executor", async () => {
+    let redshiftLoaded = false;
+    await expect(
+      createRuntimeRedshiftExecutor(
+        {
+          ...expected,
+          apply: true,
+          mode: "serverless",
+          secretArn: redshiftSecretArn,
+          workgroupName: "wg-prod",
+        },
+        {
+          identityProvider: async () => ({
+            Account: "000000000000",
+            Arn: "arn:aws:sts::000000000000:assumed-role/operator/session",
+          }),
+          redshiftModuleLoader: async () => {
+            redshiftLoaded = true;
+            return plainRedshiftCommands();
+          },
+        },
+      ),
+    ).rejects.toThrow(/caller account/);
+    expect(redshiftLoaded).toBe(false);
+  });
+
+  it("runs the exported apply CLI orchestration with one carried authority validation", async () => {
+    const temp = await mkdtemp(path.join(tmpdir(), "aster-migration-cli-"));
+    try {
+      await writeFile(
+        path.join(temp, "001_init.sql"),
+        "create table t(id int);",
+      );
+      const client = new RecordingRedshiftClient([
+        { Id: "bootstrap" },
+        { Status: "FINISHED" },
+        { Id: "read-1" },
+        { Status: "FINISHED" },
+        { ColumnMetadata: [] },
+        { Id: "read-2" },
+        { Status: "FINISHED" },
+        { ColumnMetadata: [] },
+        { Id: "migration-1" },
+        { Status: "FINISHED" },
+        { Id: "read-3" },
+        { Status: "FINISHED" },
+        { ColumnMetadata: [] },
+      ]);
+      let identityCalls = 0;
+      const stdout = [];
+
+      await runRedshiftMigrationGate(
+        [
+          "--apply",
+          "--stage",
+          "nonprod",
+          "--account",
+          "417675911859",
+          "--region",
+          "ap-south-1",
+          "--database",
+          "astercc",
+          "--mode",
+          "serverless",
+          "--secretArn",
+          redshiftSecretArn,
+          "--workgroupName",
+          "wg-prod",
+          "--migrationsDir",
+          temp,
+        ],
+        {
+          cwd: process.cwd(),
+          stdout: (text) => stdout.push(text),
+          identityProvider: async () => {
+            identityCalls += 1;
+            return validOperatorIdentity();
+          },
+          redshiftClient: client,
+          redshiftModuleLoader: async () => plainRedshiftCommands(),
+        },
+      );
+
+      expect(identityCalls).toBe(1);
+      expect(client.commandNames).toContain("BatchExecuteStatementCommand");
+      expect(JSON.parse(stdout.join("")).plan).toMatchObject({
+        mode: "apply",
+        pending: ["001_init.sql"],
+      });
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("parses only complete documented Secrets Manager secret ARNs", () => {
+    expect(
+      parseCompleteRedshiftSecretArn(
+        "arn:aws:secretsmanager:ap-south-1:417675911859:secret:prod/redshift_user+=.@-AbC123",
+      ),
+    ).toMatchObject({
+      region: "ap-south-1",
+      account: "417675911859",
+      name: "prod/redshift_user+=.@-AbC123",
+    });
+
+    for (const secretArn of [
+      "arn:aws:secretsmanager:ap-south-1:417675911859:secret:prod redshift-AbC123",
+      "arn:aws:secretsmanager:ap-south-1:417675911859:secret:prod:redshift-AbC123",
+      "arn:aws:secretsmanager:ap-south-1:417675911859:secret:prod*-AbC123",
+      "arn:aws:secretsmanager:ap-south-1:417675911859:secret:prod-redshift",
+      "arn:aws:secretsmanager:ap-south-1:417675911859:secret:-AbC12",
+      "arn:aws:secretsmanager:ap-south-1:417675911859:secret:-AbC123",
+    ]) {
+      expect(() => parseCompleteRedshiftSecretArn(secretArn)).toThrow(
+        /complete Redshift secret ARN/,
+      );
+    }
+  });
+
+  it("allows correct non-root apply identity only through mocked dependencies", async () => {
+    await expect(
+      validateMigrationApplyAuthority({
+        expected,
+        secretArn: redshiftSecretArn,
+        identityProvider: validOperatorIdentity,
+      }),
+    ).resolves.toMatchObject({
+      account: "417675911859",
+      arn: "arn:aws:sts::417675911859:assumed-role/operator/session",
+    });
+    await expect(
+      validateMigrationApplyAuthority({
+        expected,
+        secretArn: redshiftSecretArn,
+        identityProvider: async () => ({
+          Account: "417675911859",
+          Arn: "arn:aws:iam::417675911859:user/deployment.operator",
+        }),
+      }),
+    ).resolves.toMatchObject({
+      account: "417675911859",
+      arn: "arn:aws:iam::417675911859:user/deployment.operator",
+    });
+    await expect(
+      validateMigrationApplyAuthority({
+        expected,
+        secretArn: redshiftSecretArn,
+        identityProvider: async () => ({
+          Account: "417675911859",
+          Arn: "arn:aws:sts::417675911859:federated-user/deployment.operator",
+        }),
+      }),
+    ).resolves.toMatchObject({
+      account: "417675911859",
+      arn: "arn:aws:sts::417675911859:federated-user/deployment.operator",
+    });
+
+    const temp = await mkdtemp(path.join(tmpdir(), "aster-migration-auth-"));
+    try {
+      await writeFile(
+        path.join(temp, "001_init.sql"),
+        "create table t(id int);",
+      );
+      const executor = new RecordingBatchExecutor([]);
+      const plan = await executeMigrationPlan({
+        apply: true,
+        migrationsDir: temp,
+        expected,
+        secretArn: redshiftSecretArn,
+        identityProvider: validOperatorIdentity,
+        batchExecutor: executor,
+      });
+      expect(plan.mode).toBe("apply");
+      expect(executor.batches).toHaveLength(2);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("m8 DynamoDB bootstrap payload gate", () => {
-  it("generates validated DynamoDB records and prints metadata by default", () => {
+  it("generates validated transactional DynamoDB records and prints metadata by default", () => {
     const payload = generateBootstrapPayload(validBootstrapInput());
     expect(payload.metadata).toMatchObject({
       userCount: 1,
+      authRecordCount: 2,
       governanceConfigCount: 2,
       containsPlaintextPassword: false,
       containsRecipientAddress: false,
+      transactionalApplicationRequired: true,
+      unprocessedItemRetryRequired: false,
     });
-    expect(JSON.stringify(payload)).toContain("USER#USERNAME#unit.operator");
-    expect(
-      payload.batchWritePayloadChunks.every((chunk) =>
-        Object.values(chunk.RequestItems).every(
-          (writes) => writes.length <= 25,
-        ),
-      ),
-    ).toBe(true);
-    expect(payloadMetadata(payload)).not.toHaveProperty(
-      "batchWritePayloadChunks",
-    );
+    expect(payload.transactWritePayload.TransactItems).toHaveLength(4);
+    expect(payload).not.toHaveProperty("batchWritePayloadChunks");
+    expect(payloadMetadata(payload)).not.toHaveProperty("transactWritePayload");
+  });
+
+  it("emits canonical credential and principal auth records without legacy lookup fields", () => {
+    const payload = generateBootstrapPayload(validBootstrapInput());
+    const authItems = payload.transactWritePayload.TransactItems.filter(
+      (entry) => entry.Put.TableName === "AuthTable",
+    ).map((entry) => entry.Put.Item);
+
+    expect(authItems).toHaveLength(2);
+    expect(authItems).toEqual([
+      {
+        pk: "USER#USERNAME#unit.operator",
+        sk: "CREDENTIAL",
+        entityType: "user_credential",
+        username: "unit.operator",
+        passwordHash: validBootstrapInput().users[0].passwordHash,
+        principal: validBootstrapInput().users[0].principal,
+      },
+      {
+        pk: "USER#ID#user-unit",
+        sk: "PRINCIPAL",
+        entityType: "user_principal",
+        principal: validBootstrapInput().users[0].principal,
+      },
+    ]);
+
+    const principalItem = authItems[1];
+    expect(principalItem).not.toHaveProperty("passwordHash");
+    expect(principalItem).not.toHaveProperty("credential");
+    expect(principalItem).not.toHaveProperty("username");
+    expect(principalItem).not.toHaveProperty("gsi1pk");
+    expect(principalItem).not.toHaveProperty("gsi1sk");
+    expect(Object.keys(principalItem).sort()).toEqual([
+      "entityType",
+      "pk",
+      "principal",
+      "sk",
+    ]);
   });
 
   it("rejects plaintext passwords, recipient addresses, and repo output paths", async () => {
@@ -374,6 +650,32 @@ describe("m8 DynamoDB bootstrap payload gate", () => {
     expect(() =>
       generateBootstrapPayload({
         ...validBootstrapInput(),
+        users: [
+          {
+            ...validBootstrapInput().users[0],
+            principal: {
+              ...validBootstrapInput().users[0].principal,
+              userId: "bad user id",
+            },
+          },
+        ],
+      }),
+    ).toThrow(/principal.userId/);
+    expect(() =>
+      generateBootstrapPayload({
+        ...validBootstrapInput(),
+        users: [
+          validBootstrapInput().users[0],
+          {
+            ...validBootstrapInput().users[0],
+            username: "other.operator",
+          },
+        ],
+      }),
+    ).toThrow(/userIds/);
+    expect(() =>
+      generateBootstrapPayload({
+        ...validBootstrapInput(),
         governanceConfig: {
           exports: [
             validBootstrapInput().governanceConfig.exports[0],
@@ -412,6 +714,184 @@ describe("m8 DynamoDB bootstrap payload gate", () => {
       );
     } finally {
       await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects 101 small valid Put actions before DynamoDB limits are reached", () => {
+    expect(() =>
+      assertBootstrapPayloadSize({
+        TransactItems: smallValidPutActions(101),
+      }),
+    ).toThrow(/100/);
+  });
+
+  it("rejects caller-provided invalid payloads before creating output paths", async () => {
+    const cases = [
+      {
+        name: "malformed",
+        payload: { TransactItems: [{ Put: { TableName: "AuthTable" } }] },
+        message: /Put\.Item/,
+      },
+      {
+        name: "oversized",
+        payload: {
+          TransactItems: [
+            {
+              Put: {
+                TableName: "AuthTable",
+                Item: {
+                  pk: "USER#ID#oversized-write",
+                  sk: "PRINCIPAL",
+                  entityType: "user_principal",
+                  padding: "x".repeat(360 * 1024),
+                },
+              },
+            },
+          ],
+        },
+        message: /350 KiB/,
+      },
+      {
+        name: "too-many-actions",
+        payload: { TransactItems: smallValidPutActions(101) },
+        message: /100/,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const temp = await mkdtemp(path.join(tmpdir(), "aster-bootstrap-"));
+      try {
+        const parent = path.join(temp, testCase.name);
+        const out = path.join(parent, "bootstrap.json");
+        await expect(
+          writePayloadToUserPath(testCase.payload, out),
+        ).rejects.toThrow(testCase.message);
+        expect(await pathExists(parent)).toBe(false);
+        expect(await pathExists(out)).toBe(false);
+      } finally {
+        await rm(temp, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("rejects oversized single principal and governance config items below DynamoDB hard limits", () => {
+    expect(() =>
+      assertBootstrapPayloadSize({
+        TransactItems: [
+          {
+            Put: {
+              TableName: "AuthTable",
+              Item: {
+                pk: "USER#ID#oversized",
+                sk: "PRINCIPAL",
+                entityType: "user_principal",
+                principal: {
+                  userId: "oversized",
+                  displayName: "Oversized Principal",
+                  secretProbe: "principal-size-secret",
+                  scope: { reportIds: ["x".repeat(360 * 1024)] },
+                },
+              },
+            },
+          },
+        ],
+      }),
+    ).toThrow(/bootstrap payload item 1 exceeds 350 KiB/);
+
+    expect(() =>
+      assertBootstrapPayloadSize({
+        TransactItems: [
+          {
+            Put: {
+              TableName: "GovernanceConfigTable",
+              Item: {
+                pk: "CONFIG#EXPORT#oversized",
+                sk: "APPROVED",
+                entityType: "governance_export_config",
+                providerTemplateId: "template.oversized",
+                secretProbe: "governance-config-size-secret",
+                policy: "x".repeat(360 * 1024),
+              },
+            },
+          },
+        ],
+      }),
+    ).toThrow(/bootstrap payload item 1 exceeds 350 KiB/);
+  });
+
+  it("rejects aggregate oversized bootstrap transactions under the 100 action limit", () => {
+    expect(() =>
+      assertBootstrapPayloadSize({
+        TransactItems: Array.from({ length: 20 }, (_, index) => ({
+          Put: {
+            TableName: "GovernanceConfigTable",
+            Item: {
+              pk: `CONFIG#EXPORT#${index}`,
+              sk: "APPROVED",
+              entityType: "governance_export_config",
+              policy: "x".repeat(190 * 1024),
+            },
+          },
+        })),
+      }),
+    ).toThrow(/bootstrap transaction payload exceeds 3.5 MiB/);
+  });
+
+  it("allows near-normal bootstrap payloads below the offline size guard", () => {
+    expect(() =>
+      assertBootstrapPayloadSize(
+        generateBootstrapPayload(validBootstrapInput()),
+      ),
+    ).not.toThrow();
+  });
+
+  it("keeps malformed bootstrap transaction entries rejected", () => {
+    expect(() =>
+      assertBootstrapPayloadSize({
+        TransactItems: [{ Put: { TableName: "AuthTable" } }],
+      }),
+    ).toThrow(/Put\.Item/);
+  });
+
+  it("keeps bootstrap size preflight errors free of payload values", () => {
+    const secretProbe = "SHOULD_NOT_LEAK_BOOTSTRAP_SIZE_SECRET";
+    expect(() =>
+      assertBootstrapPayloadSize({
+        TransactItems: [
+          {
+            Put: {
+              TableName: "AuthTable",
+              Item: {
+                pk: "USER#ID#secret-safe",
+                sk: "PRINCIPAL",
+                entityType: "user_principal",
+                secretProbe,
+                padding: "x".repeat(360 * 1024),
+              },
+            },
+          },
+        ],
+      }),
+    ).toThrow(/bootstrap payload item 1 exceeds 350 KiB/);
+    try {
+      assertBootstrapPayloadSize({
+        TransactItems: [
+          {
+            Put: {
+              TableName: "AuthTable",
+              Item: {
+                pk: "USER#ID#secret-safe",
+                sk: "PRINCIPAL",
+                entityType: "user_principal",
+                secretProbe,
+                padding: "x".repeat(360 * 1024),
+              },
+            },
+          },
+        ],
+      });
+    } catch (error) {
+      expect(String(error)).not.toContain(secretProbe);
     }
   });
 });
@@ -693,13 +1173,14 @@ describe("m8 release and rollback gates", () => {
 
   it("builds rollback dry-run plans and forbids irreversible migration rollback", () => {
     const ref = releaseRef({ version: 6 });
-    expect(
-      createRollbackDryRunPlan({
-        current: ref,
-        previous: releaseRef({ version: 6, irreversible: false }),
-        approval: "CAB-123",
-      }).mode,
-    ).toBe("dry-run");
+    const plan = createRollbackDryRunPlan({
+      current: ref,
+      previous: releaseRef({ version: 6, irreversible: false }),
+      approval: "CAB-123",
+    });
+    expect(plan.mode).toBe("dry-run");
+    expect(plan.current.target).toEqual(expected);
+    expect(plan.previous.target).toEqual(expected);
     expect(() =>
       createRollbackDryRunPlan({
         current: releaseRef({ version: 6, irreversible: true }),
@@ -714,6 +1195,86 @@ describe("m8 release and rollback gates", () => {
         approval: "x",
       }),
     ).toThrow(/approval/);
+  });
+
+  it("blocks rollback plans when normalized migration targets differ", () => {
+    for (const key of ["stage", "account", "region", "database"]) {
+      expect(() =>
+        createRollbackDryRunPlan({
+          current: releaseRef({ version: 6 }),
+          previous: releaseRef({
+            version: 6,
+            target: {
+              ...expected,
+              [key]:
+                key === "stage"
+                  ? "prod"
+                  : key === "account"
+                    ? "000000000000"
+                    : key === "region"
+                      ? "us-east-1"
+                      : "otherdb",
+            },
+          }),
+          approval: "CAB-123",
+        }),
+      ).toThrow(new RegExp(`rollback target ${key}`));
+    }
+  });
+
+  it("writes no rollback plan output when target validation fails", () => {
+    const output = [];
+    expect(() =>
+      writeRollbackDryRunPlan(
+        {
+          current: releaseRef({ version: 6 }),
+          previous: releaseRef({
+            version: 6,
+            target: { ...expected, database: "otherdb" },
+          }),
+          approval: "CAB-123",
+        },
+        (text) => output.push(text),
+      ),
+    ).toThrow(/rollback target database/);
+    expect(output).toEqual([]);
+  });
+
+  it("requires prod rollback migration targets to stay on the authoritative account and region", () => {
+    expect(() =>
+      createRollbackDryRunPlan({
+        current: releaseRef({
+          version: 6,
+          target: {
+            ...expected,
+            stage: "prod",
+            account: "000000000000",
+          },
+        }),
+        previous: releaseRef({
+          version: 6,
+          target: { ...expected, stage: "prod" },
+        }),
+        approval: "CAB-123",
+      }),
+    ).toThrow(/account must be 417675911859/);
+    expect(() =>
+      createRollbackDryRunPlan({
+        current: releaseRef({
+          version: 6,
+          target: {
+            ...expected,
+            stage: "prod",
+            region: "us-east-1",
+          },
+        }),
+        previous: releaseRef({
+          version: 6,
+          target: { ...expected, stage: "prod" },
+        }),
+        approval: "CAB-123",
+      }),
+    ).toThrow(/region must be ap-south-1/);
   });
 });
 
@@ -785,10 +1346,12 @@ class RecordingBatchExecutor {
   constructor(rows) {
     this.rows = rows;
     this.batches = [];
+    this.queryCount = 0;
     this.failBatchLabels = new Set();
   }
 
   async query() {
+    this.queryCount += 1;
     return this.rows.shift() ?? [];
   }
 
@@ -798,6 +1361,36 @@ class RecordingBatchExecutor {
       throw new Error("duplicate key");
     }
   }
+}
+
+async function expectApplyBlockedBeforeSql(overrides, message) {
+  const temp = await mkdtemp(path.join(tmpdir(), "aster-migration-block-"));
+  try {
+    await writeFile(path.join(temp, "001_init.sql"), "create table t(id int);");
+    const executor = new RecordingBatchExecutor([]);
+    await expect(
+      executeMigrationPlan({
+        apply: true,
+        migrationsDir: temp,
+        expected,
+        secretArn: redshiftSecretArn,
+        identityProvider: validOperatorIdentity,
+        batchExecutor: executor,
+        ...overrides,
+      }),
+    ).rejects.toThrow(message);
+    expect(executor.batches).toEqual([]);
+    expect(executor.queryCount).toBe(0);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function validOperatorIdentity() {
+  return {
+    Account: "417675911859",
+    Arn: "arn:aws:sts::417675911859:assumed-role/operator/session",
+  };
 }
 
 class RecordingRedshiftClient {
@@ -895,6 +1488,31 @@ function validBootstrapInput() {
   };
 }
 
+function smallValidPutActions(count) {
+  return Array.from({ length: count }, (_, index) => ({
+    Put: {
+      TableName: "AuthTable",
+      Item: {
+        pk: `USER#ID#${index}`,
+        sk: "PRINCIPAL",
+        entityType: "user_principal",
+      },
+    },
+  }));
+}
+
+async function pathExists(target) {
+  try {
+    await stat(target);
+    return true;
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
 function validReleaseEvidence() {
   const passed = { status: "passed", sha256: sha };
   return {
@@ -930,7 +1548,11 @@ function validReleaseEvidence() {
 function releaseRef(overrides = {}) {
   const version = overrides.version ?? 6;
   const irreversible = overrides.irreversible ?? false;
-  const migrationManifest = minimalMigrationManifest({ version, irreversible });
+  const migrationManifest = minimalMigrationManifest({
+    version,
+    irreversible,
+    target: overrides.target,
+  });
   const evidence = {
     ...validReleaseEvidence(),
     migrationManifest,
@@ -956,7 +1578,7 @@ function minimalMigrationManifest(overrides = {}) {
   };
   const manifestContent = {
     schemaVersion: "aster-redshift-migration-manifest/v1",
-    target: expected,
+    target: overrides.target ?? expected,
     migrations: [migration],
   };
   return {

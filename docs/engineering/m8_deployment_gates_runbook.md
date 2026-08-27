@@ -32,6 +32,8 @@ The migration gate checks deterministic ordering under `infra/redshift/migration
 
 Dry-run is the default. `--apply` is explicit and uses Redshift Data API `BatchExecuteStatement` without setting `ExecutionMode`; the API default is one serial transaction for all `Sqls` entries, rolling back all work if any statement fails. The runner sends one bootstrap transaction batch and one lock/migration-statements/manifest-insert transaction batch per pending migration, enforcing the 40 statement `Sqls` limit. SQL files are split with the same lexer-aware handling for literals, quoted identifiers, comments, and dollar quotes. It must only be used by an approved operator outside this no-AWS worktree policy.
 
+Before an apply run creates the Redshift executor or submits bootstrap/migration SQL, the gate calls STS `GetCallerIdentity`, requires caller account `417675911859`, rejects the account root ARN, and parses the complete Redshift Secrets Manager ARN. The secret ARN account and region must exactly match the asserted migration target. If STS identity is unavailable, mismatched, root, or the secret ARN is malformed/cross-account/cross-region, the gate aborts before any write path. Dry-run does not call AWS and remains suitable for offline use in this worktree.
+
 ## Bootstrap Payloads
 
 Generate DynamoDB payload metadata by default:
@@ -46,7 +48,7 @@ Write full payload only to an explicit absolute path outside the Git worktree:
 npm run gate:bootstrap -- --input <absolute-input-json> --out <absolute-user-output-json>
 ```
 
-The bootstrap gate rejects plaintext password fields, recipient addresses, duplicate canonical usernames/user IDs/config keys/permission IDs, empty authorized units, invalid effective date ranges, and output paths inside Git. Payloads are emitted as per-table BatchWrite payload chunks of at most 25 writes. Operators must implement unprocessed-item retry when using the payload; this repo does not claim that application retry logic. Password hashes must already be `scrypt:v1` hashes. To create one locally after `npm run build`, use the explicit hash command and stdin:
+The bootstrap gate rejects plaintext password fields, recipient addresses, duplicate canonical usernames/user IDs/config keys/permission IDs, empty authorized units, invalid effective date ranges, and output paths inside Git. Payloads are emitted as one DynamoDB `TransactWriteItems` request and the gate fails closed if all bootstrap writes cannot be represented in that single transaction. The offline size preflight measures deterministic sorted JSON with `Buffer.byteLength` before any output write: each `Put.Item` must be at most `350 KiB`, and the whole transaction payload must be at most `3.5 MiB`. Those limits leave explicit safety margins below DynamoDB's `400 KiB` item and `4 MiB` transaction hard limits for JSON shape differences and request overhead; failure messages report only item indexes and limits, not payload values. Each auth user produces exactly two auth table records: `pk=USER#USERNAME#<canonical>`, `sk=CREDENTIAL`, with `passwordHash` and `principal`; and `pk=USER#ID#<userId>`, `sk=PRINCIPAL`, with `principal` only. Principal records must not carry `passwordHash`, credential aliases, or legacy GSI lookup fields. Password hashes must already be `scrypt:v1` hashes. To create one locally after `npm run build`, use the explicit hash command and stdin:
 
 When `--out` is used, the script requests file mode `0600`. That is POSIX best effort only; Windows ACL hardening remains the caller/operator responsibility.
 
@@ -124,3 +126,5 @@ npm run gate:rollback -- --input <absolute-rollback-input-json>
 ```
 
 Rollback requires current and previous exact `aster-cdk-release-evidence-manifest/v1` manifests plus a bounded approval reference. It recomputes release evidence and migration manifest digests, requires the image/web/migration values to match the embedded evidence, and then derives migration versions and irreversible crossings from the migration manifest entries. Actual execution remains external and unsigned inputs cannot authorize execution.
+
+Rollback also returns the normalized migration target and requires current and previous targets to match exactly on stage, account, region, and database before a dry-run plan is produced. Prod targets must stay on stage `prod`, account `417675911859`, and region `ap-south-1`. These checks are local manifest validation only; they do not verify a live restore, ECS rollback, database state, STS session, or AWS account.
