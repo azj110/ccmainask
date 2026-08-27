@@ -48,6 +48,7 @@ const EXPECTED_MIGRATIONS = [
   "003_governed_metric_api_views.sql",
   "004_audit_config_objects.sql",
   "005_least_privilege_grants.sql",
+  "006_m4_hitech_operational_summary.sql",
 ];
 
 const REQUIRED_SOURCE_ENTITIES = [
@@ -93,6 +94,10 @@ const PHI_FORBIDDEN_IN_API_VIEWS = [
   /\bphone\b/iu,
   /\bnote\b/iu,
 ];
+
+const OPERATIONAL_SUMMARY_VIEW_NAME =
+  "aster_cc.v_api_operational_summary_hitech_unit_day";
+const OPERATIONAL_SUMMARY_METRIC_IDS = ["U1", "U2", "U3", "U15"];
 
 const EXPECTED_METRIC_IDS = [
   "F1",
@@ -382,12 +387,17 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     );
   }
 
-  const apiSql = normalizeSql(
-    readText(join(MIGRATION_DIR, EXPECTED_MIGRATIONS[2])),
+  const governedMetricApiSql = normalizeSql(
+    readText(join(MIGRATION_DIR, "003_governed_metric_api_views.sql")),
   );
+  const operationalSummarySql = normalizeSql(
+    readText(join(MIGRATION_DIR, "006_m4_hitech_operational_summary.sql")),
+  );
+  const apiSql = `${governedMetricApiSql}\n${operationalSummarySql}`;
   const requiredApiViews = [
     "v_api_op_footfall_hitech_day",
     "v_api_pet_visibility_hitech_day",
+    "v_api_operational_summary_hitech_unit_day",
     "v_restricted_patient_event_trace",
   ];
   if (servedMetricViews.has("X4")) {
@@ -398,9 +408,11 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     assert(apiSql.includes(viewName), `Metric SQL is missing ${viewName}`);
   }
 
-  const aggregateViewSql = apiSql.split(
-    "create or replace view aster_cc.v_restricted_patient_event_trace",
-  )[0];
+  const aggregateViewSql = `${
+    governedMetricApiSql.split(
+      "create or replace view aster_cc.v_restricted_patient_event_trace",
+    )[0]
+  }\n${operationalSummarySql}`;
   for (const pattern of PHI_FORBIDDEN_IN_API_VIEWS) {
     assert(
       !pattern.test(aggregateViewSql),
@@ -420,6 +432,9 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
   assert(
     apiSql.includes("is_unit_service_capable"),
     "PET view must check unit-service capability",
+  );
+  const operationalSummaryValidation = validateOperationalSummarySql(
+    operationalSummarySql,
   );
 
   const auditSql = normalizeSql(
@@ -478,7 +493,133 @@ function validateSqlSafety(files, { servedMetricViews, blockedMetricIds }) {
     `Blocked metric views must not be granted: ${grantedBlockedMetricViews.join(", ")}`,
   );
 
-  return { servedBlockedMetricIds, grantedBlockedMetricViews };
+  return {
+    servedBlockedMetricIds,
+    grantedBlockedMetricViews,
+    ...operationalSummaryValidation,
+  };
+}
+
+function validateOperationalSummarySql(sql) {
+  assert(
+    hasCreateView(sql, OPERATIONAL_SUMMARY_VIEW_NAME),
+    "Operational summary SQL must create the m4 Hitech unit view",
+  );
+  assert(
+    sql.includes("unit_key = 'hitech'"),
+    "Operational summary SQL must anchor Hitech by unit_key",
+  );
+  assert(
+    sql.includes("'hitech city'") && sql.includes("source_filter"),
+    "Operational summary SQL must preserve the HITECH CITY source filter attestation",
+  );
+  assert(
+    sql.includes("'aggregate_only'::varchar(32) as privacy_class"),
+    "Operational summary SQL must emit AGGREGATE_ONLY privacy class",
+  );
+  assert(
+    sql.includes("bridge_unit_service_capability") &&
+      sql.includes("effective_start_date") &&
+      sql.includes("effective_end_date"),
+    "Operational summary SQL must gate PET by effective unit capability",
+  );
+  assert(
+    /'u1'::varchar\(32\)[\s\S]*admission_count::decimal\(18,\s*6\)\s*\/\s*nullif\(d\.op_billed_count,\s*0\)/iu.test(
+      sql,
+    ),
+    "U1 must be admission_count/nullif(op_billed_count, 0)",
+  );
+  assert(
+    /'u2'::varchar\(32\)[\s\S]*d\.admission_count::decimal\(18,\s*6\)\s+as\s+metric_value/iu.test(
+      sql,
+    ),
+    "U2 must be sum admission_count",
+  );
+  assert(
+    /'u3'::varchar\(32\)[\s\S]*d\.op_billed_count::decimal\(18,\s*6\)\s+as\s+metric_value/iu.test(
+      sql,
+    ),
+    "U3 must be op_billed_count and must not relabel D1",
+  );
+  assert(
+    !/'d1'::varchar\(32\)[\s\S]*'u3'/iu.test(sql),
+    "Operational summary SQL must not relabel existing D1 as U3",
+  );
+  assert(
+    /'u15'::varchar\(32\)[\s\S]*p\.pet_converted_count::decimal\(18,\s*6\)\s*\/\s*nullif\(p\.pet_advised_count,\s*0\)/iu.test(
+      sql,
+    ),
+    "U15 must be PET converted/nullif(PET advised, 0)",
+  );
+  assert(
+    /pet_fact_day\s+as\s*\([\s\S]*sum\s*\(\s*coalesce\s*\(\s*f\.pet_converted_count,\s*0\s*\)\s*\)[\s\S]*sum\s*\(\s*coalesce\s*\(\s*f\.pet_advised_count,\s*0\s*\)\s*\)/iu.test(
+      sql,
+    ),
+    "Operational summary PET facts must be pre-aggregated before capability resolution",
+  );
+  assert(
+    /pet_capability_resolution\s+as\s*\([\s\S]*count\s*\(\s*c\.unit_key\s*\)\s+as\s+match_count[\s\S]*max\s*\(\s*case\s+when\s+c\.is_capable[\s\S]*as\s+max_is_capable[\s\S]*from\s+pet_fact_day\s+p[\s\S]*bridge_unit_service_capability/iu.test(
+      sql,
+    ),
+    "Operational summary PET capability resolution must use match_count and max_is_capable after pre-aggregation",
+  );
+  assert(
+    sql.includes("min_is_capable") &&
+      sql.includes("pet_capability_conflict") &&
+      sql.includes("pet_capability_unresolved") &&
+      /r\.match_count\s*<>\s*1[\s\S]*'source_blocked'/iu.test(sql),
+    "Operational summary PET ambiguity must fail closed with explicit governed status",
+  );
+  assert(
+    sql.includes("freshness_rank") &&
+      sql.includes("greatest(") &&
+      sql.includes("else 99") &&
+      sql.includes("when 99 then 'source_blocked'"),
+    "Operational summary freshness must use explicit severity rank and fail-block unknown statuses",
+  );
+  assert(
+    !/\bmin\s*\(\s*f\.freshness_status\s*\)/iu.test(sql) &&
+      !/\bleast\s*\(/iu.test(sql),
+    "Operational summary freshness must not use lexical min/least aggregation",
+  );
+
+  const metricIdHits = [
+    ...new Set(
+      [
+        ...sql.matchAll(
+          /'((?:u1|u2|u3|u15))'::varchar\(32\)\s+as\s+metric_id/giu,
+        ),
+      ]
+        .map((match) => match[1].toUpperCase())
+        .sort(),
+    ),
+  ];
+  assert(
+    JSON.stringify(metricIdHits) ===
+      JSON.stringify(OPERATIONAL_SUMMARY_METRIC_IDS.slice().sort()),
+    `Operational summary SQL metric IDs are invalid: ${metricIdHits.join(", ")}`,
+  );
+
+  const operationalSummaryPatientColumnHits = [];
+  for (const pattern of PHI_FORBIDDEN_IN_API_VIEWS) {
+    if (pattern.test(sql)) {
+      operationalSummaryPatientColumnHits.push(pattern.toString());
+    }
+  }
+  assert(
+    operationalSummaryPatientColumnHits.length === 0,
+    `Operational summary view exposes forbidden fields: ${operationalSummaryPatientColumnHits.join(", ")}`,
+  );
+
+  return {
+    operationalSummaryMetricIds: OPERATIONAL_SUMMARY_METRIC_IDS,
+    operationalSummaryPrivacyClass: "AGGREGATE_ONLY",
+    operationalSummaryPatientColumnHits,
+    operationalSummaryPetPreAggregatedBeforeCapabilityJoin: true,
+    operationalSummaryPetAmbiguityFailsClosed: true,
+    operationalSummaryFreshnessUsesSeverityRank: true,
+    operationalSummaryFreshnessNoLexicalCollapse: true,
+  };
 }
 
 function validateContracts() {
@@ -511,7 +652,7 @@ function validateContracts() {
     .map((entry) => entry.metricId)
     .sort();
 
-  for (const required of ["D1", "G3", "U15", "D9"]) {
+  for (const required of ["D1", "G3", "U1", "U2", "U3", "U15", "D9"]) {
     assert(
       metricContracts.includes(required),
       `Missing tracer contract for ${required}`,
@@ -538,6 +679,27 @@ function validateContracts() {
       `${entry.metricId} lacks evidence IDs`,
     );
   }
+  const operationalSummaryContract = contract.view_contracts.find(
+    (viewContract) => viewContract.view_name === OPERATIONAL_SUMMARY_VIEW_NAME,
+  );
+  assert(
+    operationalSummaryContract,
+    "Missing operational summary view contract",
+  );
+  assert(
+    JSON.stringify(operationalSummaryContract.metric_ids.slice().sort()) ===
+      JSON.stringify(OPERATIONAL_SUMMARY_METRIC_IDS.slice().sort()),
+    "Operational summary contract must expose exact U1, U2, U3, U15 IDs",
+  );
+  assert(
+    operationalSummaryContract.unsupported_filter_mode === "FAIL_CLOSED",
+    "Operational summary unsupported filters must fail closed",
+  );
+  assert(
+    operationalSummaryContract.live_execution_status ===
+      "UNAVAILABLE_IN_ISOLATED_WORKTREE",
+    "Operational summary contract must mark live execution unavailable",
+  );
 
   assert(
     contract.patient_detail_contract.separate_grant_required === true,
@@ -630,7 +792,8 @@ function validateLineage() {
     );
   }
 
-  for (const tracerId of ["D1", "G3", "U15", "D9"]) {
+  const tracerIds = ["D1", "G3", "U1", "U2", "U3", "U15", "D9"];
+  for (const tracerId of tracerIds) {
     const row = lineageRows.find((entry) => entry.metric_id === tracerId);
     assert(row, `Missing tracer lineage for ${tracerId}`);
     assert(
@@ -649,7 +812,7 @@ function validateLineage() {
 
   const fabricatedRows = lineageRows.filter(
     (row) =>
-      !["D1", "G3", "U15", "D9"].includes(row.metric_id) &&
+      !tracerIds.includes(row.metric_id) &&
       row.serving_contract_status.startsWith("FOUNDATION_TRACER"),
   );
   assert(
@@ -693,6 +856,9 @@ function validateAssertions() {
     "nonnegative",
     "pet_converted_within_advised",
     "freshness_status",
+    "pet_capability_effective_overlap",
+    "pet_capability_effective_duplicate",
+    "m4_operational_summary_u15_governed_nulls",
     "source_to_serving",
     "nullable_target",
     "effective_dates",
@@ -757,11 +923,20 @@ export function validateSemanticFoundation() {
     ...blockedMetricIds,
     ...blockedContractMetricIds,
   ]);
-  const { servedBlockedMetricIds, grantedBlockedMetricViews } =
-    validateSqlSafety(migrations, {
-      servedMetricViews,
-      blockedMetricIds: allBlockedMetricIds,
-    });
+  const {
+    servedBlockedMetricIds,
+    grantedBlockedMetricViews,
+    operationalSummaryMetricIds,
+    operationalSummaryPrivacyClass,
+    operationalSummaryPatientColumnHits,
+    operationalSummaryPetPreAggregatedBeforeCapabilityJoin,
+    operationalSummaryPetAmbiguityFailsClosed,
+    operationalSummaryFreshnessUsesSeverityRank,
+    operationalSummaryFreshnessNoLexicalCollapse,
+  } = validateSqlSafety(migrations, {
+    servedMetricViews,
+    blockedMetricIds: allBlockedMetricIds,
+  });
   const assertionCount = validateAssertions();
 
   return {
@@ -775,6 +950,14 @@ export function validateSemanticFoundation() {
     unregisteredEvidenceIds,
     servedBlockedMetricIds,
     grantedBlockedMetricViews,
+    operationalSummaryMetricIds,
+    operationalSummaryPrivacyClass,
+    operationalSummaryPatientColumnHits,
+    operationalSummaryPetPreAggregatedBeforeCapabilityJoin,
+    operationalSummaryPetAmbiguityFailsClosed,
+    operationalSummaryFreshnessUsesSeverityRank,
+    operationalSummaryFreshnessNoLexicalCollapse,
+    operationalSummaryUnsupportedFilterMode: "FAIL_CLOSED",
     assertionCount,
   };
 }

@@ -116,3 +116,18 @@ Status: superseded by the verified 2026-08-27 reruns below. These entries are pr
 - `cmd /c npm run diff:check`: exit `0`; warnings only for unrelated Git ignore path access, diff checks passed.
 - Final strict `npm run ci`: exit `0`; `20` tests passed, `sourceVerified=true`, E2E and accessibility passed, secret scan and dependency audit passed.
 - Final hosted-mode simulation `ASTER_PRODUCT_TRUTH_MODE=portable npm run ci`: exit `0`; `18` tests passed, `2` strict source-only tests explicitly skipped, `sourceVerified=false`, all remaining gates passed.
+
+## Layer2 summary API independent-review blockers - 2026-08-27
+
+- RED command: `npm.cmd exec -- vitest run apps/api/test/app.test.ts`
+- RED result: exit `1`; `5` new strict transport cases failed because unknown, singular, and bracket alias query keys returned `200` instead of `400`.
+- RED command: `npm.cmd exec -- vitest run packages/data/test/operational-summary.test.ts`
+- RED result: exit `1`; repository SQL lacked explicit `freshness_rank` severity aggregation.
+- RED command: `npm.cmd exec -- vitest run tests/semantic/semantic-foundation.test.ts`
+- RED result: exit `1`; semantic validator did not expose PET pre-aggregation, PET ambiguity fail-closed, or freshness severity markers.
+- GREEN command: `npm.cmd exec -- vitest run apps/api/test/app.test.ts`
+- GREEN result: exit `0`; `32` tests passed.
+- GREEN command: `npm.cmd exec -- vitest run packages/data/test/operational-summary.test.ts`
+- GREEN result: exit `0`; `6` tests passed.
+- GREEN command: `npm.cmd exec -- vitest run tests/semantic/semantic-foundation.test.ts`
+- GREEN result: exit `0`; `1` test passed.

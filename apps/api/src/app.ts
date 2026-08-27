@@ -1,6 +1,10 @@
 import express from "express";
 import { z } from "zod";
 import {
+  OperationalSummaryQuerySchema,
+  OperationalSummaryResponseSchema,
+} from "@aster/contracts";
+import {
   authenticate,
   decidePolicy,
   restoreSession,
@@ -9,6 +13,11 @@ import {
   type AuthDependencies,
   type PolicyRequest,
 } from "@aster/auth";
+import {
+  assertSupportedFilters,
+  UnsupportedOperationalSummaryFilterError,
+  type OperationalSummaryRepository,
+} from "@aster/data";
 
 const EnvSchema = z.object({
   NODE_ENV: z
@@ -30,6 +39,7 @@ export type ApiConfig = {
 
 export type ApiDependencies = {
   auth?: AuthDependencies;
+  operationalSummaryRepository?: OperationalSummaryRepository;
 };
 
 export function validateEnv(env: NodeJS.ProcessEnv): ApiConfig {
@@ -67,6 +77,14 @@ export function createApp(
   if (config.env === "production" && !dependencies.auth) {
     throw new Error("auth dependencies are required in production");
   }
+  if (
+    config.env === "production" &&
+    !dependencies.operationalSummaryRepository
+  ) {
+    throw new Error(
+      "operational summary repository dependencies are required in production",
+    );
+  }
 
   const app = express();
   app.disable("x-powered-by");
@@ -91,8 +109,98 @@ export function createApp(
   if (dependencies.auth) {
     mountAuthRoutes(app, dependencies.auth);
   }
+  if (dependencies.auth && dependencies.operationalSummaryRepository) {
+    mountOperationalSummaryRoutes(
+      app,
+      dependencies.auth,
+      dependencies.operationalSummaryRepository,
+    );
+  }
 
   return app;
+}
+
+function mountOperationalSummaryRoutes(
+  app: express.Express,
+  auth: AuthDependencies,
+  operationalSummaryRepository: OperationalSummaryRepository,
+): void {
+  app.get(
+    "/api/units/:unitId/operational-summary",
+    async (request, response) => {
+      const session = await restoreSession(
+        readSessionCookie(request, auth),
+        auth,
+      );
+      if (!session) {
+        response.status(401).json({ error: "unauthenticated" });
+        return;
+      }
+
+      const query = parseOperationalSummaryQuery(request);
+      if (!query) {
+        response.status(400).json({ error: "invalid_request" });
+        return;
+      }
+
+      const unitId = request.params.unitId;
+      if (!unitId) {
+        response.status(400).json({ error: "invalid_request" });
+        return;
+      }
+
+      const decision = authorize(
+        session,
+        {
+          action: "dashboard.read",
+          orgId: query.orgId,
+          clusterId: query.clusterId,
+          unitId,
+          patientDetail: false,
+          reportId: null,
+          exportId: null,
+          admin: false,
+        },
+        auth,
+      );
+      if (!decision.allowed || unitId !== "HITECH") {
+        response.status(403).json({ error: "forbidden" });
+        return;
+      }
+
+      try {
+        assertSupportedFilters(query);
+      } catch (error) {
+        if (error instanceof UnsupportedOperationalSummaryFilterError) {
+          response.status(422).json({ error: "unsupported_filter" });
+          return;
+        }
+        throw error;
+      }
+
+      try {
+        const result = await operationalSummaryRepository.getOperationalSummary(
+          {
+            unitId,
+            query,
+          },
+        );
+        const parsed = OperationalSummaryResponseSchema.safeParse(result);
+        if (!parsed.success) {
+          response.status(503).json({ error: "service_unavailable" });
+          return;
+        }
+
+        response.status(200).json(parsed.data);
+      } catch (error) {
+        if (error instanceof UnsupportedOperationalSummaryFilterError) {
+          response.status(422).json({ error: "unsupported_filter" });
+          return;
+        }
+        response.status(503).json({ error: "service_unavailable" });
+      }
+    },
+  );
 }
 
 function mountAuthRoutes(app: express.Express, auth: AuthDependencies): void {
@@ -208,6 +316,70 @@ function parsePolicyRequest(request: express.Request): PolicyRequest | null {
     exportId: parsed.data.exportId ?? null,
     admin: parsed.data.admin === "true",
   };
+}
+
+function parseOperationalSummaryQuery(request: express.Request) {
+  if (!hasOnlyOperationalSummaryQueryKeys(request.query)) {
+    return null;
+  }
+
+  const payorIds = collectQueryArray(request.query.payorIds);
+  const payorGroupIds = collectQueryArray(request.query.payorGroupIds);
+  if (!payorIds || !payorGroupIds) {
+    return null;
+  }
+
+  const parsed = OperationalSummaryQuerySchema.safeParse({
+    orgId: singleQueryValue(request.query.orgId),
+    clusterId: singleQueryValue(request.query.clusterId),
+    period: singleQueryValue(request.query.period),
+    from: singleQueryValue(request.query.from),
+    to: singleQueryValue(request.query.to),
+    payorIds,
+    payorGroupIds,
+    caseMix: singleQueryValue(request.query.caseMix),
+  });
+
+  return parsed.success ? parsed.data : null;
+}
+
+const operationalSummaryQueryKeys = new Set([
+  "orgId",
+  "clusterId",
+  "period",
+  "from",
+  "to",
+  "payorIds",
+  "payorGroupIds",
+  "caseMix",
+]);
+
+function hasOnlyOperationalSummaryQueryKeys(
+  query: express.Request["query"],
+): boolean {
+  return Object.keys(query).every((key) =>
+    operationalSummaryQueryKeys.has(key),
+  );
+}
+
+function singleQueryValue(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function collectQueryArray(value: unknown): string[] | null {
+  if (value === undefined) {
+    return [];
+  }
+  if (typeof value === "string") {
+    return [value];
+  }
+  if (
+    Array.isArray(value) &&
+    value.every((entry) => typeof entry === "string")
+  ) {
+    return value;
+  }
+  return null;
 }
 
 function publicPrincipal(principal: AuthenticatedSession["principal"]) {
