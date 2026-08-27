@@ -167,3 +167,67 @@ Status: superseded by the verified 2026-08-27 reruns below. These entries are pr
 - GREEN command: `npm run test:a11y`
 - GREEN result: exit `0`; `2` accessibility tests passed for the login screen and authenticated populated summary.
 - GREEN port checks: after both canonical suites, `netstat -ano | grep ':4183 .*LISTENING'` returned no listener.
+
+## M7 governed export/action-email server slice - 2026-08-27
+
+- Scope: first secure vertical slice only: shared contracts, auth policy, server orchestration, API routes, tests, and security/data docs. No frontend, Redshift SQL, live DB, AWS, real export rendering, or email delivery.
+- RED command: `cmd /c npm exec vitest run packages/contracts/test/contracts.test.ts packages/auth/test/index.test.ts packages/governance/test/governance.test.ts apps/api/test/governance.test.ts`
+- RED result: exit `1`; governed schemas were missing, `phiExport`/`actionIds` policy fields were missing, and `@aster/governance`/API route wiring did not exist.
+- GREEN command: `cmd /c npm exec vitest run packages/contracts/test/contracts.test.ts packages/auth/test/index.test.ts packages/governance/test/governance.test.ts apps/api/test/governance.test.ts`
+- GREEN result: exit `0`; `64` tests passed across contracts, auth, governance orchestration, and API route coverage.
+- GREEN command: `cmd /c npm run lint`
+- GREEN result: exit `0`.
+- GREEN command: `cmd /c npm run typecheck`
+- GREEN result: exit `0`.
+- Initial format command: `cmd /c npm run format:check`
+- Initial format result: exit `1`; Prettier reported touched TypeScript files needing formatting.
+- Format command: `cmd /c npm exec prettier -- apps/api/src/app.ts apps/api/test/governance.test.ts packages/auth/test/index.test.ts packages/contracts/src/index.ts packages/governance/src/index.ts packages/governance/test/governance.test.ts --write`
+- Format result: exit `0`; only touched TypeScript files were formatted.
+- Final focused GREEN command: `cmd /c npm exec vitest run packages/contracts/test/contracts.test.ts packages/auth/test/index.test.ts packages/governance/test/governance.test.ts apps/api/test/governance.test.ts`
+- Final focused GREEN result: exit `0`; `64` tests passed.
+- Final `npm test`: exit `0`; `146` tests passed across `14` files.
+- Final `npm run lint`: exit `0`.
+- Final `npm run typecheck`: exit `0`.
+- Final `npm run format:check`: exit `0`.
+- Final `npm run build`: exit `0`.
+- Final `npm run scan:secrets`: exit `0`; `secret scan passed: 0 findings`.
+- Final `npm run diff:check`: exit `0`; warnings only for denied access to the user-level Git ignore file, diff checks passed.
+- Final `npm run validate:product-truth`: exit `0`; `56` requirement IDs, `56` metric contracts, `204` interactions, `sourceVerified=true`.
+- Audit command: `cmd /c npm run audit:deps`
+- Audit result: exit `1`; npm advisory endpoint request failed under the restricted network. Retried once with the same endpoint failure.
+- Implementation note: `npm install --ignore-scripts --audit=false --fund=false --offline` updated local workspace resolution for the new dependency-free `@aster/governance` workspace package.
+- Blocker: real CSV/XLSX/PDF generation and action-email delivery remain blocked until parent approval of governed datasets, templates, effective-dated allowlists, recipient group mappings, and a durable atomic governance journal/store.
+
+## M7 governed actions independent-review fixes - 2026-08-27
+
+- Scope: fix five independent review findings in the isolated governed-actions worktree. No commit, push, AWS, live provider, new dependency, download URL, file body, email body, recipient, or provider-detail exposure.
+- RED command: `npm.cmd exec -- vitest run packages/contracts/test/contracts.test.ts packages/governance/test/governance.test.ts apps/api/test/governance.test.ts`
+- RED result: exit `1`; pending was missing from the public status schema and the service still required the obsolete split job repository/audit ports instead of the atomic journal port.
+- GREEN command: `npm.cmd exec -- vitest run packages/contracts/test/contracts.test.ts packages/auth/test/index.test.ts packages/governance/test/governance.test.ts apps/api/test/governance.test.ts`
+- GREEN result: exit `0`; `74` tests passed across contracts, auth, governance orchestration, and governed API routes.
+- Full `npm.cmd test`: exit `0`; `156` tests passed across `14` files.
+- Full `npm.cmd run lint`: exit `0`.
+- Full `npm.cmd run typecheck`: exit `0`.
+- Initial `npm.cmd run format:check`: exit `1`; Prettier reported `apps/api/test/test-auth-fixtures.ts` and `packages/governance/src/index.ts`.
+- Format command: `npm.cmd exec -- prettier apps/api/test/test-auth-fixtures.ts packages/governance/src/index.ts --write`
+- Final `npm.cmd run format:check`: exit `0`.
+- Full `npm.cmd run build`: exit `0`; TypeScript build, Vite web build, and API build completed.
+- Full `npm.cmd run validate:product-truth`: exit `0`; `56` requirement IDs, `56` metric contracts, `204` interactions, `sourceVerified=true`.
+- Full `npm.cmd run scan:secrets`: exit `0`; `secret scan passed: 0 findings`.
+- Full `npm.cmd run diff:check`: exit `0`; warnings only for denied access to `C:\Users\shubh/.config/git/ignore`, diff checks passed.
+
+## M7 governed actions final-review blockers - 2026-08-27
+
+- Scope: fix only the two final-review blockers in the uncommitted governed-actions tree. No commit, push, new dependency, or live provider.
+- RED command: `npm.cmd exec -- vitest run packages/governance/test/governance.test.ts apps/api/test/governance.test.ts`
+- RED result: exit `1`; `5` intended failures showed the service trusted noncompliant existing journal records with mismatched request hashes and governance routes returned Express `500` instead of safe JSON `503` for throwing rate limiter, config lookup, and actor-owned status lookup dependencies.
+- GREEN command: `npm.cmd exec -- vitest run packages/governance/test/governance.test.ts apps/api/test/governance.test.ts`
+- GREEN result: exit `0`; `33` tests passed across governance orchestration and governed API routes.
+- Focused four-suite command: `npm.cmd exec -- vitest run packages/contracts/test/contracts.test.ts packages/auth/test/index.test.ts packages/governance/test/governance.test.ts apps/api/test/governance.test.ts`
+- Focused four-suite result: exit `0`; `80` tests passed across `4` files.
+- Parent full-CI attempt passed `162` unit and `83` integration tests before Playwright global setup reported `EADDRINUSE` on `127.0.0.1:4183`; PID `11516` was the concurrent isolated m5 shell worktree's full-stack test server, not an m7 leak. It was not terminated.
+- After that verified owner released the port, `npm run test:e2e`: exit `0`; `10` tests passed and no listener remained.
+- `npm run test:a11y`: exit `0`; `2` tests passed.
+- Final `npm run scan:secrets`: exit `0`; `0 findings`.
+- Final `npm run audit:deps`: exit `0`; `0 vulnerabilities`.
+- Final `npm run diff:check` and `git diff --check`: exit `0`.

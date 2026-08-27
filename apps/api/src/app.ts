@@ -18,6 +18,10 @@ import {
   UnsupportedOperationalSummaryFilterError,
   type OperationalSummaryRepository,
 } from "@aster/data";
+import type {
+  GovernanceResultCode,
+  GovernanceService,
+} from "@aster/governance";
 
 const EnvSchema = z.object({
   NODE_ENV: z
@@ -40,6 +44,15 @@ export type ApiConfig = {
 export type ApiDependencies = {
   auth?: AuthDependencies;
   operationalSummaryRepository?: OperationalSummaryRepository;
+  governanceService?: GovernanceService;
+  governanceRateLimiter?: GovernanceRateLimiter;
+};
+
+export type GovernanceRateLimiter = {
+  consume(request: {
+    principal: AuthenticatedSession["principal"];
+    route: "export.create" | "action_email.create";
+  }): Promise<boolean>;
 };
 
 export function validateEnv(env: NodeJS.ProcessEnv): ApiConfig {
@@ -85,6 +98,14 @@ export function createApp(
       "operational summary repository dependencies are required in production",
     );
   }
+  if (config.env === "production" && !dependencies.governanceService) {
+    throw new Error(
+      "governance service dependencies are required in production",
+    );
+  }
+  if (config.env === "production" && !dependencies.governanceRateLimiter) {
+    throw new Error("governance rate-limit boundary is required in production");
+  }
 
   const app = express();
   app.disable("x-powered-by");
@@ -116,8 +137,158 @@ export function createApp(
       dependencies.operationalSummaryRepository,
     );
   }
+  if (
+    dependencies.auth &&
+    dependencies.governanceService &&
+    dependencies.governanceRateLimiter
+  ) {
+    mountGovernanceRoutes(
+      app,
+      config,
+      dependencies.auth,
+      dependencies.governanceService,
+      dependencies.governanceRateLimiter,
+    );
+  }
 
   return app;
+}
+
+function mountGovernanceRoutes(
+  app: express.Express,
+  config: ApiConfig,
+  auth: AuthDependencies,
+  governance: GovernanceService,
+  rateLimiter: GovernanceRateLimiter,
+): void {
+  app.post(
+    "/api/v1/governance/exports",
+    governanceRoute(async (request, response) => {
+      const session = await restoreSession(
+        readSessionCookie(request, auth),
+        auth,
+      );
+      if (!session) {
+        response.status(401).json({ error: "unauthenticated" });
+        return;
+      }
+      if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+        response.status(403).json({ error: "forbidden" });
+        return;
+      }
+      if (
+        !(await rateLimiter.consume({
+          principal: session.principal,
+          route: "export.create",
+        }))
+      ) {
+        response.status(429).json({ error: "rate_limited" });
+        return;
+      }
+
+      const result = await governance.requestExport(
+        session.principal,
+        request.body,
+      );
+      sendGovernanceResult(response, result, 202);
+    }),
+  );
+
+  app.get(
+    "/api/v1/governance/exports/:jobId",
+    governanceRoute(async (request, response) => {
+      const session = await restoreSession(
+        readSessionCookie(request, auth),
+        auth,
+      );
+      if (!session) {
+        response.status(401).json({ error: "unauthenticated" });
+        return;
+      }
+
+      const jobId = request.params.jobId;
+      if (typeof jobId !== "string" || !jobId) {
+        response.status(400).json({ error: "invalid_request" });
+        return;
+      }
+
+      const result = await governance.getExportStatus(session.principal, jobId);
+      sendGovernanceResult(response, result, 200);
+    }),
+  );
+
+  app.post(
+    "/api/v1/governance/action-emails",
+    governanceRoute(async (request, response) => {
+      const session = await restoreSession(
+        readSessionCookie(request, auth),
+        auth,
+      );
+      if (!session) {
+        response.status(401).json({ error: "unauthenticated" });
+        return;
+      }
+      if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+        response.status(403).json({ error: "forbidden" });
+        return;
+      }
+      if (
+        !(await rateLimiter.consume({
+          principal: session.principal,
+          route: "action_email.create",
+        }))
+      ) {
+        response.status(429).json({ error: "rate_limited" });
+        return;
+      }
+
+      const result = await governance.requestActionEmail(
+        session.principal,
+        request.body,
+      );
+      sendGovernanceResult(response, result, 202);
+    }),
+  );
+
+  app.get(
+    "/api/v1/governance/action-emails/:jobId",
+    governanceRoute(async (request, response) => {
+      const session = await restoreSession(
+        readSessionCookie(request, auth),
+        auth,
+      );
+      if (!session) {
+        response.status(401).json({ error: "unauthenticated" });
+        return;
+      }
+
+      const jobId = request.params.jobId;
+      if (typeof jobId !== "string" || !jobId) {
+        response.status(400).json({ error: "invalid_request" });
+        return;
+      }
+
+      const result = await governance.getActionEmailStatus(
+        session.principal,
+        jobId,
+      );
+      sendGovernanceResult(response, result, 200);
+    }),
+  );
+}
+
+function governanceRoute(
+  handler: express.RequestHandler,
+): express.RequestHandler {
+  return async (request, response, next) => {
+    try {
+      await handler(request, response, next);
+    } catch {
+      if (!response.headersSent) {
+        response.status(503).json({ error: "service_unavailable" });
+      }
+    }
+  };
 }
 
 function mountOperationalSummaryRoutes(
@@ -157,8 +328,10 @@ function mountOperationalSummaryRoutes(
           clusterId: query.clusterId,
           unitId,
           patientDetail: false,
+          phiExport: false,
           reportId: null,
           exportId: null,
+          actionId: null,
           admin: false,
         },
         auth,
@@ -312,8 +485,10 @@ function parsePolicyRequest(request: express.Request): PolicyRequest | null {
     clusterId: parsed.data.clusterId,
     unitId: parsed.data.unitId,
     patientDetail: parsed.data.patientDetail === "true",
+    phiExport: false,
     reportId: parsed.data.reportId ?? null,
     exportId: parsed.data.exportId ?? null,
+    actionId: null,
     admin: parsed.data.admin === "true",
   };
 }
@@ -380,6 +555,47 @@ function collectQueryArray(value: unknown): string[] | null {
     return value;
   }
   return null;
+}
+
+function hasGovernedMutationProtection(
+  request: express.Request,
+  allowedOrigin: string,
+): boolean {
+  return (
+    request.header("Origin") === allowedOrigin &&
+    request.header("x-aster-csrf") === "governed-mutation"
+  );
+}
+
+function sendGovernanceResult<TJob>(
+  response: express.Response,
+  result: { ok: true; job: TJob } | { ok: false; code: GovernanceResultCode },
+  successStatus: 200 | 202,
+): void {
+  if (result.ok) {
+    response.status(successStatus).json({ job: result.job });
+    return;
+  }
+
+  const status = governanceHttpStatus(result.code);
+  response.status(status).json({ error: result.code });
+}
+
+function governanceHttpStatus(code: GovernanceResultCode): number {
+  switch (code) {
+    case "invalid_request":
+      return 400;
+    case "forbidden":
+      return 403;
+    case "not_found":
+      return 404;
+    case "unsupported_filter":
+      return 422;
+    case "idempotency_conflict":
+      return 409;
+    case "service_unavailable":
+      return 503;
+  }
 }
 
 function publicPrincipal(principal: AuthenticatedSession["principal"]) {

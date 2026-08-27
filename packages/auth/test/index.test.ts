@@ -291,6 +291,144 @@ describe("canonical policy decision", () => {
       ),
     ).toEqual({ allowed: false, reason: "missing_permission" });
   });
+
+  it("keeps report export and action-email permissions distinct from dashboard access", () => {
+    expect(
+      decidePolicy(
+        principal({ permissions: ["dashboard.read"] }),
+        request({
+          action: "export.run",
+          reportId: "report-1",
+          exportId: "report-1",
+        }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+
+    expect(
+      decidePolicy(
+        principal({
+          permissions: ["dashboard.read", "export.run"],
+          scope: {
+            ...principal().scope,
+            reportIds: ["report-1"],
+            exportIds: ["report-1"],
+          },
+        }),
+        request({
+          action: "export.run",
+          reportId: "report-1",
+          exportId: "report-1",
+        }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+
+    expect(
+      decidePolicy(
+        principal({
+          permissions: ["dashboard.read", "report.read", "export.run"],
+          scope: {
+            ...principal().scope,
+            reportIds: ["report-1"],
+            exportIds: ["report-1"],
+          },
+        }),
+        request({
+          action: "export.run",
+          reportId: "report-1",
+          exportId: "report-1",
+        }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: true });
+
+    expect(
+      decidePolicy(
+        principal({
+          permissions: ["dashboard.read", "action.send"],
+          scope: { ...principal().scope, actionIds: ["email-owner"] },
+        }),
+        request({ action: "action.send", actionId: "email-owner" }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: true });
+  });
+
+  it("requires explicit PHI export permission and separate scope capability", () => {
+    expect(
+      decidePolicy(
+        principal({
+          permissions: ["dashboard.read", "report.read", "export.run"],
+          scope: {
+            ...principal().scope,
+            reportIds: ["patient-detail-export"],
+            exportIds: ["patient-detail-export"],
+            phiExport: false,
+          },
+        }),
+        request({
+          action: "export.run",
+          reportId: "patient-detail-export",
+          exportId: "patient-detail-export",
+          phiExport: true,
+        }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "missing_permission" });
+
+    expect(
+      decidePolicy(
+        principal({
+          permissions: [
+            "dashboard.read",
+            "report.read",
+            "export.run",
+            "phi_export.run",
+          ],
+          scope: {
+            ...principal().scope,
+            reportIds: ["patient-detail-export"],
+            exportIds: ["patient-detail-export"],
+            phiExport: false,
+          },
+        }),
+        request({
+          action: "export.run",
+          reportId: "patient-detail-export",
+          exportId: "patient-detail-export",
+          phiExport: true,
+        }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: false, reason: "phi_export_denied" });
+
+    expect(
+      decidePolicy(
+        principal({
+          permissions: [
+            "dashboard.read",
+            "report.read",
+            "export.run",
+            "phi_export.run",
+          ],
+          scope: {
+            ...principal().scope,
+            reportIds: ["patient-detail-export"],
+            exportIds: ["patient-detail-export"],
+            phiExport: true,
+          },
+        }),
+        request({
+          action: "export.run",
+          reportId: "patient-detail-export",
+          exportId: "patient-detail-export",
+          phiExport: true,
+        }),
+        rolePolicy(),
+      ),
+    ).toEqual({ allowed: true });
+  });
 });
 
 function principal(overrides: Partial<Principal> = {}): Principal {
@@ -304,8 +442,10 @@ function principal(overrides: Partial<Principal> = {}): Principal {
         { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
       ],
       patientDetail: false,
+      phiExport: false,
       reportIds: ["m2-command"],
       exportIds: [],
+      actionIds: [],
       admin: false,
     },
     ...overrides,
@@ -321,6 +461,8 @@ function request(overrides: Partial<PolicyRequest> = {}): PolicyRequest {
     patientDetail: false,
     reportId: null,
     exportId: null,
+    actionId: null,
+    phiExport: false,
     admin: false,
     ...overrides,
   };
