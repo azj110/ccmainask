@@ -43,6 +43,7 @@
     "validate:product-truth": "node scripts/validate-product-truth.mjs"
   },
   "devDependencies": {
+    "@aws-sdk/client-sts": "3.1119.0",
     "@axe-core/playwright": "4.10.2",
     "@eslint/js": "9.34.0",
     "@playwright/test": "1.62.1",

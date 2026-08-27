@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
+import { Buffer } from "node:buffer";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,11 @@ const passwordHashPattern =
   /^scrypt:v1:16384:8:1:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]{86}$/;
 const emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const itemNamePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const transactWriteMaxItems = 100;
+const dynamodbItemMaxBytes = 400 * 1024;
+const transactWriteMaxBytes = 4 * 1024 * 1024;
+const bootstrapItemSizeLimitBytes = 350 * 1024;
+const bootstrapTransactionSizeLimitBytes = Math.floor(3.5 * 1024 * 1024);
 
 export function generateBootstrapPayload(input) {
   assertNoSensitiveFields(input);
@@ -27,8 +33,9 @@ export function generateBootstrapPayload(input) {
     "userIds",
   );
   const governanceConfig = validateGovernanceConfig(input.governanceConfig);
-  const authWrites = users.map((user) => ({
-    PutRequest: {
+  const authWrites = users.flatMap((user) => [
+    {
+      TableName: authTableName,
       Item: {
         pk: `USER#USERNAME#${canonicalUsername(user.username)}`,
         sk: "CREDENTIAL",
@@ -36,22 +43,29 @@ export function generateBootstrapPayload(input) {
         username: canonicalUsername(user.username),
         passwordHash: user.passwordHash,
         principal: user.principal,
-        gsi1pk: `USER#ID#${user.principal.userId}`,
-        gsi1sk: "CREDENTIAL",
       },
     },
-  }));
+    {
+      TableName: authTableName,
+      Item: {
+        pk: `USER#ID#${user.principal.userId}`,
+        sk: "PRINCIPAL",
+        entityType: "user_principal",
+        principal: user.principal,
+      },
+    },
+  ]);
   const governanceWrites = [
     ...governanceConfig.exports.map((config) => configItem("export", config)),
     ...governanceConfig.actionEmails.map((config) =>
       configItem("action_email", config),
     ),
-  ].map((Item) => ({ PutRequest: { Item } }));
+  ].map((Item) => ({ TableName: governanceConfigTableName, Item }));
 
-  const requestItems = {
-    [authTableName]: authWrites,
-    [governanceConfigTableName]: governanceWrites,
-  };
+  const transactWritePayload = transactWritePayloadFor([
+    ...authWrites,
+    ...governanceWrites,
+  ]);
   return {
     schemaVersion: "aster-dynamodb-bootstrap/v1",
     stage,
@@ -59,13 +73,15 @@ export function generateBootstrapPayload(input) {
       authTableName,
       governanceConfigTableName,
     },
-    batchWritePayloadChunks: batchWritePayloadChunks(requestItems),
+    transactWritePayload,
     metadata: {
-      userCount: authWrites.length,
+      userCount: users.length,
+      authRecordCount: authWrites.length,
       governanceConfigCount: governanceWrites.length,
       containsPlaintextPassword: false,
       containsRecipientAddress: false,
-      unprocessedItemRetryRequired: true,
+      transactionalApplicationRequired: true,
+      unprocessedItemRetryRequired: false,
     },
   };
 }
@@ -99,12 +115,47 @@ export async function writePayloadToUserPath(
       "bootstrap output must not be written inside the Git worktree",
     );
   }
+  assertBootstrapPayloadSize(payload);
   await mkdir(path.dirname(resolved), { recursive: true });
   await writeFile(resolved, `${JSON.stringify(payload, null, 2)}\n`, {
     flag: "wx",
     mode: 0o600,
   });
   return resolved;
+}
+
+export function assertBootstrapPayloadSize(payload) {
+  const transactItems = arrayOf(
+    payload.TransactItems ?? payload.transactWritePayload?.TransactItems,
+    "TransactItems",
+  );
+  if (transactItems.length > transactWriteMaxItems) {
+    throw new Error(
+      `bootstrap transaction payload has ${transactItems.length} actions and exceeds DynamoDB TransactWriteItems limit of ${transactWriteMaxItems}`,
+    );
+  }
+
+  for (const [index, entry] of transactItems.entries()) {
+    const item = entry?.Put?.Item;
+    if (!item || typeof item !== "object") {
+      throw new Error("bootstrap transaction entries must contain Put.Item");
+    }
+    const itemBytes = byteLengthOfDeterministicJson(item);
+    if (itemBytes > bootstrapItemSizeLimitBytes) {
+      throw new Error(
+        `bootstrap payload item ${index + 1} exceeds 350 KiB offline safety limit; DynamoDB item hard limit is ${formatKiB(dynamodbItemMaxBytes)}`,
+      );
+    }
+  }
+
+  const transactionBytes = byteLengthOfDeterministicJson({
+    TransactItems: transactItems,
+  });
+  if (transactionBytes > bootstrapTransactionSizeLimitBytes) {
+    throw new Error(
+      `bootstrap transaction payload exceeds 3.5 MiB offline safety limit; DynamoDB TransactWriteItems hard limit is ${formatMiB(transactWriteMaxBytes)}`,
+    );
+  }
 }
 
 function validateUser(user) {
@@ -330,18 +381,36 @@ function scopeKey(scope) {
   return `ORG#${scope.orgId}#CLUSTER#${scope.clusterId}#UNIT#${scope.unitId}`;
 }
 
-function batchWritePayloadChunks(requestItemsByTable) {
-  const chunks = [];
-  for (const [tableName, writes] of Object.entries(requestItemsByTable)) {
-    for (let index = 0; index < writes.length; index += 25) {
-      chunks.push({
-        RequestItems: {
-          [tableName]: writes.slice(index, index + 25),
-        },
-      });
-    }
+function transactWritePayloadFor(writes) {
+  if (writes.length > transactWriteMaxItems) {
+    throw new Error(
+      `bootstrap payload requires ${writes.length} writes and cannot be represented as one DynamoDB transaction`,
+    );
   }
-  return chunks;
+  const payload = {
+    TransactItems: writes.map(({ TableName, Item }) => ({
+      Put: {
+        TableName,
+        Item,
+        ConditionExpression:
+          "attribute_not_exists(pk) AND attribute_not_exists(sk)",
+      },
+    })),
+  };
+  assertBootstrapPayloadSize(payload);
+  return payload;
+}
+
+function byteLengthOfDeterministicJson(value) {
+  return Buffer.byteLength(JSON.stringify(sortJson(value)), "utf8");
+}
+
+function formatKiB(bytes) {
+  return `${Math.floor(bytes / 1024)} KiB`;
+}
+
+function formatMiB(bytes) {
+  return `${bytes / 1024 / 1024} MiB`;
 }
 
 function assertUnique(values, label) {
