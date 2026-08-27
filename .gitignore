@@ -38,4 +38,5 @@ patient*
 
 !docs/product_truth/requirement_ledger.csv
 !docs/product_truth/interaction_ledger.csv
+!docs/product_truth/m5_interaction_implementation_ledger.csv
 !docs/product_truth/source_evidence_manifest.csv
