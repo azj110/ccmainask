@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@aster/auth": "0.1.0",
-    "@aster/contracts": "0.1.0"
+    "@aster/contracts": "0.1.0",
+    "@aster/data": "0.1.0"
   }
 }

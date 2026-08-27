@@ -11,8 +11,32 @@ describe("Layer 1 semantic foundation", () => {
       "003_governed_metric_api_views.sql",
       "004_audit_config_objects.sql",
       "005_least_privilege_grants.sql",
+      "006_m4_hitech_operational_summary.sql",
     ]);
-    expect(result.metricContracts).toEqual(["D1", "D9", "G3", "U15"]);
+    expect(result.metricContracts).toEqual([
+      "D1",
+      "D9",
+      "G3",
+      "U1",
+      "U15",
+      "U2",
+      "U3",
+    ]);
+    expect(result.operationalSummaryMetricIds).toEqual([
+      "U1",
+      "U2",
+      "U3",
+      "U15",
+    ]);
+    expect(result.operationalSummaryPrivacyClass).toBe("AGGREGATE_ONLY");
+    expect(result.operationalSummaryPatientColumnHits).toEqual([]);
+    expect(result.operationalSummaryUnsupportedFilterMode).toBe("FAIL_CLOSED");
+    expect(result.operationalSummaryPetPreAggregatedBeforeCapabilityJoin).toBe(
+      true,
+    );
+    expect(result.operationalSummaryPetAmbiguityFailsClosed).toBe(true);
+    expect(result.operationalSummaryFreshnessUsesSeverityRank).toBe(true);
+    expect(result.operationalSummaryFreshnessNoLexicalCollapse).toBe(true);
     expect(result.blockedMetricIds).toEqual(
       expect.arrayContaining(["G1", "X1", "X4"]),
     );

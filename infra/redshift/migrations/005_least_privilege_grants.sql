@@ -3,7 +3,8 @@
 grant usage on schema aster_cc to role aster_cc_read_aggregate;
 grant select on
     aster_cc.v_api_op_footfall_hitech_day,
-    aster_cc.v_api_pet_visibility_hitech_day
+    aster_cc.v_api_pet_visibility_hitech_day,
+    aster_cc.v_api_operational_summary_hitech_unit_day
 to role aster_cc_read_aggregate;
 
 grant usage on schema aster_cc to role aster_cc_read_patient_detail;

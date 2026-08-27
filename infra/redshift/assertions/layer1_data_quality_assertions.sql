@@ -34,6 +34,30 @@ from aster_cc.bridge_unit_service_capability
 where effective_end_date is not null
   and effective_end_date < effective_start_date;
 
+-- ASSERTION: DQ_PET_CAPABILITY_EFFECTIVE_OVERLAP
+select
+    a.unit_key,
+    a.service_code,
+    a.effective_start_date,
+    a.effective_end_date,
+    b.effective_start_date as overlapping_start_date,
+    b.effective_end_date as overlapping_end_date
+from aster_cc.bridge_unit_service_capability a
+join aster_cc.bridge_unit_service_capability b
+    on b.unit_key = a.unit_key
+   and b.service_code = a.service_code
+   and b.effective_start_date > a.effective_start_date
+   and b.effective_start_date <= coalesce(a.effective_end_date, '9999-12-31'::date)
+   and coalesce(b.effective_end_date, '9999-12-31'::date) >= a.effective_start_date
+where a.service_code = 'PET';
+
+-- ASSERTION: DQ_PET_CAPABILITY_EFFECTIVE_DUPLICATE
+select unit_key, service_code, effective_start_date, effective_end_date, count(*) as duplicate_count
+from aster_cc.bridge_unit_service_capability
+where service_code = 'PET'
+group by unit_key, service_code, effective_start_date, effective_end_date
+having count(*) > 1;
+
 -- ASSERTION: DQ_EFFECTIVE_DATES_TARGETS
 select metric_id, period_start_date, period_end_date
 from aster_cc.metric_targets
@@ -84,7 +108,7 @@ from (
     union all
     select source_entity, freshness_status from aster_cc.fact_pet_day_scope
 ) statuses
-where freshness_status not in ('CURRENT', 'LATE', 'STALE', 'SOURCE_BLOCKED', 'TARGET_NOT_CONFIGURED', 'NOT_ELIGIBLE');
+where freshness_status not in ('CURRENT', 'PARTIAL', 'LATE', 'STALE', 'SOURCE_BLOCKED', 'TARGET_NOT_CONFIGURED', 'NOT_ELIGIBLE');
 
 -- ASSERTION: DQ_LOST_REASON_RAW_PRESERVED
 select lost_reason_key, raw_lost_reason
@@ -106,3 +130,39 @@ join (
     group by event_date
 ) f on f.event_date = s.event_date
 where abs(s.source_count - f.serving_count) > 0;
+
+-- ASSERTION: DQ_M4_OPERATIONAL_SUMMARY_EXACT_METRIC_IDS
+select metric_id
+from aster_cc.v_api_operational_summary_hitech_unit_day
+where metric_id not in ('U1', 'U2', 'U3', 'U15');
+
+-- ASSERTION: DQ_M4_OPERATIONAL_SUMMARY_AGGREGATE_PRIVACY
+select metric_id, privacy_class
+from aster_cc.v_api_operational_summary_hitech_unit_day
+where privacy_class <> 'AGGREGATE_ONLY';
+
+-- ASSERTION: DQ_M4_OPERATIONAL_SUMMARY_DENOMINATOR_SAFETY
+select metric_id, event_date, unit_key
+from aster_cc.v_api_operational_summary_hitech_unit_day
+where metric_id in ('U1', 'U15')
+  and denominator = 0
+  and metric_value is not null;
+
+-- ASSERTION: DQ_M4_OPERATIONAL_SUMMARY_PET_CAPABILITY
+select metric_id, event_date, unit_key, pet_capability
+from aster_cc.v_api_operational_summary_hitech_unit_day
+where metric_id = 'U15'
+  and pet_capability not in ('enabled', 'not_eligible', 'not_configured');
+
+-- ASSERTION: DQ_M4_OPERATIONAL_SUMMARY_U15_GOVERNED_NULLS
+select metric_id, event_date, unit_key, freshness_status, numerator, denominator, metric_value
+from aster_cc.v_api_operational_summary_hitech_unit_day
+where metric_id = 'U15'
+  and freshness_status in ('SOURCE_BLOCKED', 'TARGET_NOT_CONFIGURED', 'NOT_ELIGIBLE')
+  and (numerator is not null or denominator is not null or metric_value is not null);
+
+-- ASSERTION: DQ_M4_OPERATIONAL_SUMMARY_HITECH_SOURCE_TRUTH
+select metric_id, event_date, unit_key, source_filter
+from aster_cc.v_api_operational_summary_hitech_unit_day
+where unit_key <> 'HITECH'
+   or source_filter <> 'HITECH CITY';

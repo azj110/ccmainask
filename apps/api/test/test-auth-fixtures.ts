@@ -204,7 +204,12 @@ class InMemorySessionRepository implements SessionRepository {
 async function createUsers(): Promise<Map<string, UserCredential>> {
   const passwordHash = await hashPassword(fixturePassphrase);
   const users = new Map<string, UserCredential>();
-  const unlockedUsers = ["unit.operator", "expired.user", "revoked.user"];
+  const unlockedUsers = [
+    "unit.operator",
+    "expired.user",
+    "revoked.user",
+    "no.dashboard",
+  ];
 
   for (const username of unlockedUsers) {
     users.set(username, {
@@ -228,10 +233,11 @@ function createPrincipal(username: string): Principal {
     userId: username === "unit.operator" ? "user-unit" : username,
     displayName: "Test Operator",
     roleId: "unit_operator",
-    permissions: ["dashboard.read"],
+    permissions: username === "no.dashboard" ? [] : ["dashboard.read"],
     scope: {
       authorizedUnits: [
         { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
+        { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
       ],
       patientDetail: false,
       reportIds: ["m2-command"],

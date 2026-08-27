@@ -43,7 +43,7 @@
       "evidence_ids": ["E004", "E007", "E008"]
     },
     {
-      "metric_ids": ["G3", "U15", "D9"],
+      "metric_ids": ["G3", "D9"],
       "view_name": "aster_cc.v_api_pet_visibility_hitech_day",
       "status": "FOUNDATION_TRACER",
       "grain": "day, group, cluster, unit, doctor, service line, CTI bucket",
@@ -63,6 +63,39 @@
         "not_configured_status": "TARGET_NOT_CONFIGURED",
         "not_capable_status": "NOT_ELIGIBLE"
       }
+    },
+    {
+      "metric_ids": ["U1", "U2", "U3", "U15"],
+      "view_name": "aster_cc.v_api_operational_summary_hitech_unit_day",
+      "status": "FOUNDATION_TRACER",
+      "grain": "day, org, cluster, unit, metric",
+      "numerator": "U1 admission_count; U2 admission_count; U3 op_billed_count; U15 PET converted count gated by effective PET capability.",
+      "denominator": "U1 op_billed_count; U15 PET advised count gated by effective PET capability; U2 and U3 carry null denominator.",
+      "mathematical_constraints": [
+        "exact metric IDs U1, U2, U3, U15",
+        "U1 and U15 divide by nullif(denominator, 0)",
+        "privacy_class = AGGREGATE_ONLY",
+        "no row-level identifiers"
+      ],
+      "privacy_class": "AGGREGATE_ONLY",
+      "source_dependencies": [
+        "fact_op_consult_day_scope",
+        "fact_admission_day_scope",
+        "fact_pet_day_scope",
+        "bridge_unit_service_capability"
+      ],
+      "evidence_ids": ["E004", "E005", "E007", "E008"],
+      "unsupported_filter_mode": "FAIL_CLOSED",
+      "filter_support": {
+        "payorIds": "unsupported unless empty",
+        "payorGroupIds": "unsupported unless empty",
+        "caseMix": "only All is supported"
+      },
+      "target_behavior": {
+        "api_response_target": "not present in OperationalSummaryResponse",
+        "not_configured_semantics": "do not fabricate target values"
+      },
+      "live_execution_status": "UNAVAILABLE_IN_ISOLATED_WORKTREE"
     }
   ],
   "patient_detail_contract": {

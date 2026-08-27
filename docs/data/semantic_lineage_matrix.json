@@ -175,21 +175,21 @@
       "metric_id": "U1",
       "status": "FOUNDATION-LEDGERED",
       "evidence_ids": ["E004"],
-      "serving_contract_status": "TBD",
+      "serving_contract_status": "FOUNDATION_TRACER",
       "blocked_decision": null
     },
     {
       "metric_id": "U2",
       "status": "FOUNDATION-LEDGERED",
       "evidence_ids": ["E004"],
-      "serving_contract_status": "TBD",
+      "serving_contract_status": "FOUNDATION_TRACER",
       "blocked_decision": null
     },
     {
       "metric_id": "U3",
       "status": "FOUNDATION-LEDGERED",
       "evidence_ids": ["E004"],
-      "serving_contract_status": "TBD",
+      "serving_contract_status": "FOUNDATION_TRACER",
       "blocked_decision": null
     },
     {
