@@ -1,0 +1,75 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { createDefaultShellState } from "../../shell/url-state.js";
+import { FeatureSurfaceOutlet } from "./FeatureSurfaceOutlet.js";
+
+const REFERENCE_NOW = new Date("2026-08-27T00:00:00+05:30");
+
+function renderView(
+  view: "compliance" | "conversion" | "advised" | "pipeline" | "slm",
+) {
+  return renderToStaticMarkup(
+    <FeatureSurfaceOutlet
+      state={{
+        ...createDefaultShellState(REFERENCE_NOW),
+        view,
+      }}
+    />,
+  );
+}
+
+describe("FeatureSurfaceOutlet", () => {
+  it("renders the authoritative compliance shell hierarchy without governed rows", () => {
+    const html = renderView("compliance");
+
+    expect(html).toContain("Point in Time");
+    expect(html).toContain("Trendline");
+    expect(html).toContain("Detailed Compliance Report");
+    expect(html).toContain("Coordinator Compliance Report");
+    expect(html).toContain("Capture, not billed");
+    expect(html).toContain("Billed, not captured");
+    expect(html).toContain("Not configured");
+    expect(html).toContain("Department drill unavailable");
+  });
+
+  it("renders the authoritative conversion shell hierarchy and safe controls", () => {
+    const html = renderView("conversion");
+
+    expect(html).toContain("Conversion report");
+    expect(html).toContain("Choose columns");
+    expect(html).toContain("Lead Lost Details");
+    expect(html).toContain("Lead Source");
+    expect(html).toContain("Conversion - Admission");
+    expect(html).toContain("Conversion - OPP");
+  });
+
+  it("renders the authoritative advised shell hierarchy and service cards", () => {
+    const html = renderView("advised");
+
+    expect(html).toContain("Service-Level Advisory");
+    expect(html).toContain("Department and Doctor Advices Report");
+    expect(html).toContain("Top 5 Advised Procedures and Surgeries");
+    expect(html).toContain("Top 5 Diagnosis");
+    expect(html).toContain("OP to IP");
+    expect(html).toContain("OP to Pharmacy");
+  });
+
+  it("renders the authoritative pipeline shell hierarchy and detail entry points", () => {
+    const html = renderView("pipeline");
+
+    expect(html).toContain("Pipeline Value");
+    expect(html).toContain("Lead age distribution");
+    expect(html).toContain("Challenge-wise pipeline");
+    expect(html).toContain("SLM-wise pipeline");
+    expect(html).toContain("full UHID detail");
+  });
+
+  it("renders the authoritative slm shell hierarchy and full-detail buttons", () => {
+    const html = renderView("slm");
+
+    expect(html).toContain("Output Metrics");
+    expect(html).toContain("Input Metrics");
+    expect(html).toContain("Detailed SLM Conversion Report");
+    expect(html).toContain("Full Detail View");
+  });
+});

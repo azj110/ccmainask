@@ -20,6 +20,15 @@
 - Parent synth correction: ECS deployments now set `MinimumHealthyPercent=100` and `MaximumPercent=200`; focused CDK assertion added.
 - Final high review found three blockers: timed readiness left Redshift work detached, login threshold contention could 500, and config identifiers allowed free text into SQS. Bounded corrections landed with focused tests; final independent delta review: PASS.
 
+## M5 partition-2 feature interaction surfaces - 2026-08-27
+
+- RED: route component and Playwright tests failed before Compliance, Conversion, Advised, Pipeline, and SLM surfaces existed.
+- GREEN: source-faithful non-data interaction shells implemented with React/CSS only; governed rows, PHI detail, targets, exports, and actions remain unavailable.
+- Parent full CI: `188` unit, `85` integration, `20` E2E, and `4` accessibility tests passed; product truth `204/204`; secret/dependency findings `0`; lint, typecheck, format, build, and diff checks passed.
+- Independent high review: FAIL on new-column sort direction, four overstated doctor drills, stale advised drill state, missing Pipeline mode evidence, and modal title mismatches.
+- Corrections: new columns default descending; no-real-row sorting and unavailable drills are `partial`; service switch collapses prior drill; Pipeline mode has direct E2E; source modal titles/punctuation restored without data.
+- Final independent delta review: PASS. Ledger changed exactly `31` frontend-feature rows: `7` conforming and `24` partial. Global status is `25` conforming, `128` missing, `51` partial; no parity/UAT/live-data claim.
+
 ## M5 partition-1 shell correction - 2026-08-27
 
 - RED command: `npm.cmd exec -- vitest run apps/web/src/shell/url-state.test.ts apps/web/src/App.test.tsx`

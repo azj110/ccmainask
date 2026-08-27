@@ -38,3 +38,21 @@ test("date dialog has no automated accessibility violations when opened", async 
 
   expect(results.violations).toEqual([]);
 });
+
+test("feature dialogs have no automated accessibility violations when opened", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expectLoginScreen(page);
+  await loginAndWaitForSummary(page);
+
+  await page.getByRole("button", { name: "Compliance" }).click();
+  await page.getByRole("button", { name: "Capture, not billed" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Recon — captured but not billed" }),
+  ).toBeVisible();
+
+  const results = await new AxeBuilder({ page }).analyze();
+
+  expect(results.violations).toEqual([]);
+});

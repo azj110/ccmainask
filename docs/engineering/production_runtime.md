@@ -59,7 +59,7 @@ The API image builds only `apps/api` and the runtime package closure. The runtim
 - Parent final gates: `230` unit tests, `90` integration tests, `16` Playwright E2E, `3` accessibility tests, and `13` CDK tests passed; lint, typecheck, format, builds, product truth, secret scan, dependency audit, and diff checks passed.
 - Browser regression: `16` Playwright E2E and `3` accessibility tests passed; no listener remained on port `4183`.
 - Offline CDK synth: false and runtime modes for nonprod and prod exited `0` using placeholder-format context only; no AWS API call occurred. Runtime deployments require the real external inputs below.
-- Docker build: `docker build --pull=false -t aster-command-center:runtime-test .` exited `0` with image manifest list `sha256:3fc362789818e6348cf00938ddb7503544211d34fd2278d52e18691acbc80f11`.
+- Final combined Docker build: `docker build --pull=false -t aster-command-center:runtime-final .` exited `0` with image manifest list `sha256:77195faf965a12d1ae42775f2222025baa4c742d774ba97500ce94f7048d3ae5`.
 - Fail-fast run: the image without production environment exited `1` with `APP_RELEASE_ID is required in production`; no listener started.
 - Image inspection: user is `node`; command is direct `node apps/api/dist/server.js`; AWS SDK resolves from production `node_modules`; runtime tests/source, web dist, and CDK files are absent.
 - No config-valid container was started because readiness would call AWS dependencies; live AWS access was explicitly out of scope.
