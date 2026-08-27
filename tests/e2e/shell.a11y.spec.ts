@@ -24,3 +24,17 @@ test("authenticated populated summary has no automated accessibility violations"
 
   expect(results.violations).toEqual([]);
 });
+
+test("date dialog has no automated accessibility violations when opened", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expectLoginScreen(page);
+  await loginAndWaitForSummary(page);
+  await page.getByRole("button", { name: "Date range" }).click();
+  await expect(page.getByRole("dialog", { name: "Date range" })).toBeVisible();
+
+  const results = await new AxeBuilder({ page }).analyze();
+
+  expect(results.violations).toEqual([]);
+});

@@ -1,20 +1,23 @@
 import { SHELL_AUTHORITY, SHELL_CLUSTERS, SHELL_UNITS } from "./authority.js";
+import { createDefaultDateState, defaultPeriodForDatePreset } from "./date.js";
 import type {
-  BasisKey,
   CaseMixKey,
+  ChallengeKey,
+  DatePresetKey,
   DepartmentKey,
+  LeadAgeKey,
   PeriodKey,
   PayorKey,
+  RoutePayorKey,
+  ShellAuthority,
   ShellCluster,
   ShellDoctor,
-  ScopeLevel,
-  ServiceLineKey,
-  ShellAuthority,
   ShellHistoryState,
   ShellScopeSelection,
   ShellUnit,
   ShellUrlState,
   ShellView,
+  ScopeLevel,
 } from "./types.js";
 
 const VIEWS = new Set<ShellView>([
@@ -24,6 +27,8 @@ const VIEWS = new Set<ShellView>([
   "advised",
   "pipeline",
   "slm",
+  "reports",
+  "settings",
   "doctor",
 ]);
 const SCOPE_LEVELS = new Set<ScopeLevel>([
@@ -33,38 +38,77 @@ const SCOPE_LEVELS = new Set<ScopeLevel>([
   "doctor",
 ]);
 const PERIODS = new Set<PeriodKey>(["MTD", "QTD", "YTD", "CUSTOM"]);
+const DATE_PRESETS = new Set<DatePresetKey>([
+  "custom-range",
+  "today",
+  "yesterday",
+  "last-7-days",
+  "last-30-days",
+  "this-month",
+  "last-month",
+  "this-quarter",
+  "this-year",
+]);
 const PAYORS = new Set<PayorKey>(["all", "cti", "non-cti"]);
 const CASE_MIXES = new Set<CaseMixKey>(["all", "medical", "surgical"]);
-const BASES = new Set<BasisKey>(["advised", "op"]);
-const DEPARTMENTS = new Set<DepartmentKey>([
+const DEPARTMENTS = new Set<DepartmentKey>(["all"]);
+const ROUTE_PAYORS = new Set<RoutePayorKey>([
   "all",
-  "medicine",
-  "surgery",
-  "cardiology",
+  "cash-self-pay",
+  "ehs",
+  "cghs",
+  "aarogyasri",
+  "tpa-star-health",
 ]);
-const SERVICE_LINES = new Set<ServiceLineKey>(["all", "slm-alpha", "slm-beta"]);
+const LEAD_AGES = new Set<LeadAgeKey>([
+  "all",
+  "0-1-day",
+  "2-7-days",
+  "8-14-days",
+  "14-days-1-month",
+  "more-than-1-month",
+]);
+const CHALLENGES = new Set<ChallengeKey>([
+  "all",
+  "no-decision-yet",
+  "not-marked",
+  "surgery-date-set",
+  "awaiting-test-results",
+  "awaiting-tpa-approvals",
+  "under-mm",
+]);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const DEFAULT_CLUSTER_ID = SHELL_CLUSTERS[0]?.id ?? null;
 const DEFAULT_UNIT_ID = SHELL_UNITS[0]?.id ?? null;
 
-export const DEFAULT_SHELL_STATE: ShellUrlState = {
-  view: "overview",
-  scopeLevel: "unit",
-  cluster: DEFAULT_CLUSTER_ID,
-  unit: DEFAULT_UNIT_ID,
-  doctor: null,
-  period: "MTD",
-  from: "2026-07-01",
-  to: "2026-07-04",
-  payor: "all",
-  payorIds: [],
-  payorGroupIds: [],
-  caseMix: "all",
-  basis: "advised",
-  department: "all",
-  serviceLine: "all",
+type ParseShellOptions = {
+  defaultState?: ShellUrlState;
 };
+
+export function createDefaultShellState(now: Date = new Date()): ShellUrlState {
+  return {
+    view: "overview",
+    scopeLevel: "unit",
+    cluster: DEFAULT_CLUSTER_ID,
+    unit: DEFAULT_UNIT_ID,
+    doctor: null,
+    comparison: "mom",
+    payor: "all",
+    payorIds: [],
+    payorGroupIds: [],
+    caseMix: "all",
+    basis: "advised",
+    department: "all",
+    filterDoctor: null,
+    filterPayor: "all",
+    filterLeadAge: "all",
+    filterChallenge: "all",
+    ...createDefaultDateState(now),
+  };
+}
+
+export const DEFAULT_SHELL_STATE: ShellUrlState = createDefaultShellState();
 
 export const DEFAULT_HISTORY_STATE: ShellHistoryState = {
   backView: null,
@@ -92,6 +136,14 @@ function isDate(value: string | null): value is string {
   );
 }
 
+function parseViewParam(value: string | null): ShellView {
+  if (value === "command") {
+    return "overview";
+  }
+
+  return isAllowed(value, VIEWS) ? value : DEFAULT_SHELL_STATE.view;
+}
+
 function parseRepeatedValues(values: string[]): string[] {
   const normalized: string[] = [];
 
@@ -106,14 +158,6 @@ function parseRepeatedValues(values: string[]): string[] {
   }
 
   return normalized;
-}
-
-function getDefaultClusterId(authority: ShellAuthority): string | null {
-  return authority.clusters[0]?.id ?? DEFAULT_CLUSTER_ID;
-}
-
-function getDefaultUnitId(authority: ShellAuthority): string | null {
-  return authority.clusters[0]?.units[0]?.id ?? DEFAULT_UNIT_ID;
 }
 
 function getClusters(authority: ShellAuthority): ShellCluster[] {
@@ -163,20 +207,25 @@ function findDoctor(
   return getDoctors(authority).find((doctor) => doctor.id === doctorId) ?? null;
 }
 
-function defaultScope(authority: ShellAuthority): ShellScopeSelection {
+function createDefaultScope(
+  authority: ShellAuthority,
+  defaultState: ShellUrlState,
+): ShellScopeSelection {
   return {
-    scopeLevel: DEFAULT_SHELL_STATE.scopeLevel,
-    cluster: getDefaultClusterId(authority),
-    unit: getDefaultUnitId(authority),
-    doctor: DEFAULT_SHELL_STATE.doctor,
+    scopeLevel: "unit",
+    cluster: authority.clusters[0]?.id ?? defaultState.cluster,
+    unit: authority.clusters[0]?.units[0]?.id ?? defaultState.unit,
+    doctor: null,
   };
 }
 
 function normalizeScopeSelection(
   selection: ShellScopeSelection,
   authority: ShellAuthority,
+  defaultState: ShellUrlState,
 ): ShellScopeSelection {
-  const nextScope = { ...defaultScope(authority), ...selection };
+  const fallback = createDefaultScope(authority, defaultState);
+  const nextScope = { ...fallback, ...selection };
 
   if (nextScope.scopeLevel === "group") {
     return {
@@ -190,7 +239,7 @@ function normalizeScopeSelection(
   const cluster = findCluster(authority, nextScope.cluster);
 
   if (!cluster) {
-    return defaultScope(authority);
+    return fallback;
   }
 
   if (nextScope.scopeLevel === "cluster") {
@@ -205,14 +254,14 @@ function normalizeScopeSelection(
   const unit = findUnit(authority, nextScope.unit);
 
   if (!unit || unit.clusterId !== cluster.id) {
-    return defaultScope(authority);
+    return fallback;
   }
 
   if (nextScope.scopeLevel === "doctor") {
     const doctor = findDoctor(authority, nextScope.doctor);
 
     if (!doctor || doctor.unitId !== unit.id) {
-      return defaultScope(authority);
+      return fallback;
     }
 
     return {
@@ -234,15 +283,52 @@ function normalizeScopeSelection(
 function normalizeDateRange(
   from: string,
   to: string,
+  defaultState: ShellUrlState,
 ): Pick<ShellUrlState, "from" | "to"> {
   if (from > to) {
     return {
-      from: DEFAULT_SHELL_STATE.from,
-      to: DEFAULT_SHELL_STATE.to,
+      from: defaultState.from,
+      to: defaultState.to,
     };
   }
 
   return { from, to };
+}
+
+function hasRoutePayorFilter(view: ShellView): boolean {
+  return view === "conversion" || view === "pipeline" || view === "slm";
+}
+
+function hasLeadAgeFilter(view: ShellView): boolean {
+  return view === "pipeline";
+}
+
+function hasChallengeFilter(view: ShellView): boolean {
+  return view === "pipeline";
+}
+
+function normalizeViewFilters(
+  state: ShellUrlState,
+  defaultState: ShellUrlState,
+): ShellUrlState {
+  return {
+    ...state,
+    period:
+      state.datePreset === "custom-range"
+        ? "CUSTOM"
+        : defaultPeriodForDatePreset(state.datePreset),
+    department: defaultState.department,
+    filterDoctor: defaultState.filterDoctor,
+    filterPayor: hasRoutePayorFilter(state.view)
+      ? state.filterPayor
+      : defaultState.filterPayor,
+    filterLeadAge: hasLeadAgeFilter(state.view)
+      ? state.filterLeadAge
+      : defaultState.filterLeadAge,
+    filterChallenge: hasChallengeFilter(state.view)
+      ? state.filterChallenge
+      : defaultState.filterChallenge,
+  };
 }
 
 export function transitionScopeLevel(
@@ -250,13 +336,14 @@ export function transitionScopeLevel(
   nextScopeLevel: ScopeLevel,
   authority: ShellAuthority,
 ): ShellScopeSelection {
+  const defaultScope = createDefaultScope(authority, DEFAULT_SHELL_STATE);
   const nextSelection = { ...selection, scopeLevel: nextScopeLevel };
   const currentDoctor = findDoctor(authority, nextSelection.doctor);
   const currentUnit = findUnit(authority, nextSelection.unit);
   const currentCluster =
     findCluster(authority, nextSelection.cluster) ??
     (currentUnit ? findCluster(authority, currentUnit.clusterId) : null) ??
-    findCluster(authority, getDefaultClusterId(authority));
+    findCluster(authority, defaultScope.cluster);
 
   if (nextScopeLevel === "group") {
     return {
@@ -268,7 +355,7 @@ export function transitionScopeLevel(
   }
 
   if (!currentCluster) {
-    return defaultScope(authority);
+    return defaultScope;
   }
 
   if (nextScopeLevel === "cluster") {
@@ -283,11 +370,10 @@ export function transitionScopeLevel(
   const currentUnitInCluster =
     currentUnit && currentUnit.clusterId === currentCluster.id
       ? currentUnit
-      : (currentCluster.units[0] ??
-        findUnit(authority, getDefaultUnitId(authority)));
+      : (currentCluster.units[0] ?? findUnit(authority, defaultScope.unit));
 
   if (!currentUnitInCluster) {
-    return defaultScope(authority);
+    return defaultScope;
   }
 
   if (nextScopeLevel === "unit") {
@@ -305,7 +391,7 @@ export function transitionScopeLevel(
       : (currentUnitInCluster.doctors[0] ?? null);
 
   if (!currentDoctorInUnit) {
-    return defaultScope(authority);
+    return defaultScope;
   }
 
   return {
@@ -319,142 +405,175 @@ export function transitionScopeLevel(
 export function parseShellUrlState(
   searchParams: URLSearchParams,
   authority: ShellAuthority,
+  options: ParseShellOptions = {},
 ): ShellUrlState {
-  const base = { ...DEFAULT_SHELL_STATE };
+  const defaultState = options.defaultState ?? DEFAULT_SHELL_STATE;
   const normalizedScope = normalizeScopeSelection(
     {
       scopeLevel: isAllowed(searchParams.get("scopeLevel"), SCOPE_LEVELS)
         ? (searchParams.get("scopeLevel") as ScopeLevel)
-        : DEFAULT_SHELL_STATE.scopeLevel,
+        : defaultState.scopeLevel,
       cluster: searchParams.get("cluster"),
       unit: searchParams.get("unit"),
       doctor: searchParams.get("doctor"),
     },
     authority,
+    defaultState,
   );
 
-  return {
-    view: isAllowed(searchParams.get("view"), VIEWS)
-      ? (searchParams.get("view") as ShellView)
-      : base.view,
-    ...normalizedScope,
-    period: isAllowed(searchParams.get("period"), PERIODS)
-      ? (searchParams.get("period") as PeriodKey)
-      : base.period,
-    ...normalizeDateRange(
-      isDate(searchParams.get("from")) ? searchParams.get("from")! : base.from,
-      isDate(searchParams.get("to")) ? searchParams.get("to")! : base.to,
-    ),
-    payor: isAllowed(searchParams.get("payor"), PAYORS)
-      ? (searchParams.get("payor") as PayorKey)
-      : base.payor,
-    payorIds: parseRepeatedValues(searchParams.getAll("payorIds")),
-    payorGroupIds: parseRepeatedValues(searchParams.getAll("payorGroupIds")),
-    caseMix: isAllowed(searchParams.get("caseMix"), CASE_MIXES)
-      ? (searchParams.get("caseMix") as CaseMixKey)
-      : base.caseMix,
-    basis: isAllowed(searchParams.get("basis"), BASES)
-      ? (searchParams.get("basis") as BasisKey)
-      : base.basis,
-    department: isAllowed(searchParams.get("department"), DEPARTMENTS)
-      ? (searchParams.get("department") as DepartmentKey)
-      : base.department,
-    serviceLine: isAllowed(searchParams.get("serviceLine"), SERVICE_LINES)
-      ? (searchParams.get("serviceLine") as ServiceLineKey)
-      : base.serviceLine,
-  };
+  return normalizeViewFilters(
+    {
+      view: parseViewParam(searchParams.get("view")),
+      ...normalizedScope,
+      period: isAllowed(searchParams.get("period"), PERIODS)
+        ? (searchParams.get("period") as PeriodKey)
+        : defaultState.period,
+      comparison: defaultState.comparison,
+      datePreset: isAllowed(searchParams.get("datePreset"), DATE_PRESETS)
+        ? (searchParams.get("datePreset") as DatePresetKey)
+        : defaultState.datePreset,
+      ...normalizeDateRange(
+        isDate(searchParams.get("from"))
+          ? searchParams.get("from")!
+          : defaultState.from,
+        isDate(searchParams.get("to"))
+          ? searchParams.get("to")!
+          : defaultState.to,
+        defaultState,
+      ),
+      payor: isAllowed(searchParams.get("payor"), PAYORS)
+        ? (searchParams.get("payor") as PayorKey)
+        : defaultState.payor,
+      payorIds: parseRepeatedValues(searchParams.getAll("payorIds")),
+      payorGroupIds: parseRepeatedValues(searchParams.getAll("payorGroupIds")),
+      caseMix: isAllowed(searchParams.get("caseMix"), CASE_MIXES)
+        ? (searchParams.get("caseMix") as CaseMixKey)
+        : defaultState.caseMix,
+      basis: defaultState.basis,
+      department: isAllowed(searchParams.get("department"), DEPARTMENTS)
+        ? (searchParams.get("department") as DepartmentKey)
+        : defaultState.department,
+      filterDoctor: searchParams.get("filterDoctor"),
+      filterPayor: isAllowed(searchParams.get("filterPayor"), ROUTE_PAYORS)
+        ? (searchParams.get("filterPayor") as RoutePayorKey)
+        : defaultState.filterPayor,
+      filterLeadAge: isAllowed(searchParams.get("filterLeadAge"), LEAD_AGES)
+        ? (searchParams.get("filterLeadAge") as LeadAgeKey)
+        : defaultState.filterLeadAge,
+      filterChallenge: isAllowed(
+        searchParams.get("filterChallenge"),
+        CHALLENGES,
+      )
+        ? (searchParams.get("filterChallenge") as ChallengeKey)
+        : defaultState.filterChallenge,
+    },
+    defaultState,
+  );
 }
 
 export function normalizeShellState(
   state: ShellUrlState,
   authority: ShellAuthority,
+  options: ParseShellOptions = {},
 ): ShellUrlState {
-  return parseShellUrlState(toSearchParams(state), authority);
+  return parseShellUrlState(toSearchParams(state, options), authority, options);
 }
 
-export function toSearchParams(state: ShellUrlState): URLSearchParams {
+export function toSearchParams(
+  state: ShellUrlState,
+  options: ParseShellOptions = {},
+): URLSearchParams {
   const params = new URLSearchParams();
+  const defaultState = options.defaultState ?? DEFAULT_SHELL_STATE;
+  const normalizedState = normalizeViewFilters(state, defaultState);
 
-  if (state.view !== DEFAULT_SHELL_STATE.view) {
-    params.set("view", state.view);
+  if (normalizedState.view !== defaultState.view) {
+    params.set("view", normalizedState.view);
   }
 
-  if (state.scopeLevel !== DEFAULT_SHELL_STATE.scopeLevel) {
-    params.set("scopeLevel", state.scopeLevel);
+  if (normalizedState.scopeLevel !== defaultState.scopeLevel) {
+    params.set("scopeLevel", normalizedState.scopeLevel);
   }
 
-  if (state.scopeLevel === "cluster") {
-    if (state.cluster) {
-      params.set("cluster", state.cluster);
+  if (normalizedState.scopeLevel === "cluster" && normalizedState.cluster) {
+    params.set("cluster", normalizedState.cluster);
+  }
+
+  if (
+    normalizedState.scopeLevel === "unit" &&
+    normalizedState.cluster &&
+    normalizedState.unit
+  ) {
+    params.set("cluster", normalizedState.cluster);
+    params.set("unit", normalizedState.unit);
+  }
+
+  if (normalizedState.scopeLevel === "doctor") {
+    if (normalizedState.cluster) {
+      params.set("cluster", normalizedState.cluster);
+    }
+
+    if (normalizedState.unit) {
+      params.set("unit", normalizedState.unit);
+    }
+
+    if (normalizedState.doctor) {
+      params.set("doctor", normalizedState.doctor);
     }
   }
 
-  if (state.scopeLevel === "unit") {
-    if (state.cluster && state.unit) {
-      params.set("cluster", state.cluster);
-      params.set("unit", state.unit);
-    }
+  if (normalizedState.period !== defaultState.period) {
+    params.set("period", normalizedState.period);
   }
 
-  if (state.scopeLevel === "doctor") {
-    if (state.cluster) {
-      params.set("cluster", state.cluster);
-    }
-
-    if (state.unit) {
-      params.set("unit", state.unit);
-    }
-
-    if (state.doctor) {
-      params.set("doctor", state.doctor);
-    }
+  if (normalizedState.datePreset !== defaultState.datePreset) {
+    params.set("datePreset", normalizedState.datePreset);
   }
 
-  if (state.period !== DEFAULT_SHELL_STATE.period) {
-    params.set("period", state.period);
+  if (normalizedState.from !== defaultState.from) {
+    params.set("from", normalizedState.from);
   }
 
-  if (state.from !== DEFAULT_SHELL_STATE.from) {
-    params.set("from", state.from);
+  if (normalizedState.to !== defaultState.to) {
+    params.set("to", normalizedState.to);
   }
 
-  if (state.to !== DEFAULT_SHELL_STATE.to) {
-    params.set("to", state.to);
+  if (normalizedState.payor !== defaultState.payor) {
+    params.set("payor", normalizedState.payor);
   }
 
-  if (state.payor !== DEFAULT_SHELL_STATE.payor) {
-    params.set("payor", state.payor);
-  }
-
-  for (const payorId of state.payorIds) {
+  for (const payorId of normalizedState.payorIds) {
     params.append("payorIds", payorId);
   }
 
-  for (const payorGroupId of state.payorGroupIds) {
+  for (const payorGroupId of normalizedState.payorGroupIds) {
     params.append("payorGroupIds", payorGroupId);
   }
 
-  if (state.caseMix !== DEFAULT_SHELL_STATE.caseMix) {
-    params.set("caseMix", state.caseMix);
+  if (normalizedState.caseMix !== defaultState.caseMix) {
+    params.set("caseMix", normalizedState.caseMix);
   }
 
-  if (state.basis !== DEFAULT_SHELL_STATE.basis) {
-    params.set("basis", state.basis);
+  if (normalizedState.filterPayor !== defaultState.filterPayor) {
+    params.set("filterPayor", normalizedState.filterPayor);
   }
 
-  if (state.department !== DEFAULT_SHELL_STATE.department) {
-    params.set("department", state.department);
+  if (normalizedState.filterLeadAge !== defaultState.filterLeadAge) {
+    params.set("filterLeadAge", normalizedState.filterLeadAge);
   }
 
-  if (state.serviceLine !== DEFAULT_SHELL_STATE.serviceLine) {
-    params.set("serviceLine", state.serviceLine);
+  if (normalizedState.filterChallenge !== defaultState.filterChallenge) {
+    params.set("filterChallenge", normalizedState.filterChallenge);
   }
 
   return params;
 }
 
-export function toUrl(state: ShellUrlState): string {
-  const search = toSearchParams(state).toString();
+export function toUrl(
+  state: ShellUrlState,
+  options: ParseShellOptions = {},
+): string {
+  const search = toSearchParams(state, options).toString();
   return search ? `/?${search}` : "/";
 }
 

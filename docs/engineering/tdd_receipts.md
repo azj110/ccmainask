@@ -1,5 +1,26 @@
 # TDD Receipts
 
+## M5 partition-1 shell correction - 2026-08-27
+
+- RED command: `npm.cmd exec -- vitest run apps/web/src/shell/url-state.test.ts apps/web/src/App.test.tsx`
+- RED result: exit `1`; the new shell date/state assertions failed before the fix because `createDefaultShellState()` and the extracted date helpers were not implemented yet.
+- GREEN command: `npm.cmd exec -- vitest run apps/web/src/shell/url-state.test.ts apps/web/src/App.test.tsx`
+- GREEN result: exit `0`; `33` tests passed after replacing the hardcoded July sample window, tightening URL normalization, removing unsupported SLM canonical state, and wiring the accessible date dialog semantics.
+- RED command: `npm.cmd exec -- vitest run scripts/product-truth/m5-interaction-gap-ledger.test.ts`
+- RED result: exit `1`; the real-ledger assertion still expected the pre-fix totals `conforming=4`, `missing=169`, `partial=31` after the 50 shell-partition rows were updated.
+- GREEN command: `npm.cmd exec -- vitest run scripts/product-truth/m5-interaction-gap-ledger.test.ts`
+- GREEN result: exit `0`; `6` tests passed after updating the ledger snapshot to the actual reviewed totals.
+- GREEN ledger validation: `node scripts/product-truth/m5-interaction-gap-ledger.mjs` exited `0`; `204` rows validated. The reviewed shell partition rows totalled `50` with `13` conforming, `24` partial, and `13` missing.
+- Independent review RED: valid direct `comparison`/`basis` URL parameters were still canonicalized despite disabled controls; several changed-row evidence line anchors were stale; and two unchanged cross-partition gaps falsely said the new Settings placeholder and date dialog were absent.
+- Independent review fix: parser/serializer now always drop unsupported `comparison`/`basis`; all 50 reviewed evidence anchors point to current code/tests; the Settings gap remains honestly `missing`; and the implemented date dialog toggle is now `conforming` in the frontend-feature partition. This intentionally changes `52` ledger rows versus the pre-shell baseline: `50` shell-partition rows plus `2` cross-partition truth corrections. Final global totals are `conforming=18`, `missing=159`, `partial=27`.
+- GREEN browser command: `npm.cmd run test:e2e`
+- GREEN browser result: exit `0`; `16` Playwright tests passed, including the direct-login non-overview guard with zero protected summary requests after authentication.
+- RED browser command: `npm.cmd run test:a11y`
+- RED browser result: exit `1`; an attempted concurrent Playwright run hit `listen EADDRINUSE: address already in use 127.0.0.1:4183`, so the shell accessibility suite was rerun in isolation.
+- GREEN browser command: `npm.cmd run test:a11y`
+- GREEN browser result: exit `0`; `3` accessibility tests passed for the login screen, authenticated summary, and open date dialog.
+- GREEN gates: `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd run build`, `npm.cmd run format:check`, `npm.cmd run validate:product-truth`, `npm.cmd run test:data`, `npm.cmd run scan:secrets`, and `npm.cmd run diff:check` all exited `0`.
+
 ## M8 AWS CDK foundation - 2026-08-27
 
 - Scope: bounded m8 security correction only. No commit, push, AWS CLI/API, bootstrap, diff, or deploy commands were run.

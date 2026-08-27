@@ -12,51 +12,54 @@ export const VIEW_META: Record<ShellView, ViewMeta> = {
   overview: {
     title: "Command Center",
     crumb: "Daily Operations Briefing",
-    windowLabel: "1-4 Jul 2026 / Morning brief",
     description:
-      "v20 shell scaffold for the Command Center. No governed patient metrics are rendered in this isolated worktree.",
+      "The governed HITECH operational summary is the only live data surface in this isolated shell.",
   },
   compliance: {
     title: "Prescription Capture Compliance",
     crumb: "OCTA App / OPD Digitisation",
-    windowLabel: "1-4 Jul 2026",
     description:
-      "Shell route for the compliance layer. Live compliance metrics are not connected here.",
+      "Governed compliance metrics are not connected in this worktree.",
   },
   conversion: {
     title: "Conversion Analysis",
     crumb: "OP to IP Funnel / All Specialties",
-    windowLabel: "1-4 Jul 2026",
     description:
-      "Conversion shell route. Metric wiring is intentionally absent until governed sources are connected.",
+      "Governed conversion metrics are not connected in this worktree.",
   },
   advised: {
     title: "Admission Advisory",
     crumb: "IP Advised / Marking and Sign-off",
-    windowLabel: "1-4 Jul 2026",
     description:
-      "Advised shell route. This slice preserves navigation and filters without synthetic volumes.",
+      "Governed advised workflow records are not connected in this worktree.",
   },
   pipeline: {
     title: "Admission Pipeline",
     crumb: "Open Surgical Opportunities",
-    windowLabel: "Snapshot / 4 Jul 2026",
     description:
-      "Pipeline shell route. Connection contracts are not configured in this worktree.",
+      "Governed pipeline records are not connected in this worktree.",
   },
   slm: {
     title: "SLM Conversion Analysis",
     crumb: "Service Line Managers / Inputs and Outputs",
-    windowLabel: "1-19 Jun 2026 / Aster",
+    description: "Governed SLM records are not connected in this worktree.",
+  },
+  reports: {
+    title: "Reports",
+    crumb: "Saved and Custom Reports",
     description:
-      "SLM shell route. Service-level metrics are held back until integration is authorized.",
+      "The report builder shell is available, but governed report generation is pending.",
+  },
+  settings: {
+    title: "Settings",
+    crumb: "Access and Threshold Controls",
+    description: "Governed settings and access-management writes are pending.",
   },
   doctor: {
     title: "Doctor performance",
     crumb: "Scoped doctor detail",
-    windowLabel: "1-4 Jul 2026 / Scoped",
     description:
-      "Doctor shell route. Detailed records are intentionally withheld in this isolated shell slice.",
+      "Governed doctor-level detail is intentionally withheld in this isolated shell slice.",
   },
 };
 
@@ -97,7 +100,7 @@ function placeholderDeck(state: ShellUrlState, authority: ShellAuthority) {
         tone: "stale" as const,
         title: "Freshness review pending",
         description:
-          "The v20 shell was mapped from the July 2026 reference. Live refresh telemetry is not connected in this worktree.",
+          "Live refresh telemetry is not connected in this worktree.",
       },
       {
         tone: "not-connected" as const,
@@ -195,6 +198,29 @@ function placeholderDeck(state: ShellUrlState, authority: ShellAuthority) {
         value: "Not configured",
       },
     ],
+    reports: [
+      {
+        tone: "not-connected" as const,
+        title: "Reports unavailable",
+        description:
+          "The report builder shell is present, but governed previews and downloads are not connected here.",
+      },
+      {
+        tone: "empty" as const,
+        title: "Generate report",
+        description:
+          "Department, doctor, and date shell state are preserved, but no governed preview or export is produced in this partition.",
+        value: "Unavailable",
+      },
+    ],
+    settings: [
+      {
+        tone: "not-connected" as const,
+        title: "Settings unavailable",
+        description:
+          "The settings shell is present, but governed configuration and access writes are not connected here.",
+      },
+    ],
     doctor: [
       {
         tone: "not-connected" as const,
@@ -242,6 +268,13 @@ export function ContentOutlet({
           <StatusCard key={`${state.view}-${card.title}`} {...card} />
         ))}
       </div>
+      {state.view === "reports" ? (
+        <div className="status-card__actions">
+          <button disabled type="button">
+            Generate report (unavailable)
+          </button>
+        </div>
+      ) : null}
       {state.view !== "doctor" ? (
         <div className="drill-card">
           <div>
@@ -253,16 +286,15 @@ export function ContentOutlet({
               data.
             </p>
           </div>
-          <a
-            className="text-link"
-            href="#doctor-view"
-            onClick={(event) => {
-              event.preventDefault();
+          <button
+            className="text-link text-link-button"
+            type="button"
+            onClick={() => {
               onOpenDoctorView?.();
             }}
           >
             Open doctor view
-          </a>
+          </button>
         </div>
       ) : null}
     </section>

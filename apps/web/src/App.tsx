@@ -64,13 +64,26 @@ export function App() {
       mode: "push" | "replace",
     ) => {
       const normalizedState = normalizeShellState(nextState, SHELL_AUTHORITY);
+      const nextUrl = toUrl(normalizedState);
+      const currentUrl =
+        typeof window === "undefined"
+          ? toUrl(locationState.shellState)
+          : `${window.location.pathname}${window.location.search}`;
+
+      if (
+        nextUrl === currentUrl &&
+        nextHistoryState.backView === locationState.historyState.backView
+      ) {
+        setIsLoading(false);
+        return;
+      }
 
       if (typeof window !== "undefined") {
         const commit =
           mode === "replace"
             ? window.history.replaceState.bind(window.history)
             : window.history.pushState.bind(window.history);
-        commit(nextHistoryState, "", toUrl(normalizedState));
+        commit(nextHistoryState, "", nextUrl);
       }
 
       setLocationState({
@@ -79,7 +92,7 @@ export function App() {
       });
       setIsLoading(false);
     },
-    [],
+    [locationState.historyState.backView, locationState.shellState],
   );
 
   const syncFromLocation = useCallback(() => {

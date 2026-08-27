@@ -28,6 +28,10 @@ input {
   min-width: 0;
 }
 
+button {
+  color: inherit;
+}
+
 a {
   color: inherit;
 }
@@ -267,6 +271,9 @@ a {
   align-items: center;
   gap: 8px;
   padding: 13px 18px 11px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
   color: var(--slate-2);
   font-size: 13px;
   font-weight: 800;
@@ -326,6 +333,118 @@ a {
   background: var(--card);
   color: var(--ink);
   padding: 8px 10px;
+}
+
+.filter-field-segmented {
+  min-width: min(100%, 228px);
+}
+
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.segmented button,
+.date-presets button,
+.date-panel__actions button,
+.status-card__actions button {
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--card);
+  cursor: pointer;
+  padding: 8px 12px;
+}
+
+.segmented button.on,
+.date-presets button.on,
+.date-panel__actions .primary {
+  border-color: var(--navy-3);
+  background: var(--navy);
+  color: #fff;
+}
+
+.filter-field-date {
+  position: relative;
+  min-width: min(100%, 260px);
+}
+
+.date-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--card);
+  padding: 10px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.date-trigger__caret {
+  flex: none;
+  color: var(--slate-2);
+}
+
+.date-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  left: 0;
+  width: min(100vw - 28px, 420px);
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  padding: 14px;
+}
+
+.date-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.date-custom {
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+
+.date-custom__title {
+  color: var(--slate-2);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  margin-bottom: 10px;
+  text-transform: uppercase;
+}
+
+.date-range-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.date-panel__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.filterbar-page {
+  padding-top: 12px;
+}
+
+.filterbar-note {
+  margin: 10px 0 0;
+  color: var(--slate-2);
+  font-size: 11px;
 }
 
 .content-outlet {
@@ -425,6 +544,11 @@ a {
 
 .status-card__actions {
   margin-top: 14px;
+}
+
+.status-card__actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
 }
 
 .tone-loading {
@@ -640,6 +764,14 @@ a {
 
   .filter-field {
     width: 100%;
+  }
+
+  .date-panel {
+    width: min(100vw - 28px, 100%);
+  }
+
+  .date-range-grid {
+    grid-template-columns: 1fr;
   }
 
   .auth-layout {

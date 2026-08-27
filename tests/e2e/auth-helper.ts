@@ -1,7 +1,36 @@
 import { expect, type Page } from "@playwright/test";
+import { DEFAULT_SHELL_STATE } from "../../apps/web/src/shell/url-state.js";
 
 export const E2E_USERNAME = "m4.e2e.operator";
 export const E2E_PHRASE = "m4 browser api policy data e2e only";
+
+export function getDefaultSummaryPath(): string {
+  const searchParams = new URLSearchParams();
+
+  searchParams.set("orgId", "aster-india");
+  searchParams.set("clusterId", DEFAULT_SHELL_STATE.cluster ?? "");
+  searchParams.set("period", DEFAULT_SHELL_STATE.period);
+  searchParams.set("from", DEFAULT_SHELL_STATE.from);
+  searchParams.set("to", DEFAULT_SHELL_STATE.to);
+  searchParams.set("caseMix", "All");
+
+  return `/api/units/${DEFAULT_SHELL_STATE.unit}/operational-summary?${searchParams.toString()}`;
+}
+
+function isDefaultSummaryResponse(urlText: string): boolean {
+  const url = new URL(urlText);
+
+  return (
+    url.pathname ===
+      `/api/units/${DEFAULT_SHELL_STATE.unit}/operational-summary` &&
+    url.searchParams.get("orgId") === "aster-india" &&
+    url.searchParams.get("clusterId") === DEFAULT_SHELL_STATE.cluster &&
+    url.searchParams.get("period") === DEFAULT_SHELL_STATE.period &&
+    url.searchParams.get("from") === DEFAULT_SHELL_STATE.from &&
+    url.searchParams.get("to") === DEFAULT_SHELL_STATE.to &&
+    url.searchParams.get("caseMix") === "All"
+  );
+}
 
 export async function expectLoginScreen(page: Page): Promise<void> {
   await expect(
@@ -38,7 +67,7 @@ export async function loginAndWaitForSummary(page: Page): Promise<void> {
   );
   const summaryResponse = page.waitForResponse(
     (response) =>
-      response.url().includes("/api/units/HITECH/operational-summary?") &&
+      isDefaultSummaryResponse(response.url()) &&
       response.request().method() === "GET",
   );
 
