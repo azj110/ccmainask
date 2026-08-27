@@ -1,0 +1,827 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  executeMigrationPlan,
+  maskNonExecutableSql,
+  planMigrationExecution,
+  preflightMigrationDirectory,
+  RedshiftDataApiBatchTransactionExecutor,
+  redshiftBatchExecuteStatementMaxSqls,
+  splitSqlStatements,
+  validateAppliedMigrations,
+} from "./redshift-migration-gate.mjs";
+import {
+  generateBootstrapPayload,
+  payloadMetadata,
+  writePayloadToUserPath,
+} from "./bootstrap-payload.mjs";
+import {
+  buildReleaseEvidence,
+  validateGeneratedLocalEvidence,
+  validateReleaseEvidence,
+} from "./release-artifact-gate.mjs";
+import { createRollbackDryRunPlan } from "./rollback-gate.mjs";
+import { validatePipelineContext } from "./pipeline-context-gate.mjs";
+import { scanGitHistoryPatchContent } from "../security/history-secret-scan.mjs";
+
+const expected = {
+  stage: "nonprod",
+  account: "417675911859",
+  region: "ap-south-1",
+  database: "astercc",
+};
+const sha = "a".repeat(64);
+const digest = `sha256:${sha}`;
+
+describe("m8 Redshift migration gate", () => {
+  it("builds a deterministic manifest and defaults to dry-run", async () => {
+    const manifest = await preflightMigrationDirectory({ expected });
+    expect(manifest.migrations.map((entry) => entry.prefix)).toEqual([
+      "001",
+      "002",
+      "003",
+      "004",
+      "005",
+      "006",
+    ]);
+    expect(manifest.manifestSha256).toMatch(/^[a-f0-9]{64}$/);
+
+    const plan = await planMigrationExecution({ manifest, appliedRows: [] });
+    expect(plan.mode).toBe("dry-run");
+    expect(plan.pending).toHaveLength(6);
+  });
+
+  it("rejects non-contiguous, destructive, down, and transaction-controlled migrations", async () => {
+    const temp = await mkdtemp(path.join(tmpdir(), "aster-migrations-"));
+    try {
+      await writeFile(
+        path.join(temp, "001_init.sql"),
+        "create table x(id int);",
+      );
+      await writeFile(path.join(temp, "003_drop.sql"), "drop table x;");
+      await expect(
+        preflightMigrationDirectory({ migrationsDir: temp, expected }),
+      ).rejects.toThrow(/contiguous|destructive/);
+
+      await rm(path.join(temp, "003_drop.sql"));
+      await writeFile(
+        path.join(temp, "002_down.sql"),
+        "create table y(id int);",
+      );
+      await expect(
+        preflightMigrationDirectory({ migrationsDir: temp, expected }),
+      ).rejects.toThrow(/down migration/);
+
+      await rm(path.join(temp, "002_down.sql"));
+      await writeFile(
+        path.join(temp, "002_next.sql"),
+        "begin; create table y(id int);",
+      );
+      await expect(
+        preflightMigrationDirectory({ migrationsDir: temp, expected }),
+      ).rejects.toThrow(/transaction control/);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("detects applied checksum drift and unknown database versions", async () => {
+    const manifest = await preflightMigrationDirectory({ expected });
+    expect(() =>
+      validateAppliedMigrations(manifest, [
+        { version: 1, sha256: "b".repeat(64) },
+      ]),
+    ).toThrow(/checksum drift/);
+    expect(() =>
+      validateAppliedMigrations(manifest, [
+        { version: 99, sha256: manifest.migrations[0].sha256 },
+      ]),
+    ).toThrow(/unknown applied/);
+  });
+
+  it("scans only executable SQL tokens and fails unterminated constructs", async () => {
+    expect(maskNonExecutableSql("'drop table x'; select 1")).not.toMatch(
+      /drop/,
+    );
+    expect(maskNonExecutableSql("'x'; drop table y")).toMatch(/drop table y/);
+    expect(
+      maskNonExecutableSql("-- drop table x\nselect $$ rollback $$ as note"),
+    ).not.toMatch(/drop|rollback/);
+    expect(() => maskNonExecutableSql("select 'unterminated")).toThrow(
+      /unterminated string/,
+    );
+    expect(() => maskNonExecutableSql("/* drop table x")).toThrow(
+      /unterminated block/,
+    );
+    expect(() => maskNonExecutableSql("select $tag$ drop")).toThrow(
+      /unterminated dollar/,
+    );
+  });
+
+  it("splits migration SQL into executable statements using SQL lexer boundaries", () => {
+    const sql = [
+      "-- setup comment",
+      "create table t(note varchar(64) default ';');",
+      "create view v as select $$ ; $$ as note;",
+      "/* comment ; */ select 1",
+    ].join("\n");
+    expect(splitSqlStatements(sql, "001_init.sql")).toEqual([
+      "-- setup comment\ncreate table t(note varchar(64) default ';')",
+      "create view v as select $$ ; $$ as note",
+      "/* comment ; */ select 1",
+    ]);
+    expect(() => splitSqlStatements("select 1;;", "001_empty.sql")).toThrow(
+      /empty SQL statement/,
+    );
+    expect(() =>
+      splitSqlStatements("select $tag$unterminated", "001_bad.sql"),
+    ).toThrow(/unterminated dollar/);
+    expect(() =>
+      splitSqlStatements("-- only comment", "001_empty.sql"),
+    ).toThrow(/executable statement/);
+  });
+
+  it("applies migrations through transactional Data API batches without explicit begin or commit", async () => {
+    const temp = await mkdtemp(path.join(tmpdir(), "aster-migration-apply-"));
+    try {
+      await writeFile(
+        path.join(temp, "001_init.sql"),
+        "create table t(id int);",
+      );
+      const executor = new RecordingBatchExecutor([]);
+      await executeMigrationPlan({
+        apply: true,
+        migrationsDir: temp,
+        expected,
+        batchExecutor: executor,
+      });
+      expect(executor.batches).toHaveLength(2);
+      expect(executor.batches[1][0]).toMatch(/lock table/);
+      expect(executor.batches[1][1]).toBe("create table t(id int)");
+      expect(executor.batches[1][2]).toMatch(/001_init\.sql/);
+      expect(JSON.stringify(executor.batches)).not.toMatch(
+        /\bbegin\b|\bcommit\b/i,
+      );
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("treats duplicate insert races as safe only when final DB rows contain the expected checksum", async () => {
+    const temp = await mkdtemp(path.join(tmpdir(), "aster-migration-race-"));
+    try {
+      await writeFile(
+        path.join(temp, "001_init.sql"),
+        "create table t(id int);",
+      );
+      const manifest = await preflightMigrationDirectory({
+        migrationsDir: temp,
+        expected,
+      });
+      const executor = new RecordingBatchExecutor([
+        [],
+        [],
+        [appliedRow(manifest, manifest.migrations[0])],
+        [appliedRow(manifest, manifest.migrations[0])],
+      ]);
+      executor.failBatchLabels.add("migration 001");
+      const plan = await executeMigrationPlan({
+        apply: true,
+        migrationsDir: temp,
+        expected,
+        batchExecutor: executor,
+      });
+      expect(plan.pending).toEqual([]);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("uses BatchExecuteStatementCommand without ExecutionMode because transaction is the API default", async () => {
+    const client = new RecordingRedshiftClient([
+      { Id: "batch-1" },
+      { Status: "FINISHED" },
+    ]);
+    const executor = new RedshiftDataApiBatchTransactionExecutor({
+      client,
+      commands: plainRedshiftCommands(),
+      config: {
+        database: "astercc",
+        secretArn:
+          "arn:aws:secretsmanager:ap-south-1:417675911859:secret:redshift-AbCdEf",
+        serverlessWorkgroupName: "wg-prod",
+        pollTimeoutMs: 1000,
+        initialBackoffMs: 1,
+        maxBackoffMs: 1,
+      },
+    });
+
+    await executor.executeTransactionBatch([
+      "lock table aster_cc.schema_migration_lock",
+    ]);
+
+    expect(client.commandNames).toEqual([
+      "BatchExecuteStatementCommand",
+      "DescribeStatementCommand",
+    ]);
+    expect(client.inputs[0]).toMatchObject({
+      Database: "astercc",
+      Sqls: ["lock table aster_cc.schema_migration_lock"],
+      WorkgroupName: "wg-prod",
+    });
+    expect(client.inputs[0]).not.toHaveProperty("ExecutionMode");
+  });
+
+  it("enforces Redshift BatchExecuteStatement maximum SQL entries", async () => {
+    const client = new RecordingRedshiftClient([]);
+    const executor = new RedshiftDataApiBatchTransactionExecutor({
+      client,
+      commands: plainRedshiftCommands(),
+      config: {
+        database: "astercc",
+        secretArn:
+          "arn:aws:secretsmanager:ap-south-1:417675911859:secret:redshift-AbCdEf",
+        serverlessWorkgroupName: "wg-prod",
+      },
+    });
+    await expect(
+      executor.executeTransactionBatch(
+        Array.from(
+          { length: redshiftBatchExecuteStatementMaxSqls + 1 },
+          (_, index) => `select ${index}`,
+        ),
+      ),
+    ).rejects.toThrow(/maximum SQL entries/);
+  });
+
+  it("validates final applied migration metadata against the manifest", async () => {
+    const manifest = await preflightMigrationDirectory({ expected });
+    expect(() =>
+      validateAppliedMigrations(
+        manifest,
+        [
+          {
+            version: 1,
+            file_name: "001_wrong.sql",
+            sha256: manifest.migrations[0].sha256,
+            manifest_sha256: manifest.manifestSha256,
+          },
+        ],
+        { requireMetadata: true },
+      ),
+    ).toThrow(/file name drift/);
+    expect(() =>
+      validateAppliedMigrations(
+        manifest,
+        [
+          {
+            version: 1,
+            file_name: manifest.migrations[0].file,
+            sha256: manifest.migrations[0].sha256,
+            manifest_sha256: "b".repeat(64),
+          },
+        ],
+        { requireMetadata: true },
+      ),
+    ).toThrow(/manifest drift/);
+  });
+});
+
+describe("m8 DynamoDB bootstrap payload gate", () => {
+  it("generates validated DynamoDB records and prints metadata by default", () => {
+    const payload = generateBootstrapPayload(validBootstrapInput());
+    expect(payload.metadata).toMatchObject({
+      userCount: 1,
+      governanceConfigCount: 2,
+      containsPlaintextPassword: false,
+      containsRecipientAddress: false,
+    });
+    expect(JSON.stringify(payload)).toContain("USER#USERNAME#unit.operator");
+    expect(
+      payload.batchWritePayloadChunks.every((chunk) =>
+        Object.values(chunk.RequestItems).every(
+          (writes) => writes.length <= 25,
+        ),
+      ),
+    ).toBe(true);
+    expect(payloadMetadata(payload)).not.toHaveProperty(
+      "batchWritePayloadChunks",
+    );
+  });
+
+  it("rejects plaintext passwords, recipient addresses, and repo output paths", async () => {
+    expect(() =>
+      generateBootstrapPayload({
+        ...validBootstrapInput(),
+        users: [{ [["pass", "word"].join("")]: "plaintext" }],
+      }),
+    ).toThrow(/password/);
+    expect(() =>
+      generateBootstrapPayload({
+        ...validBootstrapInput(),
+        governanceConfig: {
+          exports: [
+            {
+              ...validBootstrapInput().governanceConfig.exports[0],
+              recipientGroupId: "ops@example.com",
+            },
+          ],
+          actionEmails: [],
+        },
+      }),
+    ).toThrow(/recipient addresses/);
+    await expect(
+      writePayloadToUserPath(
+        generateBootstrapPayload(validBootstrapInput()),
+        path.join(process.cwd(), "bootstrap.json"),
+      ),
+    ).rejects.toThrow(/Git worktree/);
+  });
+
+  it("rejects duplicate bootstrap identities, duplicate config contracts, weak dates, and non-boolean phiExport", () => {
+    expect(() =>
+      generateBootstrapPayload({
+        ...validBootstrapInput(),
+        users: [
+          validBootstrapInput().users[0],
+          { ...validBootstrapInput().users[0], username: "unit.operator" },
+        ],
+      }),
+    ).toThrow(/canonical usernames/);
+    expect(() =>
+      generateBootstrapPayload({
+        ...validBootstrapInput(),
+        users: [
+          {
+            ...validBootstrapInput().users[0],
+            principal: {
+              ...validBootstrapInput().users[0].principal,
+              scope: {
+                ...validBootstrapInput().users[0].principal.scope,
+                phiExport: "false",
+              },
+            },
+          },
+        ],
+      }),
+    ).toThrow(/phiExport/);
+    expect(() =>
+      generateBootstrapPayload({
+        ...validBootstrapInput(),
+        governanceConfig: {
+          exports: [
+            validBootstrapInput().governanceConfig.exports[0],
+            validBootstrapInput().governanceConfig.exports[0],
+          ],
+          actionEmails: [],
+        },
+      }),
+    ).toThrow(/config keys/);
+    expect(() =>
+      generateBootstrapPayload({
+        ...validBootstrapInput(),
+        governanceConfig: {
+          exports: [
+            {
+              ...validBootstrapInput().governanceConfig.exports[0],
+              effectiveUntil: "2026-08-26T00:00:00.000Z",
+            },
+          ],
+          actionEmails: [],
+        },
+      }),
+    ).toThrow(/effectiveUntil/);
+  });
+
+  it("writes full payload only to an explicit absolute user path", async () => {
+    const temp = await mkdtemp(path.join(tmpdir(), "aster-bootstrap-"));
+    try {
+      const out = path.join(temp, "bootstrap.json");
+      await writePayloadToUserPath(
+        generateBootstrapPayload(validBootstrapInput()),
+        out,
+      );
+      expect(JSON.parse(await readFile(out, "utf8")).schemaVersion).toBe(
+        "aster-dynamodb-bootstrap/v1",
+      );
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("m8 release and rollback gates", () => {
+  it("validates unsigned release evidence without faking signing", () => {
+    const report = validateReleaseEvidence(validReleaseEvidence(), {
+      commit: "b".repeat(40),
+    });
+    expect(report).toMatchObject({
+      status: "validation_only_not_deploy_ready",
+      signing: { status: "external_required" },
+      imageDigest: digest,
+    });
+    expect(report.externalBlockers).toContain(
+      "external_registry_digest_required",
+    );
+    expect(report.releaseEvidenceDigest).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("generates local release evidence from injected shell-false command receipts without authorizing prod", async () => {
+    const commands = [];
+    const evidence = await buildReleaseEvidence(
+      {
+        root: process.cwd(),
+        generate: true,
+        commit: "b".repeat(40),
+        cleanTree: true,
+        migrationManifest: minimalMigrationManifest(),
+        webBundleManifest: { manifestSha256: sha },
+        productTruth: { manifestSha256: sha },
+        webSource: { manifestSha256: sha },
+        migrationTree: { manifestSha256: sha },
+      },
+      {
+        git: async (command) =>
+          command[0] === "npm" ? "11.5.0" : "b".repeat(40),
+        nodeVersion: "24.3.0",
+        runner: async (command, options) => {
+          commands.push({ command, options });
+          return { status: 0, stdout: "ok", stderr: "" };
+        },
+      },
+    );
+    expect(commands.every((entry) => entry.options.shell === false)).toBe(true);
+    expect(evidence.externalRegistryDigest.status).toBe(
+      "external_registry_digest_required",
+    );
+    expect(evidence.productTruthSha).toBe(sha);
+    expect(commands.map((entry) => entry.command.slice(0, 3))).toContainEqual([
+      "node",
+      "scripts/security/history-secret-scan.mjs",
+      "--json",
+    ]);
+    expect(validateGeneratedLocalEvidence(evidence).status).toBe(
+      "local_only_not_deploy_ready",
+    );
+    expect(validateGeneratedLocalEvidence(evidence).blockers).toContain(
+      "docker_image_digest_required_for_deploy_ready",
+    );
+  });
+
+  it("requires clean tree, exact commit evidence, native npm SBOM, and immutable digests", () => {
+    expect(() =>
+      validateReleaseEvidence({ ...validReleaseEvidence(), cleanTree: false }),
+    ).toThrow(/clean Git tree/);
+    expect(() =>
+      validateReleaseEvidence({
+        ...validReleaseEvidence(),
+        dockerImageDigest: "latest",
+      }),
+    ).toThrow(/immutable image digest/);
+    expect(() =>
+      validateReleaseEvidence({
+        ...validReleaseEvidence(),
+        sbom: undefined,
+      }),
+    ).toThrow(/SBOM/);
+    expect(() =>
+      validateReleaseEvidence({
+        ...validReleaseEvidence(),
+        signing: { status: "signed" },
+      }),
+    ).toThrow(/fake signing/);
+  });
+
+  it("scans git history patch content without returning matched secret values", () => {
+    const awsKey = ["AK", "IA", "ABCDEFGHIJKLMNOP"].join("");
+    const passwordAssignment = [
+      "pass",
+      "word",
+      " = ",
+      JSON.stringify("not-a-real-secret-value"),
+    ].join("");
+    const privateKeyHeader = ["-----BEGIN ", "RSA PRIVATE KEY-----"].join("");
+    const report = scanGitHistoryPatchContent({
+      patch: [awsKey, passwordAssignment, privateKeyHeader].join("\n"),
+    });
+    expect(report.status).toBe("failed");
+    expect(report.findingCount).toBe(3);
+    expect(report.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(report)).not.toContain(awsKey);
+    expect(JSON.stringify(report)).not.toContain("not-a-real-secret-value");
+  });
+
+  it("builds rollback dry-run plans and forbids irreversible migration rollback", () => {
+    const ref = releaseRef({ version: 6 });
+    expect(
+      createRollbackDryRunPlan({
+        current: ref,
+        previous: releaseRef({ version: 6, irreversible: false }),
+        approval: "CAB-123",
+      }).mode,
+    ).toBe("dry-run");
+    expect(() =>
+      createRollbackDryRunPlan({
+        current: releaseRef({ version: 6, irreversible: true }),
+        previous: releaseRef({ version: 5, irreversible: false }),
+        approval: "CAB-123",
+      }),
+    ).toThrow(/irreversible/);
+    expect(() =>
+      createRollbackDryRunPlan({
+        current: ref,
+        previous: releaseRef({ version: 6, irreversible: false }),
+        approval: "x",
+      }),
+    ).toThrow(/approval/);
+  });
+});
+
+describe("m8 GitHub OIDC pipeline context gate", () => {
+  it("defaults disabled and rejects wildcard or broad deploy context", () => {
+    expect(validatePipelineContext({})).toMatchObject({
+      enabled: false,
+      ready: false,
+    });
+    expect(() =>
+      validatePipelineContext({
+        enabled: true,
+        ownerRepo: "owner/*",
+        branchRef: "refs/heads/main",
+        oidcProviderArn:
+          "arn:aws:iam::417675911859:oidc-provider/token.actions.githubusercontent.com",
+      }),
+    ).toThrow(/ownerRepo/);
+    expect(() =>
+      validatePipelineContext({
+        enabled: true,
+        ownerRepo: "owner/repo",
+        branchRef: "refs/heads/*",
+        oidcProviderArn:
+          "arn:aws:iam::417675911859:oidc-provider/token.actions.githubusercontent.com",
+      }),
+    ).toThrow(/branchRef/);
+    expect(() =>
+      validatePipelineContext({
+        enabled: true,
+        ownerRepo: "owner/repo",
+        branchRef: "refs/heads/main",
+        oidcProviderArn:
+          "arn:aws:iam::417675911859:oidc-provider/token.actions.githubusercontent.com",
+        useAdministratorAccess: true,
+      }),
+    ).toThrow(/administrator/i);
+    expect(
+      validatePipelineContext({
+        enabled: true,
+        ownerRepo: "owner/repo",
+        branchRef: "refs/heads/main",
+        oidcProviderArn:
+          "arn:aws:iam::417675911859:oidc-provider/token.actions.githubusercontent.com",
+      }),
+    ).toMatchObject({
+      enabled: false,
+      ready: false,
+      identityValidated: true,
+      validationState: "identity_validated_resources_unverified",
+    });
+    expect(
+      validatePipelineContext({
+        enabled: true,
+        ownerRepo: "owner/repo",
+        branchRef: "refs/heads/main",
+        oidcProviderArn:
+          "arn:aws:iam::417675911859:oidc-provider/token.actions.githubusercontent.com",
+        deployRoleArn:
+          "arn:aws:iam::417675911859:role/aster-command-center-github-deploy",
+        workflowPath: ".github/workflows/deploy.yml",
+        permissionScopes: ["cloudformation:ChangeSet", "docker:push"],
+      }),
+    ).toMatchObject({ enabled: false, ready: false });
+  });
+});
+
+class RecordingBatchExecutor {
+  constructor(rows) {
+    this.rows = rows;
+    this.batches = [];
+    this.failBatchLabels = new Set();
+  }
+
+  async query() {
+    return this.rows.shift() ?? [];
+  }
+
+  async executeTransactionBatch(sqls, options = {}) {
+    this.batches.push(sqls);
+    if (this.failBatchLabels.has(options.label)) {
+      throw new Error("duplicate key");
+    }
+  }
+}
+
+class RecordingRedshiftClient {
+  constructor(responses) {
+    this.responses = responses;
+    this.inputs = [];
+    this.commandNames = [];
+  }
+
+  async send(command) {
+    this.inputs.push(command.input);
+    this.commandNames.push(command.name);
+    return this.responses.shift() ?? {};
+  }
+}
+
+function plainRedshiftCommands() {
+  const command = (name) =>
+    class {
+      constructor(input) {
+        this.input = input;
+        this.name = name;
+      }
+    };
+  return {
+    BatchExecuteStatementCommand: command("BatchExecuteStatementCommand"),
+    CancelStatementCommand: command("CancelStatementCommand"),
+    DescribeStatementCommand: command("DescribeStatementCommand"),
+    ExecuteStatementCommand: command("ExecuteStatementCommand"),
+    GetStatementResultCommand: command("GetStatementResultCommand"),
+  };
+}
+
+function validBootstrapInput() {
+  return {
+    stage: "nonprod",
+    authTableName: "AuthTable",
+    governanceConfigTableName: "GovernanceConfigTable",
+    users: [
+      {
+        username: "Unit.Operator",
+        passwordHash:
+          "scrypt:v1:16384:8:1:u1RTNAQcy1MvjAWgAZ70Lw:9f2JgmTFOG9__Xz-0uIas0YoVR9WwFnv-bJRas_iYRApURa5HW2rzEOXUL_qUC4lNEqwROCYWNmGjhbUnqH6cQ",
+        principal: {
+          userId: "user-unit",
+          displayName: "Unit Operator",
+          roleId: "unit_operator",
+          permissions: [
+            "dashboard.read",
+            "report.read",
+            "export.run",
+            "action.send",
+          ],
+          scope: {
+            authorizedUnits: [
+              { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
+            ],
+            patientDetail: false,
+            phiExport: false,
+            reportIds: ["m2-command"],
+            exportIds: ["m2-command"],
+            actionIds: ["owner-email"],
+            admin: false,
+          },
+        },
+      },
+    ],
+    governanceConfig: {
+      exports: [
+        {
+          scope: { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
+          reportId: "m2-command",
+          allowedFormats: ["xlsx"],
+          containsPhi: false,
+          enabled: true,
+          effectiveFrom: "2026-08-27T00:00:00.000Z",
+          effectiveUntil: null,
+          providerTemplateId: "template.m2",
+          recipientGroupId: "group.ops",
+        },
+      ],
+      actionEmails: [
+        {
+          scope: { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
+          actionId: "owner-email",
+          containsPatientDetail: false,
+          enabled: true,
+          effectiveFrom: "2026-08-27T00:00:00.000Z",
+          effectiveUntil: null,
+          providerTemplateId: "template.owner",
+          recipientGroupId: "group.owners",
+        },
+      ],
+    },
+  };
+}
+
+function validReleaseEvidence() {
+  const passed = { status: "passed", sha256: sha };
+  return {
+    schemaVersion: "aster-release-evidence/v1",
+    commit: "b".repeat(40),
+    cleanTree: true,
+    nodeVersion: "24.3.0",
+    npmVersion: "11.5.0",
+    checks: {
+      npmCi: passed,
+      fullCi: passed,
+      infraTests: passed,
+      dockerBuild: passed,
+      secretScan: passed,
+      historyScan: passed,
+      npmAudit: passed,
+    },
+    dockerImageDigest: digest,
+    webBundle: { manifestSha256: sha },
+    webSource: { manifestSha256: sha },
+    productTruth: { manifestSha256: sha },
+    productTruthSha: sha,
+    migrationTree: minimalTreeManifest(),
+    migrationManifest: minimalMigrationManifest(),
+    migrationManifestSha256: minimalMigrationManifest().manifestSha256,
+    secretScan: { sha256: sha },
+    historyScan: { sha256: sha },
+    sbom: { sha256: sha },
+    signing: { status: "external_required" },
+  };
+}
+
+function releaseRef(overrides = {}) {
+  const version = overrides.version ?? 6;
+  const irreversible = overrides.irreversible ?? false;
+  const migrationManifest = minimalMigrationManifest({ version, irreversible });
+  const evidence = {
+    ...validReleaseEvidence(),
+    migrationManifest,
+    migrationManifestSha256: migrationManifest.manifestSha256,
+  };
+  return {
+    schemaVersion: "aster-cdk-release-evidence-manifest/v1",
+    imageDigest: digest,
+    webAssetManifestDigest: sha,
+    migrationManifestDigest: migrationManifest.manifestSha256,
+    releaseEvidenceDigest: sha256Json(evidence),
+    evidence,
+  };
+}
+
+function minimalMigrationManifest(overrides = {}) {
+  const migration = {
+    version: overrides.version ?? 6,
+    prefix: String(overrides.version ?? 6).padStart(3, "0"),
+    file: `${String(overrides.version ?? 6).padStart(3, "0")}_unit.sql`,
+    sha256: sha,
+    irreversible: overrides.irreversible ?? false,
+  };
+  const manifestContent = {
+    schemaVersion: "aster-redshift-migration-manifest/v1",
+    target: expected,
+    migrations: [migration],
+  };
+  return {
+    ...manifestContent,
+    manifestSha256: sha256Json(manifestContent),
+  };
+}
+
+function minimalTreeManifest() {
+  const files = [{ file: "001_unit.sql", sha256: sha }];
+  return {
+    fileCount: files.length,
+    files,
+    manifestSha256: sha256Json(files),
+  };
+}
+
+function appliedRow(manifest, migration) {
+  return {
+    version: migration.version,
+    file_name: migration.file,
+    sha256: migration.sha256,
+    manifest_sha256: manifest.manifestSha256,
+  };
+}
+
+function sha256Json(value) {
+  return createHash("sha256")
+    .update(JSON.stringify(sortJson(value)))
+    .digest("hex");
+}
+
+function sortJson(value) {
+  if (Array.isArray(value)) {
+    return value.map(sortJson);
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, entry]) => [key, sortJson(entry)]),
+    );
+  }
+  return value;
+}
