@@ -132,7 +132,11 @@ export const AuthCookieConfigSchema = z.object({
   httpOnly: z.literal(true),
   secure: z.boolean(),
   sameSite: z.enum(["lax", "strict"]),
-  maxAgeSeconds: z.number().int().positive().max(60 * 60 * 24),
+  maxAgeSeconds: z
+    .number()
+    .int()
+    .positive()
+    .max(60 * 60 * 24),
   path: z.literal("/"),
 });
 
@@ -157,6 +161,4 @@ export type RolePolicy = z.infer<typeof RolePolicySchema>;
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export type SessionRecord = z.infer<typeof SessionRecordSchema>;
 export type AuthCookieConfig = z.infer<typeof AuthCookieConfigSchema>;
-export type LoginRateLimitPolicy = z.infer<
-  typeof LoginRateLimitPolicySchema
->;
+export type LoginRateLimitPolicy = z.infer<typeof LoginRateLimitPolicySchema>;

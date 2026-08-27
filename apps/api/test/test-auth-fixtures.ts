@@ -53,7 +53,9 @@ export async function createTestAuthDependencies(): Promise<TestAuthDependencies
   return {
     ...dependencies,
     fixtures: {
-      async issueCookie(username: "expired.user" | "revoked.user"): Promise<string> {
+      async issueCookie(
+        username: "expired.user" | "revoked.user",
+      ): Promise<string> {
         const login = await authenticate(
           { username, password: fixturePassphrase },
           dependencies,
@@ -103,7 +105,9 @@ class InMemoryUserRepository implements UserRepository {
     return null;
   }
 
-  async findLoginFailures(username: string): Promise<LoginFailureRecord | null> {
+  async findLoginFailures(
+    username: string,
+  ): Promise<LoginFailureRecord | null> {
     return this.failures.get(username) ?? null;
   }
 
@@ -169,7 +173,10 @@ class InMemorySessionRepository implements SessionRepository {
     return null;
   }
 
-  async updateIdleExpiry(sessionId: string, idleExpiresAt: Date): Promise<void> {
+  async updateIdleExpiry(
+    sessionId: string,
+    idleExpiresAt: Date,
+  ): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (session) {
       this.sessions.set(sessionId, {

@@ -45,7 +45,9 @@ export function validateEnv(env: NodeJS.ProcessEnv): ApiConfig {
       !parsed.AUTH_SESSION_SECRET ||
       Buffer.byteLength(parsed.AUTH_SESSION_SECRET, "utf8") < 32
     ) {
-      throw new Error("AUTH_SESSION_SECRET must be at least 32 bytes in production");
+      throw new Error(
+        "AUTH_SESSION_SECRET must be at least 32 bytes in production",
+      );
     }
   }
 
@@ -58,7 +60,10 @@ export function validateEnv(env: NodeJS.ProcessEnv): ApiConfig {
   };
 }
 
-export function createApp(config: ApiConfig, dependencies: ApiDependencies = {}) {
+export function createApp(
+  config: ApiConfig,
+  dependencies: ApiDependencies = {},
+) {
   if (config.env === "production" && !dependencies.auth) {
     throw new Error("auth dependencies are required in production");
   }
@@ -108,7 +113,10 @@ function mountAuthRoutes(app: express.Express, auth: AuthDependencies): void {
       return;
     }
 
-    response.setHeader("Set-Cookie", serializeSessionCookie(auth, result.sessionToken));
+    response.setHeader(
+      "Set-Cookie",
+      serializeSessionCookie(auth, result.sessionToken),
+    );
     response.status(200).json({
       principal: publicPrincipal(result.principal),
     });
@@ -121,17 +129,25 @@ function mountAuthRoutes(app: express.Express, auth: AuthDependencies): void {
   });
 
   app.get("/auth/session", async (request, response) => {
-    const session = await restoreSession(readSessionCookie(request, auth), auth);
+    const session = await restoreSession(
+      readSessionCookie(request, auth),
+      auth,
+    );
     if (!session) {
       response.status(401).json({ error: "unauthenticated" });
       return;
     }
 
-    response.status(200).json({ principal: publicPrincipal(session.principal) });
+    response
+      .status(200)
+      .json({ principal: publicPrincipal(session.principal) });
   });
 
   app.get("/m2/protected", async (request, response) => {
-    const session = await restoreSession(readSessionCookie(request, auth), auth);
+    const session = await restoreSession(
+      readSessionCookie(request, auth),
+      auth,
+    );
     if (!session) {
       response.status(401).json({ error: "unauthenticated" });
       return;
