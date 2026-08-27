@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ShellUrlState } from "../../../shell/types.js";
+import { SOURCE_PROVEN_TOOLTIP_TEXT } from "../../help-tooltips/source-proven-tooltips.js";
 import type { FeatureModalDefinition } from "../feature-state.js";
 import {
   EmptyState,
@@ -52,18 +53,22 @@ export function SlmSurface({ state }: { state: ShellUrlState }) {
       <SectionTitle title="Output Metrics" />
       <div className="surface-grid surface-grid--metrics">
         {[
-          "Total OPD Captured",
-          "Total Advised Leads",
-          "Won",
-          "Lost",
-          "Pipeline",
-          "Pipeline Value",
-          "SLM Incentive",
-        ].map((title, index) => (
+          { title: "Total OPD Captured" },
+          { title: "Total Advised Leads" },
+          { title: "Won" },
+          { title: "Lost" },
+          { title: "Pipeline" },
+          { title: "Pipeline Value" },
+          {
+            title: "SLM Incentive",
+            helpText: SOURCE_PROVEN_TOOLTIP_TEXT.slmIncentive,
+          },
+        ].map((card, index) => (
           <ReadOnlyMetricCard
-            key={title}
+            key={card.title}
             description="Governed SLM output metrics are not connected in this worktree."
-            title={title}
+            helpText={card.helpText}
+            title={card.title}
             tone={
               index === 0 || index === 1 || index === 2
                 ? "teal"

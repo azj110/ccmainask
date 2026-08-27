@@ -115,8 +115,8 @@ describe("m5 interaction implementation-gap ledger", () => {
       Object.values(result.byStatus).reduce((sum, count) => sum + count, 0),
     ).toBe(204);
     expect(result.byStatus).toEqual({
-      conforming: 25,
-      missing: 128,
+      conforming: 31,
+      missing: 122,
       partial: 51,
     });
     expect(readFileSync(M5_INTERACTION_GAP_LEDGER_PATH, "utf8")).toContain(

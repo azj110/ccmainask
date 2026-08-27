@@ -1,6 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { expectLoginScreen, loginAndWaitForSummary } from "./auth-helper.js";
+import {
+  expectLoginScreen,
+  login,
+  loginAndWaitForSummary,
+} from "./auth-helper.js";
 
 test("login screen has no automated accessibility violations", async ({
   page,
@@ -50,6 +54,27 @@ test("feature dialogs have no automated accessibility violations when opened", a
   await page.getByRole("button", { name: "Capture, not billed" }).click();
   await expect(
     page.getByRole("dialog", { name: "Recon — captured but not billed" }),
+  ).toBeVisible();
+
+  const results = await new AxeBuilder({ page }).analyze();
+
+  expect(results.violations).toEqual([]);
+});
+
+test("source-proven help tooltips have no automated accessibility violations when shown", async ({
+  page,
+}) => {
+  await page.goto("/?view=compliance");
+  await expectLoginScreen(page);
+  await login(page);
+  const trigger = page.getByRole("button", { name: "About OPD Billed" });
+  await expect(trigger).not.toHaveAttribute("aria-describedby", /.+/);
+  await trigger.focus();
+  await expect(trigger).toHaveAttribute("aria-describedby", /.+/);
+  await expect(
+    page
+      .getByRole("tooltip")
+      .filter({ hasText: "OPD consults billed in HIS during the window." }),
   ).toBeVisible();
 
   const results = await new AxeBuilder({ page }).analyze();

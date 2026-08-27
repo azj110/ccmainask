@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { HelpTooltip } from "../help-tooltips/help-tooltip.js";
+import { useDocumentEscape } from "../keyboard-shortcuts/document-escape.js";
 import type {
   FeatureModalDefinition,
   FeatureViewMode,
@@ -86,12 +88,7 @@ export function MetricCardButton({
       onClick={onClick}
     >
       <span className="surface-card__eyebrow">Not connected</span>
-      <span className="surface-card__title">
-        {title}
-        <span className="surface-card__info" aria-hidden="true">
-          i
-        </span>
-      </span>
+      <span className="surface-card__title">{title}</span>
       <span className="surface-card__value">Not configured</span>
       <span className="surface-card__description">{description}</span>
     </button>
@@ -102,15 +99,20 @@ export function ReadOnlyMetricCard({
   title,
   description,
   tone = "default",
+  helpText,
 }: {
   title: string;
   description: string;
   tone?: "default" | "teal" | "amber" | "red";
+  helpText?: string;
 }) {
   return (
     <article className={`surface-card surface-card--${tone}`}>
       <p className="surface-card__eyebrow">Not connected</p>
-      <h3 className="surface-card__title">{title}</h3>
+      <h3 className="surface-card__title">
+        {title}
+        {helpText ? <HelpTooltip label={title} text={helpText} /> : null}
+      </h3>
       <p className="surface-card__value">Not configured</p>
       <p className="surface-card__description">{description}</p>
     </article>
@@ -222,6 +224,8 @@ export function SurfaceDialog({
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
+  useDocumentEscape(Boolean(modal), onClose, { allowEditableTarget: true });
+
   useEffect(() => {
     if (!modal) {
       return;
@@ -236,12 +240,6 @@ export function SurfaceDialog({
     focusTarget?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-
       if (event.key !== "Tab" || !dialog) {
         return;
       }
@@ -277,7 +275,7 @@ export function SurfaceDialog({
         returnFocusRef.current?.focus();
       });
     };
-  }, [modal, onClose]);
+  }, [modal]);
 
   if (!modal) {
     return null;

@@ -111,26 +111,14 @@ button.surface-card {
 .surface-card__title,
 .surface-service-card__title {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  flex-wrap: wrap;
   gap: 8px;
   color: var(--ink);
   font-family: var(--font-display);
   font-size: 18px;
   font-weight: 600;
   margin: 0;
-}
-
-.surface-card__info {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  color: var(--slate-2);
-  font-family: var(--font-mono);
-  font-size: 10px;
 }
 
 .surface-card__value,

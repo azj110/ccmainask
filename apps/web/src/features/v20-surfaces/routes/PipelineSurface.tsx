@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ShellUrlState } from "../../../shell/types.js";
+import { SOURCE_PROVEN_TOOLTIP_TEXT } from "../../help-tooltips/source-proven-tooltips.js";
 import type {
   FeatureModalDefinition,
   FeatureViewMode,
@@ -112,6 +113,7 @@ export function PipelineSurface({ state }: { state: ShellUrlState }) {
             />
             <ReadOnlyMetricCard
               description="Challenge tagging detail is not connected in this worktree."
+              helpText={SOURCE_PROVEN_TOOLTIP_TEXT.pipelineNotMarked}
               title="Not marked"
               tone="amber"
             />
