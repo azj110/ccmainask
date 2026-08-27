@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ShellUrlState } from "../../../shell/types.js";
 import {
   CONVERSION_TEMPLATE_PLACEHOLDER,
@@ -475,6 +475,8 @@ export function ConversionSurface({ state }: { state: ShellUrlState }) {
   const [modalKey, setModalKey] = useState<
     keyof typeof CONVERSION_MODAL_REGISTRY | null
   >(null);
+  const tabPrefix = useId();
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const modal = modalKey ? CONVERSION_MODAL_REGISTRY[modalKey] : null;
 
@@ -553,11 +555,27 @@ export function ConversionSurface({ state }: { state: ShellUrlState }) {
         return <ServicePlaceholder label="Conversion - MRI" />;
     }
   })();
+  const activeTabIndex = CONVERSION_TABS.findIndex(
+    (tab) => tab.key === activeTab,
+  );
+
+  const focusTab = (key: ConversionTabKey) => {
+    if (typeof window === "undefined") {
+      queueMicrotask(() => {
+        tabRefs.current[key]?.focus();
+      });
+      return;
+    }
+
+    window.requestAnimationFrame(() => {
+      tabRefs.current[key]?.focus();
+    });
+  };
 
   return (
     <section
       className="content-outlet surface-route"
-      aria-labelledby="content-title"
+      aria-labelledby="page-title"
     >
       <div
         className="surface-tabs"
@@ -567,17 +585,66 @@ export function ConversionSurface({ state }: { state: ShellUrlState }) {
         {CONVERSION_TABS.map((tab) => (
           <button
             key={tab.key}
+            ref={(element) => {
+              tabRefs.current[tab.key] = element;
+            }}
+            aria-controls={`${tabPrefix}-${tab.key}-panel`}
             aria-selected={activeTab === tab.key}
             className={activeTab === tab.key ? "on" : undefined}
+            id={`${tabPrefix}-${tab.key}-tab`}
             role="tab"
+            tabIndex={activeTab === tab.key ? 0 : -1}
             type="button"
             onClick={() => setActiveTab(tab.key)}
+            onKeyDown={(event) => {
+              let nextKey: ConversionTabKey | null = null;
+
+              if (event.key === "ArrowRight") {
+                nextKey =
+                  CONVERSION_TABS[(activeTabIndex + 1) % CONVERSION_TABS.length]
+                    ?.key ?? null;
+              } else if (event.key === "ArrowLeft") {
+                nextKey =
+                  CONVERSION_TABS[
+                    (activeTabIndex - 1 + CONVERSION_TABS.length) %
+                      CONVERSION_TABS.length
+                  ]?.key ?? null;
+              } else if (event.key === "Home") {
+                nextKey = CONVERSION_TABS[0]?.key ?? null;
+              } else if (event.key === "End") {
+                nextKey =
+                  CONVERSION_TABS[CONVERSION_TABS.length - 1]?.key ?? null;
+              }
+
+              if (!nextKey) {
+                return;
+              }
+
+              event.preventDefault();
+              setActiveTab(nextKey);
+              focusTab(nextKey);
+            }}
           >
             {tab.label}
           </button>
         ))}
       </div>
-      {content}
+      {CONVERSION_TABS.map((tab) => {
+        const isActive = activeTab === tab.key;
+
+        return (
+          <div
+            key={tab.key}
+            aria-labelledby={`${tabPrefix}-${tab.key}-tab`}
+            hidden={!isActive}
+            id={`${tabPrefix}-${tab.key}-panel`}
+            role="tabpanel"
+            tabIndex={isActive ? 0 : undefined}
+          >
+            {isActive ? content : null}
+          </div>
+        );
+      })}
       <SurfaceDialog modal={modal} onClose={() => setModalKey(null)} />
     </section>
   );

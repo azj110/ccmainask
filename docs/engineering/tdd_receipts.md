@@ -49,6 +49,22 @@
 - Corrections: rollback validation now returns normalized migration targets and blocks any current/previous stage, account, region, or database mismatch before plan creation. Prod rollback targets must remain stage `prod`, account `417675911859`, and region `ap-south-1`.
 - Existing infra confirmation: current CDK source already retains only untagged ECR images and sets `RunningTaskCount` `TreatMissingData` to `breaching`; this pass did not edit `infra/cdk`.
 - Remaining blockers: external release signing/attestation verification, immutable external registry digest capture, live STS/account proof, live rollback/restore execution evidence, live database migration/restore validation, and deployment remain external and unverified from this worktree.
+## Exact org tuple frontend access filter - 2026-08-27
+
+- Scope: fixed only principal-scoped frontend shell filtering for exact organization/cluster/unit tuples. No commit, push, network, browser, API, contract, data, auth, governance, infra, package, or unrelated file work was done.
+- RED command: `npm.cmd exec -- vitest run apps/web/src/shell/access.test.ts`.
+- RED result: exit `1`; the new wrong-org regression exposed `foreign-org/south/HITECH` as an authorized HITECH unit because access used only `clusterId::unitId`.
+- GREEN command: `npm.cmd exec -- vitest run apps/web/src/shell/access.test.ts`.
+- GREEN result: exit `0`; `9` tests passed after keying allowed tuples as `orgId::clusterId::unitId`, comparing against `authority.group.id::cluster.id::unit.id`, and forcing empty scoped authority normalization to group scope with no cluster, unit, or doctor.
+- Full `npm.cmd test`: exit `0`; `309` tests passed across `24` files.
+- `npm.cmd run validate:product-truth`: exit `0`; `56` requirement IDs, `56` metric contracts, `204` interactions, `204` m5 classifications, and `204` partitioned interactions validated with `sourceVerified=true`.
+- `npm.cmd run lint`: exit `0`.
+- `npm.cmd run typecheck`: exit `0`.
+- `npm.cmd run build`: exit `0`; TypeScript, web Vite, and API builds completed.
+- Initial `npm.cmd run format:check`: exit `1`; Prettier flagged only `apps/web/src/shell/access.test.ts`. It was formatted within the allowed file set before final format rerun.
+- `npm.cmd run scan:secrets`: exit `0`; `0` findings.
+- `npm.cmd run scan:history-secrets`: exit `0`; `0` findings, digest `9b9bd05f62cf9a85991b3a6cb2bc4152e89d88c8988a1906e0b27a3a476a3d65`.
+- `npm.cmd run diff:check`: exit `0`; warnings only for denied user-level Git ignore access, diff checks passed.
 
 ## M8 release gate Windows command hotfix - 2026-08-27
 

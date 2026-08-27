@@ -5,7 +5,7 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 ## Validation Snapshot
 
 - Source interaction rows: 204
-- Status totals: conforming=40, missing=105, partial=59
+- Status totals: conforming=30, missing=105, partial=69
 - Category totals: action=27, back=3, clickable=24, drill=20, export=9, filter=38, hover_focus=14, keyboard=1, modal=14, navigation=13, selectable=11, selection=9, settings=11, typable=10
 - Layer totals: configuration=27, frontend-accessibility=15, frontend-feature=67, frontend-shell=54, product-security=41
 - Partition bundles below retain the fixed delivery ordering for this worktree; counts distinguish reviewed rows from still-open rows.
@@ -22,10 +22,10 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 
 ### 1. Frontend Shell State And Route Completion
 
-- Reviewed rows: 50
-- Open rows: 37
-- Reviewed status: conforming=13, missing=13, partial=24
-- Open categories: back=2, filter=29, navigation=6
+- Reviewed rows: 54
+- Open rows: 41
+- Reviewed status: conforming=13, missing=13, partial=28
+- Open categories: back=2, filter=33, navigation=6
 - Dependency layer: Must land before deeper feature work because it owns URL state, route availability, global/page filter normalization, and shell back behavior.
 - Disjoint file ownership:
   - apps/web/src/App.tsx
@@ -44,7 +44,7 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
   - tests/e2e/shell.a11y.spec.ts
   - tests/e2e/shell.spec.ts
 - Interaction IDs:
-  - INT-L1048-6166B6FA94, INT-L1049-F11B8C1CB4, INT-L1050-3AF3D7A74C, INT-L1051-91CC1EA44E, INT-L1052-44DECACD57, INT-L1053-1E8052C3B6, INT-L1059-7C1C2F355F, INT-L1060-05E6CDD65B, INT-L1060-0D3D8CD380, INT-L1061-5507057347, INT-L1061-F00DB095CB, INT-L1062-126146118C, INT-L1062-916377760A, INT-L1063-719C1EC353, INT-L1063-BC041BF5EA, INT-L1074-6E5D7672B2, INT-L1074-FE0A977B49, INT-L2795-703E47FCB7, INT-L3024-63A9B3B43B, INT-L3024-E989A0BFF1, INT-L3054-49119CD8D5, INT-L3113-DEEFDCEE9D, INT-L3284-3081455523, INT-L3359-AA84BF5552, INT-L3427-7F525A9D99, INT-L3504-2BFA48A905, INT-L3504-3E73175514, INT-L3504-545E498351, INT-L3505-791462A122, INT-L3505-796B9774B7, INT-L3505-A7CD91FD70, INT-L3506-66E1F6396E, INT-L3506-875E91E87C, INT-L3506-BBA01E415D, INT-L3506-BDEAF77BFF, INT-L3506-FA1143062A, INT-L3507-4B0B65AF8E, INT-L3507-888E081732, INT-L3507-BADB4E3FE1, INT-L3507-DDAFE06671, INT-L3697-336E6FF406, INT-L3864-E08041858F, INT-L3869-B83EFBE68E, INT-L4005-35E9F28D33, INT-L4006-DBD603F8D3, INT-L4007-B274AEEC54, INT-L4025-12DEBBD97D, INT-L4698-E1D99EDA90, INT-L4706-99303786A1, INT-L5830-F872A848BF
+  - INT-L1036-D706AB99B6, INT-L1047-7130B498EE, INT-L1048-6166B6FA94, INT-L1049-F11B8C1CB4, INT-L1050-3AF3D7A74C, INT-L1051-91CC1EA44E, INT-L1052-44DECACD57, INT-L1053-1E8052C3B6, INT-L1059-7C1C2F355F, INT-L1060-05E6CDD65B, INT-L1060-0D3D8CD380, INT-L1061-5507057347, INT-L1061-F00DB095CB, INT-L1062-126146118C, INT-L1062-916377760A, INT-L1063-719C1EC353, INT-L1063-BC041BF5EA, INT-L1071-7ADA64680A, INT-L1072-5FAD465B1A, INT-L1074-6E5D7672B2, INT-L1074-FE0A977B49, INT-L2795-703E47FCB7, INT-L3024-63A9B3B43B, INT-L3024-E989A0BFF1, INT-L3054-49119CD8D5, INT-L3113-DEEFDCEE9D, INT-L3284-3081455523, INT-L3359-AA84BF5552, INT-L3427-7F525A9D99, INT-L3504-2BFA48A905, INT-L3504-3E73175514, INT-L3504-545E498351, INT-L3505-791462A122, INT-L3505-796B9774B7, INT-L3505-A7CD91FD70, INT-L3506-66E1F6396E, INT-L3506-875E91E87C, INT-L3506-BBA01E415D, INT-L3506-BDEAF77BFF, INT-L3506-FA1143062A, INT-L3507-4B0B65AF8E, INT-L3507-888E081732, INT-L3507-BADB4E3FE1, INT-L3507-DDAFE06671, INT-L3697-336E6FF406, INT-L3864-E08041858F, INT-L3869-B83EFBE68E, INT-L4005-35E9F28D33, INT-L4006-DBD603F8D3, INT-L4007-B274AEEC54, INT-L4025-12DEBBD97D, INT-L4698-E1D99EDA90, INT-L4706-99303786A1, INT-L5830-F872A848BF
 
 ### 2. Frontend Feature Interaction Surfaces
 
@@ -67,8 +67,8 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 ### 3. Governed Configuration And Report Builder Surfaces
 
 - Rows: 27
-- Open rows: 18
-- Status: conforming=9, missing=10, partial=8
+- Open rows: 24
+- Status: conforming=3, missing=10, partial=14
 - Categories: selectable=11, settings=6, typable=10
 - Dependency layer: Depends on shell route completion. This partition owns non-blocked settings/selectable/typable surfaces only; blocked prototype saves/emails/exports remain excluded.
 - Disjoint file ownership:

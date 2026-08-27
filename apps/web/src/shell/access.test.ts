@@ -1,0 +1,225 @@
+import type { Principal } from "@aster/contracts";
+import { describe, expect, it } from "vitest";
+import { SHELL_AUTHORITY } from "./authority.js";
+import {
+  REPORTS_SURFACE_EXPORT_IDS,
+  REPORTS_SURFACE_REPORT_IDS,
+  createAuthorizedShellAuthority,
+  getAccessibleViews,
+  normalizeShellStateForPrincipal,
+} from "./access.js";
+import { createDefaultShellState } from "./url-state.js";
+
+const REFERENCE_NOW = new Date("2026-08-27T00:00:00+05:30");
+
+function createPrincipal(overrides?: Partial<Principal>): Principal {
+  return {
+    userId: "user-unit",
+    displayName: "Test Operator",
+    roleId: "unit_operator",
+    permissions: ["dashboard.read"],
+    scope: {
+      authorizedUnits: [
+        {
+          orgId: SHELL_AUTHORITY.group.id,
+          clusterId: "south",
+          unitId: "HITECH",
+        },
+      ],
+      patientDetail: false,
+      reportIds: [],
+      exportIds: [],
+      admin: false,
+    },
+    ...overrides,
+  };
+}
+
+describe("principal-scoped shell access", () => {
+  it("derives selectable scope metadata from authorized units only and strips synthetic doctors", () => {
+    const authority = createAuthorizedShellAuthority(
+      SHELL_AUTHORITY,
+      createPrincipal(),
+    );
+
+    expect(authority.clusters).toEqual([
+      {
+        id: "south",
+        label: "South Cluster",
+        units: [
+          {
+            id: "HITECH",
+            label: "Hitech City",
+            clusterId: "south",
+            petEnabled: true,
+            doctors: [],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("fails closed for unauthorized scope tuples and hidden routes", () => {
+    const defaultState = createDefaultShellState(REFERENCE_NOW);
+    const principal = createPrincipal();
+    const state = normalizeShellStateForPrincipal(
+      {
+        ...defaultState,
+        view: "settings",
+        scopeLevel: "doctor",
+        cluster: "north",
+        unit: "DELHI",
+        doctor: "foreign-doctor",
+      },
+      SHELL_AUTHORITY,
+      principal,
+    );
+
+    expect(state.view).toBe("overview");
+    expect(state.scopeLevel).toBe("unit");
+    expect(state.cluster).toBe("south");
+    expect(state.unit).toBe("HITECH");
+    expect(state.doctor).toBeNull();
+  });
+
+  it("fails closed when authorized unit tuple has the right cluster and unit under the wrong org", () => {
+    const defaultState = createDefaultShellState(REFERENCE_NOW);
+    const principal = createPrincipal({
+      scope: {
+        ...createPrincipal().scope,
+        authorizedUnits: [
+          {
+            orgId: "foreign-org",
+            clusterId: "south",
+            unitId: "HITECH",
+          },
+        ],
+      },
+    });
+
+    const authority = createAuthorizedShellAuthority(
+      SHELL_AUTHORITY,
+      principal,
+    );
+    const state = normalizeShellStateForPrincipal(
+      {
+        ...defaultState,
+        scopeLevel: "unit",
+        cluster: "south",
+        unit: "HITECH",
+      },
+      SHELL_AUTHORITY,
+      principal,
+    );
+
+    expect(authority.clusters).toEqual([]);
+    expect(state.scopeLevel).toBe("group");
+    expect(state.cluster).toBeNull();
+    expect(state.unit).toBeNull();
+    expect(state.doctor).toBeNull();
+  });
+
+  it("gates reports by both permissions and concrete represented report/export IDs", () => {
+    expect(getAccessibleViews(createPrincipal())).toEqual([
+      "overview",
+      "compliance",
+      "conversion",
+      "advised",
+      "pipeline",
+      "slm",
+      "doctor",
+    ]);
+    expect(
+      getAccessibleViews(
+        createPrincipal({
+          permissions: ["dashboard.read", "report.read", "export.run"],
+          scope: {
+            ...createPrincipal().scope,
+            reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+            exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+          },
+        }),
+      ),
+    ).toContain("reports");
+  });
+
+  it.each([
+    [
+      "missing report.read",
+      createPrincipal({
+        permissions: ["dashboard.read", "export.run"],
+        scope: {
+          ...createPrincipal().scope,
+          reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+          exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+        },
+      }),
+    ],
+    [
+      "missing export.run",
+      createPrincipal({
+        permissions: ["dashboard.read", "report.read"],
+        scope: {
+          ...createPrincipal().scope,
+          reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+          exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+        },
+      }),
+    ],
+    [
+      "wrong report ID",
+      createPrincipal({
+        permissions: ["dashboard.read", "report.read", "export.run"],
+        scope: {
+          ...createPrincipal().scope,
+          reportIds: ["unknown-report"],
+          exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+        },
+      }),
+    ],
+    [
+      "wrong export ID",
+      createPrincipal({
+        permissions: ["dashboard.read", "report.read", "export.run"],
+        scope: {
+          ...createPrincipal().scope,
+          reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+          exportIds: ["unknown-export"],
+        },
+      }),
+    ],
+  ])("hides reports for %s", (_, principal) => {
+    expect(getAccessibleViews(principal)).not.toContain("reports");
+    expect(
+      normalizeShellStateForPrincipal(
+        {
+          ...createDefaultShellState(REFERENCE_NOW),
+          view: "reports",
+        },
+        SHELL_AUTHORITY,
+        principal,
+      ).view,
+    ).toBe("overview");
+  });
+
+  it("gates settings by admin entitlement after report access passes", () => {
+    expect(
+      getAccessibleViews(
+        createPrincipal({
+          permissions: [
+            "dashboard.read",
+            "report.read",
+            "export.run",
+            "admin.write",
+          ],
+          scope: {
+            ...createPrincipal().scope,
+            admin: true,
+            reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+            exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+          },
+        }),
+      ),
+    ).toContain("settings");
+  });
+});

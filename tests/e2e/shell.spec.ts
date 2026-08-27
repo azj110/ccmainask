@@ -2,6 +2,9 @@ import { expect, test } from "@playwright/test";
 import { getDatePresetRange } from "../../apps/web/src/shell/date.js";
 import { DEFAULT_SHELL_STATE } from "../../apps/web/src/shell/url-state.js";
 import {
+  ADMIN_E2E_CREDENTIALS,
+  DEFAULT_E2E_CREDENTIALS,
+  REPORTS_E2E_CREDENTIALS,
   expectLoginScreen,
   login,
   loginAndWaitForSummary,
@@ -9,17 +12,19 @@ import {
 
 const LAST_30_DAYS = getDatePresetRange("last-30-days", DEFAULT_SHELL_STATE.to);
 
-test("exposes every top-level v20 shell route and canonicalizes the command alias", async ({
+test("exposes only authorized default-user routes and canonicalizes the command alias", async ({
   page,
 }) => {
   await page.goto("/?view=command");
   await expectLoginScreen(page);
-  await loginAndWaitForSummary(page);
+  await loginAndWaitForSummary(page, DEFAULT_E2E_CREDENTIALS);
 
   await expect(
     page.getByRole("heading", { name: "Command Center", level: 1 }),
   ).toBeVisible();
   await expect(page).toHaveURL("/?cluster=south&unit=HITECH");
+  await expect(page.getByRole("button", { name: "Reports" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Settings" })).toHaveCount(0);
 
   for (const route of [
     {
@@ -47,16 +52,6 @@ test("exposes every top-level v20 shell route and canonicalizes the command alia
       title: "SLM Conversion Analysis",
       note: "Governed period-on-period SLM metrics are not connected in this worktree.",
     },
-    {
-      label: "Reports",
-      title: "Reports",
-      note: "The report builder shell is available, but governed report generation is pending.",
-    },
-    {
-      label: "Settings",
-      title: "Settings",
-      note: "Governed settings and access-management writes are pending.",
-    },
   ]) {
     await page
       .getByLabel("Dashboard views")
@@ -70,6 +65,50 @@ test("exposes every top-level v20 shell route and canonicalizes the command alia
   }
 });
 
+test("shows reports only for report-entitled users", async ({ page }) => {
+  await page.goto("/");
+  await expectLoginScreen(page);
+  await loginAndWaitForSummary(page, REPORTS_E2E_CREDENTIALS);
+
+  await expect(page.getByRole("button", { name: "Reports" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Reports" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Reports", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText("Custom Report Builder")).toBeVisible();
+  await expect(page.getByLabel("Department availability")).toBeDisabled();
+  await expect(page.getByLabel("Doctor availability")).toBeDisabled();
+});
+
+test("rejects direct reports URLs for users without exact report entitlements", async ({
+  page,
+}) => {
+  await page.goto("/?view=reports");
+  await expectLoginScreen(page);
+  await loginAndWaitForSummary(page, DEFAULT_E2E_CREDENTIALS);
+
+  await expect(
+    page.getByRole("heading", { name: "Command Center", level: 1 }),
+  ).toBeVisible();
+  await expect(page).toHaveURL("/?cluster=south&unit=HITECH");
+  await expect(page.getByRole("button", { name: "Reports" })).toHaveCount(0);
+  await expect(page.getByText("Custom Report Builder")).toHaveCount(0);
+});
+
+test("shows settings only for admins", async ({ page }) => {
+  await page.goto("/?view=settings");
+  await expectLoginScreen(page);
+  await login(page, ADMIN_E2E_CREDENTIALS);
+
+  await expect(page.getByRole("button", { name: "Reports" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Settings", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText("Access control")).toBeVisible();
+});
+
 test("restores navigation and filters through browser history and shell navigation", async ({
   page,
 }) => {
@@ -80,6 +119,10 @@ test("restores navigation and filters through browser history and shell navigati
   await expect(
     page.getByRole("heading", { name: "Command Center", level: 1 }),
   ).toBeVisible();
+  await page
+    .getByLabel("Payor")
+    .getByRole("button", { name: "CTI", exact: true })
+    .click();
   await page.getByRole("button", { name: "Compliance" }).click();
   await expect(
     page.getByRole("heading", {
@@ -89,17 +132,12 @@ test("restores navigation and filters through browser history and shell navigati
   ).toBeVisible();
   await expect(page).toHaveURL(/view=compliance/);
 
-  await page
-    .getByLabel("Payor")
-    .getByRole("button", { name: "CTI", exact: true })
-    .click();
-  await expect(page.locator(".pet-chip")).toContainText("OP to PET");
-
   await page.getByRole("button", { name: "Pipeline" }).click();
   await expect(
     page.getByRole("heading", { name: "Admission Pipeline", level: 1 }),
   ).toBeVisible();
   await expect(page).toHaveURL(/view=pipeline/);
+  await expect(page.locator(".pet-chip")).toContainText("OP to PET");
 
   await page.goBack();
   await expect(
@@ -108,16 +146,21 @@ test("restores navigation and filters through browser history and shell navigati
       level: 1,
     }),
   ).toBeVisible();
-  await expect(
-    page.getByLabel("Payor").getByRole("button", {
-      name: "CTI",
-      exact: true,
-    }),
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Payor availability")).toHaveValue(
+    "Overview only",
+  );
 
   await page.goForward();
   await expect(
     page.getByRole("heading", { name: "Admission Pipeline", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Payor availability")).toHaveValue(
+    "Overview only",
+  );
+  await page.goBack();
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "Command Center", level: 1 }),
   ).toBeVisible();
   await expect(
     page.getByLabel("Payor").getByRole("button", {
@@ -128,11 +171,11 @@ test("restores navigation and filters through browser history and shell navigati
   await expect(page).not.toHaveURL(/comparison=|basis=/);
 });
 
-test("sanitizes invalid query state and never renders fake targets", async ({
+test("fails closed to the authorized HITECH tuple and hides unauthorized scope inventory", async ({
   page,
 }) => {
   await page.goto(
-    "/?view=hacked&scopeLevel=doctor&cluster=cluster-void&unit=patient-000123&doctor=doctor-void&period=FOREVER&comparison=sideways&datePreset=never&from=oops&to=2026-99-99&payor=%3Cscript%3E&caseMix=acute&basis=hack&department=unknown&serviceLine=none&filterDoctor=doctor-void&filterPayor=bad&filterLeadAge=eternal&filterChallenge=none&slmStatus=stuck",
+    "/?view=settings&scopeLevel=doctor&cluster=north&unit=DELHI&doctor=foreign-doctor&period=FOREVER&comparison=sideways&datePreset=never&from=oops&to=2026-99-99&payor=%3Cscript%3E&caseMix=acute&basis=hack&department=unknown&serviceLine=none&filterDoctor=doctor-void&filterPayor=bad&filterLeadAge=eternal&filterChallenge=none&slmStatus=stuck",
   );
   await expectLoginScreen(page);
   await loginAndWaitForSummary(page);
@@ -140,18 +183,31 @@ test("sanitizes invalid query state and never renders fake targets", async ({
   await expect(
     page.getByRole("heading", { name: "Command Center", level: 1 }),
   ).toBeVisible();
+  await expect(page).toHaveURL("/?cluster=south&unit=HITECH");
   await expect(page.getByLabel("Scope level")).toHaveValue("unit");
   await expect(page.getByLabel("Unit")).toHaveValue("HITECH");
-  await expect(page.getByLabel("Base availability")).toHaveValue(
-    "Unavailable in live overview",
-  );
-  await expect(page.getByLabel("Period availability")).toHaveValue(
-    "Unavailable in live overview",
-  );
+  await expect(page.getByRole("button", { name: "Reports" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Settings" })).toHaveCount(0);
+  await expect(page.locator('[aria-label="Cluster"] option')).toHaveText([
+    "Not scoped",
+    "South Cluster",
+  ]);
+  await expect(page.locator('[aria-label="Unit"] option')).toHaveText([
+    "Not scoped",
+    "Hitech City",
+  ]);
+  await expect(page.locator('[aria-label="Scope level"] option')).toHaveText([
+    "Group",
+    "Cluster",
+    "Unit",
+  ]);
+  await expect(page.locator("body")).not.toContainText("North Cluster");
+  await expect(page.locator("body")).not.toContainText("Kochi");
+  await expect(page.locator("body")).not.toContainText("Delhi");
+  await expect(page.locator("body")).not.toContainText("foreign-doctor");
   await expect(page).not.toHaveURL(
-    /patient-000123|doctor-void|FOREVER|%3Cscript%3E|sideways|never|bad|eternal|stuck/,
+    /patient-000123|doctor-void|FOREVER|%3Cscript%3E|sideways|never|bad|eternal|stuck|view=settings|scopeLevel=doctor|DELHI|north/,
   );
-  await expect(page).not.toHaveURL(/2026-99-99/);
 });
 
 test("uses supported global filters and custom date apply-cancel semantics", async ({
@@ -232,21 +288,7 @@ test("closes the date dialog on outside click and keeps focus anchored to the tr
   await expect(trigger).toBeFocused();
 });
 
-test("shows PET capability only for eligible scopes", async ({ page }) => {
-  await page.goto("/");
-  await expectLoginScreen(page);
-  await loginAndWaitForSummary(page);
-
-  await expect(page.locator(".pet-chip")).toContainText("OP to PET");
-  await page.getByLabel("Unit").selectOption("KOCHI");
-  await expect(page.locator(".pet-chip")).toHaveCount(0);
-
-  await page.getByLabel("Scope level").selectOption("cluster");
-  await page.getByLabel("Cluster").selectOption("south");
-  await expect(page.locator(".pet-chip")).toContainText("OP to PET");
-});
-
-test("keeps canonical URLs and trails aligned to scope level semantics", async ({
+test("limits authorized scope options while preserving group and cluster canonical semantics", async ({
   page,
 }) => {
   await page.goto("/");
@@ -262,17 +304,17 @@ test("keeps canonical URLs and trails aligned to scope level semantics", async (
   await expect(page.getByLabel("Doctor")).toBeDisabled();
 
   await page.getByLabel("Scope level").selectOption("cluster");
-  await page.getByLabel("Cluster").selectOption("north");
+  await page.getByLabel("Cluster").selectOption("south");
   await expect(page.locator(".scope-trail")).toHaveText(
-    "Aster India / North Cluster",
+    "Aster India / South Cluster",
   );
-  await expect(page).toHaveURL("/?scopeLevel=cluster&cluster=north");
+  await expect(page).toHaveURL("/?scopeLevel=cluster&cluster=south");
   await expect(page).not.toHaveURL(/unit=|doctor=/);
   await expect(page.getByLabel("Unit")).toBeDisabled();
   await expect(page.getByLabel("Doctor")).toBeDisabled();
 });
 
-test("renders route-specific filter families and avoids protected summary fetches on non-overview routes", async ({
+test("disables overview-only global payor and case mix on non-overview routes and avoids protected summary fetches", async ({
   page,
 }) => {
   const summaryRequests: string[] = [];
@@ -291,6 +333,12 @@ test("renders route-specific filter families and avoids protected summary fetche
   ).toBeVisible();
   await expect(summaryRequests).toHaveLength(0);
 
+  await expect(page.getByLabel("Payor availability")).toHaveValue(
+    "Overview only",
+  );
+  await expect(page.getByLabel("Case mix availability")).toHaveValue(
+    "Overview only",
+  );
   await expect(page.getByLabel("Department availability")).toBeDisabled();
   await expect(page.getByLabel("Doctor availability")).toBeDisabled();
   await page
@@ -312,34 +360,55 @@ test("renders route-specific filter families and avoids protected summary fetche
   await expect(page.getByLabel("Lead age filter")).toHaveCount(0);
   await expect(page.getByLabel("SLM status")).toHaveCount(0);
   await expect(summaryRequests).toHaveLength(0);
-
-  await page.getByRole("button", { name: "Reports" }).click();
-  await expect(page.getByLabel("Department availability")).toBeDisabled();
-  await expect(page.getByLabel("Doctor availability")).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "Generate report (unavailable)" }),
-  ).toBeDisabled();
-  await expect(summaryRequests).toHaveLength(0);
-  await expect(page).not.toHaveURL(
-    /filterLeadAge|slmStatus|department=|filterDoctor=/,
-  );
 });
 
-test("selecting doctor scope through the real dropdown chooses the current unit doctor", async ({
+test("doctor back button returns to the exact named parent after drill-local changes", async ({
   page,
 }) => {
+  const parentState = {
+    ...DEFAULT_SHELL_STATE,
+    view: "conversion",
+    cluster: "south",
+    unit: "HITECH",
+    filterPayor: "ehs",
+  };
+
   await page.goto("/");
   await expectLoginScreen(page);
   await loginAndWaitForSummary(page);
 
-  await page.getByLabel("Scope level").selectOption("doctor");
+  await page.evaluate((nextParentState) => {
+    window.history.replaceState(
+      {
+        backView: "conversion",
+        backState: nextParentState,
+      },
+      "",
+      "/?view=doctor&cluster=south&unit=HITECH",
+    );
+    window.dispatchEvent(
+      new PopStateEvent("popstate", {
+        state: window.history.state,
+      }),
+    );
+  }, parentState);
 
-  await expect(page.getByLabel("Doctor")).toHaveValue("doctor-hitech-01");
-  await expect(page.locator(".scope-trail")).toHaveText(
-    "Aster India / South Cluster / Hitech City / Hitech Doctor 01",
-  );
+  await expect(
+    page.getByRole("button", { name: "Back to Conversion Analysis" }),
+  ).toBeVisible();
+  await page.getByLabel("Scope level").selectOption("group");
+  await page.getByRole("button", { name: "Date range" }).click();
+  await page.getByRole("button", { name: "Last 30 days" }).click();
+
+  await page
+    .getByRole("button", { name: "Back to Conversion Analysis" })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { name: "Conversion Analysis", level: 1 }),
+  ).toBeVisible();
   await expect(page).toHaveURL(
-    "/?scopeLevel=doctor&cluster=south&unit=HITECH&doctor=doctor-hitech-01",
+    /view=conversion&cluster=south&unit=HITECH.*filterPayor=ehs/,
   );
 });
 

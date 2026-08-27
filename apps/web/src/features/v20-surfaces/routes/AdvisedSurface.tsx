@@ -30,7 +30,7 @@ export function AdvisedSurface({ state }: { state: ShellUrlState }) {
   return (
     <section
       className="content-outlet surface-route"
-      aria-labelledby="content-title"
+      aria-labelledby="page-title"
     >
       <SectionTitle
         note="Click a service to drill into its trend, breakup, departments, and procedures."
@@ -65,14 +65,14 @@ export function AdvisedSurface({ state }: { state: ShellUrlState }) {
       <SurfacePanel title={`${selectedServiceLabel} - Advisory Overview`}>
         <div className="surface-grid surface-grid--split">
           <article className="surface-chart-card">
-            <h4>{selectedServiceLabel} Advised % - Monthly Trend</h4>
+            <h3>{selectedServiceLabel} Advised % - Monthly Trend</h3>
             <EmptyState
               description="Governed advised trend history is not connected in this worktree."
               title="No data"
             />
           </article>
           <article className="surface-chart-card">
-            <h4>Surgical vs Medical Advice Breakup</h4>
+            <h3>Surgical vs Medical Advice Breakup</h3>
             <EmptyState
               description="Governed breakup detail is not connected in this worktree."
               title="No data"
@@ -109,14 +109,14 @@ export function AdvisedSurface({ state }: { state: ShellUrlState }) {
 
       <div className="surface-grid surface-grid--split">
         <article className="surface-chart-card">
-          <h4>Top 5 Advised Procedures and Surgeries</h4>
+          <h3>Top 5 Advised Procedures and Surgeries</h3>
           <EmptyState
             description="Procedure-level advised rows are not connected in this worktree."
             title="No data"
           />
         </article>
         <article className="surface-chart-card">
-          <h4>Top 5 Diagnosis - Medical Management</h4>
+          <h3>Top 5 Diagnosis - Medical Management</h3>
           <EmptyState
             description="Diagnosis-level advised rows are not connected in this worktree."
             title="No data"

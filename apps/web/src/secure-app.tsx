@@ -11,6 +11,11 @@ import {
 import type { FormEvent } from "react";
 import { FeatureSurfaceOutlet } from "./features/v20-surfaces/FeatureSurfaceOutlet.js";
 import { AppShell } from "./shell/AppShell.js";
+import {
+  createAuthorizedShellAuthority,
+  getAccessibleViews,
+  normalizeShellStateForPrincipal,
+} from "./shell/access.js";
 import type {
   ShellAuthority,
   ShellHistoryState,
@@ -792,18 +797,28 @@ export function AppScreen({
     );
   }
 
+  const scopedAuthority = createAuthorizedShellAuthority(
+    authority,
+    runtimeSnapshot.auth.principal,
+  );
+  const effectiveShellState = normalizeShellStateForPrincipal(
+    shellState,
+    authority,
+    runtimeSnapshot.auth.principal,
+  );
+  const availableViews = getAccessibleViews(runtimeSnapshot.auth.principal);
   const contentOverride =
-    shellState.view === "overview" ? (
+    effectiveShellState.view === "overview" ? (
       <SummaryContent
         onRetry={onRetrySummary}
-        shellState={shellState}
+        shellState={effectiveShellState}
         summary={runtimeSnapshot.summary}
       />
-    ) : shellState.view !== "doctor" ? (
-      <FeatureSurfaceOutlet state={shellState} />
+    ) : effectiveShellState.view !== "doctor" ? (
+      <FeatureSurfaceOutlet state={effectiveShellState} />
     ) : undefined;
   const liveWindow =
-    shellState.view === "overview" &&
+    effectiveShellState.view === "overview" &&
     runtimeSnapshot.summary.status === "success"
       ? {
           from: runtimeSnapshot.summary.response.period.from,
@@ -813,7 +828,8 @@ export function AppScreen({
 
   return (
     <AppShell
-      authority={authority}
+      authority={scopedAuthority}
+      availableViews={availableViews}
       contentOverride={contentOverride}
       historyState={historyState}
       isLoading={isShellLoading}
@@ -824,7 +840,7 @@ export function AppScreen({
       onOpenDoctorView={onOpenDoctorView}
       onStateChange={onStateChange}
       principalName={runtimeSnapshot.auth.principal.displayName}
-      state={shellState}
+      state={effectiveShellState}
     />
   );
 }

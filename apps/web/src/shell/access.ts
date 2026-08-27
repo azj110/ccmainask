@@ -1,0 +1,131 @@
+import type { Principal } from "@aster/contracts";
+import { DEFAULT_SHELL_STATE, normalizeShellState } from "./url-state.js";
+import type { ShellAuthority, ShellUrlState, ShellView } from "./types.js";
+
+const BASE_ACCESSIBLE_VIEWS: ShellView[] = [
+  "overview",
+  "compliance",
+  "conversion",
+  "advised",
+  "pipeline",
+  "slm",
+  "doctor",
+];
+
+export const REPORTS_SURFACE_REPORT_IDS = [
+  "download-conversion-report",
+] as const;
+export const REPORTS_SURFACE_EXPORT_IDS = [
+  "download-conversion-report",
+] as const;
+
+function canAccessReports(principal: Principal): boolean {
+  const reportIds = new Set(principal.scope.reportIds);
+  const exportIds = new Set(principal.scope.exportIds);
+
+  return (
+    principal.permissions.includes("report.read") &&
+    principal.permissions.includes("export.run") &&
+    REPORTS_SURFACE_REPORT_IDS.every((reportId) => reportIds.has(reportId)) &&
+    REPORTS_SURFACE_EXPORT_IDS.every((exportId) => exportIds.has(exportId))
+  );
+}
+
+function canAccessSettings(principal: Principal): boolean {
+  return principal.scope.admin && principal.permissions.includes("admin.write");
+}
+
+function createPrincipalDefaultState(authority: ShellAuthority): ShellUrlState {
+  const cluster = authority.clusters[0]?.id ?? null;
+  const unit = authority.clusters[0]?.units[0]?.id ?? null;
+
+  return {
+    ...DEFAULT_SHELL_STATE,
+    scopeLevel: cluster && unit ? "unit" : "group",
+    cluster,
+    unit,
+    doctor: null,
+  };
+}
+
+export function createAuthorizedShellAuthority(
+  authority: ShellAuthority,
+  principal: Principal,
+): ShellAuthority {
+  const allowedTuples = new Set(
+    principal.scope.authorizedUnits.map(
+      (scope) => `${scope.orgId}::${scope.clusterId}::${scope.unitId}`,
+    ),
+  );
+
+  return {
+    group: authority.group,
+    clusters: authority.clusters
+      .map((cluster) => ({
+        ...cluster,
+        units: cluster.units
+          .filter((unit) =>
+            allowedTuples.has(
+              `${authority.group.id}::${cluster.id}::${unit.id}`,
+            ),
+          )
+          .map((unit) => ({
+            ...unit,
+            doctors: [],
+          })),
+      }))
+      .filter((cluster) => cluster.units.length > 0),
+  };
+}
+
+export function getAccessibleViews(principal: Principal): ShellView[] {
+  return [
+    ...BASE_ACCESSIBLE_VIEWS,
+    ...(canAccessReports(principal) ? (["reports"] as const) : []),
+    ...(canAccessSettings(principal) ? (["settings"] as const) : []),
+  ];
+}
+
+export function isViewAccessible(
+  view: ShellView,
+  principal: Principal,
+): boolean {
+  return getAccessibleViews(principal).includes(view);
+}
+
+export function normalizeShellStateForPrincipal(
+  state: ShellUrlState,
+  authority: ShellAuthority,
+  principal: Principal,
+): ShellUrlState {
+  const scopedAuthority = createAuthorizedShellAuthority(authority, principal);
+  const defaultState = createPrincipalDefaultState(scopedAuthority);
+  const scopedState =
+    scopedAuthority.clusters.length === 0
+      ? {
+          ...state,
+          scopeLevel: "group" as const,
+          cluster: null,
+          unit: null,
+          doctor: null,
+        }
+      : state;
+  const normalized = normalizeShellState(scopedState, scopedAuthority, {
+    defaultState,
+  });
+
+  if (isViewAccessible(normalized.view, principal)) {
+    return normalized;
+  }
+
+  return normalizeShellState(
+    {
+      ...normalized,
+      view: defaultState.view,
+    },
+    scopedAuthority,
+    {
+      defaultState,
+    },
+  );
+}

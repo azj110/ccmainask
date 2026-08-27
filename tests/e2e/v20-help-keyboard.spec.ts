@@ -100,7 +100,7 @@ test("limits Escape handling to authoritative dialogs and leaves non-authoritati
 
   await page.getByRole("button", { name: "Lead Lost Details" }).click();
   await expect(
-    page.getByRole("dialog", { name: /Lost leads .* UHID detail/ }),
+    page.getByRole("dialog", { name: "Lost leads \u2014 UHID detail" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);

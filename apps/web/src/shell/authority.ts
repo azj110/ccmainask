@@ -29,26 +29,14 @@ export const SHELL_AUTHORITY: ShellAuthority = {
           label: "Hitech City",
           clusterId: "south",
           petEnabled: true,
-          doctors: [
-            {
-              id: "doctor-hitech-01",
-              label: "Hitech Doctor 01",
-              unitId: "HITECH",
-            },
-          ],
+          doctors: [],
         },
         {
           id: "KOCHI",
           label: "Kochi",
           clusterId: "south",
           petEnabled: false,
-          doctors: [
-            {
-              id: "doctor-kochi-01",
-              label: "Kochi Doctor 01",
-              unitId: "KOCHI",
-            },
-          ],
+          doctors: [],
         },
       ],
     },
@@ -61,13 +49,7 @@ export const SHELL_AUTHORITY: ShellAuthority = {
           label: "Delhi",
           clusterId: "north",
           petEnabled: true,
-          doctors: [
-            {
-              id: "doctor-delhi-01",
-              label: "Delhi Doctor 01",
-              unitId: "DELHI",
-            },
-          ],
+          doctors: [],
         },
       ],
     },
@@ -76,52 +58,79 @@ export const SHELL_AUTHORITY: ShellAuthority = {
 
 export const SHELL_CLUSTERS = SHELL_AUTHORITY.clusters;
 export const SHELL_UNITS = flattenUnits(SHELL_CLUSTERS);
-export const SHELL_DOCTORS = flattenDoctors(SHELL_UNITS);
 
-export function getClusterById(clusterId: string | null): ShellCluster | null {
+export function getClusterById(
+  clusterId: string | null,
+  authority: ShellAuthority = SHELL_AUTHORITY,
+): ShellCluster | null {
   if (!clusterId) {
     return null;
   }
 
-  return SHELL_CLUSTERS.find((cluster) => cluster.id === clusterId) ?? null;
+  return authority.clusters.find((cluster) => cluster.id === clusterId) ?? null;
 }
 
-export function getUnitById(unitId: string | null): ShellUnit | null {
+export function getUnitById(
+  unitId: string | null,
+  authority: ShellAuthority = SHELL_AUTHORITY,
+): ShellUnit | null {
   if (!unitId) {
     return null;
   }
 
-  return SHELL_UNITS.find((unit) => unit.id === unitId) ?? null;
+  return (
+    flattenUnits(authority.clusters).find((unit) => unit.id === unitId) ?? null
+  );
 }
 
-export function getDoctorById(doctorId: string | null): ShellDoctor | null {
+export function getDoctorById(
+  doctorId: string | null,
+  authority: ShellAuthority = SHELL_AUTHORITY,
+): ShellDoctor | null {
   if (!doctorId) {
     return null;
   }
 
-  return SHELL_DOCTORS.find((doctor) => doctor.id === doctorId) ?? null;
+  return (
+    flattenDoctors(flattenUnits(authority.clusters)).find(
+      (doctor) => doctor.id === doctorId,
+    ) ?? null
+  );
 }
 
-export function getUnitsForCluster(clusterId: string | null): ShellUnit[] {
-  const cluster = getClusterById(clusterId);
-  return cluster ? cluster.units : SHELL_UNITS;
+export function getUnitsForCluster(
+  clusterId: string | null,
+  authority: ShellAuthority = SHELL_AUTHORITY,
+): ShellUnit[] {
+  const cluster = getClusterById(clusterId, authority);
+  return cluster ? cluster.units : flattenUnits(authority.clusters);
 }
 
-export function getDoctorsForUnit(unitId: string | null): ShellDoctor[] {
-  const unit = getUnitById(unitId);
+export function getDoctorsForUnit(
+  unitId: string | null,
+  authority: ShellAuthority = SHELL_AUTHORITY,
+): ShellDoctor[] {
+  const unit = getUnitById(unitId, authority);
   return unit ? unit.doctors : [];
 }
 
-export function getScopeTrail(selection: ShellScopeSelection): string[] {
-  const trail = [SHELL_AUTHORITY.group.label];
+export function getScopeTrail(
+  selection: ShellScopeSelection,
+  authority: ShellAuthority = SHELL_AUTHORITY,
+): string[] {
+  const trail = [authority.group.label];
   const cluster =
-    selection.scopeLevel !== "group" ? getClusterById(selection.cluster) : null;
+    selection.scopeLevel !== "group"
+      ? getClusterById(selection.cluster, authority)
+      : null;
   const unit =
     selection.scopeLevel === "unit" || selection.scopeLevel === "doctor"
-      ? getUnitById(selection.unit)
+      ? getUnitById(selection.unit, authority)
       : null;
   const doctor =
-    selection.scopeLevel === "doctor" ? getDoctorById(selection.doctor) : null;
+    selection.scopeLevel === "doctor"
+      ? getDoctorById(selection.doctor, authority)
+      : null;
 
   if (cluster) {
     trail.push(cluster.label);

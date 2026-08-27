@@ -48,7 +48,7 @@ export function SlmSurface({ state }: { state: ShellUrlState }) {
   return (
     <section
       className="content-outlet surface-route"
-      aria-labelledby="content-title"
+      aria-labelledby="page-title"
     >
       <SectionTitle title="Output Metrics" />
       <div className="surface-grid surface-grid--metrics">

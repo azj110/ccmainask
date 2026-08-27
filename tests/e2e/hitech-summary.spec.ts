@@ -108,21 +108,29 @@ test("traces authenticated browser to API policy and aggregate data for HITECH",
     /\b(MRN|UHID|patient\s*id|pt-\d{3,}|patient-\d{3,})\b/i,
   );
 
-  const requestCountBeforeKochi = requests.filter((url) =>
-    url.includes("/api/units/KOCHI/operational-summary"),
-  ).length;
-  await page.getByLabel("Unit").selectOption("KOCHI");
-  await expect(
-    page.getByRole("heading", { name: "Selected unit unavailable", level: 3 }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("You do not have access to this unit."),
-  ).toBeVisible();
+  await expect(page.locator('[aria-label="Cluster"] option')).toHaveText([
+    "Not scoped",
+    "South Cluster",
+  ]);
+  await expect(page.locator('[aria-label="Unit"] option')).toHaveText([
+    "Not scoped",
+    "Hitech City",
+  ]);
+  await expect(page.locator('[aria-label="Scope level"] option')).toHaveText([
+    "Group",
+    "Cluster",
+    "Unit",
+  ]);
   expect(
-    requests.filter((url) =>
+    requests.some((url) =>
       url.includes("/api/units/KOCHI/operational-summary"),
     ),
-  ).toHaveLength(requestCountBeforeKochi);
+  ).toBe(false);
+  expect(
+    requests.some((url) =>
+      url.includes("/api/units/DELHI/operational-summary"),
+    ),
+  ).toBe(false);
 
   await page.getByRole("button", { name: "Sign out" }).click();
   await expectLoginScreen(page);

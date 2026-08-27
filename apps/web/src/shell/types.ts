@@ -118,4 +118,5 @@ export type ViewMeta = {
 
 export type ShellHistoryState = {
   backView: ShellView | null;
+  backState: ShellUrlState | null;
 };

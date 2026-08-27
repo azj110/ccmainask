@@ -9,7 +9,6 @@ import {
   getClusterById,
   getDoctorById,
   getUnitsForCluster,
-  SHELL_CLUSTERS,
 } from "./authority.js";
 import { getPetEligibleUnits, isPetShellVisible } from "./capabilities.js";
 import { getDatePresetRange, prettyDateRange } from "./date.js";
@@ -106,6 +105,7 @@ type AppShellProps = {
   contentOverride?: ReactNode;
   liveWindow?: Pick<ShellUrlState, "from" | "to">;
   principalName?: string;
+  availableViews?: ShellView[];
   onNavigateView?: (view: ShellView) => void;
   onStateChange?: (patch: Partial<ShellUrlState>) => void;
   onOpenDoctorView?: () => void;
@@ -146,11 +146,13 @@ function SegmentedField<T extends string>({
   value,
   options,
   onChange,
+  disabled = false,
 }: {
   label: string;
   value: T;
   options: Array<{ value: T; label: string }>;
   onChange: (value: T) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="filter-field filter-field-segmented">
@@ -161,9 +163,10 @@ function SegmentedField<T extends string>({
             key={option.value}
             aria-pressed={value === option.value}
             className={value === option.value ? "on" : undefined}
+            disabled={disabled}
             type="button"
             onClick={() => {
-              if (value !== option.value) {
+              if (!disabled && value !== option.value) {
                 onChange(option.value);
               }
             }}
@@ -237,13 +240,18 @@ function ScopeSelector({
   const isGroupScope = state.scopeLevel === "group";
   const isClusterScope = state.scopeLevel === "cluster";
   const isDoctorScope = state.scopeLevel === "doctor";
-  const units = state.cluster ? getUnitsForCluster(state.cluster) : [];
+  const units = state.cluster
+    ? getUnitsForCluster(state.cluster, authority)
+    : [];
   const doctors =
     state.scopeLevel === "group"
       ? []
       : state.scopeLevel === "cluster"
         ? units.flatMap((unit) => unit.doctors)
         : (units.find((unit) => unit.id === state.unit)?.doctors ?? []);
+  const allowDoctorScope = authority.clusters.some((cluster) =>
+    cluster.units.some((unit) => unit.doctors.length > 0),
+  );
 
   return (
     <div className="filterbar" aria-label="Scope filters">
@@ -264,7 +272,7 @@ function ScopeSelector({
           <option value="group">Group</option>
           <option value="cluster">Cluster</option>
           <option value="unit">Unit</option>
-          <option value="doctor">Doctor</option>
+          {allowDoctorScope ? <option value="doctor">Doctor</option> : null}
         </select>
       </Field>
       <Field label="Cluster">
@@ -273,7 +281,7 @@ function ScopeSelector({
           value={state.cluster ?? ""}
           disabled={isGroupScope}
           onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-            const cluster = getClusterById(event.target.value);
+            const cluster = getClusterById(event.target.value, authority);
 
             if (!cluster) {
               return;
@@ -294,7 +302,7 @@ function ScopeSelector({
           }}
         >
           <option value="">Not scoped</option>
-          {SHELL_CLUSTERS.map((cluster) => (
+          {authority.clusters.map((cluster) => (
             <option key={cluster.id} value={cluster.id}>
               {cluster.label}
             </option>
@@ -385,7 +393,6 @@ function GlobalFilterBar({
     state.view === "overview"
       ? "Unavailable in live overview"
       : "Unavailable in this view";
-
   const closeDatePanel = () => {
     setIsDateOpen(false);
     if (typeof window === "undefined") {
@@ -450,18 +457,35 @@ function GlobalFilterBar({
         label="Period"
         message={comparisonUnavailableMessage}
       />
-      <SegmentedField
-        label="Payor"
-        options={GLOBAL_PAYOR_OPTIONS}
-        value={state.payor}
-        onChange={(payor) => onStateChange?.({ payor })}
-      />
-      <SegmentedField
-        label="Case Mix"
-        options={CASE_MIX_OPTIONS}
-        value={state.caseMix}
-        onChange={(caseMix) => onStateChange?.({ caseMix })}
-      />
+      {state.view === "overview" ? (
+        <>
+          <SegmentedField
+            label="Payor"
+            options={GLOBAL_PAYOR_OPTIONS}
+            value={state.payor}
+            onChange={(payor) => onStateChange?.({ payor })}
+          />
+          <SegmentedField
+            label="Case Mix"
+            options={CASE_MIX_OPTIONS}
+            value={state.caseMix}
+            onChange={(caseMix) => onStateChange?.({ caseMix })}
+          />
+        </>
+      ) : (
+        <>
+          <UnavailableSelectField
+            ariaLabel="Payor availability"
+            label="Payor"
+            message="Overview only"
+          />
+          <UnavailableSelectField
+            ariaLabel="Case mix availability"
+            label="Case Mix"
+            message="Overview only"
+          />
+        </>
+      )}
       <div className="filter-field filter-field-date">
         <span>Date</span>
         <button
@@ -806,6 +830,7 @@ export function AppShell({
   contentOverride,
   liveWindow,
   principalName,
+  availableViews = NAV_ITEMS.map((item) => item.key),
   onNavigateView,
   onStateChange,
   onOpenDoctorView,
@@ -818,18 +843,18 @@ export function AppShell({
       ? authority.group.label
       : [
           authority.group.label,
-          getClusterById(state.cluster)?.label,
-          getUnitsForCluster(state.cluster).find(
+          getClusterById(state.cluster, authority)?.label,
+          getUnitsForCluster(state.cluster, authority).find(
             (unit) => unit.id === state.unit,
           )?.label,
-          getDoctorById(state.doctor)?.label,
+          getDoctorById(state.doctor, authority)?.label,
         ]
           .filter(Boolean)
           .join(" / ");
   const eligibleUnits = getPetEligibleUnits(state, authority);
   const showPetShell = isPetShellVisible(state, authority);
-  const doctor = getDoctorById(state.doctor);
-  const activeUnit = getUnitsForCluster(state.cluster).find(
+  const doctor = getDoctorById(state.doctor, authority);
+  const activeUnit = getUnitsForCluster(state.cluster, authority).find(
     (unit) => unit.id === state.unit,
   );
   const windowText = prettyDateRange(
@@ -911,23 +936,25 @@ export function AppShell({
             </div>
           </div>
           <nav className="tabs" aria-label="Dashboard views">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.key}
-                aria-current={state.view === item.key ? "page" : undefined}
-                className={`nav-btn ${state.view === item.key ? "active" : ""}`}
-                type="button"
-                onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
-                  event.preventDefault();
-                  if (state.view !== item.key) {
-                    onNavigateView?.(item.key);
-                  }
-                }}
-                data-href={buildHref(state, { view: item.key })}
-              >
-                {item.label}
-              </button>
-            ))}
+            {NAV_ITEMS.filter((item) => availableViews.includes(item.key)).map(
+              (item) => (
+                <button
+                  key={item.key}
+                  aria-current={state.view === item.key ? "page" : undefined}
+                  className={`nav-btn ${state.view === item.key ? "active" : ""}`}
+                  type="button"
+                  onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
+                    event.preventDefault();
+                    if (state.view !== item.key) {
+                      onNavigateView?.(item.key);
+                    }
+                  }}
+                  data-href={buildHref(state, { view: item.key })}
+                >
+                  {item.label}
+                </button>
+              ),
+            )}
           </nav>
         </header>
         <main id="content" className="main">

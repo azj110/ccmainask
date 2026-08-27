@@ -4,6 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import { AppScreen, createAppRuntime, type AppRuntime } from "./secure-app.js";
 import { SHELL_AUTHORITY } from "./shell/authority.js";
 import {
+  REPORTS_SURFACE_EXPORT_IDS,
+  REPORTS_SURFACE_REPORT_IDS,
+} from "./shell/access.js";
+import {
   createDefaultShellState,
   DEFAULT_HISTORY_STATE,
   DEFAULT_SHELL_STATE,
@@ -536,6 +540,20 @@ describe("Aster secure operational summary app", () => {
   });
 
   it("renders authenticated reports and settings views without fetching or exposing governed writes", () => {
+    const entitledPrincipal = createPrincipal({
+      permissions: [
+        "dashboard.read",
+        "report.read",
+        "export.run",
+        "admin.write",
+      ],
+      scope: {
+        ...createPrincipal().scope,
+        reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+        exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+        admin: true,
+      },
+    });
     const reportsHtml = renderToStaticMarkup(
       <AppScreen
         authority={SHELL_AUTHORITY}
@@ -544,7 +562,7 @@ describe("Aster secure operational summary app", () => {
           auth: {
             status: "authenticated",
             message: null,
-            principal: createPrincipal(),
+            principal: entitledPrincipal,
           },
           login: {
             username: "",
@@ -569,7 +587,7 @@ describe("Aster secure operational summary app", () => {
           auth: {
             status: "authenticated",
             message: null,
-            principal: createPrincipal(),
+            principal: entitledPrincipal,
           },
           login: {
             username: "",
@@ -593,6 +611,121 @@ describe("Aster secure operational summary app", () => {
     expect(settingsHtml).toContain("Access control");
     expect(settingsHtml).toContain("Governed persistence unavailable");
     expect(settingsHtml).not.toContain("Apply &amp; re-run engine");
+  });
+
+  it("fails closed for hidden reports and settings routes when the principal lacks entitlements", () => {
+    const html = renderToStaticMarkup(
+      <AppScreen
+        authority={SHELL_AUTHORITY}
+        historyState={DEFAULT_HISTORY_STATE}
+        runtimeSnapshot={{
+          auth: {
+            status: "authenticated",
+            message: null,
+            principal: createPrincipal(),
+          },
+          login: {
+            username: "",
+            password: "",
+            isSubmitting: false,
+          },
+          summary: {
+            status: "idle",
+          },
+        }}
+        shellState={{
+          ...DEFAULT_SHELL_STATE,
+          view: "settings",
+          scopeLevel: "doctor",
+          cluster: "north",
+          unit: "DELHI",
+          doctor: "foreign-doctor",
+        }}
+      />,
+    );
+
+    expect(html).toContain("Command Center");
+    expect(html).not.toContain(">Reports<");
+    expect(html).not.toContain(">Settings<");
+    expect(html).not.toContain("foreign-doctor");
+    expect(html).not.toContain("North Cluster");
+  });
+
+  it.each([
+    [
+      "missing report.read",
+      createPrincipal({
+        permissions: ["dashboard.read", "export.run"],
+        scope: {
+          ...createPrincipal().scope,
+          reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+          exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+        },
+      }),
+    ],
+    [
+      "missing export.run",
+      createPrincipal({
+        permissions: ["dashboard.read", "report.read"],
+        scope: {
+          ...createPrincipal().scope,
+          reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+          exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+        },
+      }),
+    ],
+    [
+      "wrong report ID",
+      createPrincipal({
+        permissions: ["dashboard.read", "report.read", "export.run"],
+        scope: {
+          ...createPrincipal().scope,
+          reportIds: ["unknown-report"],
+          exportIds: [...REPORTS_SURFACE_EXPORT_IDS],
+        },
+      }),
+    ],
+    [
+      "wrong export ID",
+      createPrincipal({
+        permissions: ["dashboard.read", "report.read", "export.run"],
+        scope: {
+          ...createPrincipal().scope,
+          reportIds: [...REPORTS_SURFACE_REPORT_IDS],
+          exportIds: ["unknown-export"],
+        },
+      }),
+    ],
+  ])("rejects direct reports URLs for %s", (_, principal) => {
+    const html = renderToStaticMarkup(
+      <AppScreen
+        authority={SHELL_AUTHORITY}
+        historyState={DEFAULT_HISTORY_STATE}
+        runtimeSnapshot={{
+          auth: {
+            status: "authenticated",
+            message: null,
+            principal,
+          },
+          login: {
+            username: "",
+            password: "",
+            isSubmitting: false,
+          },
+          summary: {
+            status: "idle",
+          },
+        }}
+        shellState={{
+          ...DEFAULT_SHELL_STATE,
+          view: "reports",
+        }}
+      />,
+    );
+
+    expect(html).toContain("Command Center");
+    expect(html).not.toContain(">Reports<");
+    expect(html).not.toContain("Custom Report Builder");
   });
 
   it("rejects invalid extra-field responses instead of rendering them", async () => {
