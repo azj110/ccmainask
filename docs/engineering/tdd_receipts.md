@@ -1,5 +1,14 @@
 # TDD Receipts
 
+## Final arbiter frontend baseline access blocker - 2026-08-27
+
+- Scope: fixed only frontend Reports/Settings shell access gating in `apps/web/src/shell/access.ts`, `apps/web/src/shell/access.test.ts`, and this receipt section. No unrelated edits, commit, push, network, browser, AWS, API, contract, data, auth, governance, infra, or package work was done.
+- RED command: `npm.cmd exec -- vitest run apps/web/src/shell/access.test.ts`; exit `1`; `2` expected failures proved Reports stayed visible without `dashboard.read` despite exact `report.read`, `export.run`, report IDs, and export IDs, and Settings stayed visible without `dashboard.read` despite `admin.write` plus `scope.admin`.
+- GREEN focused command: `npm.cmd exec -- vitest run apps/web/src/shell/access.test.ts`; exit `0`; `11` tests passed after both `canAccessReports` and `canAccessSettings` required the shared baseline `dashboard.read` check while preserving exact report/export ID and admin checks.
+- Full `npm.cmd test`: exit `0`; `350` tests passed across `24` files.
+- `npm.cmd run validate:product-truth`: exit `0`; `56` requirement IDs, `56` metric contracts, `204` interactions, `204` m5 classifications, and `204` partitioned interactions validated with `sourceVerified=true`.
+- `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd run build`, `npm.cmd run format:check`, `npm.cmd run scan:secrets`, `npm.cmd run scan:history-secrets`, and `npm.cmd run diff:check` exited `0`. Current secret scan reported `0 findings`; history scan reported `findingCount:0` and digest `9b9bd05f62cf9a85991b3a6cb2bc4152e89d88c8988a1906e0b27a3a476a3d65`. `diff:check` emitted only the existing denied user-level Git ignore warnings.
+
 ## Runtime/security three-blocker correction - 2026-08-27
 
 - Scope: fixed only the final secret-scan fixture-prefix blocker and the two requested documentation blockers in the dirty runtime branch. No commit, push, network, AWS, deployment, frontend/package/CDK, auth, governance, readiness, runtime source, or package edits were made.

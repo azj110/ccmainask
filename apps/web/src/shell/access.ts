@@ -19,11 +19,16 @@ export const REPORTS_SURFACE_EXPORT_IDS = [
   "download-conversion-report",
 ] as const;
 
+function canReadDashboard(principal: Principal): boolean {
+  return principal.permissions.includes("dashboard.read");
+}
+
 function canAccessReports(principal: Principal): boolean {
   const reportIds = new Set(principal.scope.reportIds);
   const exportIds = new Set(principal.scope.exportIds);
 
   return (
+    canReadDashboard(principal) &&
     principal.permissions.includes("report.read") &&
     principal.permissions.includes("export.run") &&
     REPORTS_SURFACE_REPORT_IDS.every((reportId) => reportIds.has(reportId)) &&
@@ -32,7 +37,11 @@ function canAccessReports(principal: Principal): boolean {
 }
 
 function canAccessSettings(principal: Principal): boolean {
-  return principal.scope.admin && principal.permissions.includes("admin.write");
+  return (
+    canReadDashboard(principal) &&
+    principal.scope.admin &&
+    principal.permissions.includes("admin.write")
+  );
 }
 
 function createPrincipalDefaultState(authority: ShellAuthority): ShellUrlState {
