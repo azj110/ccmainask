@@ -14,6 +14,23 @@
 - Exact blockers after this correction: deployment pipeline remains disabled/not ready because no role/workflow/resource verification exists; production runtime remains blocked until release evidence signature/attestation verification exists; release generation remains `local_only_not_deploy_ready` without external registry digest/signing; imported JSON validation remains `validation_only_not_deploy_ready`; no AWS/live DB/deploy verification was performed.
 - Independent final delta review: PASS. Batch migration transactions, lexer-aware splitting, actual history patch scanning, local-only evidence generation, always-not-ready pipeline context, exact rollback/CDK manifest consistency, bootstrap invariants/chunking, and explicit external blockers were verified read-only.
 
+## M5 partition-4 help focus and keyboard semantics - 2026-08-27
+
+- Scope: audited all `15` partition-4 interaction IDs against `docs/product_truth/m5_execution_partitions.md` and the authoritative `OCTA-Command-Center-Dashboard__v20.html` attachment, then implemented only source-proven help tooltip and Escape behaviors on current React shell or feature controls. No commit, push, API, contract, data, auth, governance, infra, package, dependency, AWS, or GUI work was done.
+- RED unit command: `npm.cmd exec -- vitest run apps/web/src/features/help-tooltips/help-tooltip.test.tsx apps/web/src/features/keyboard-shortcuts/document-escape.test.ts`
+- RED unit result: exit `1`; the new `help-tooltip` and `document-escape` modules did not exist yet.
+- GREEN focused unit command: `npm.cmd exec -- vitest run apps/web/src/features/help-tooltips/help-tooltip.test.tsx apps/web/src/features/keyboard-shortcuts/document-escape.test.ts apps/web/src/App.test.tsx`
+- GREEN focused unit result: exit `0`; `22` tests passed, including tooltip sanitization, described-by semantics, Escape suppression for editable targets, and the existing non-overview summary-fetch guard.
+- Build gate: `npm.cmd run build` first failed on typed EventTarget test stubs, then exited `0` after narrowing the stubs and formatting the touched files.
+- RED browser command: `npm.cmd exec -- playwright test --config=playwright.config.mjs tests/e2e/v20-help-keyboard.spec.ts tests/e2e/shell.a11y.spec.ts`
+- RED browser result: initial runs failed on missing build artifacts, a non-overview accessibility test incorrectly waiting for overview summary fetches, a flaky modal assertion, and a mojibake dialog-name locator. The tests were corrected to the actual current route semantics rather than relaxing runtime behavior.
+- GREEN browser command: `npm.cmd exec -- playwright test --config=playwright.config.mjs tests/e2e/v20-help-keyboard.spec.ts tests/e2e/shell.a11y.spec.ts`
+- GREEN browser result: exit `0`; `8` Playwright and Axe tests passed, covering hover, focus, mobile tooltip overflow, non-authoritative Escape suppression, authoritative dialog Escape, date-dialog Escape with focus return, and non-overview zero-summary-fetch proof.
+- GREEN ledger validation: `node scripts/product-truth/m5-interaction-gap-ledger.mjs` exited `0`; `204` rows validated. Partition 4 now totals `15` reviewed rows with `6` conforming and `9` missing. Global totals are `conforming=31`, `missing=122`, `partial=51`.
+- Blockers retained exactly: `INT-L2516-B15BEDD18F`, `INT-L3029-EEABE63AC7`, `INT-L3116-E2F30357C5`, `INT-L3117-1EF0760FC5`, `INT-L3118-41AF7FA1E8`, `INT-L3122-AB5FC36AD9`, `INT-L3123-E29C3AE143`, `INT-L3635-B1AE5E4758`, and `INT-L3636-9E26090E8C` remain `missing` because their source insight, click-through, SLM row-level tooltip, or KPI status/info controls do not exist in the current shell slice.
+- Parent final `npm run ci`: exit `0`; `247` unit, `90` integration, `25` E2E, and `5` accessibility tests passed. Product truth remained `204/204`; secret scan and dependency audit reported `0`; lint, typecheck, format, build, and diff checks passed.
+- Independent high review found two blockers: source punctuation used a hyphen instead of the authoritative em dash, and hidden tooltip text stayed referenced while closed with no local Escape dismissal. Both were corrected; focused trigger Escape now closes locally and preserves focus. Independent code delta was clean; the only follow-up was this missing parent receipt.
+
 ## M8 runtime final independent-review blockers - 2026-08-27
 
 - Scope: fixed only readiness cancellation, login-threshold conditional contention, and governed config ID fail-closed validation in the uncommitted runtime worktree. No commit, push, AWS, live DB, deployment, frontend implementation, ledger change, or new dependency was made.

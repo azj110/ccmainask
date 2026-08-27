@@ -5,7 +5,7 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 ## Validation Snapshot
 
 - Source interaction rows: 204
-- Status totals: conforming=25, missing=128, partial=51
+- Status totals: conforming=31, missing=122, partial=51
 - Category totals: action=27, back=3, clickable=24, drill=20, export=9, filter=38, hover_focus=14, keyboard=1, modal=14, navigation=13, selectable=11, selection=9, settings=11, typable=10
 - Layer totals: configuration=27, frontend-accessibility=15, frontend-feature=67, frontend-shell=54, product-security=41
 - Partition bundles below retain the fixed delivery ordering for this worktree; counts distinguish reviewed rows from still-open rows.
@@ -13,7 +13,7 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 
 ## Explicit Gaps
 
-- Visual inspection gap: no browser or GUI inspection was performed for this ledger; no visual parity is inferred.
+- Visual inspection gap: no manual browser or GUI inspection was performed for this ledger; no visual parity is inferred.
 - User acceptance gap: no UAT or product-owner acceptance evidence exists for the missing/partial rows.
 - Live data gap: current evidence is isolated test/runtime code only; no production API, Redshift, or live operational source proves these interactions.
 - Security gap: prototype action/export/config handlers must not be copied. Their governed replacements require server-side authorization, configuration, audit, idempotency, and approved providers.
@@ -82,8 +82,9 @@ Generated from `docs/product_truth/m5_interaction_implementation_ledger.csv` aft
 
 ### 4. Help, Focus, And Keyboard Semantics
 
-- Missing/partial rows: 15
-- Status: missing=15
+- Reviewed rows: 15
+- Open rows: 9
+- Reviewed status: conforming=6, missing=9
 - Categories: hover_focus=14, keyboard=1
 - Dependency layer: Depends on modal and feature surfaces so focus help and Escape behavior bind to real controls rather than placeholders.
 - Disjoint file ownership:

@@ -5,6 +5,7 @@ import type {
   FeatureModalDefinition,
   FeatureViewMode,
 } from "../feature-state.js";
+import { SOURCE_PROVEN_TOOLTIP_TEXT } from "../../help-tooltips/source-proven-tooltips.js";
 import {
   EmptyState,
   ExpandableUnavailableRow,
@@ -58,10 +59,12 @@ export function ComplianceSurface({ state }: { state: ShellUrlState }) {
           <div className="surface-grid surface-grid--metrics">
             <ReadOnlyMetricCard
               description="HIS consult volume is not connected."
+              helpText={SOURCE_PROVEN_TOOLTIP_TEXT.complianceOpdBilled}
               title="OPD Billed"
             />
             <ReadOnlyMetricCard
               description="OCTA capture volume is not connected."
+              helpText={SOURCE_PROVEN_TOOLTIP_TEXT.complianceOpdCaptured}
               title="OPD Captured"
               tone="teal"
             />
@@ -72,6 +75,7 @@ export function ComplianceSurface({ state }: { state: ShellUrlState }) {
             />
             <ReadOnlyMetricCard
               description="Source split is unavailable in this worktree."
+              helpText={SOURCE_PROVEN_TOOLTIP_TEXT.complianceCapturedSplit}
               title="EMR vs OCTA Captured"
               tone="teal"
             />
