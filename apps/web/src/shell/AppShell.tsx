@@ -39,10 +39,13 @@ type AppShellProps = {
   state: ShellUrlState;
   historyState?: ShellHistoryState;
   isLoading?: boolean;
+  contentOverride?: ReactNode;
+  principalName?: string;
   onNavigateView?: (view: ShellView) => void;
   onStateChange?: (patch: Partial<ShellUrlState>) => void;
   onOpenDoctorView?: () => void;
   onGoBack?: () => void;
+  onLogout?: () => void;
 };
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -330,10 +333,13 @@ export function AppShell({
   state,
   historyState,
   isLoading = false,
+  contentOverride,
+  principalName,
   onNavigateView,
   onStateChange,
   onOpenDoctorView,
   onGoBack,
+  onLogout,
 }: AppShellProps) {
   const meta = VIEW_META[state.view];
   const scopeTrail = getScopeTrail(state).join(" / ");
@@ -353,8 +359,24 @@ export function AppShell({
             <div className="mh-brand">
               Aster Command Center <span>Hospital Operations</span>
             </div>
-            <div className="mh-meta">
-              Preserved from the verified v20 shell / UI-only isolated slice
+            <div className="mh-top-slot">
+              <div className="mh-meta">
+                Preserved from the verified v20 shell / UI-only isolated slice
+              </div>
+              {principalName ? (
+                <div className="mh-session" aria-label="Signed-in session">
+                  <span>{principalName}</span>
+                  {onLogout ? (
+                    <button
+                      className="session-btn"
+                      type="button"
+                      onClick={onLogout}
+                    >
+                      Sign out
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
           <div className="mh-title-row">
@@ -446,11 +468,13 @@ export function AppShell({
               </div>
             </section>
           ) : (
-            <ContentOutlet
-              authority={authority}
-              state={state}
-              onOpenDoctorView={onOpenDoctorView}
-            />
+            (contentOverride ?? (
+              <ContentOutlet
+                authority={authority}
+                state={state}
+                onOpenDoctorView={onOpenDoctorView}
+              />
+            ))
           )}
         </main>
       </div>
