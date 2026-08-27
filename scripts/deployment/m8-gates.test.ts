@@ -20,7 +20,9 @@ import {
 } from "./bootstrap-payload.mjs";
 import {
   buildReleaseEvidence,
+  decideGeneratedLocalExitCode,
   resolveExecutable,
+  runSyncCommand,
   validateGeneratedLocalEvidence,
   validateReleaseEvidence,
 } from "./release-artifact-gate.mjs";
@@ -418,21 +420,25 @@ describe("m8 release and rollback gates", () => {
   it("resolves npm/npx to platform-specific executables", () => {
     const npmExecPath = "C:/tools/npm/bin/npm-cli.js";
     const processExecPath = "C:/node/node.exe";
-    expect(resolveExecutable("npm", {
-      platform: "win32",
-      processExecPath,
-      env: { npm_execpath: npmExecPath },
-    })).toEqual({
+    expect(
+      resolveExecutable("npm", {
+        platform: "win32",
+        processExecPath,
+        env: { npm_execpath: npmExecPath },
+      }),
+    ).toEqual({
       executable: processExecPath,
       argsPrefix: [npmExecPath],
       displayName: "npm",
       status: "ready",
     });
-    expect(resolveExecutable("npx", {
-      platform: "win32",
-      processExecPath,
-      env: { npm_execpath: npmExecPath },
-    })).toMatchObject({
+    expect(
+      resolveExecutable("npx", {
+        platform: "win32",
+        processExecPath,
+        env: { npm_execpath: npmExecPath },
+      }),
+    ).toMatchObject({
       executable: processExecPath,
       displayName: "npx",
       status: "ready",
@@ -455,11 +461,13 @@ describe("m8 release and rollback gates", () => {
       displayName: "git",
       status: "ready",
     });
-    expect(resolveExecutable("npm", {
-      platform: "win32",
-      processExecPath,
-      env: {},
-    })).toMatchObject({
+    expect(
+      resolveExecutable("npm", {
+        platform: "win32",
+        processExecPath,
+        env: {},
+      }),
+    ).toMatchObject({
       executable: processExecPath,
       argsPrefix: [],
       displayName: "npm",
@@ -470,12 +478,13 @@ describe("m8 release and rollback gates", () => {
       processExecPath,
       env: { npm_execpath: npmExecPath },
     });
-    expect(path.basename(npxResolution.argsPrefix?.[0] ?? "")).toBe("npx-cli.js");
-    const normalizedDirname = (value) =>
-      String(value).replaceAll("\\", "/");
-    expect(normalizedDirname(path.dirname(npxResolution.argsPrefix?.[0] ?? ""))).toBe(
-      normalizedDirname(path.dirname(npmExecPath)),
+    expect(path.basename(npxResolution.argsPrefix?.[0] ?? "")).toBe(
+      "npx-cli.js",
     );
+    const normalizedDirname = (value) => String(value).replaceAll("\\", "/");
+    expect(
+      normalizedDirname(path.dirname(npxResolution.argsPrefix?.[0] ?? "")),
+    ).toBe(normalizedDirname(path.dirname(npmExecPath)));
   });
 
   it("validates unsigned release evidence without faking signing", () => {
@@ -518,6 +527,16 @@ describe("m8 release and rollback gates", () => {
       },
     );
     expect(commands.every((entry) => entry.options.shell === false)).toBe(true);
+    const dockerBuild = commands.find((entry) => entry.command[0] === "docker");
+    expect(dockerBuild?.command[3]).toMatch(/^aster-command-center:\d+$/);
+    expect(evidence.checks.dockerBuild.imageTag).toBe(dockerBuild?.command[3]);
+    expect(evidence.checks.dockerBuild.imageTag).not.toBe(".");
+    expect(commands.map((entry) => entry.command)).toContainEqual([
+      "npm",
+      "sbom",
+      "--sbom-format",
+      "cyclonedx",
+    ]);
     expect(evidence.externalRegistryDigest.status).toBe(
       "external_registry_digest_required",
     );
@@ -532,6 +551,67 @@ describe("m8 release and rollback gates", () => {
     );
     expect(validateGeneratedLocalEvidence(evidence).blockers).toContain(
       "docker_image_digest_required_for_deploy_ready",
+    );
+  });
+
+  it("runs local commands with a 128 MB spawn buffer and sanitized spawn error codes", async () => {
+    const calls = [];
+    const receipt = await runSyncCommand(["npm", "run", "ci"], {
+      platform: "linux",
+      spawnSync: (executable, args, options) => {
+        calls.push({ executable, args, options });
+        return {
+          status: null,
+          error: {
+            code: "ENOBUFS",
+            args: ["npm", "run", "ci"],
+            output: ["large-output"],
+          },
+          stdout: "must-not-return",
+          stderr: "must-not-return",
+        };
+      },
+    });
+    expect(calls[0].options).toMatchObject({
+      encoding: "utf8",
+      maxBuffer: 128 * 1024 * 1024,
+      shell: false,
+    });
+    expect(receipt).toMatchObject({
+      commandName: "npm",
+      status: 1,
+      errorCode: "ENOBUFS",
+      stdout: "",
+      stderr: "npm failed with error ENOBUFS",
+    });
+    expect(JSON.stringify(receipt)).not.toContain("large-output");
+    expect(JSON.stringify(receipt)).not.toContain("run");
+
+    const unknownReceipt = await runSyncCommand(["npm", "--version"], {
+      platform: "linux",
+      spawnSync: () => ({
+        status: 123,
+        error: { code: "LEAKY_VENDOR_CODE", output: ["secret"] },
+        stdout: "secret",
+        stderr: "secret",
+      }),
+    });
+    expect(unknownReceipt).toMatchObject({
+      status: 123,
+      errorCode: "UNKNOWN",
+      stdout: "",
+      stderr: "npm failed with error UNKNOWN",
+    });
+    expect(JSON.stringify(unknownReceipt)).not.toContain("LEAKY_VENDOR_CODE");
+    expect(JSON.stringify(unknownReceipt)).not.toContain("secret");
+  });
+
+  it("sets generate CLI success only from required local command status", () => {
+    expect(decideGeneratedLocalExitCode({ localCommandStatus: "passed" })).toBe(
+      0,
+    );
+    expect(decideGeneratedLocalExitCode({ localCommandStatus: "failed" })).toBe(
+      1,
     );
   });
 
@@ -560,7 +640,7 @@ describe("m8 release and rollback gates", () => {
           throw new Error(`unexpected command ${command.join(" ")}`);
         },
         nodeVersion: "24.3.0",
-        runner: async (command, options) => {
+        runner: async () => {
           return { status: 0, stdout: "ok", stderr: "" };
         },
       },
