@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   getClusterById,
   getDoctorById,
+  getUnitForSelection,
   getUnitsForCluster,
 } from "./authority.js";
 import { getPetEligibleUnits, isPetShellVisible } from "./capabilities.js";
@@ -30,6 +31,52 @@ import {
   transitionScopeLevel,
 } from "./url-state.js";
 import { ContentOutlet, VIEW_META } from "./views.js";
+// ponytail: synthetic sandbox masters until real department/doctor feeds exist.
+import {
+  DEMO_COORDINATORS,
+  DEMO_DEPARTMENTS,
+  DEMO_DOCTORS,
+  DEMO_SLMS,
+} from "../features/v20-surfaces/demo-data.js";
+
+const DEMO_DEPARTMENT_OPTIONS = [
+  { value: "all", label: "All departments" },
+  ...DEMO_DEPARTMENTS.map((name) => ({ value: name, label: name })),
+];
+const DEMO_DOCTOR_OPTIONS = [
+  { value: "all", label: "All doctors" },
+  ...DEMO_DOCTORS.map((name) => ({ value: name, label: name })),
+];
+const DEMO_COORDINATOR_OPTIONS = [
+  { value: "all", label: "All coordinators" },
+  ...DEMO_COORDINATORS.map((name) => ({ value: name, label: name })),
+];
+const DEMO_SLM_OPTIONS = [
+  { value: "all", label: "All SLMs" },
+  ...DEMO_SLMS.map((name) => ({ value: name, label: name })),
+];
+
+// ponytail: local draft state only; sandbox masters do not fetch or persist.
+function DemoMasterSelect({
+  label,
+  ariaLabel,
+  options,
+}: {
+  label: string;
+  ariaLabel: string;
+  options: Array<{ value: string; label: string }>;
+}) {
+  const [value, setValue] = useState("all");
+  return (
+    <SelectField
+      ariaLabel={ariaLabel}
+      label={label}
+      options={options}
+      value={value}
+      onChange={setValue}
+    />
+  );
+}
 
 const NAV_ITEMS: Array<{ key: ShellView; label: string }> = [
   { key: "overview", label: "Command Center" },
@@ -656,25 +703,24 @@ function PageFilterBar({
           className="filterbar filterbar-page"
           aria-label="Compliance filters"
         >
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Department availability"
             label="Department"
-            message="Data unavailable"
+            options={DEMO_DEPARTMENT_OPTIONS}
           />
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Doctor availability"
             label="Doctor"
-            message="Data unavailable"
+            options={DEMO_DOCTOR_OPTIONS}
           />
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Coordinator availability"
             label="Coordinator"
-            message="Unavailable"
+            options={DEMO_COORDINATOR_OPTIONS}
           />
         </div>
         <p className="filterbar-note">
-          Authoritative department and doctor masters are unavailable in this
-          worktree.
+          Sandbox department and doctor masters (synthetic demo data).
         </p>
       </>
     );
@@ -687,15 +733,15 @@ function PageFilterBar({
           className="filterbar filterbar-page"
           aria-label="Conversion filters"
         >
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Department availability"
             label="Department"
-            message="Data unavailable"
+            options={DEMO_DEPARTMENT_OPTIONS}
           />
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Doctor availability"
             label="Doctor"
-            message="Data unavailable"
+            options={DEMO_DOCTOR_OPTIONS}
           />
           <SelectField
             ariaLabel="Conversion payor filter"
@@ -708,7 +754,7 @@ function PageFilterBar({
           />
         </div>
         <p className="filterbar-note">
-          Department and doctor masters are unavailable in this worktree.
+          Sandbox department and doctor masters (synthetic demo data).
         </p>
       </>
     );
@@ -718,15 +764,15 @@ function PageFilterBar({
     return (
       <>
         <div className="filterbar filterbar-page" aria-label="Pipeline filters">
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Department availability"
             label="Department"
-            message="Data unavailable"
+            options={DEMO_DEPARTMENT_OPTIONS}
           />
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Doctor availability"
             label="Doctor"
-            message="Data unavailable"
+            options={DEMO_DOCTOR_OPTIONS}
           />
           <SelectField
             ariaLabel="Pipeline payor filter"
@@ -769,15 +815,15 @@ function PageFilterBar({
     return (
       <>
         <div className="filterbar filterbar-page" aria-label="SLM filters">
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Department availability"
             label="Department"
-            message="Data unavailable"
+            options={DEMO_DEPARTMENT_OPTIONS}
           />
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="Doctor availability"
             label="Doctor"
-            message="Data unavailable"
+            options={DEMO_DOCTOR_OPTIONS}
           />
           <SelectField
             ariaLabel="SLM payor filter"
@@ -788,14 +834,14 @@ function PageFilterBar({
               onStateChange?.({ filterPayor: filterPayor as RoutePayorKey })
             }
           />
-          <UnavailableSelectField
+          <DemoMasterSelect
             ariaLabel="SLM availability"
             label="SLM"
-            message="Data unavailable"
+            options={DEMO_SLM_OPTIONS}
           />
         </div>
         <p className="filterbar-note">
-          Department, doctor, and SLM masters are unavailable in this worktree.
+          Sandbox department, doctor, and SLM masters (synthetic demo data).
         </p>
       </>
     );
@@ -804,15 +850,15 @@ function PageFilterBar({
   return (
     <>
       <div className="filterbar filterbar-page" aria-label="Reports filters">
-        <UnavailableSelectField
+        <DemoMasterSelect
           ariaLabel="Department availability"
           label="Department"
-          message="Data unavailable"
+          options={DEMO_DEPARTMENT_OPTIONS}
         />
-        <UnavailableSelectField
+        <DemoMasterSelect
           ariaLabel="Doctor availability"
           label="Doctor"
-          message="Data unavailable"
+          options={DEMO_DOCTOR_OPTIONS}
         />
       </div>
       <p className="filterbar-note">
@@ -838,25 +884,21 @@ export function AppShell({
   onLogout,
 }: AppShellProps) {
   const meta = VIEW_META[state.view];
+  const activeUnit = getUnitForSelection(state, authority);
+  const doctor = getDoctorById(state.doctor, activeUnit);
   const scopeTrail =
     state.scopeLevel === "group"
       ? authority.group.label
       : [
           authority.group.label,
           getClusterById(state.cluster, authority)?.label,
-          getUnitsForCluster(state.cluster, authority).find(
-            (unit) => unit.id === state.unit,
-          )?.label,
-          getDoctorById(state.doctor, authority)?.label,
+          activeUnit?.label,
+          doctor?.label,
         ]
           .filter(Boolean)
           .join(" / ");
   const eligibleUnits = getPetEligibleUnits(state, authority);
   const showPetShell = isPetShellVisible(state, authority);
-  const doctor = getDoctorById(state.doctor, authority);
-  const activeUnit = getUnitsForCluster(state.cluster, authority).find(
-    (unit) => unit.id === state.unit,
-  );
   const windowText = prettyDateRange(
     liveWindow?.from ?? state.from,
     liveWindow?.to ?? state.to,
@@ -875,6 +917,10 @@ export function AppShell({
             <div className="mh-top-slot">
               <div className="mh-meta">
                 Preserved from the verified v20 shell / UI-only isolated slice
+                {" / "}
+                <a href="assets/v21.html" target="_blank" rel="noreferrer">
+                  v21 full preview
+                </a>
               </div>
               {principalName ? (
                 <div className="mh-session" aria-label="Signed-in session">

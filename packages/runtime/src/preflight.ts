@@ -1,7 +1,19 @@
-import { assertProductionRuntimePreflight } from "./index.js";
+import {
+  assertProductionRuntimePreflight,
+  validateNonclinicalApiEnv,
+} from "./index.js";
 
 try {
-  await assertProductionRuntimePreflight(process.env);
+  if (process.env.ASTER_RUNTIME_PROFILE === "nonclinical") {
+    validateNonclinicalApiEnv(process.env);
+  } else if (
+    process.env.ASTER_RUNTIME_PROFILE &&
+    process.env.ASTER_RUNTIME_PROFILE !== "clinical"
+  ) {
+    throw new Error("Invalid runtime profile");
+  } else {
+    await assertProductionRuntimePreflight(process.env);
+  }
   process.stdout.write("runtime config preflight passed\n");
 } catch (error) {
   const message =

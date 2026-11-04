@@ -1,0 +1,329 @@
+import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
+import { expect, it } from "vitest";
+import {
+  createMetricsLoader,
+  type DataFilter,
+  type AggregateSource,
+} from "../src/octa/data/engine.js";
+import { buildPayload, poolMetrics } from "../src/octa/data/payload.js";
+import { buildPagePayload } from "../src/octa/data/projection.js";
+import type { OctaProfile } from "../src/octa/platform-routes.js";
+
+const filter: DataFilter = {
+  from: "2026-02-01",
+  to: "2026-03-15",
+  unitKeys: ["hitech", "nampally", "indore"],
+  payor: "All",
+  casemix: "All",
+  base: "advised",
+};
+const profile: OctaProfile = {
+  role: "admin",
+  admin: true,
+  unitKeys: filter.unitKeys,
+  patientDetail: false,
+  phiExport: false,
+};
+const source: AggregateSource = async (sql, p) => {
+  if (p.length > 15) {
+    const rows = [];
+    for (let i = 15; i < p.length; i += 2)
+      for (const row of await source(sql, [p[i], p[i + 1], ...p.slice(2, 15)]))
+        rows.push({ ...row, period_id: (i - 15) / 2 });
+    return rows;
+  }
+  const index = p[3] === "hitech" ? 0 : p[3] === "nampally" ? 1 : 2;
+  const advised = [10, 30, 60][index];
+  const current = p[0] === filter.from && p[1] === filter.to;
+  const admitted = current ? [10, 15, 15][index] : [5, 6, 9][index];
+  if (
+    sql.includes("GROUP BY department,doctor") ||
+    sql.includes("GROUP BY period_id,department,doctor")
+  )
+    return [
+      {
+        department: "Cardiology",
+        doctor: "Synthetic",
+        captured: advised,
+        advised,
+        admitted,
+        lost: 0,
+      },
+    ];
+  if (
+    sql.includes("GROUP BY 1 ORDER BY 2 DESC") ||
+    sql.includes("GROUP BY 1,2 ORDER BY period_id,n DESC")
+  )
+    return [{ reason: "Aged out", n: index + 1 }];
+  return [
+    {
+      billed: advised * 2,
+      conversion_billed: advised * 2,
+      captured: advised,
+      advised,
+      admitted,
+      his_adm: admitted,
+      revenue_l: index + 1,
+      lost: 0,
+      pipeline: 0,
+      older_open: 0,
+      unpriced: 0,
+      slms: 0,
+      stale: 0,
+      master_source_rows: 1,
+      ct_advised: advised,
+      ct_converted: admitted,
+    },
+  ];
+};
+function render(p: ReturnType<typeof buildPayload>) {
+  const nodes = new Map<
+    string,
+    { innerHTML: string; value: string; classList: object }
+  >();
+  const document = {
+    addEventListener() {},
+    querySelectorAll() {
+      return [];
+    },
+    querySelector(selector: string) {
+      return document.getElementById(selector);
+    },
+    getElementById(id: string) {
+      if (!nodes.has(id))
+        nodes.set(id, {
+          innerHTML: "",
+          value: "",
+          classList: { add() {}, remove() {}, toggle() {} },
+        });
+      return nodes.get(id)!;
+    },
+  };
+  const context = createContext({ document, console, OCTA_PAYLOAD: p });
+  context.window = context;
+  runInContext(
+    readFileSync(
+      new URL("../../web/public/octa/octa-app.js", import.meta.url),
+      "utf8",
+    ),
+    context,
+  );
+  runInContext(
+    "BASIS='adv';renderCommand();renderGroup();renderCluster();",
+    context,
+  );
+  return { document, context };
+}
+it("takes injected authoritative aggregates through pooled payload and the actual renderer, preserving custom current and period values", async () => {
+  const result = await createMetricsLoader(source)(filter, true);
+  const payload = buildPayload(result, filter, profile, "QoQ", "2026-03-15");
+  const group = payload.scopes.Group;
+  expect(group.metrics.U1).toMatchObject({
+    numerator: 40,
+    denominator: 100,
+    value: 40,
+  });
+  expect(group.matrix.opip.adv).toBe(0.4);
+  expect(group.kpiSeries.opip).toEqual(Array(13).fill(20));
+  expect(group.cmdKpis.find((c) => c.key === "opip")).toMatchObject({
+    currentValue: 40,
+    previousValue: 20,
+    comparisonLabel: "2025-11-01 – 2025-12-15",
+    target: null,
+  });
+  expect(payload.scopes.Hyderabad.metrics.U1.value).toBe(62.5);
+  expect(poolMetrics(result.units).metrics.U11.value).toEqual([
+    { reason: "Aged out", count: 6 },
+  ]);
+  const { document } = render(payload);
+  const html = document.getElementById("view-group").innerHTML;
+  expect(html).toContain('class="k-val">40%');
+  expect(html).toContain("20.0 pts vs 2025-11-01");
+  expect(html).toContain("<td>40.0%</td>");
+  expect(html).toContain("Not configured");
+  expect(html).not.toContain("NaN");
+  expect(document.getElementById("view-cluster").innerHTML).toContain(
+    'class="k-val">62.5%',
+  );
+});
+it("distinguishes unavailable eligible children from real zero and rejects unauthorized selections", async () => {
+  const result = await createMetricsLoader(source)(filter);
+  result.units[1].metrics.U1 = {
+    value: null,
+    status: "no-data",
+    numerator: 0,
+    denominator: 0,
+  };
+  expect(poolMetrics(result.units).metrics.U1.value).toBeCloseTo(
+    (25 / 70) * 100,
+  );
+  result.units[1].metrics.U1 = { value: null, status: "unavailable" };
+  expect(poolMetrics(result.units).metrics.U1.value).toBeNull();
+  expect(() =>
+    buildPayload(
+      result,
+      filter,
+      { ...profile, unitKeys: ["hitech"] },
+      "MoM",
+      "2026-03-15",
+    ),
+  ).toThrow("Unauthorized");
+  const p = buildPayload(
+    result,
+    { ...filter, unitKeys: ["hitech"] },
+    profile,
+    "MoM",
+    "2026-03-15",
+  );
+  expect(Object.keys(p.units)).toEqual(["Hitech City"]);
+  expect(
+    p.scopes.Group.cmdKpis.find((c) => c.key === "opip")?.currentValue,
+  ).toBe(100);
+});
+it("counts COPC OP volume separately, conversion once and incomplete Banjara as unavailable", async () => {
+  const f = { ...filter, unitKeys: ["banjara", "copc"] };
+  const result = await createMetricsLoader(source)(f);
+  const total = poolMetrics(result.units);
+  expect(total.metrics.U3.value).toBe(240);
+  expect(total.metrics.U1).toMatchObject({
+    numerator: 15,
+    denominator: 60,
+    value: 25,
+  });
+  const missing = await createMetricsLoader(source)({
+    ...f,
+    unitKeys: ["banjara"],
+  });
+  expect(poolMetrics(missing.units).metrics.U1.value).toBeNull();
+});
+it("projects scoped history only onto authorized command consumers, not hidden pages", async () => {
+  const result = await createMetricsLoader(source)(filter, true);
+  const p = buildPagePayload(
+    result,
+    filter,
+    { ...profile, pages: ["command-center"] },
+    "YoY",
+    "2026-03-15",
+  );
+  expect(
+    p.scopes.Group.cmdKpis.find((c) => c.key === "opip")?.currentValue,
+  ).toBe(40);
+  expect(p.scopes.Group.kpiSeries.opip).toEqual(Array(13).fill(20));
+  expect(p.scopes.Group.metrics).toEqual({});
+  expect(p.db.conversion.cards.admitted).toBeNull();
+  expect(render(p).document.getElementById("view-group").innerHTML).toContain(
+    'class="k-val">40%',
+  );
+  const denied = buildPagePayload(
+    result,
+    filter,
+    { ...profile, pages: ["pipeline"] },
+    "YoY",
+    "2026-03-15",
+  );
+  expect(denied.cmdKpis).toEqual([]);
+  expect(denied.scopes.Group.kpiSeries).toBeUndefined();
+  expect(denied.scopes.Group.metrics).toEqual({});
+  expect(p.scopes.Group.cmdKpis.find((c) => c.key === "opip")?.status).toBe(
+    "available",
+  );
+  const detail = buildPagePayload(
+    result,
+    filter,
+    { ...profile, pages: ["conversion", "compliance", "advised"] },
+    "MoM",
+    "2026-03-15",
+  );
+  expect(detail.db.conversion.trend.advIP).toEqual(Array(13).fill(50));
+  expect(detail.db.compliance.trend.capture).toEqual(Array(13).fill(50));
+  expect(detail.advised.detail.opip.trend).toEqual(Array(13).fill(50));
+  const { context } = render(p);
+  expect(runInContext("cmdMomRows('MRI')[0][1]", context)).toEqual(
+    Array(13).fill(null),
+  );
+  expect(runInContext("cmdMomRows('LAB')[0][1]", context)).toEqual([]);
+});
+it("does not turn an absent source into confirmed empty matrix/reasons, but preserves successful zero", async () => {
+  const missing = await createMetricsLoader(async () => [])(filter);
+  expect(missing.units[0].metrics.U12.status).toBe("unavailable");
+  expect(missing.units[0].metrics.U11.status).toBe("unavailable");
+  const zero = await createMetricsLoader(async (sql) =>
+    sql.includes("older_open_leads AS")
+      ? [{ billed: 0, captured: 0, advised: 0, admitted: 0, lost: 0 }]
+      : [],
+  )(filter);
+  expect(zero.units[0].metrics.U12).toMatchObject({
+    status: "available",
+    value: [],
+  });
+  expect(zero.units[0].metrics.U11).toMatchObject({
+    status: "available",
+    value: [],
+  });
+});
+it("keeps nonpercentage distinct-SLM workload unavailable across units and does not omit a lone COPC contribution", async () => {
+  const result = await createMetricsLoader(source)(filter);
+  result.units.forEach(
+    (u) =>
+      (u.metrics.U6 = {
+        value: 5,
+        status: "available",
+        numerator: 10,
+        denominator: 2,
+      }),
+  );
+  expect(poolMetrics(result.units).metrics.U6.value).toBeNull();
+  const orphan = await createMetricsLoader(source)({
+    ...filter,
+    unitKeys: ["hitech", "copc"],
+  });
+  expect(poolMetrics(orphan.units).metrics.U1.value).toBeNull();
+});
+it("renders unequal doctor denominators and zero safely using admitted counts, not rounded percentages", async () => {
+  const result = await createMetricsLoader(async (sql, p) =>
+    sql.includes("GROUP BY department,doctor")
+      ? [
+          {
+            department: "Cardiology",
+            doctor: "<img src=x onerror=alert(1)>",
+            captured: 10,
+            advised: 10,
+            admitted: 10,
+            lost: 0,
+          },
+          {
+            department: "Cardiology",
+            doctor: "Second",
+            captured: 30,
+            advised: 30,
+            admitted: 0,
+            lost: 0,
+          },
+          {
+            department: "Cardiology",
+            doctor: "Zero",
+            captured: 0,
+            advised: 0,
+            admitted: 0,
+            lost: 0,
+          },
+        ]
+      : source(sql, p),
+  )({ ...filter, unitKeys: ["hitech"] });
+  const payload = buildPayload(
+    result,
+    { ...filter, unitKeys: ["hitech"] },
+    profile,
+    "MoM",
+    "2026-03-15",
+  );
+  expect(payload.db.conversion.depts[0][10]).toBe(25);
+  const { document, context } = render(payload);
+  runInContext("renderAdvised();toggleAdvDept('Cardiology')", context);
+  const html = document.getElementById("#tbl-adv-dept tbody").innerHTML;
+  expect(html).toContain("<td>25%</td>");
+  expect(html).toContain("Not available");
+  expect(html).not.toContain("<img");
+  expect(html).toContain("&lt;img");
+});

@@ -1,0 +1,57 @@
+id,legacy_name,v21_name,decision_ref,disposition,source_status,proof_ref,approval_status
+F1,Date Range and Period,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:2; M/F1.json; S:E:340-371 (no metric row),UNRESOLVED
+F2,Payor - CTI / Non-CTI,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:3; M/F2.json; S:E:340-371 (no metric row),UNRESOLVED
+F3,Medical / Surgical,UNRESOLVED,S:OPEN-5; D-35,blocked,UNRESOLVED,L:4; M/F3.json; S:E:340-371 (no metric row),UNRESOLVED
+G1,OP to IP %,OP to IP % / Advised to IP %,S:OPEN-5; D-09,revised,UNRESOLVED,L:5; M/G1.json; S:E:348,UNRESOLVED
+G2,OP to OPP %,OP to OPP % / Advised to OPP %,S:OPEN-5; D-06,revised,UNRESOLVED,L:6; M/G2.json; S:E:349,UNRESOLVED
+G3,OP to PET %,OP to PET % / Advised to PET-CT %,S:OPEN-5; D-34,revised,UNRESOLVED,L:7; M/G3.json; S:E:350,UNRESOLVED
+G4,OP to CT %,OP to CT % / Advised to CT %,S:OPEN-5; D-07,revised,UNRESOLVED,L:8; M/G4.json; S:E:351,UNRESOLVED
+G5,OP to MRI %,OP to MRI % / Advised to MRI %,S:OPEN-5; D-07,revised,UNRESOLVED,L:9; M/G5.json; S:E:352,UNRESOLVED
+G6,OP to Pharmacy %,Pharmacy conversion,S:OPEN-5; D-07,revised,UNRESOLVED,L:10; M/G6.json; S:E:354,UNRESOLVED
+G7,Cluster League,UNRESOLVED,S:OPEN-5; D-26,blocked,UNRESOLVED,L:11; M/G7.json; S:E:340-371 (no metric row),UNRESOLVED
+G8,Conversion Heatmap Group,UNRESOLVED,S:OPEN-5; D-28,blocked,UNRESOLVED,L:12; M/G8.json; S:E:340-371 (no metric row),UNRESOLVED
+G9,Lost Reasons Group,UNRESOLVED,S:OPEN-5; OPEN-12,blocked,UNRESOLVED,L:13; M/G9.json; S:E:340-371 (no metric row),UNRESOLVED
+G10,Exceptions and Intervention panel,UNRESOLVED,S:OPEN-5; OPEN-1,blocked,UNRESOLVED,L:14; M/G10.json; S:E:340-371 (no metric row),UNRESOLVED
+C1,OP to IP %,OP to IP % / Advised to IP %,S:OPEN-5; D-09,revised,UNRESOLVED,L:15; M/C1.json; S:E:348,UNRESOLVED
+C2,Admission Volume,Admission Volume,S:OPEN-5; D-33,revised,UNRESOLVED,L:16; M/C2.json; S:E:356,UNRESOLVED
+C3,OPD Billed,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:17; M/C3.json; S:E:340-371 (no metric row),UNRESOLVED
+C4,Prescription Capture Rate,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:18; M/C4.json; S:E:346 (Compliance % is not proven equivalent),UNRESOLVED
+C5,Advised-to-Admit Ratio,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:19; M/C5.json; S:E:347-348 (denominator unresolved),UNRESOLVED
+C6,Pipeline value/volume,Open pipeline (count) / Pipeline value,S:OPEN-5; D-11; D-47,revised,UNRESOLVED,L:20; M/C6.json; S:E:358-359,UNRESOLVED
+C7,Lost,UNRESOLVED,S:OPEN-5; D-53,blocked,UNRESOLVED,L:21; M/C7.json; S:E:362 (aged out only; broader lost unmapped),UNRESOLVED
+C8,Revenue,Revenue,S:OPEN-5; D-12,revised,UNRESOLVED,L:22; M/C8.json; S:E:357,UNRESOLVED
+C9,Medical vs Surgical Admission Mix,UNRESOLVED,S:OPEN-5; D-35,blocked,UNRESOLVED,L:23; M/C9.json; S:E:340-371 (no metric row),UNRESOLVED
+C10,Unit Comparison Table,UNRESOLVED,S:OPEN-5; D-26,blocked,UNRESOLVED,L:24; M/C10.json; S:E:340-371 (no metric row),UNRESOLVED
+C11,Conversion Heatmap Cluster,UNRESOLVED,S:OPEN-5; D-28,blocked,UNRESOLVED,L:25; M/C11.json; S:E:340-371 (no metric row),UNRESOLVED
+U1,OP to IP %,OP to IP % / Advised to IP %,S:OPEN-5; D-09,revised,UNRESOLVED,L:26; M/U1.json; S:E:348,UNRESOLVED
+U2,Admission Volume,Admission Volume,S:OPEN-5; D-33,revised,UNRESOLVED,L:27; M/U2.json; S:E:356,UNRESOLVED
+U3,OPD Billed,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:28; M/U3.json; S:E:340-371 (no metric row),UNRESOLVED
+U4,Prescription Capture Rate,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:29; M/U4.json; S:E:346 (Compliance % is not proven equivalent),UNRESOLVED
+U5,Advised-to-Admit Ratio,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:30; M/U5.json; S:E:347-348 (denominator unresolved),UNRESOLVED
+U6,SLM to Pipeline Ratio,SLM to Pipeline Ratio,S:OPEN-5; D-25,revised,UNRESOLVED,L:31; M/U6.json; S:E:361,UNRESOLVED
+U7,Pipeline value/volume,Open pipeline (count) / Pipeline value,S:OPEN-5; D-11; D-47,revised,UNRESOLVED,L:32; M/U7.json; S:E:358-359,UNRESOLVED
+U8,Lost,UNRESOLVED,S:OPEN-5; D-53,blocked,UNRESOLVED,L:33; M/U8.json; S:E:362 (aged out only; broader lost unmapped),UNRESOLVED
+U9,Revenue,Revenue,S:OPEN-5; D-12,revised,UNRESOLVED,L:34; M/U9.json; S:E:357,UNRESOLVED
+U10,Medical vs Surgical Admission Mix,UNRESOLVED,S:OPEN-5; D-35,blocked,UNRESOLVED,L:35; M/U10.json; S:E:340-371 (no metric row),UNRESOLVED
+U11,Lost Reasons Unit,UNRESOLVED,S:OPEN-5; OPEN-12,blocked,UNRESOLVED,L:36; M/U11.json; S:E:340-371 (no metric row),UNRESOLVED
+U12,Dept / Doctor Matrix,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:37; M/U12.json; S:E:340-371 (no metric row),UNRESOLVED
+U13,Top 5 Problem Doctors,UNRESOLVED,S:OPEN-5; D-18,blocked,UNRESOLVED,L:38; M/U13.json; S:E:340-371 (no metric row),UNRESOLVED
+U14,OP to Pharmacy %,Pharmacy conversion,S:OPEN-5; D-07,revised,UNRESOLVED,L:39; M/U14.json; S:E:354,UNRESOLVED
+U15,OP to PET %,OP to PET % / Advised to PET-CT %,S:OPEN-5; D-34,revised,UNRESOLVED,L:40; M/U15.json; S:E:350,UNRESOLVED
+U16,OP to CT %,OP to CT % / Advised to CT %,S:OPEN-5; D-07,revised,UNRESOLVED,L:41; M/U16.json; S:E:351,UNRESOLVED
+U17,OP to MRI %,OP to MRI % / Advised to MRI %,S:OPEN-5; D-07,revised,UNRESOLVED,L:42; M/U17.json; S:E:352,UNRESOLVED
+D1,OP Consults,UNRESOLVED,S:OPEN-5,blocked,UNRESOLVED,L:43; M/D1.json; S:E:340-371 (no metric row),UNRESOLVED
+D2,OP to IP Conv %,OP to IP % / Advised to IP %,S:OPEN-5; D-09,revised,UNRESOLVED,L:44; M/D2.json; S:E:348,UNRESOLVED
+D3,Advised Ratio,Advised %,S:OPEN-5,revised,UNRESOLVED,L:45; M/D3.json; S:E:347 (candidate; semantics unapproved),UNRESOLVED
+D4,Pipeline volume/value,Open pipeline (count),S:OPEN-5; D-47,revised,UNRESOLVED,L:46; M/D4.json; S:E:358 (Doctor value absent),UNRESOLVED
+D5,Procedure Mix,Procedure Mix,S:OPEN-5; OPEN-4,revised,UNRESOLVED,L:47; M/D5.json; S:E:369,UNRESOLVED
+D6,Lead Lost Doctor,UNRESOLVED,S:OPEN-5; D-53,blocked,UNRESOLVED,L:48; M/D6.json; S:E:362 (Doctor level absent),UNRESOLVED
+D7,How You Compare,How You Compare,S:OPEN-5; D-21,revised,UNRESOLVED,L:49; M/D7.json; S:E:368,UNRESOLVED
+D8,OP to Pharmacy %,Pharmacy conversion,S:OPEN-5; D-07,revised,UNRESOLVED,L:50; M/D8.json; S:E:354,UNRESOLVED
+D9,OP to PET %,OP to PET % / Advised to PET-CT %,S:OPEN-5; D-34,revised,UNRESOLVED,L:51; M/D9.json; S:E:350,UNRESOLVED
+D10,OP to CT %,OP to CT % / Advised to CT %,S:OPEN-5; D-07,revised,UNRESOLVED,L:52; M/D10.json; S:E:351,UNRESOLVED
+D11,OP to MRI %,OP to MRI % / Advised to MRI %,S:OPEN-5; D-07,revised,UNRESOLVED,L:53; M/D11.json; S:E:352,UNRESOLVED
+X1,Radiotherapy View,DEFERRED SPECIAL VIEW,S:D-36; OPEN-5,deferred,UNRESOLVED,L:54; M/X1.json; S:24; S:515; S:610,UNRESOLVED
+X2,Medical Oncology View,DEFERRED SPECIAL VIEW,S:D-36; OPEN-5,deferred,UNRESOLVED,L:55; M/X2.json; S:24; S:515; S:610,UNRESOLVED
+X3,ER to IP View,DEFERRED SPECIAL VIEW,S:D-36; OPEN-5,deferred,UNRESOLVED,L:56; M/X3.json; S:24; S:515; S:610,UNRESOLVED
+X4,OP to IP W/O ER,UNRESOLVED — D-09 separate without-ER vs D-36 deferred special view,S:D-09; D-36; OPEN-5,deferred,UNRESOLVED,L:57; M/X4.json; S:E:348; S:583; S:610 (CONFLICT unresolved),UNRESOLVED

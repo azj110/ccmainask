@@ -1,0 +1,276 @@
+import { DatabaseSync } from "node:sqlite";
+import { expect, it } from "vitest";
+import {
+  createMetricsLoader,
+  type AggregateSource,
+  type DataFilter,
+  type MetricsUnit,
+} from "../src/octa/data/engine.js";
+
+// Execute the actual aggregate SQL over synthetic rows, adapting only Redshift
+// casts/date arithmetic to SQLite. This is cohort equivalence, NOT Redshift UAT.
+function fixture() {
+  const db = new DatabaseSync(":memory:");
+  db.function("regexp_replace", (value, pattern, replacement) =>
+    value === null
+      ? null
+      : String(value).replace(
+          new RegExp(
+            String(pattern).replace("[[:cntrl:]]", "[\\x00-\\x1f\\x7f]"),
+            "g",
+          ),
+          String(replacement),
+        ),
+  );
+  db.exec(`ATTACH DATABASE ':memory:' AS care;
+    CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,octa_dep,op_dep);
+    CREATE TABLE care.arpd(unit,odep,arpd);
+    CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab);
+    CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname);
+    CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality);
+    CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name");`);
+  const insert = (table: string, rows: unknown[][]) => {
+    for (const row of rows)
+      db.prepare(
+        `INSERT INTO care.${table} VALUES (${row.map(() => "?").join(",")})`,
+      ).run(...(row as (string | number | null)[]));
+  };
+  for (const [location, op, facility, doc] of [
+    ["hitech", "HITECH CITY", "CARE Hospital Hi-Tech City", "HITECH"],
+    ["banjaraip", "Banjara", "CARE Hospital Banjara Hills", "BANJARA"],
+    ["banjaracopc", "COPC", "CARE Hospital COPC", "BANJARA"],
+    [
+      "ramkrishna care hospital-raipur",
+      "RAIPUR",
+      "Ramkrishna CARE Hospital-Raipur",
+      "Raipur",
+    ],
+  ]) {
+    insert("doc", [
+      [doc, "OP Doctor", "Doctor A", "cardiology", "Cardiology", "CARDIOLOGY"],
+    ]);
+    const dates = [
+      "2023-02-28",
+      "2023-03-01",
+      "2023-03-15",
+      "2023-03-31",
+      "2023-11-30",
+      "2023-12-15",
+      "2024-01-31",
+      "2024-02-28",
+      "2024-02-29",
+      "2024-03-01",
+      "2024-03-15",
+      "2024-03-16",
+      "2024-03-31",
+    ];
+    for (const [i, date] of dates.entries()) {
+      const uhid = String(i + 1);
+      const lead = [
+        location,
+        1,
+        "normal",
+        "Doctor A",
+        i % 2 ? "MM" : "Surgery",
+        date,
+        uhid,
+        1,
+        i % 3 ? 1 : 0,
+        i % 3 ? 0 : 1,
+        i % 2 ? "Expiration of 60 days" : "Chose another hospital - test",
+        1000,
+        "SLM",
+        "Cardiology",
+        1,
+        1,
+        1,
+        1,
+        1,
+      ];
+      insert("opd_captured_ultimate", [
+        lead,
+        lead,
+        [...lead.slice(0, 6), null, ...lead.slice(7)],
+      ]);
+      insert("opvisit", [
+        [op, date, uhid, "OP  Doctor"],
+        [op, date, uhid, "OP Doctor"],
+        [op, date, null, "Unmapped"],
+      ]);
+      insert("admission_report", [
+        [facility, date, "OP", uhid, "OP Doctor", "CARDIOLOGY"],
+        [facility, date, "OPP", uhid, "OP Doctor", "CARDIOLOGY"],
+        [facility, date, "DIALYSIS", uhid, "OP Doctor", "CARDIOLOGY"],
+      ]);
+      if (doc === "Raipur") continue;
+      const shift = (n: number) => {
+        const d = new Date(date);
+        d.setUTCDate(d.getUTCDate() + n);
+        return d.toISOString().slice(0, 10);
+      };
+      for (const [sub, department] of [
+        ["PET CT SCAN", "IMAGING"],
+        ["CT SCAN", "IMAGING"],
+        ["MRI", "IMAGING"],
+        ["OTHER", "OP PHARMACY-CH"],
+        ["OTHER", "LABORATORY"],
+      ])
+        insert("master", [
+          [facility, shift(7), "OP Doctor", uhid, sub, department],
+          [facility, shift(7), "OP Doctor", uhid, sub, department],
+          [facility, shift(8), "Unmapped", uhid, sub, department],
+          [facility, shift(-1), "OP Doctor", uhid, sub, department],
+        ]);
+    }
+    const lead = [
+      location,
+      1,
+      "normal",
+      "Doctor A",
+      "MM",
+      "2024-03-15",
+      "9999",
+      1,
+      0,
+      1,
+      "Duplicate lead",
+      null,
+      null,
+      null,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ];
+    insert("opd_captured_ultimate", [
+      lead,
+      [...lead.slice(0, 1), 2, ...lead.slice(2)],
+      [...lead.slice(0, 2), "purnika", ...lead.slice(3)],
+      [...lead.slice(0, 3), "Other doctor", ...lead.slice(4)],
+    ]);
+  }
+  let calls = 0;
+  const errors: string[] = [];
+  const source: AggregateSource = async (sql, params) => {
+    calls++;
+    try {
+      sql = sql
+        .replace(/TRY_CAST\((.*?) AS BIGINT\)/g, "CAST($1 AS INTEGER)")
+        .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
+        .replace(
+          /date\(MIN\(admissiondate\)\)-45/g,
+          "date(MIN(admissiondate),'-45 days')",
+        )
+        .replace(/w\.f-45/g, "date(w.f,'-45 days')")
+        .replace(
+          /current_date-cons_date::date/g,
+          "julianday(current_date)-julianday(cons_date)",
+        )
+        .replace(/current_date-90/g, "date(current_date,'-90 days')")
+        .replace(/((?:\w+\.)?(?:"[^"]+"|\$\d+|\w+))::date/g, "date($1)")
+        .replace(/date\(([^()]+)\)\+7/g, "date($1,'+7 days')")
+        .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
+        .replace(/(bounds\.t|a\.dt|v\.dt)\+7/g, "date($1,'+7 days')")
+        .replace(/::(?:varchar|float|integer)/g, "");
+      const binds: (string | number | null)[] = [];
+      sql = sql.replace(/\$(\d+)/g, (_, n) => {
+        binds.push(params[Number(n) - 1] as string | number | null);
+        return "?";
+      });
+      return db.prepare(sql).all(...binds);
+    } catch (error) {
+      errors.push(String(error));
+      throw error;
+    }
+  };
+  return { source, errors, count: () => calls, close: () => db.close() };
+}
+function historical(units: MetricsUnit[]) {
+  const mask = (facts: Record<string, unknown>) => {
+    for (const key of Object.keys(facts))
+      if (
+        key.startsWith("pipeline") ||
+        ["olderOpen", "slms", "stale", "unpriced"].includes(key)
+      )
+        facts[key] = null;
+  };
+  for (const u of units) {
+    mask(u.facts);
+    for (const id of ["C6", "U7", "D4", "U6"])
+      if (u.metrics[id].status !== "rolled-up")
+        u.metrics[id] = {
+          value: null,
+          status: "unavailable",
+          reason: "Historical pipeline snapshots are not available",
+        };
+    if (Array.isArray(u.metrics.C10.value))
+      for (const comparison of u.metrics.C10.value) mask(comparison);
+  }
+  return units;
+}
+const base: DataFilter = {
+  from: "2024-02-29",
+  to: "2024-03-15",
+  unitKeys: ["hitech"],
+  base: "advised",
+  payor: "All",
+  casemix: "All",
+};
+it.each([
+  base,
+  { ...base, from: "2024-03-30", to: "2024-03-31", doctor: "Doctor A" },
+  { ...base, from: "2024-02-29", to: "2024-02-29", base: "op" as const },
+  {
+    ...base,
+    from: "2025-01-05",
+    to: "2025-01-15",
+    casemix: "Surgical" as const,
+  },
+  {
+    ...base,
+    unitKeys: ["banjara", "copc", "raipur"],
+    casemix: "Medical" as const,
+    doctor: "Doctor A",
+  },
+  { ...base, unitKeys: ["banjara"] },
+  { ...base, unitKeys: ["copc"] },
+])(
+  "matches independent prior single-window SQL for current/month/custom periods: %j",
+  async (filter) => {
+    const f = fixture();
+    try {
+      const load = createMetricsLoader(f.source);
+      const grouped = await load(filter, true);
+      const groupedCalls = f.count();
+      const current = await load(filter);
+      expect(grouped.units).toEqual(current.units);
+      for (const period of [
+        ...grouped.periods!.months,
+        ...Object.values(grouped.periods!.previous),
+      ]) {
+        const prior = await load({
+          ...filter,
+          from: period.from,
+          to: period.to,
+        });
+        expect(period.units).toEqual(historical(prior.units));
+      }
+      expect(f.errors).toEqual([]);
+      const priorCalls = f.count() - groupedCalls;
+      expect(groupedCalls * 17).toBe(priorCalls * 2);
+      if (filter === base) {
+        expect({ priorCalls, groupedCalls }).toEqual({
+          priorCalls: 68,
+          groupedCalls: 8,
+        });
+        // Duplicate source leads remain counts; advice conversions are unique pairs.
+        expect(grouped.units[0].facts.captured).toBe(8);
+        expect(grouped.units[0].metrics.X4.value).toBe(50);
+        expect(grouped.units[0].metrics.G3.numerator).toBe(3);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);

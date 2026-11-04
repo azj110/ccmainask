@@ -61,6 +61,14 @@ export function createAuthorizedShellAuthority(
   authority: ShellAuthority,
   principal: Principal,
 ): ShellAuthority {
+  if (
+    authority.group.id === "nonclinical" &&
+    (principal.scope.authorizedUnits.length !== 1 ||
+      principal.scope.authorizedUnits[0]?.orgId !== "nonclinical" ||
+      principal.scope.authorizedUnits[0]?.clusterId !== "sandbox" ||
+      principal.scope.authorizedUnits[0]?.unitId !== "unit-1")
+  )
+    return { ...authority, clusters: [] };
   const allowedTuples = new Set(
     principal.scope.authorizedUnits.map(
       (scope) => `${scope.orgId}::${scope.clusterId}::${scope.unitId}`,
@@ -87,7 +95,15 @@ export function createAuthorizedShellAuthority(
   };
 }
 
-export function getAccessibleViews(principal: Principal): ShellView[] {
+export function getAccessibleViews(
+  principal: Principal,
+  authority?: ShellAuthority,
+): ShellView[] {
+  if (
+    authority?.group.id === "nonclinical" &&
+    createAuthorizedShellAuthority(authority, principal).clusters.length === 0
+  )
+    return [];
   return [
     ...BASE_ACCESSIBLE_VIEWS,
     ...(canAccessReports(principal) ? (["reports"] as const) : []),
@@ -98,8 +114,9 @@ export function getAccessibleViews(principal: Principal): ShellView[] {
 export function isViewAccessible(
   view: ShellView,
   principal: Principal,
+  authority?: ShellAuthority,
 ): boolean {
-  return getAccessibleViews(principal).includes(view);
+  return getAccessibleViews(principal, authority).includes(view);
 }
 
 export function normalizeShellStateForPrincipal(
@@ -123,7 +140,7 @@ export function normalizeShellStateForPrincipal(
     defaultState,
   });
 
-  if (isViewAccessible(normalized.view, principal)) {
+  if (isViewAccessible(normalized.view, principal, authority)) {
     return normalized;
   }
 

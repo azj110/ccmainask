@@ -1,21 +1,44 @@
 import { createApp, validateEnv } from "./app.js";
-import { createProductionRuntimeDependencies } from "@aster/runtime";
+import {
+  createNonclinicalRuntimeDependencies,
+  createProductionRuntimeDependencies,
+} from "@aster/runtime";
+import {
+  createNonclinicalApp,
+  validateNonclinicalApiEnv,
+} from "./nonclinical-app.js";
 import { pathToFileURL } from "node:url";
 
 export const APP_SHUTDOWN_FORCE_TIMEOUT_MS = 65_000;
 
 export async function startServer(env: NodeJS.ProcessEnv = process.env) {
-  const config = validateEnv(env);
-  const dependencies =
-    config.env === "production"
-      ? await createProductionRuntimeDependencies({
-          env,
-          sessionSecret: config.authSessionSecret ?? "",
-        })
-      : undefined;
-  const app = createApp(config, dependencies);
-  const server = app.listen(config.port, () => {
-    console.log(`aster-command-center-api listening on ${config.port}`);
+  if (
+    env.ASTER_RUNTIME_PROFILE !== undefined &&
+    env.ASTER_RUNTIME_PROFILE !== "nonclinical" &&
+    env.ASTER_RUNTIME_PROFILE !== "clinical"
+  )
+    throw new Error("Unsupported runtime profile");
+  let app: ReturnType<typeof createApp>;
+  let port: number;
+  if (env.ASTER_RUNTIME_PROFILE === "nonclinical") {
+    const config = validateNonclinicalApiEnv(env);
+    const dependencies = await createNonclinicalRuntimeDependencies({ env });
+    app = createNonclinicalApp(config, dependencies);
+    port = config.port;
+  } else {
+    const config = validateEnv(env);
+    const dependencies =
+      config.env === "production"
+        ? await createProductionRuntimeDependencies({
+            env,
+            sessionSecret: config.authSessionSecret ?? "",
+          })
+        : undefined;
+    app = createApp(config, dependencies);
+    port = config.port;
+  }
+  const server = app.listen(port, () => {
+    console.log(`aster-command-center-api listening on ${port}`);
   });
 
   let closing = false;

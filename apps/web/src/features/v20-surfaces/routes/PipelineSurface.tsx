@@ -1,12 +1,20 @@
 import { useState } from "react";
 import type { ShellUrlState } from "../../../shell/types.js";
 import { SOURCE_PROVEN_TOOLTIP_TEXT } from "../../help-tooltips/source-proven-tooltips.js";
+// ponytail: synthetic sandbox data until real governed sources are wired.
+import {
+  buildPipelineDemo,
+  buildTrendSeries,
+  formatCount,
+  formatLacs,
+  formatPct,
+} from "../demo-data.js";
 import type {
   FeatureModalDefinition,
   FeatureViewMode,
 } from "../feature-state.js";
 import {
-  EmptyState,
+  DemoTrendList,
   MetricCardButton,
   ReadOnlyMetricCard,
   SectionTitle,
@@ -69,11 +77,11 @@ const PIPELINE_MODAL_REGISTRY: Record<string, FeatureModalDefinition> = {
 };
 
 export function PipelineSurface({ state }: { state: ShellUrlState }) {
-  void state;
   const [mode, setMode] = useState<FeatureViewMode>("pit");
   const [modalKey, setModalKey] = useState<
     keyof typeof PIPELINE_MODAL_REGISTRY | null
   >(null);
+  const demo = buildPipelineDemo(state);
 
   return (
     <section
@@ -88,51 +96,60 @@ export function PipelineSurface({ state }: { state: ShellUrlState }) {
               description="Open advised leads are not connected in this worktree."
               title="Pipeline Volume"
               tone="teal"
+              value={formatCount(demo.volume)}
             />
             <MetricCardButton
               description="Open the source UHID detail shell in a safe unavailable state."
               onClick={() => setModalKey("pipelineValue")}
               title="Pipeline Value"
+              value={formatLacs(demo.valueLacs)}
             />
             <ReadOnlyMetricCard
               description="Average lead age is not connected in this worktree."
               title="Average Lead Age"
               tone="amber"
+              value={`${demo.avgLeadAgeDays} d`}
             />
             <MetricCardButton
               description="Open the source stale-lead shell in a safe unavailable state."
               onClick={() => setModalKey("staleLeads")}
               title="Stale share (>14 d)"
               tone="red"
+              value={formatPct(demo.stalePct)}
             />
             <MetricCardButton
               description="Open the source estimate-detail shell in a safe unavailable state."
               onClick={() => setModalKey("estimateCoverage")}
               title="Estimate coverage"
               tone="red"
+              value={formatPct(demo.estimatePct)}
             />
             <ReadOnlyMetricCard
               description="Challenge tagging detail is not connected in this worktree."
               helpText={SOURCE_PROVEN_TOOLTIP_TEXT.pipelineNotMarked}
               title="Not marked"
               tone="amber"
+              value={formatCount(demo.notMarked)}
             />
           </div>
         ) : (
           <div className="surface-grid surface-grid--trend">
             {[
-              "Pipeline Volume",
-              "Pipeline Value",
-              "Average Lead Age",
-              "Stale share (>14 d)",
-              "Estimate coverage",
-              "Not marked",
-            ].map((title) => (
+              { title: "Pipeline Volume", base: demo.volume, pct: false },
+              { title: "Pipeline Value", base: demo.valueLacs, pct: false },
+              {
+                title: "Average Lead Age",
+                base: demo.avgLeadAgeDays,
+                pct: false,
+              },
+              { title: "Stale share (>14 d)", base: demo.stalePct, pct: true },
+              { title: "Estimate coverage", base: demo.estimatePct, pct: true },
+              { title: "Not marked", base: demo.notMarked, pct: false },
+            ].map(({ title, base, pct }) => (
               <article key={title} className="surface-trend-card">
                 <h4>{title}</h4>
-                <EmptyState
-                  description="Trendline history is not connected in this worktree."
-                  title="Trendline"
+                <DemoTrendList
+                  points={buildTrendSeries(state, title, base, pct)}
                 />
               </article>
             ))}
@@ -187,7 +204,20 @@ export function PipelineSurface({ state }: { state: ShellUrlState }) {
           "Avg Lead Age",
         ]}
         emptyMessage="Governed SLM, department, doctor, and lead rows are not connected in this worktree."
-      />
+      >
+        {demo.slmRows.map((row) => (
+          <tr key={row.slm}>
+            <td>{row.slm}</td>
+            <td>{row.department}</td>
+            <td>{row.doctor}</td>
+            <td>{formatCount(row.volume)}</td>
+            <td>{formatPct(row.volShare)}</td>
+            <td>{row.valueLacs.toFixed(1)}</td>
+            <td>{formatPct(row.valueShare)}</td>
+            <td>{`${row.avgLeadAge} d`}</td>
+          </tr>
+        ))}
+      </TableShell>
 
       <SurfaceDialog
         modal={modalKey ? PIPELINE_MODAL_REGISTRY[modalKey] : null}

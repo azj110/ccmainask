@@ -1,0 +1,256 @@
+import { format } from "prettier";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { adaptRest, checkedAssets } from "../src/nonclinical-rest.js";
+
+const host = "abcdefghij.execute-api.ap-south-1.amazonaws.com";
+const authorization = `Basic ${Buffer.from(`aster-uat:${"A".repeat(43)}`).toString("base64")}`;
+const digest = createHash("sha256").update(authorization).digest();
+const paths = [
+  "chart.js",
+  "octa-rules.js",
+  "octa.css",
+  "body.html",
+  "runtime.js",
+  "octa-app.js",
+];
+const event = (path: string, method = "GET") => ({
+  httpMethod: method,
+  path,
+  resource: "/{proxy+}",
+  requestContext: {
+    apiId: "abcdefghij",
+    stage: "uat",
+    domainName: host,
+    httpMethod: method,
+    identity: { sourceIp: "203.0.113.7" },
+  },
+  headers: { Host: host, Authorization: authorization },
+  multiValueHeaders: { Host: [host], Authorization: [authorization] },
+  multiValueQueryStringParameters: null,
+  queryStringParameters: null,
+  isBase64Encoded: false,
+});
+const assetMime = (path: string) =>
+  path.endsWith(".css")
+    ? "text/css; charset=utf-8"
+    : path.endsWith(".html")
+      ? "text/html; charset=utf-8"
+      : "application/javascript; charset=utf-8";
+const options = {
+  apiId: "abcdefghij",
+  digests: [digest, Buffer.alloc(32)] as const,
+  assets: checkedAssets(
+    Object.fromEntries(
+      [
+        "/index.html",
+        ...paths.map((name) => `/octa/${name}`),
+        "/octa/private.js",
+        "/octa/nested/chart.js",
+      ].map((path) => {
+        const bytes = Buffer.from(`static fixture: ${path}`);
+        return [
+          path,
+          {
+            body: bytes.toString("base64"),
+            size: bytes.length,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+            mime: assetMime(path),
+          },
+        ];
+      }),
+    ),
+  ),
+};
+const read = (path: string) =>
+  readFileSync(new URL(`../../web/public/${path}`, import.meta.url), "utf8");
+
+describe("OCTA static REST boundary", () => {
+  it("serves only named assets with GET and HEAD without invoking the API", async () => {
+    const invoke = vi.fn();
+    for (const name of paths) {
+      const path = `/octa/${name}`;
+      const result = await adaptRest(event(path), invoke, options);
+      expect(result.statusCode).toBe(200);
+      expect(result.isBase64Encoded).toBe(true);
+      expect(Buffer.from(result.body, "base64").toString()).toBe(
+        `static fixture: ${path}`,
+      );
+      expect(result.multiValueHeaders).toEqual({
+        "content-type": [assetMime(path)],
+        "cache-control": ["no-store"],
+        "x-content-type-options": ["nosniff"],
+      });
+      const head = await adaptRest(event(path, "HEAD"), invoke, options);
+      expect(head.statusCode).toBe(200);
+      expect(head.body).toBe("");
+      expect(head.isBase64Encoded).toBe(false);
+      expect(head.multiValueHeaders).toEqual(result.multiValueHeaders);
+    }
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps admission, method, query, traversal and manifest boundaries", async () => {
+    const invoke = vi.fn();
+    for (const name of paths) {
+      const input = event(`/octa/${name}`);
+      expect(
+        (
+          await adaptRest(
+            {
+              ...input,
+              headers: { Host: host },
+              multiValueHeaders: { Host: [host] },
+            },
+            invoke,
+            options,
+          )
+        ).statusCode,
+      ).toBe(401);
+      expect(
+        (await adaptRest(event(input.path, "POST"), invoke, options))
+          .statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await adaptRest(
+            {
+              ...input,
+              multiValueQueryStringParameters: { version: ["1"] },
+              queryStringParameters: { version: "1" },
+            },
+            invoke,
+            options,
+          )
+        ).statusCode,
+      ).toBe(400);
+    }
+    for (const path of [
+      "/octa/private.js",
+      "/octa/nested/chart.js",
+      "/octa/",
+      "/octa/payload",
+      "/octa/CHART.js",
+    ]) {
+      expect((await adaptRest(event(path), invoke, options)).statusCode).toBe(
+        404,
+      );
+    }
+    for (const path of [
+      "/octa/../index.html",
+      "/octa/%2e%2e/index.html",
+      "/octa//chart.js",
+    ]) {
+      expect((await adaptRest(event(path), invoke, options)).statusCode).toBe(
+        400,
+      );
+    }
+    expect(
+      (
+        await adaptRest(event("/octa/chart.js"), invoke, {
+          ...options,
+          assets: new Map(),
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("OCTA extracted entrypoint", () => {
+  it("loads ordered deferred dependencies and runtime, never the app or inline data", async () => {
+    const html = read("assets/v21.html");
+    expect(
+      [...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)].map(
+        (match) => match[0],
+      ),
+    ).toEqual([
+      '<script src="/uat/octa/chart.js" defer></script>',
+      '<script src="/uat/octa/octa-rules.js" defer></script>',
+      '<script src="/uat/octa/runtime.js" defer></script>',
+    ]);
+    expect(html).toContain(
+      '<link rel="stylesheet" href="/uat/octa/octa.css" />',
+    );
+    expect(html).not.toMatch(
+      /<style\b|octa-app\.js|Hitech City|si-role|setPersona\(/,
+    );
+    const body = read("octa/body.html");
+    expect(
+      await format(html.split("<body>")[1].split("</body>")[0], {
+        parser: "html",
+      }),
+    ).toBe(await format(body, { parser: "html" }));
+    expect(
+      [...body.matchAll(/id="view-([^"]+)"/g)].map((match) => match[1]),
+    ).toEqual([
+      "command",
+      "compliance",
+      "conversion",
+      "pipeline",
+      "slm",
+      "cluster",
+      "advised",
+      "group",
+      "reports",
+      "settings",
+    ]);
+    expect(body).toContain('id="modal-veil"');
+    expect(body).toContain('id="gfilters"');
+  });
+});
+
+// Chart bytes unchanged; owned rules/CSS/body pins include verified format-only normalization.
+// Reviewed approved-only unit/group paths: no illustrative defaults or unapproved sibling targets.
+it("pins reviewed formatted older-open rules, native-hidden CSS/body and unchanged chart", () => {
+  expect(createHash("sha256").update(read("octa/chart.js")).digest("hex")).toBe(
+    "ca8b2dea40c2dadcb94e1734e475be2ee4cb3eb81161b2c7acd169b758724b52",
+  );
+  expect(
+    createHash("sha256").update(read("octa/octa-rules.js")).digest("hex"),
+  ).toBe("33829d8cc60f905eb1cfcf29f12782b44d38b86133ebc4e8ca1bdeb0a0715416");
+  expect(createHash("sha256").update(read("octa/octa.css")).digest("hex")).toBe(
+    "3ae65e3001b8d2c0a0239e079ec2e12ac951f1ae06f975727a4e1908bd2d6c4b",
+  );
+  expect(
+    createHash("sha256").update(read("octa/body.html")).digest("hex"),
+  ).toBe("2895e1b32e3307221e008ff26a7b5d0f78f6e679161c2faa8aa8c3ac1014add1");
+});
+
+it("reads the extracted public files through the checked manifest and REST route", async () => {
+  const files = [
+    "/assets/v21.html",
+    "/octa/chart.js",
+    "/octa/octa-rules.js",
+    "/octa/octa.css",
+    "/octa/body.html",
+  ];
+  const manifest = Object.fromEntries(
+    ["/index.html", ...files].map((path) => {
+      const bytes = Buffer.from(
+        read(path === "/index.html" ? "assets/v21.html" : path.slice(1)),
+      );
+      return [
+        path,
+        {
+          body: bytes.toString("base64"),
+          size: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          mime: assetMime(path),
+        },
+      ];
+    }),
+  );
+  const assets = checkedAssets(manifest);
+  const invoke = vi.fn();
+  for (const path of files) {
+    const result = await adaptRest(event(path), invoke, { ...options, assets });
+    expect(result.statusCode).toBe(200);
+    expect(result.multiValueHeaders["content-type"]).toEqual([assetMime(path)]);
+    expect(
+      Buffer.from(result.body, "base64").equals(assets.get(path)!.bytes),
+    ).toBe(true);
+  }
+  expect(invoke).not.toHaveBeenCalled();
+});

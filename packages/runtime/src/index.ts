@@ -1,4 +1,24 @@
 import { createHash } from "node:crypto";
+export {
+  NONCLINICAL_SCOPE,
+  NONCLINICAL_TABLES,
+  REST_NONCLINICAL_TABLES,
+  validateNonclinicalRuntimeEnv,
+  validateNonclinicalApiEnv,
+  assertNonclinicalPrincipal,
+  createNonclinicalRuntimeDependencies,
+  NonclinicalDynamoReadyCheck,
+} from "./nonclinical-runtime.js";
+export {
+  createFirstActivation,
+  issueFirstActivation,
+} from "./nonclinical-activation.js";
+export type {
+  NonclinicalRuntimeDependencies,
+  NonclinicalRuntimeClients,
+  NonclinicalRuntimeCommands,
+  NonclinicalApiConfig,
+} from "./nonclinical-runtime.js";
 import type { ExecuteStatementCommandInput } from "@aws-sdk/client-redshift-data";
 import { z } from "zod";
 import {
@@ -13,9 +33,15 @@ import {
   GovernedActionEmailRequestSchema,
   GovernedExportRequestSchema,
   GovernanceIdSchema,
+  SERVICE_WINDOW_PROVISIONAL_MAX_DAYS,
+  ConversionSavedViewSchema,
+  ConversionRecipientSavedViewCursorSchema,
+  type ConversionSavedView,
+  OppServiceListValueSchema,
   PrincipalSchema,
   SessionRecordSchema,
   type GovernedScope,
+  GovernedScopeSchema,
   type Principal,
   type SessionRecord,
 } from "@aster/contracts";
@@ -94,6 +120,10 @@ const REDSHIFT_CANCEL_TIMEOUT_MS = 5_000;
 
 export type RuntimeDependencies = {
   auth: AuthDependencies;
+  serviceWindowRepository: DynamoGovernanceConfigRepository;
+  petCapabilityRepository: DynamoGovernanceConfigRepository;
+  oppServiceListRepository: DynamoGovernanceConfigRepository;
+  conversionSavedViewRepository: DynamoGovernanceConfigRepository;
   operationalSummaryRepository: RedshiftOperationalSummaryRepository;
   governanceService: ReturnType<typeof createGovernanceService>;
   governanceRateLimiter: GovernanceRateLimiter;
@@ -103,7 +133,14 @@ export type RuntimeDependencies = {
 export type GovernanceRateLimiter = {
   consume(request: {
     principal: { userId: string };
-    route: "export.create" | "action_email.create";
+    route:
+      | "export.create"
+      | "action_email.create"
+      | "service_window.update"
+      | "pet_capability.update"
+      | "conversion_view.create"
+      | "conversion_view.update"
+      | "conversion_view.shares.update";
   }): Promise<boolean>;
 };
 
@@ -313,6 +350,12 @@ const RuntimeEnvSchema = z
 export function validateProductionRuntimeEnv(
   env: NodeJS.ProcessEnv,
 ): ProductionRuntimeConfig {
+  if (
+    env.ASTER_RUNTIME_PROFILE !== undefined &&
+    env.ASTER_RUNTIME_PROFILE !== "clinical"
+  ) {
+    throw new Error("Invalid clinical runtime profile");
+  }
   const selected = Object.fromEntries(
     productionRuntimeEnvKeys
       .filter((key) => env[key] !== undefined)
@@ -435,6 +478,10 @@ export async function createProductionRuntimeDependencies(input: {
 
   return {
     auth,
+    serviceWindowRepository: governanceConfig,
+    petCapabilityRepository: governanceConfig,
+    oppServiceListRepository: governanceConfig,
+    conversionSavedViewRepository: governanceConfig,
     operationalSummaryRepository: new RedshiftOperationalSummaryRepository(
       executor,
     ),
@@ -933,6 +980,1058 @@ export class DynamoGovernanceConfigRepository
     },
   ) {}
 
+  async createConversionSavedView(input: ConversionSavedView) {
+    const view = ConversionSavedViewSchema.parse(input);
+    if (view.version !== 1)
+      throw new Error("Conversion view failed validation");
+    const key = conversionViewKey(view.scope, view.ownerUserId, view.id);
+    try {
+      await this.clientSend("PutCommand", {
+        TableName: this.input.tableName,
+        Item: {
+          ...key,
+          entityType: "conversion_saved_view",
+          scopeKey: scopeKey(view.scope),
+          ...view,
+        },
+        ConditionExpression: "attribute_not_exists(pk)",
+      });
+      return view;
+    } catch (error) {
+      if (isConditionalFailure(error))
+        return { status: "conditional_failed" as const };
+      throw error;
+    }
+  }
+
+  async findConversionSavedView(request: {
+    scope: GovernedScope;
+    ownerUserId: string;
+    id: string;
+  }) {
+    const scope = GovernedScopeSchema.parse(request.scope);
+    const id = z.uuid().parse(request.id);
+    const ownerUserId = z
+      .string()
+      .min(1)
+      .refine((id) => id === id.trim())
+      .parse(request.ownerUserId);
+    const key = conversionViewKey(scope, ownerUserId, id);
+    const result = await this.clientSend("GetCommand", {
+      TableName: this.input.tableName,
+      Key: key,
+      ConsistentRead: true,
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result))
+      throw new Error("Conversion view failed validation");
+    if (!Object.prototype.hasOwnProperty.call(result, "Item")) return null;
+    return validatedConversionView(
+      (result as { Item: unknown }).Item,
+      scope,
+      ownerUserId,
+      id,
+    );
+  }
+
+  async findConversionSavedViewShares(request: {
+    scope: GovernedScope;
+    ownerUserId: string;
+    id: string;
+  }) {
+    const scope = GovernedScopeSchema.parse(request.scope);
+    const ownerUserId = ConversionViewOwnerSchema.parse(request.ownerUserId);
+    const id = z.uuid().parse(request.id);
+    const result = await this.clientSend("GetCommand", {
+      TableName: this.input.tableName,
+      Key: conversionViewKey(scope, ownerUserId, id),
+      ConsistentRead: true,
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result))
+      throw new Error("Conversion view failed validation");
+    if (!Object.prototype.hasOwnProperty.call(result, "Item")) return null;
+    const item = ConversionViewItemSchema.parse(
+      (result as { Item: unknown }).Item,
+    );
+    const view = validatedConversionView(item, scope, ownerUserId, id);
+    if (item.sharedWithUserIds?.includes(ownerUserId))
+      throw new Error("Conversion view ACL failed validation");
+    return {
+      id: view.id,
+      scope: view.scope,
+      ownerUserId: view.ownerUserId,
+      version: view.version,
+      updatedAt: view.updatedAt,
+      sharedWithUserIds: item.sharedWithUserIds ?? [],
+    };
+  }
+
+  async listConversionSavedViews(request: {
+    scope: GovernedScope;
+    ownerUserId: string;
+    cursor?: string;
+  }) {
+    const scope = GovernedScopeSchema.parse(request.scope);
+    const ownerUserId = z
+      .string()
+      .min(1)
+      .refine((id) => id === id.trim())
+      .parse(request.ownerUserId);
+    const cursor =
+      request.cursor === undefined ? undefined : z.uuid().parse(request.cursor);
+    const pk = conversionViewKey(scope, ownerUserId, "").pk;
+    const prefix = `OWNER#${encodeURIComponent(ownerUserId)}#VIEW#`;
+    const result = await this.clientSend("QueryCommand", {
+      TableName: this.input.tableName,
+      KeyConditionExpression: "pk = :pk AND begins_with(sk, :prefix)",
+      ExpressionAttributeValues: { ":pk": pk, ":prefix": prefix },
+      ConsistentRead: true,
+      Limit: 20,
+      ...(cursor
+        ? { ExclusiveStartKey: { pk, sk: `${prefix}${cursor}` } }
+        : {}),
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result))
+      throw new Error("Conversion view page failed validation");
+    const page = result as { Items?: unknown; LastEvaluatedKey?: unknown };
+    const items = Object.prototype.hasOwnProperty.call(page, "Items")
+      ? page.Items
+      : [];
+    if (!Array.isArray(items) || items.length > 20)
+      throw new Error("Conversion view page failed validation");
+    const views = items.map((item) =>
+      validatedConversionView(item, scope, ownerUserId),
+    );
+    let nextCursor: string | null = null;
+    if (page.LastEvaluatedKey !== undefined) {
+      const last = z
+        .object({ pk: z.literal(pk), sk: z.string().startsWith(prefix) })
+        .strict()
+        .parse(page.LastEvaluatedKey);
+      nextCursor = z.uuid().parse(last.sk.slice(prefix.length));
+      if (
+        items.length === 0 ||
+        (items[items.length - 1] as { sk?: string }).sk !== last.sk
+      )
+        throw new Error("Conversion view cursor failed validation");
+    }
+    return {
+      views,
+      nextCursor,
+    };
+  }
+
+  async findConversionRecipientSavedView(request: {
+    scope: GovernedScope;
+    recipientUserId: string;
+    ownerUserId: string;
+    id: string;
+  }): Promise<ConversionSavedView | null> {
+    const scope = GovernedScopeSchema.parse(request.scope);
+    const recipientUserId = ConversionViewOwnerSchema.max(128).parse(
+      request.recipientUserId,
+    );
+    const ownerUserId = ConversionViewOwnerSchema.parse(request.ownerUserId);
+    const id = z.uuid().parse(request.id);
+    const key = conversionRecipientPointerKey(
+      scope,
+      recipientUserId,
+      ownerUserId,
+      id,
+    );
+    const result = await this.clientSend("GetCommand", {
+      TableName: this.input.tableName,
+      Key: key,
+      ConsistentRead: true,
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result))
+      throw new Error("Conversion recipient pointer failed validation");
+    if (!Object.prototype.hasOwnProperty.call(result, "Item")) return null;
+    validatedConversionRecipientPointer(
+      (result as { Item: unknown }).Item,
+      scope,
+      recipientUserId,
+      ownerUserId,
+      id,
+    );
+    return this.readConversionRecipientCanonical(
+      scope,
+      recipientUserId,
+      ownerUserId,
+      id,
+    );
+  }
+
+  async listConversionRecipientSavedViews(request: {
+    scope: GovernedScope;
+    recipientUserId: string;
+    cursor?: string;
+  }): Promise<{ views: ConversionSavedView[]; nextCursor: string | null }> {
+    const scope = GovernedScopeSchema.parse(request.scope);
+    const recipientUserId = ConversionViewOwnerSchema.max(128).parse(
+      request.recipientUserId,
+    );
+    const pk = conversionViewKey(scope, "", "").pk;
+    const prefix = `RECIPIENT#${encodeURIComponent(recipientUserId)}#VIEW#`;
+    let startKey: { pk: string; sk: string } | undefined;
+    if (request.cursor !== undefined) {
+      const cursor = ConversionRecipientSavedViewCursorSchema.parse(
+        request.cursor,
+      );
+      const sk = Buffer.from(cursor, "base64url").toString("utf8");
+      if (Buffer.from(sk).toString("base64url") !== cursor)
+        throw new Error("Conversion recipient cursor failed validation");
+      parseConversionRecipientSortKey(sk, prefix);
+      startKey = { pk, sk };
+    }
+    const result = await this.clientSend("QueryCommand", {
+      TableName: this.input.tableName,
+      KeyConditionExpression: "pk = :pk AND begins_with(sk, :prefix)",
+      ExpressionAttributeValues: { ":pk": pk, ":prefix": prefix },
+      ConsistentRead: true,
+      Limit: 20,
+      ...(startKey ? { ExclusiveStartKey: startKey } : {}),
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result))
+      throw new Error("Conversion recipient page failed validation");
+    const page = result as { Items?: unknown; LastEvaluatedKey?: unknown };
+    const items = Object.prototype.hasOwnProperty.call(page, "Items")
+      ? page.Items
+      : [];
+    if (!Array.isArray(items) || items.length > 20)
+      throw new Error("Conversion recipient page failed validation");
+    const pointers = items.map((item) =>
+      validatedConversionRecipientPointer(item, scope, recipientUserId),
+    );
+    let nextCursor: string | null = null;
+    if (page.LastEvaluatedKey !== undefined) {
+      const last = z
+        .object({ pk: z.literal(pk), sk: z.string() })
+        .strict()
+        .safeParse(page.LastEvaluatedKey);
+      if (
+        !last.success ||
+        !items.length ||
+        last.data.sk !== pointers[pointers.length - 1]!.sk
+      )
+        throw new Error("Conversion recipient cursor failed validation");
+      nextCursor = Buffer.from(last.data.sk).toString("base64url");
+      ConversionRecipientSavedViewCursorSchema.parse(nextCursor);
+    }
+    const views: ConversionSavedView[] = [];
+    for (const pointer of pointers) {
+      const view = await this.readConversionRecipientCanonical(
+        scope,
+        recipientUserId,
+        pointer.ownerUserId,
+        pointer.id,
+      );
+      if (view) views.push(view);
+    }
+    return { views, nextCursor };
+  }
+
+  private async readConversionRecipientCanonical(
+    scope: GovernedScope,
+    recipientUserId: string,
+    ownerUserId: string,
+    id: string,
+  ): Promise<ConversionSavedView | null> {
+    const result = await this.clientSend("GetCommand", {
+      TableName: this.input.tableName,
+      Key: conversionViewKey(scope, ownerUserId, id),
+      ConsistentRead: true,
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result))
+      throw new Error("Conversion view failed validation");
+    if (!Object.prototype.hasOwnProperty.call(result, "Item")) return null;
+    const item = (result as { Item: unknown }).Item;
+    const view = validatedConversionView(item, scope, ownerUserId, id);
+    const acl = ConversionViewItemSchema.parse(item).sharedWithUserIds;
+    if (acl?.includes(ownerUserId))
+      throw new Error("Conversion view ACL failed validation");
+    return acl?.includes(recipientUserId) ? view : null;
+  }
+
+  async updateConversionSavedViewShares(request: {
+    scope: GovernedScope;
+    ownerUserId: string;
+    id: string;
+    sharedWithUserIds: string[];
+    expectedVersion: number;
+    updatedAt: string;
+  }) {
+    const parsed = z
+      .object({
+        scope: GovernedScopeSchema,
+        ownerUserId: ConversionViewOwnerSchema,
+        id: z.uuid(),
+        sharedWithUserIds: ConversionViewAclSchema,
+        expectedVersion: z
+          .number()
+          .int()
+          .positive()
+          .max(Number.MAX_SAFE_INTEGER - 1),
+        updatedAt: z
+          .string()
+          .datetime()
+          .refine((value) => !!parseStrictInstant(value)),
+      })
+      .strict()
+      .parse(request);
+    if (parsed.sharedWithUserIds.includes(parsed.ownerUserId))
+      throw new Error("Conversion view shares failed validation");
+    const key = conversionViewKey(parsed.scope, parsed.ownerUserId, parsed.id);
+    const response = await this.clientSend("GetCommand", {
+      TableName: this.input.tableName,
+      Key: key,
+      ConsistentRead: true,
+    });
+    if (!response || typeof response !== "object" || Array.isArray(response))
+      throw new Error("Conversion view failed validation");
+    if (!Object.prototype.hasOwnProperty.call(response, "Item"))
+      return { status: "not_found" as const };
+    const stored = ConversionViewItemSchema.parse(
+      (response as { Item: unknown }).Item,
+    );
+    validatedConversionView(
+      stored,
+      parsed.scope,
+      parsed.ownerUserId,
+      parsed.id,
+    );
+    if (stored.sharedWithUserIds?.includes(parsed.ownerUserId))
+      throw new Error("Conversion view shares failed validation");
+    if (stored.version !== parsed.expectedVersion)
+      return { status: "conditional_failed" as const };
+    const previous = stored.sharedWithUserIds ?? [];
+    const current = parsed.sharedWithUserIds;
+    const pointerKey = (recipient: string) =>
+      conversionRecipientPointerKey(
+        parsed.scope,
+        recipient,
+        parsed.ownerUserId,
+        parsed.id,
+      );
+    const transactions: Record<string, unknown>[] = [
+      {
+        Put: {
+          TableName: this.input.tableName,
+          Item: {
+            ...stored,
+            sharedWithUserIds: current,
+            version: parsed.expectedVersion + 1,
+            updatedAt: parsed.updatedAt,
+          },
+          ConditionExpression:
+            "#version = :expectedVersion AND #owner = :owner AND #scopeKey = :scopeKey AND #entityType = :entityType",
+          ExpressionAttributeNames: {
+            "#version": "version",
+            "#owner": "ownerUserId",
+            "#scopeKey": "scopeKey",
+            "#entityType": "entityType",
+          },
+          ExpressionAttributeValues: {
+            ":expectedVersion": parsed.expectedVersion,
+            ":owner": parsed.ownerUserId,
+            ":scopeKey": scopeKey(parsed.scope),
+            ":entityType": "conversion_saved_view",
+          },
+        },
+      },
+    ];
+    for (const recipient of current.filter((id) => !previous.includes(id))) {
+      transactions.push({
+        Put: {
+          TableName: this.input.tableName,
+          Item: {
+            ...pointerKey(recipient),
+            entityType: "conversion_saved_view_share",
+            id: parsed.id,
+            scope: parsed.scope,
+            ownerUserId: parsed.ownerUserId,
+            recipientUserId: recipient,
+          },
+          ConditionExpression: "attribute_not_exists(pk)",
+        },
+      });
+    }
+    for (const recipient of previous.filter((id) => !current.includes(id))) {
+      transactions.push({
+        Delete: {
+          TableName: this.input.tableName,
+          Key: pointerKey(recipient),
+          ConditionExpression: "attribute_exists(pk)",
+        },
+      });
+    }
+    if (transactions.length > 41)
+      throw new Error("Conversion view transaction exceeds limit");
+    try {
+      await this.clientSend("TransactWriteCommand", {
+        TransactItems: transactions,
+      });
+    } catch (error) {
+      const canceled = error as {
+        name?: string;
+        CancellationReasons?: Array<{ Code?: string }>;
+      };
+      if (
+        canceled?.name === "TransactionCanceledException" &&
+        Array.isArray(canceled.CancellationReasons) &&
+        canceled.CancellationReasons.length === transactions.length &&
+        canceled.CancellationReasons[0]?.Code === "ConditionalCheckFailed" &&
+        canceled.CancellationReasons.slice(1).every(
+          (reason) => reason?.Code === "None",
+        )
+      )
+        return { status: "conditional_failed" as const };
+      throw error;
+    }
+    return {
+      id: parsed.id,
+      scope: parsed.scope,
+      ownerUserId: parsed.ownerUserId,
+      version: parsed.expectedVersion + 1,
+      updatedAt: parsed.updatedAt,
+      sharedWithUserIds: current,
+    };
+  }
+
+  async updateConversionSavedView(request: {
+    view: ConversionSavedView;
+    expectedVersion: number;
+  }) {
+    const view = ConversionSavedViewSchema.parse(request.view);
+    const expectedVersion = z
+      .number()
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER - 1)
+      .parse(request.expectedVersion);
+    if (view.version !== expectedVersion + 1)
+      throw new Error("Conversion view version failed validation");
+    try {
+      await this.clientSend("UpdateCommand", {
+        TableName: this.input.tableName,
+        Key: conversionViewKey(view.scope, view.ownerUserId, view.id),
+        ConditionExpression:
+          "#version = :expectedVersion AND #owner = :owner AND #scopeKey = :scopeKey AND #entityType = :entityType",
+        UpdateExpression:
+          "SET #name = :name, #config = :config, #version = :version, #updatedAt = :updatedAt",
+        ExpressionAttributeNames: {
+          "#version": "version",
+          "#owner": "ownerUserId",
+          "#scopeKey": "scopeKey",
+          "#entityType": "entityType",
+          "#name": "name",
+          "#config": "config",
+          "#updatedAt": "updatedAt",
+        },
+        ExpressionAttributeValues: {
+          ":expectedVersion": expectedVersion,
+          ":owner": view.ownerUserId,
+          ":scopeKey": scopeKey(view.scope),
+          ":entityType": "conversion_saved_view",
+          ":name": view.name,
+          ":config": view.config,
+          ":version": view.version,
+          ":updatedAt": view.updatedAt,
+        },
+      });
+      return view;
+    } catch (error) {
+      if (isConditionalFailure(error))
+        return { status: "conditional_failed" as const };
+      throw error;
+    }
+  }
+
+  async saveServiceWindowConfig(request: {
+    scope: GovernedScope;
+    days: number;
+    expectedVersion: number;
+    actorUserId: string;
+    approvedAt: string;
+    restoredFromVersion?: number;
+  }) {
+    const parsed = z
+      .object({
+        scope: z
+          .object({
+            orgId: GovernanceIdSchema,
+            clusterId: GovernanceIdSchema,
+            unitId: GovernanceIdSchema,
+          })
+          .strict(),
+        days: z
+          .number()
+          .int()
+          .positive()
+          .max(
+            SERVICE_WINDOW_PROVISIONAL_MAX_DAYS,
+            "provisional service window maximum is 30 days",
+          ),
+        expectedVersion: z
+          .number()
+          .int()
+          .nonnegative()
+          .max(Number.MAX_SAFE_INTEGER - 1),
+        actorUserId: GovernanceIdSchema,
+        approvedAt: z.string().datetime(),
+        restoredFromVersion: z
+          .number()
+          .int()
+          .positive()
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
+      })
+      .strict()
+      .parse(request);
+    if (!parseStrictInstant(parsed.approvedAt)) {
+      throw new Error("invalid service window approval timestamp");
+    }
+    if (parsed.restoredFromVersion !== undefined) {
+      if (parsed.restoredFromVersion >= parsed.expectedVersion)
+        return { status: "conflict" as const };
+      const prior = await this.listServiceWindowAudit({
+        scope: parsed.scope,
+        beforeVersion: parsed.restoredFromVersion + 1,
+      });
+      if (
+        prior.entries[0]?.version !== parsed.restoredFromVersion ||
+        prior.entries[0]?.days !== parsed.days
+      )
+        return { status: "conflict" as const };
+    }
+    const scopeId = scopeKey(parsed.scope);
+    const version = parsed.expectedVersion + 1;
+    const value = {
+      days: parsed.days,
+      version,
+      source: "configured" as const,
+      approvedByUserId: parsed.actorUserId,
+      approvedAt: parsed.approvedAt,
+    };
+    try {
+      await this.clientSend("TransactWriteCommand", {
+        TransactItems: [
+          {
+            Put: {
+              TableName: this.input.tableName,
+              Item: {
+                ...configKey("service_window", parsed.scope, "service-window"),
+                entityType: "service_window_config",
+                scopeKey: scopeId,
+                days: parsed.days,
+                version,
+                approvedByUserId: parsed.actorUserId,
+                approvedAt: parsed.approvedAt,
+              },
+              ConditionExpression:
+                parsed.expectedVersion === 0
+                  ? "attribute_not_exists(pk)"
+                  : "#version = :expectedVersion AND #scopeKey = :scopeKey",
+              ...(parsed.expectedVersion === 0
+                ? {}
+                : {
+                    ExpressionAttributeNames: {
+                      "#version": "version",
+                      "#scopeKey": "scopeKey",
+                    },
+                    ExpressionAttributeValues: {
+                      ":expectedVersion": parsed.expectedVersion,
+                      ":scopeKey": scopeId,
+                    },
+                  }),
+            },
+          },
+          {
+            Put: {
+              TableName: this.input.tableName,
+              Item: {
+                pk: `CONFIG#AUDIT#SERVICE_WINDOW#${scopeId}`,
+                sk: `VERSION#${String(version).padStart(16, "0")}`,
+                entityType: "service_window_audit",
+                scopeKey: scopeId,
+                previousVersion: parsed.expectedVersion,
+                version,
+                days: parsed.days,
+                actorUserId: parsed.actorUserId,
+                approvedByUserId: parsed.actorUserId,
+                approvedAt: parsed.approvedAt,
+                ...(parsed.restoredFromVersion === undefined
+                  ? {}
+                  : { restoredFromVersion: parsed.restoredFromVersion }),
+              },
+              ConditionExpression: "attribute_not_exists(pk)",
+            },
+          },
+        ],
+      });
+    } catch (error) {
+      const canceled = error as {
+        name?: string;
+        CancellationReasons?: Array<{ Code?: string }>;
+      };
+      if (
+        canceled?.name === "TransactionCanceledException" &&
+        Array.isArray(canceled.CancellationReasons) &&
+        canceled.CancellationReasons.length === 2 &&
+        canceled.CancellationReasons[0]?.Code === "ConditionalCheckFailed" &&
+        canceled.CancellationReasons[1]?.Code === "None"
+      ) {
+        return { status: "conflict" as const };
+      }
+      throw error;
+    }
+    return { status: "updated" as const, value };
+  }
+
+  async savePetCapabilityConfig(request: {
+    scope: GovernedScope;
+    enabled: boolean;
+    expectedVersion: number;
+    actorUserId: string;
+    approvedAt: string;
+  }) {
+    const parsed = z
+      .object({
+        scope: z
+          .object({
+            orgId: GovernanceIdSchema,
+            clusterId: GovernanceIdSchema,
+            unitId: GovernanceIdSchema,
+          })
+          .strict(),
+        enabled: z.boolean(),
+        expectedVersion: z
+          .number()
+          .int()
+          .nonnegative()
+          .max(Number.MAX_SAFE_INTEGER - 1),
+        actorUserId: GovernanceIdSchema,
+        approvedAt: z.string().datetime(),
+      })
+      .strict()
+      .parse(request);
+    if (!parseStrictInstant(parsed.approvedAt))
+      throw new Error("invalid PET approval timestamp");
+    const scopeId = scopeKey(parsed.scope);
+    const version = parsed.expectedVersion + 1;
+    const value = {
+      source: "configured" as const,
+      enabled: parsed.enabled,
+      version,
+      approvedByUserId: parsed.actorUserId,
+      approvedAt: parsed.approvedAt,
+    };
+    try {
+      await this.clientSend("TransactWriteCommand", {
+        TransactItems: [
+          {
+            Put: {
+              TableName: this.input.tableName,
+              Item: {
+                ...configKey("pet_capability", parsed.scope, "pet-capability"),
+                entityType: "pet_capability_config",
+                scopeKey: scopeId,
+                enabled: parsed.enabled,
+                version,
+                approvedByUserId: parsed.actorUserId,
+                approvedAt: parsed.approvedAt,
+              },
+              ConditionExpression:
+                parsed.expectedVersion === 0
+                  ? "attribute_not_exists(pk)"
+                  : "#version = :expectedVersion AND #scopeKey = :scopeKey",
+              ...(parsed.expectedVersion === 0
+                ? {}
+                : {
+                    ExpressionAttributeNames: {
+                      "#version": "version",
+                      "#scopeKey": "scopeKey",
+                    },
+                    ExpressionAttributeValues: {
+                      ":expectedVersion": parsed.expectedVersion,
+                      ":scopeKey": scopeId,
+                    },
+                  }),
+            },
+          },
+          {
+            Put: {
+              TableName: this.input.tableName,
+              Item: {
+                pk: `CONFIG#AUDIT#PET_CAPABILITY#${scopeId}`,
+                sk: `VERSION#${String(version).padStart(16, "0")}`,
+                entityType: "pet_capability_audit",
+                scopeKey: scopeId,
+                previousVersion: parsed.expectedVersion,
+                version,
+                enabled: parsed.enabled,
+                actorUserId: parsed.actorUserId,
+                approvedByUserId: parsed.actorUserId,
+                approvedAt: parsed.approvedAt,
+              },
+              ConditionExpression: "attribute_not_exists(pk)",
+            },
+          },
+        ],
+      });
+    } catch (error) {
+      const canceled = error as {
+        name?: string;
+        CancellationReasons?: Array<{ Code?: string }>;
+      };
+      if (
+        canceled?.name === "TransactionCanceledException" &&
+        Array.isArray(canceled.CancellationReasons) &&
+        canceled.CancellationReasons.length === 2 &&
+        canceled.CancellationReasons[0]?.Code === "ConditionalCheckFailed" &&
+        canceled.CancellationReasons[1]?.Code === "None"
+      ) {
+        return { status: "conflict" as const };
+      }
+      throw error;
+    }
+    return { status: "updated" as const, value };
+  }
+
+  async findOppServiceListConfig(request: { scope: GovernedScope }) {
+    const scope = z
+      .object({
+        orgId: GovernanceIdSchema,
+        clusterId: GovernanceIdSchema,
+        unitId: GovernanceIdSchema,
+      })
+      .strict()
+      .parse(request.scope);
+    const key = configKey("opp_service_list", scope, "opp-services");
+    const result = await this.clientSend("GetCommand", {
+      TableName: this.input.tableName,
+      Key: key,
+      ConsistentRead: true,
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result))
+      throw new Error("OPP service list config failed validation");
+    if (!Object.prototype.hasOwnProperty.call(result, "Item"))
+      return { source: "unset" as const, version: 0 as const };
+    const item = (result as { Item?: unknown }).Item;
+    const parsed = OppServiceListConfigItemSchema.safeParse(item);
+    if (
+      !parsed.success ||
+      parsed.data.pk !== key.pk ||
+      parsed.data.sk !== key.sk ||
+      parsed.data.scopeKey !== scopeKey(scope)
+    )
+      throw new Error("OPP service list config failed validation");
+    const value = {
+      source: "configured" as const,
+      serviceIds: parsed.data.serviceIds,
+      version: parsed.data.version,
+      approvedByUserId: parsed.data.approvedByUserId,
+      approvedAt: parsed.data.approvedAt,
+    };
+    if (!OppServiceListValueSchema.safeParse(value).success)
+      throw new Error("OPP service list config failed validation");
+    return value;
+  }
+
+  async findPetCapabilityConfig(request: { scope: GovernedScope }) {
+    const scope = z
+      .object({
+        orgId: GovernanceIdSchema,
+        clusterId: GovernanceIdSchema,
+        unitId: GovernanceIdSchema,
+      })
+      .strict()
+      .parse(request.scope);
+    const key = configKey("pet_capability", scope, "pet-capability");
+    const result = await this.clientSend("GetCommand", {
+      TableName: this.input.tableName,
+      Key: key,
+      ConsistentRead: true,
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      throw new Error("PET capability config failed validation");
+    }
+    const item = (result as { Item?: unknown }).Item;
+    if (item === undefined)
+      return { source: "unset" as const, version: 0 as const };
+    const parsed = PetCapabilityConfigItemSchema.safeParse(item);
+    if (
+      !parsed.success ||
+      parsed.data.pk !== key.pk ||
+      parsed.data.sk !== key.sk ||
+      parsed.data.scopeKey !== scopeKey(scope) ||
+      !parseStrictInstant(parsed.data.approvedAt)
+    )
+      throw new Error("PET capability config failed validation");
+    return {
+      source: "configured" as const,
+      enabled: parsed.data.enabled,
+      version: parsed.data.version,
+      approvedByUserId: parsed.data.approvedByUserId,
+      approvedAt: parsed.data.approvedAt,
+    };
+  }
+
+  async findServiceWindowConfig(request: { scope: GovernedScope }) {
+    const result = await this.clientSend("GetCommand", {
+      TableName: this.input.tableName,
+      Key: configKey("service_window", request.scope, "service-window"),
+      ConsistentRead: true,
+    });
+    const item = (result as { Item?: unknown }).Item;
+    if (item === undefined) {
+      return { days: 7, version: 0, source: "default" as const };
+    }
+    const parsed = ServiceWindowConfigItemSchema.safeParse(item);
+    if (
+      !parsed.success ||
+      parsed.data.scopeKey !== scopeKey(request.scope) ||
+      !parseStrictInstant(parsed.data.approvedAt)
+    ) {
+      throw new Error("service window config failed validation");
+    }
+    return {
+      days: parsed.data.days,
+      version: parsed.data.version,
+      source: "configured" as const,
+      approvedByUserId: parsed.data.approvedByUserId,
+      approvedAt: parsed.data.approvedAt,
+    };
+  }
+
+  async listPetCapabilityAudit(request: {
+    scope: GovernedScope;
+    beforeVersion?: number;
+  }) {
+    const parsed = z
+      .object({
+        scope: z
+          .object({
+            orgId: GovernanceIdSchema,
+            clusterId: GovernanceIdSchema,
+            unitId: GovernanceIdSchema,
+          })
+          .strict(),
+        beforeVersion: z
+          .number()
+          .int()
+          .positive()
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
+      })
+      .strict()
+      .parse(request);
+    const scopeId = scopeKey(parsed.scope);
+    const pk = `CONFIG#AUDIT#PET_CAPABILITY#${scopeId}`;
+    if (parsed.beforeVersion === 1)
+      return { entries: [], nextBeforeVersion: null };
+    const result = await this.clientSend("QueryCommand", {
+      TableName: this.input.tableName,
+      ...(parsed.beforeVersion === undefined
+        ? {
+            KeyConditionExpression:
+              "pk = :pk AND begins_with(sk, :versionPrefix)",
+            ExpressionAttributeValues: {
+              ":pk": pk,
+              ":versionPrefix": "VERSION#",
+            },
+          }
+        : {
+            KeyConditionExpression:
+              "pk = :pk AND sk BETWEEN :versionStart AND :before",
+            ExpressionAttributeValues: {
+              ":pk": pk,
+              ":versionStart": "VERSION#0000000000000001",
+              ":before": `VERSION#${String(parsed.beforeVersion - 1).padStart(16, "0")}`,
+            },
+          }),
+      ScanIndexForward: false,
+      ConsistentRead: true,
+      Limit: 20,
+    });
+    const items = (result as { Items?: unknown; LastEvaluatedKey?: unknown })
+      .Items;
+    const raw = items === undefined ? [] : items;
+    if (!Array.isArray(raw) || raw.length > 20)
+      throw new Error("PET audit failed validation");
+    const entries = raw.map((item) => {
+      const checked = PetCapabilityAuditItemSchema.safeParse(item);
+      if (
+        !checked.success ||
+        checked.data.pk !== pk ||
+        checked.data.scopeKey !== scopeId ||
+        checked.data.sk !==
+          `VERSION#${String(checked.data.version).padStart(16, "0")}` ||
+        checked.data.previousVersion !== checked.data.version - 1 ||
+        checked.data.actorUserId !== checked.data.approvedByUserId ||
+        (parsed.beforeVersion !== undefined &&
+          checked.data.version >= parsed.beforeVersion) ||
+        !parseStrictInstant(checked.data.approvedAt)
+      )
+        throw new Error("PET audit failed validation");
+      return {
+        previousVersion: checked.data.previousVersion,
+        version: checked.data.version,
+        enabled: checked.data.enabled,
+        actorUserId: checked.data.actorUserId,
+        approvedByUserId: checked.data.approvedByUserId,
+        approvedAt: checked.data.approvedAt,
+      };
+    });
+    if (
+      parsed.beforeVersion !== undefined &&
+      entries.length > 0 &&
+      entries[0]!.version !== parsed.beforeVersion - 1
+    )
+      throw new Error("PET audit failed validation");
+    if (
+      entries.some(
+        (entry, index) =>
+          index > 0 && entry.version !== entries[index - 1]!.version - 1,
+      )
+    )
+      throw new Error("PET audit failed validation");
+    const cursor = (result as { LastEvaluatedKey?: unknown }).LastEvaluatedKey;
+    if (cursor !== undefined) {
+      const parsedCursor = z
+        .object({ pk: z.string(), sk: z.string() })
+        .passthrough()
+        .safeParse(cursor);
+      const last = entries[entries.length - 1];
+      if (
+        !parsedCursor.success ||
+        !last ||
+        parsedCursor.data.pk !== pk ||
+        parsedCursor.data.sk !==
+          `VERSION#${String(last.version).padStart(16, "0")}`
+      )
+        throw new Error("PET audit cursor failed validation");
+      return { entries, nextBeforeVersion: last.version };
+    }
+    return { entries, nextBeforeVersion: null };
+  }
+
+  async listServiceWindowAudit(request: {
+    scope: GovernedScope;
+    beforeVersion?: number;
+  }) {
+    const parsed = z
+      .object({
+        scope: z
+          .object({
+            orgId: GovernanceIdSchema,
+            clusterId: GovernanceIdSchema,
+            unitId: GovernanceIdSchema,
+          })
+          .strict(),
+        beforeVersion: z
+          .number()
+          .int()
+          .positive()
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
+      })
+      .strict()
+      .parse(request);
+    const scopeId = scopeKey(parsed.scope);
+    const pk = `CONFIG#AUDIT#SERVICE_WINDOW#${scopeId}`;
+    if (parsed.beforeVersion === 1)
+      return { entries: [], nextBeforeVersion: null };
+    const result = await this.clientSend("QueryCommand", {
+      TableName: this.input.tableName,
+      ...(parsed.beforeVersion === undefined
+        ? {
+            KeyConditionExpression:
+              "pk = :pk AND begins_with(sk, :versionPrefix)",
+            ExpressionAttributeValues: {
+              ":pk": pk,
+              ":versionPrefix": "VERSION#",
+            },
+          }
+        : {
+            KeyConditionExpression:
+              "pk = :pk AND sk BETWEEN :versionStart AND :before",
+            ExpressionAttributeValues: {
+              ":pk": pk,
+              ":versionStart": "VERSION#0000000000000001",
+              ":before": `VERSION#${String(parsed.beforeVersion - 1).padStart(16, "0")}`,
+            },
+          }),
+      ScanIndexForward: false,
+      ConsistentRead: true,
+      Limit: 20,
+    });
+    const items = (result as { Items?: unknown; LastEvaluatedKey?: unknown })
+      .Items;
+    const raw = items === undefined ? [] : items;
+    if (!Array.isArray(raw) || raw.length > 20)
+      throw new Error("service window audit failed validation");
+    const entries = raw.map((item) => {
+      const checked = ServiceWindowAuditItemSchema.safeParse(item);
+      if (
+        !checked.success ||
+        checked.data.pk !== pk ||
+        checked.data.scopeKey !== scopeId ||
+        checked.data.sk !==
+          `VERSION#${String(checked.data.version).padStart(16, "0")}` ||
+        checked.data.previousVersion !== checked.data.version - 1 ||
+        checked.data.actorUserId !== checked.data.approvedByUserId ||
+        (checked.data.restoredFromVersion !== undefined &&
+          checked.data.restoredFromVersion >= checked.data.previousVersion) ||
+        (parsed.beforeVersion !== undefined &&
+          checked.data.version >= parsed.beforeVersion) ||
+        !parseStrictInstant(checked.data.approvedAt)
+      )
+        throw new Error("service window audit failed validation");
+      return {
+        previousVersion: checked.data.previousVersion,
+        version: checked.data.version,
+        days: checked.data.days,
+        actorUserId: checked.data.actorUserId,
+        approvedByUserId: checked.data.approvedByUserId,
+        approvedAt: checked.data.approvedAt,
+        ...(checked.data.restoredFromVersion === undefined
+          ? {}
+          : { restoredFromVersion: checked.data.restoredFromVersion }),
+      };
+    });
+    if (
+      parsed.beforeVersion !== undefined &&
+      entries.length > 0 &&
+      entries[0]!.version !== parsed.beforeVersion - 1
+    )
+      throw new Error("service window audit failed validation");
+    if (
+      entries.some(
+        (entry, index) =>
+          index > 0 && entry.version !== entries[index - 1]!.version - 1,
+      )
+    )
+      throw new Error("service window audit failed validation");
+    const cursor = (result as { LastEvaluatedKey?: unknown }).LastEvaluatedKey;
+    if (cursor !== undefined) {
+      const parsedCursor = z
+        .object({ pk: z.string(), sk: z.string() })
+        .passthrough()
+        .safeParse(cursor);
+      const last = entries[entries.length - 1];
+      if (
+        !parsedCursor.success ||
+        !last ||
+        parsedCursor.data.pk !== pk ||
+        parsedCursor.data.sk !==
+          `VERSION#${String(last.version).padStart(16, "0")}`
+      )
+        throw new Error("service window audit cursor failed validation");
+      return { entries, nextBeforeVersion: last.version };
+    }
+    return { entries, nextBeforeVersion: null };
+  }
+
   async findExportConfig(request: {
     reportId: string;
     scope: GovernedScope;
@@ -1039,7 +2138,15 @@ export class DynamoGovernanceRateLimiter implements GovernanceRateLimiter {
     const parsed = z
       .object({
         principal: z.object({ userId: z.string().min(1) }),
-        route: z.enum(["export.create", "action_email.create"]),
+        route: z.enum([
+          "export.create",
+          "action_email.create",
+          "service_window.update",
+          "pet_capability.update",
+          "conversion_view.create",
+          "conversion_view.update",
+          "conversion_view.shares.update",
+        ]),
       })
       .safeParse(request);
     if (!parsed.success) {
@@ -1068,8 +2175,8 @@ export class DynamoGovernanceRateLimiter implements GovernanceRateLimiter {
           ConditionExpression:
             "attribute_not_exists(pk) OR (#count < :maxRequests AND windowStartMs = :windowStartMs)",
           UpdateExpression:
-            "SET entityType = :entityType, actorUserId = :actorUserId, route = :route, windowStartMs = :windowStartMs, ttl = :ttl ADD #count :one",
-          ExpressionAttributeNames: { "#count": "count" },
+            "SET entityType = :entityType, actorUserId = :actorUserId, route = :route, windowStartMs = :windowStartMs, #ttl = :ttl ADD #count :one",
+          ExpressionAttributeNames: { "#count": "count", "#ttl": "ttl" },
           ExpressionAttributeValues: {
             ":entityType": "governance_rate_limit",
             ":actorUserId": parsed.data.principal.userId,
@@ -1610,7 +2717,7 @@ function isConditionalFailure(error: unknown): boolean {
     typeof error === "object" &&
     error !== null &&
     "name" in error &&
-    String(error.name).includes("Conditional")
+    error.name === "ConditionalCheckFailedException"
   );
 }
 
@@ -1660,6 +2767,74 @@ const GovernanceJobRecordSchema = z.discriminatedUnion("kind", [
     })
     .passthrough(),
 ]);
+
+const OppServiceListConfigItemSchema = z
+  .object({
+    pk: z.string().min(1),
+    sk: z.literal("APPROVED"),
+    entityType: z.literal("opp_service_list_config"),
+    scopeKey: z.string().min(1),
+    serviceIds: z.array(z.string()),
+    version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    approvedByUserId: GovernanceIdSchema,
+    approvedAt: z.string().datetime(),
+  })
+  .strict();
+
+const PetCapabilityConfigItemSchema = z
+  .object({
+    pk: z.string().min(1),
+    sk: z.literal("APPROVED"),
+    entityType: z.literal("pet_capability_config"),
+    scopeKey: z.string().min(1),
+    enabled: z.boolean(),
+    version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    approvedByUserId: GovernanceIdSchema,
+    approvedAt: z.string().datetime(),
+  })
+  .strict();
+
+const PetCapabilityAuditItemSchema = PetCapabilityConfigItemSchema.omit({
+  sk: true,
+  entityType: true,
+}).extend({
+  sk: z.string().min(1),
+  entityType: z.literal("pet_capability_audit"),
+  previousVersion: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER - 1),
+  actorUserId: GovernanceIdSchema,
+});
+
+const ServiceWindowConfigItemSchema = z
+  .object({
+    scopeKey: z.string().min(1),
+    days: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    approvedByUserId: GovernanceIdSchema,
+    approvedAt: z.string().datetime(),
+  })
+  .passthrough();
+
+const ServiceWindowAuditItemSchema = ServiceWindowConfigItemSchema.extend({
+  pk: z.string().min(1),
+  sk: z.string().min(1),
+  entityType: z.literal("service_window_audit"),
+  previousVersion: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER - 1),
+  actorUserId: GovernanceIdSchema,
+  restoredFromVersion: z
+    .number()
+    .int()
+    .positive()
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional(),
+});
 
 const ExportConfigItemSchema = z
   .object({
@@ -1737,8 +2912,147 @@ function auditItem(event: GovernanceAuditEvent) {
   };
 }
 
+const ConversionViewOwnerSchema = z
+  .string()
+  .min(1)
+  .refine((id) => id === id.trim());
+const ConversionViewAclSchema = z
+  .array(ConversionViewOwnerSchema.max(128))
+  .max(20)
+  .refine((ids) => new Set(ids).size === ids.length);
+const ConversionViewItemSchema = ConversionSavedViewSchema.extend({
+  pk: z.string().min(1),
+  sk: z.string().min(1),
+  entityType: z.literal("conversion_saved_view"),
+  scopeKey: z.string().min(1),
+  sharedWithUserIds: ConversionViewAclSchema.optional(),
+}).strict();
+
+function conversionViewKey(
+  scope: GovernedScope,
+  ownerUserId: string,
+  id: string,
+) {
+  return {
+    pk: `CONFIG#CONVERSION_VIEW#${scopeKey(scope)}`,
+    sk: `OWNER#${encodeURIComponent(ownerUserId)}#VIEW#${id}`,
+  };
+}
+
+const ConversionRecipientPointerSchema = z
+  .object({
+    pk: z.string(),
+    sk: z.string(),
+    entityType: z.literal("conversion_saved_view_share"),
+    id: z.uuid(),
+    scope: GovernedScopeSchema,
+    ownerUserId: ConversionViewOwnerSchema,
+    recipientUserId: ConversionViewOwnerSchema.max(128),
+  })
+  .strict();
+
+function conversionRecipientPointerKey(
+  scope: GovernedScope,
+  recipientUserId: string,
+  ownerUserId: string,
+  id: string,
+) {
+  return {
+    pk: conversionViewKey(scope, ownerUserId, id).pk,
+    sk: `RECIPIENT#${encodeURIComponent(recipientUserId)}#VIEW#${encodeURIComponent(ownerUserId)}#${id}`,
+  };
+}
+
+function parseConversionRecipientSortKey(sk: string, prefix: string) {
+  if (!sk.startsWith(prefix))
+    throw new Error("Conversion recipient cursor failed validation");
+  const remainder = sk.slice(prefix.length);
+  const divider = remainder.lastIndexOf("#");
+  if (divider < 1)
+    throw new Error("Conversion recipient cursor failed validation");
+  let ownerUserId: string;
+  try {
+    ownerUserId = decodeURIComponent(remainder.slice(0, divider));
+  } catch {
+    throw new Error("Conversion recipient cursor failed validation");
+  }
+  ConversionViewOwnerSchema.parse(ownerUserId);
+  const id = z.uuid().parse(remainder.slice(divider + 1));
+  if (`${encodeURIComponent(ownerUserId)}#${id}` !== remainder)
+    throw new Error("Conversion recipient cursor failed validation");
+  return { ownerUserId, id };
+}
+
+function validatedConversionRecipientPointer(
+  item: unknown,
+  scope: GovernedScope,
+  recipientUserId: string,
+  ownerUserId?: string,
+  id?: string,
+) {
+  const parsed = ConversionRecipientPointerSchema.safeParse(item);
+  if (!parsed.success)
+    throw new Error("Conversion recipient pointer failed validation");
+  const pointer = parsed.data;
+  const key = conversionRecipientPointerKey(
+    scope,
+    recipientUserId,
+    pointer.ownerUserId,
+    pointer.id,
+  );
+  if (
+    pointer.pk !== key.pk ||
+    pointer.sk !== key.sk ||
+    pointer.scope.orgId !== scope.orgId ||
+    pointer.scope.clusterId !== scope.clusterId ||
+    pointer.scope.unitId !== scope.unitId ||
+    pointer.recipientUserId !== recipientUserId ||
+    (ownerUserId !== undefined && pointer.ownerUserId !== ownerUserId) ||
+    (id !== undefined && pointer.id !== id)
+  )
+    throw new Error("Conversion recipient pointer failed validation");
+  return pointer;
+}
+
+function validatedConversionView(
+  item: unknown,
+  scope: GovernedScope,
+  ownerUserId: string,
+  id?: string,
+): ConversionSavedView {
+  const parsed = ConversionViewItemSchema.safeParse(item);
+  if (!parsed.success) throw new Error("Conversion view failed validation");
+  const {
+    pk,
+    sk,
+    entityType,
+    scopeKey: storedScopeKey,
+    sharedWithUserIds: _sharedWithUserIds,
+    ...view
+  } = parsed.data;
+  void _sharedWithUserIds;
+  if (
+    entityType !== "conversion_saved_view" ||
+    pk !== conversionViewKey(scope, ownerUserId, view.id).pk ||
+    sk !== conversionViewKey(scope, ownerUserId, view.id).sk ||
+    storedScopeKey !== scopeKey(scope) ||
+    view.ownerUserId !== ownerUserId ||
+    (id !== undefined && view.id !== id) ||
+    view.scope.orgId !== scope.orgId ||
+    view.scope.clusterId !== scope.clusterId ||
+    view.scope.unitId !== scope.unitId
+  )
+    throw new Error("Conversion view failed validation");
+  return view;
+}
+
 function configKey(
-  kind: "export" | "action_email",
+  kind:
+    | "export"
+    | "action_email"
+    | "service_window"
+    | "pet_capability"
+    | "opp_service_list",
   scope: GovernedScope,
   id: string,
 ) {
@@ -1754,7 +3068,7 @@ function scopeKey(scope: GovernedScope): string {
 
 function governanceRateLimitKey(
   actorUserId: string,
-  route: "export.create" | "action_email.create",
+  route: Parameters<GovernanceRateLimiter["consume"]>[0]["route"],
   windowStartMs: number,
 ) {
   return {
@@ -2038,3 +3352,9 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     abortSignal.addEventListener("abort", onAbort, { once: true });
   });
 }
+export {
+  admitted,
+  loadAdmissionDigests,
+  ADMISSION_ARN,
+  REST_ADMISSION_ARN,
+} from "./nonclinical-admission.js";

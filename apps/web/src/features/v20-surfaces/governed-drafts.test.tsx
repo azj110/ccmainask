@@ -11,6 +11,7 @@ import {
   sanitizeDraftNumber,
   sanitizeDraftText,
 } from "./governed-draft-state.js";
+import { buildConversionDemo } from "./demo-data.js";
 import { ConversionSurface, OppPanel } from "./routes/ConversionSurface.js";
 import { ReportsSurface } from "./routes/ReportsSurface.js";
 import { SettingsSurface } from "./routes/SettingsSurface.js";
@@ -95,6 +96,24 @@ describe("governed draft surfaces", () => {
     expect(html).toContain("Generate report (unavailable)");
   });
 
+  it("shows a disabled per-unit service window until an authorized API response loads", () => {
+    const html = renderToStaticMarkup(
+      <SettingsSurface
+        state={{ ...createDefaultShellState(REFERENCE_NOW), view: "settings" }}
+        serviceWindowScope={{
+          orgId: "aster-india",
+          clusterId: "south",
+          unitId: "HITECH",
+        }}
+      />,
+    );
+    expect(html).toContain("Service time window");
+    expect(html).toContain("Loading approved window");
+    expect(html).toContain("Approve &amp; save");
+    expect(html).toContain("Governed persistence unavailable");
+    expect(html).not.toContain('value="7"');
+  });
+
   it("renders the settings draft sections with editable numeric inputs and blocked governed writes", () => {
     const html = renderToStaticMarkup(
       <SettingsSurface
@@ -113,6 +132,9 @@ describe("governed draft surfaces", () => {
     expect(html).toContain("Exception Management");
     expect(html).toContain("Metric Owners");
     expect(html).toContain("Governed persistence unavailable");
+    expect(html).toContain(
+      "Other governed settings and access-management writes are pending.",
+    );
     expect(html).toContain("+ Add user unavailable");
     expect(html).toContain('id="sb-on"');
     expect(html).toContain('id="dg-staleJump"');
@@ -141,6 +163,7 @@ describe("governed draft surfaces", () => {
   it("renders OPP draft filters with static fulfilment choices and no fake department inventory", () => {
     const html = renderToStaticMarkup(
       <OppPanel
+        demo={buildConversionDemo(createDefaultShellState(REFERENCE_NOW))}
         oppDepartment=""
         oppFulfilment=""
         onDepartmentChange={() => undefined}

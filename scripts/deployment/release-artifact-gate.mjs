@@ -432,17 +432,18 @@ function resolveNpmCliScript(command, npmExecPath, processExecPath) {
   if (typeof processExecPath !== "string" || !processExecPath) {
     return undefined;
   }
+  const platformPath = path.win32;
   if (
-    !path.isAbsolute(normalizedPath) ||
-    !normalizedPath.toLowerCase().endsWith(".js")
+    !platformPath.isAbsolute(normalizedPath) ||
+    platformPath.basename(normalizedPath).toLowerCase() !== "npm-cli.js"
   ) {
     return undefined;
   }
   if (command === "npx") {
-    return path.join(path.dirname(normalizedPath), "npx-cli.js");
-  }
-  if (path.basename(normalizedPath).toLowerCase() !== "npm-cli.js") {
-    return undefined;
+    return platformPath.join(
+      platformPath.dirname(normalizedPath),
+      "npx-cli.js",
+    );
   }
   return normalizedPath;
 }

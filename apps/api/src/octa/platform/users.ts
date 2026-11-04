@@ -1,0 +1,215 @@
+import { randomBytes } from "node:crypto";
+import { hashPassword } from "@aster/auth";
+import {
+  assertNonclinicalPrincipal,
+  createDynamoAuthUserWriteContract,
+  NONCLINICAL_SCOPE,
+} from "@aster/runtime";
+import { z } from "zod";
+import { CLUSTERS, UNITS } from "../units.js";
+import { deps, type Item, type Put } from "./store.js";
+
+export const ROLES = [
+  "admin",
+  "cxo",
+  "cluster-head",
+  "unit-head",
+  "ops-head",
+  "opd-manager",
+  "slm-head",
+  "finance",
+  "slm",
+  "coordinator",
+  "unit-user",
+  "doctor",
+] as const;
+export type Role = (typeof ROLES)[number];
+
+const unitKey = z.enum(UNITS.map((u) => u.key) as [string, ...string[]]);
+const clusterKey = z.enum(CLUSTERS.map((c) => c.key) as [string, ...string[]]);
+export const userIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+
+/** OCTA access record (config table). Auth-layer principal stays nonclinical-viewer/admin. */
+export const OctaUserSchema = z
+  .object({
+    role: z.enum(ROLES),
+    displayName: z.string().trim().min(1).max(128),
+    email: z.string().email().max(254).optional(),
+    unitKeys: z.array(unitKey).max(UNITS.length).optional(),
+    clusterKey: clusterKey.optional(),
+    doctorName: z.string().trim().min(1).max(128).optional(),
+    /** Per-page ticks: may only narrow the role default (PRD). Absent = role default. */
+    pages: z
+      .array(
+        z.enum([
+          "command-center",
+          "compliance",
+          "conversion",
+          "advised",
+          "pipeline",
+          "slm",
+          "reports",
+          "doctor",
+          "settings",
+        ]),
+      )
+      .max(9)
+      .optional(),
+    disabled: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((u, c) => {
+    if (u.role === "cluster-head" && !u.clusterKey)
+      c.addIssue({ code: "custom", message: "clusterKey required" });
+    if (
+      !["admin", "cxo", "cluster-head"].includes(u.role) &&
+      !u.unitKeys?.length
+    )
+      c.addIssue({ code: "custom", message: "unitKeys required" });
+    if (u.role === "doctor" && !u.doctorName)
+      c.addIssue({ code: "custom", message: "doctorName required" });
+  });
+export type OctaUser = z.infer<typeof OctaUserSchema>;
+
+export const USERS_PK = "OCTA#USERS";
+export const userSk = (userId: string) => `USER#${userId}`;
+
+export async function listUsers(): Promise<
+  (OctaUser & { userId: string; version: number })[]
+> {
+  const out: (OctaUser & { userId: string; version: number })[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await deps.db.query(deps.tables.config, USERS_PK, {
+      prefix: "USER#",
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const item of page.items) {
+      const parsed = OctaUserSchema.safeParse(item.user);
+      if (parsed.success)
+        out.push({
+          ...parsed.data,
+          userId: item.sk.slice(5),
+          version: Number(item.version),
+        });
+    }
+    cursor = page.cursor;
+  } while (cursor);
+  return out;
+}
+
+/** Unit -> cluster, honouring the admin "clusters" setting ({unitKey: clusterKey}) when present. */
+export async function clusterAssignments(): Promise<Record<string, string>> {
+  const base = Object.fromEntries(
+    UNITS.map((u) => [u.key, u.cluster as string]),
+  );
+  const setting = await deps.db.get(
+    deps.tables.config,
+    "OCTA#SETTING#clusters",
+    "CURRENT",
+  );
+  const parsed = z.partialRecord(unitKey, clusterKey).safeParse(setting?.value);
+  if (setting && !parsed.success)
+    throw new Error("invalid cluster configuration");
+  return parsed.success
+    ? ({ ...base, ...parsed.data } as Record<string, string>)
+    : base;
+}
+
+/**
+ * Creates auth credential + principal (same item shapes as first activation) and the OCTA record atomically.
+ * false = username already exists.
+ */
+export async function createOctaUser(
+  input: {
+    userId: string;
+    password: string;
+    user: OctaUser;
+  },
+  auditWrite?: Put,
+): Promise<boolean> {
+  const user = OctaUserSchema.parse(input.user);
+  const userId = userIdSchema.parse(input.userId);
+  if (input.password.length < 12 || input.password.length > 1024)
+    throw new Error("password too short");
+  const admin = user.role === "admin";
+  const principal = assertNonclinicalPrincipal({
+    userId,
+    displayName: user.displayName,
+    roleId: admin ? "nonclinical-admin" : "nonclinical-viewer",
+    permissions: admin ? ["dashboard.read", "admin.write"] : ["dashboard.read"],
+    scope: {
+      authorizedUnits: [NONCLINICAL_SCOPE],
+      patientDetail: false,
+      phiExport: false,
+      reportIds: [],
+      exportIds: [],
+      actionIds: [],
+      admin,
+    },
+  });
+  const records = createDynamoAuthUserWriteContract({
+    username: userId,
+    passwordHash: await hashPassword(input.password),
+    principal,
+  });
+  const now = deps.now().toISOString();
+  return deps.db.transact([
+    ...(auditWrite ? [auditWrite] : []),
+    {
+      table: deps.tables.auth,
+      item: records.credential as unknown as Item,
+      ifNew: true,
+    },
+    {
+      table: deps.tables.auth,
+      item: records.principal as unknown as Item,
+      ifNew: true,
+    },
+    {
+      table: deps.tables.config,
+      item: {
+        pk: USERS_PK,
+        sk: userSk(userId),
+        user,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+      ifNew: true,
+    },
+  ]);
+}
+
+export const strongPassword = () => randomBytes(18).toString("base64url");
+
+/** Shared scope resolver for interactive and scheduled actions. */
+export async function userUnits(user: OctaUser): Promise<string[]> {
+  if (user.disabled) return [];
+  if (user.role === "admin" || user.role === "cxo")
+    return UNITS.map((u) => u.key);
+  if (user.role === "cluster-head")
+    return Object.entries(await clusterAssignments())
+      .filter(([, cluster]) => cluster === user.clusterKey)
+      .map(([key]) => key);
+  return user.unitKeys ?? [];
+}
+
+/** Recipients must be active staff authorized for the unit, never a doctor-only account. */
+export async function authorizedRecipients(
+  unitKey: string,
+  recipients: string[],
+): Promise<boolean> {
+  if (!recipients.length || recipients.length > 50) return false;
+  const allowed = new Set<string>();
+  for (const user of await listUsers()) {
+    if (
+      user.email &&
+      !user.disabled &&
+      user.role !== "doctor" &&
+      (await userUnits(user)).includes(unitKey)
+    )
+      allowed.add(user.email.toLowerCase());
+  }
+  return recipients.every((email) => allowed.has(email.toLowerCase()));
+}

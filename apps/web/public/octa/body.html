@@ -1,0 +1,180 @@
+<div class="page">
+  <header class="masthead">
+    <div class="mh-top">
+      <div class="mh-brand">CARE · OCTA <span></span></div>
+      <div class="mh-meta">
+        <b id="foot-stamp"></b> · Powered by Prodigy Health
+      </div>
+    </div>
+    <div class="mh-title-row">
+      <div>
+        <div class="crumb-row" id="crumb-row">
+          <button
+            class="back-btn"
+            id="back-btn"
+            style="display: none"
+            onclick="goBack()"
+          >
+            ← Back
+          </button>
+          <span class="crumb" id="crumb">Daily Operations Briefing</span>
+        </div>
+        <h1 id="page-title">Command Center</h1>
+      </div>
+      <div style="display: flex; gap: 12px; align-items: center">
+        <div class="window-chip">
+          <span class="dot"></span
+          ><span id="window-label"
+            ><b>1–4 Jul 2026</b>&nbsp;· Point in time</span
+          >
+        </div>
+      </div>
+    </div>
+    <nav class="tabs" aria-label="Dashboard views">
+      <button
+        class="nav-btn active"
+        data-view="command"
+        onclick="navTo('command')"
+      >
+        Command Center
+      </button>
+      <button
+        class="nav-btn"
+        data-view="compliance"
+        onclick="navTo('compliance')"
+      >
+        Compliance
+      </button>
+      <button
+        class="nav-btn"
+        data-view="conversion"
+        onclick="navTo('conversion')"
+      >
+        Conversion
+      </button>
+      <button class="nav-btn" data-view="advised" onclick="navTo('advised')">
+        Advised
+      </button>
+      <button class="nav-btn" data-view="pipeline" onclick="navTo('pipeline')">
+        Pipeline
+      </button>
+      <button class="nav-btn" data-view="slm" onclick="navTo('slm')">
+        SLM Performance
+      </button>
+      <button class="nav-btn" data-view="reports" onclick="navTo('reports')">
+        Reports
+      </button>
+      <button class="nav-btn" data-view="settings" onclick="navTo('settings')">
+        Settings
+      </button>
+    </nav>
+  </header>
+  <main class="main">
+    <div class="gfilters" id="gfilters">
+      <div class="gfilter" id="gf-unit">
+        <span class="gf-lbl">Unit</span
+        ><select
+          id="f-unit"
+          class="gf-sel"
+          onchange="onUnitFilterChange(this.value)"
+        >
+          <option>All units</option>
+        </select>
+      </div>
+      <div class="gfilter" id="gf-basis">
+        <span class="gf-lbl">Base</span>
+        <div class="seg" id="seg-basis">
+          <button class="on" onclick="setBasis('adv',this)">Advised</button
+          ><button onclick="setBasis('op',this)">OP</button>
+        </div>
+      </div>
+      <div class="gfilter">
+        <span class="gf-lbl">Period</span>
+        <div class="seg" id="seg-period">
+          <button class="on" onclick="setSeg('period','MoM',this)">MOM</button
+          ><button onclick="setSeg('period','QoQ',this)">QOQ</button
+          ><button onclick="setSeg('period','YoY',this)">YOY</button>
+        </div>
+      </div>
+      <div class="gfilter">
+        <span class="gf-lbl">Payor</span>
+        <div class="seg" id="seg-payor">
+          <button class="on" onclick="setSeg('payor','All',this)">All</button
+          ><button onclick="setSeg('payor','CTI',this)">CTI</button
+          ><button onclick="setSeg('payor','Non-CTI',this)">Non-CTI</button>
+        </div>
+      </div>
+      <div class="gfilter" id="gf-casemix">
+        <span class="gf-lbl">Case Mix</span>
+        <div class="seg" id="seg-casemix">
+          <button class="on" onclick="setSeg('casemix','All',this)">All</button
+          ><button onclick="setSeg('casemix','Medical',this)">
+            Medical (MM)</button
+          ><button onclick="setSeg('casemix','Surgical',this)">Surgical</button>
+        </div>
+      </div>
+      <div class="gfilter dp-wrap">
+        <span class="gf-lbl">Date</span>
+        <button class="dp-trigger" id="dp-trigger" onclick="toggleDatePicker()">
+          <span id="dp-label">1 Jul – 4 Jul 2026</span
+          ><span class="dp-caret">▾</span>
+        </button>
+        <div class="dp-panel" id="dp-panel" style="display: none">
+          <div class="dp-presets" id="dp-presets"></div>
+          <div class="dp-custom">
+            <div class="dp-custom-hd">Custom range</div>
+            <div class="dp-range">
+              <label
+                >From<input type="date" id="date-from" value="2026-07-01"
+              /></label>
+              <label
+                >To<input type="date" id="date-to" value="2026-07-04"
+              /></label>
+            </div>
+            <div class="dp-foot">
+              <button class="mx-action" onclick="closeDatePicker()">
+                Cancel</button
+              ><button class="btn" onclick="applyCustomDate()">Apply</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span id="page-filters-slot" class="gfilter-slot"></span>
+      <div class="mode-toggle" id="mode-toggle" style="margin-left: auto">
+        <button class="on" id="mode-pit" onclick="setMode('pit')">
+          Point in Time</button
+        ><button id="mode-trend" onclick="setMode('trend')">Trendline</button>
+      </div>
+    </div>
+    <!-- views injected here -->
+    <section class="view on" id="view-command"></section>
+    <section class="view" id="view-compliance"></section>
+    <section class="view" id="view-conversion"></section>
+    <section class="view" id="view-pipeline"></section>
+    <section class="view" id="view-slm"></section>
+    <section class="view" id="view-cluster"></section>
+    <section class="view" id="view-advised"></section>
+    <section class="view" id="view-group"></section>
+    <section class="view" id="view-reports"></section>
+    <section class="view" id="view-settings"></section>
+  </main>
+</div>
+<!-- ============ MODAL ============ -->
+<div
+  class="modal-veil"
+  id="modal-veil"
+  onclick="if(event.target===this)closeModal()"
+>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+    <div class="m-hd">
+      <div>
+        <h3 id="m-title"></h3>
+        <div class="m-sub" id="m-sub"></div>
+      </div>
+      <button class="m-close" onclick="closeModal()" aria-label="Close">
+        ✕
+      </button>
+    </div>
+    <div class="m-body" id="m-body"></div>
+  </div>
+</div>

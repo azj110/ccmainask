@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type {
   ShellAuthority,
   ShellCluster,
@@ -8,10 +9,6 @@ import type {
 
 function flattenUnits(clusters: ShellCluster[]): ShellUnit[] {
   return clusters.flatMap((cluster) => cluster.units);
-}
-
-function flattenDoctors(units: ShellUnit[]): ShellDoctor[] {
-  return units.flatMap((unit) => unit.doctors);
 }
 
 export const SHELL_AUTHORITY: ShellAuthority = {
@@ -28,7 +25,7 @@ export const SHELL_AUTHORITY: ShellAuthority = {
           id: "HITECH",
           label: "Hitech City",
           clusterId: "south",
-          petEnabled: true,
+          petEnabled: false,
           doctors: [],
         },
         {
@@ -48,7 +45,7 @@ export const SHELL_AUTHORITY: ShellAuthority = {
           id: "DELHI",
           label: "Delhi",
           clusterId: "north",
-          petEnabled: true,
+          petEnabled: false,
           doctors: [],
         },
       ],
@@ -57,6 +54,34 @@ export const SHELL_AUTHORITY: ShellAuthority = {
 };
 
 export const SHELL_CLUSTERS = SHELL_AUTHORITY.clusters;
+export const NONCLINICAL_SHELL_AUTHORITY: ShellAuthority = {
+  group: { id: "nonclinical", label: "Nonclinical sandbox" },
+  clusters: [
+    {
+      id: "sandbox",
+      label: "Sandbox",
+      units: [
+        {
+          id: "unit-1",
+          label: "Synthetic unit 1",
+          clusterId: "sandbox",
+          petEnabled: false,
+          doctors: [],
+        },
+      ],
+    },
+  ],
+};
+
+const profile = import.meta.env?.VITE_RUNTIME_PROFILE;
+if (
+  profile !== undefined &&
+  profile !== "clinical" &&
+  profile !== "nonclinical"
+)
+  throw new Error("Unsupported web runtime profile");
+export const ACTIVE_SHELL_AUTHORITY =
+  profile === "nonclinical" ? NONCLINICAL_SHELL_AUTHORITY : SHELL_AUTHORITY;
 export const SHELL_UNITS = flattenUnits(SHELL_CLUSTERS);
 
 export function getClusterById(
@@ -70,32 +95,22 @@ export function getClusterById(
   return authority.clusters.find((cluster) => cluster.id === clusterId) ?? null;
 }
 
-export function getUnitById(
-  unitId: string | null,
+export function getUnitForSelection(
+  selection: ShellScopeSelection,
   authority: ShellAuthority = SHELL_AUTHORITY,
 ): ShellUnit | null {
-  if (!unitId) {
+  if (selection.scopeLevel !== "unit" && selection.scopeLevel !== "doctor")
     return null;
-  }
-
-  return (
-    flattenUnits(authority.clusters).find((unit) => unit.id === unitId) ?? null
-  );
+  const cluster = getClusterById(selection.cluster, authority);
+  return cluster?.units.find((unit) => unit.id === selection.unit) ?? null;
 }
 
 export function getDoctorById(
   doctorId: string | null,
-  authority: ShellAuthority = SHELL_AUTHORITY,
+  unit: ShellUnit | null,
 ): ShellDoctor | null {
-  if (!doctorId) {
-    return null;
-  }
-
-  return (
-    flattenDoctors(flattenUnits(authority.clusters)).find(
-      (doctor) => doctor.id === doctorId,
-    ) ?? null
-  );
+  if (!doctorId || !unit) return null;
+  return unit.doctors.find((doctor) => doctor.id === doctorId) ?? null;
 }
 
 export function getUnitsForCluster(
@@ -104,14 +119,6 @@ export function getUnitsForCluster(
 ): ShellUnit[] {
   const cluster = getClusterById(clusterId, authority);
   return cluster ? cluster.units : flattenUnits(authority.clusters);
-}
-
-export function getDoctorsForUnit(
-  unitId: string | null,
-  authority: ShellAuthority = SHELL_AUTHORITY,
-): ShellDoctor[] {
-  const unit = getUnitById(unitId, authority);
-  return unit ? unit.doctors : [];
 }
 
 export function getScopeTrail(
@@ -123,13 +130,10 @@ export function getScopeTrail(
     selection.scopeLevel !== "group"
       ? getClusterById(selection.cluster, authority)
       : null;
-  const unit =
-    selection.scopeLevel === "unit" || selection.scopeLevel === "doctor"
-      ? getUnitById(selection.unit, authority)
-      : null;
+  const unit = getUnitForSelection(selection, authority);
   const doctor =
     selection.scopeLevel === "doctor"
-      ? getDoctorById(selection.doctor, authority)
+      ? getDoctorById(selection.doctor, unit)
       : null;
 
   if (cluster) {

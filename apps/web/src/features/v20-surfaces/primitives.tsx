@@ -74,11 +74,13 @@ export function MetricCardButton({
   description,
   tone = "default",
   onClick,
+  value,
 }: {
   title: string;
   description: string;
   tone?: "default" | "teal" | "amber" | "red";
   onClick?: () => void;
+  value?: string;
 }) {
   return (
     <button
@@ -87,9 +89,11 @@ export function MetricCardButton({
       type="button"
       onClick={onClick}
     >
-      <span className="surface-card__eyebrow">Not connected</span>
+      <span className="surface-card__eyebrow">
+        {value ? "Sandbox" : "Not connected"}
+      </span>
       <span className="surface-card__title">{title}</span>
-      <span className="surface-card__value">Not configured</span>
+      <span className="surface-card__value">{value ?? "Not configured"}</span>
       <span className="surface-card__description">{description}</span>
     </button>
   );
@@ -100,22 +104,49 @@ export function ReadOnlyMetricCard({
   description,
   tone = "default",
   helpText,
+  value,
 }: {
   title: string;
   description: string;
   tone?: "default" | "teal" | "amber" | "red";
   helpText?: string;
+  value?: string;
 }) {
   return (
     <article className={`surface-card surface-card--${tone}`}>
-      <p className="surface-card__eyebrow">Not connected</p>
+      <p className="surface-card__eyebrow">
+        {value ? "Sandbox" : "Not connected"}
+      </p>
       <h3 className="surface-card__title">
         {title}
         {helpText ? <HelpTooltip label={title} text={helpText} /> : null}
       </h3>
-      <p className="surface-card__value">Not configured</p>
+      <p className="surface-card__value">{value ?? "Not configured"}</p>
       <p className="surface-card__description">{description}</p>
     </article>
+  );
+}
+
+// ponytail: synthetic sandbox chart stand-in until a real chart source is wired.
+export function DemoTrendList({
+  points,
+}: {
+  points: Array<{ label: string; value: string; share: number }>;
+}) {
+  return (
+    <ul className="surface-demo-trend">
+      {points.map((point) => (
+        <li key={point.label}>
+          <span>{point.label}</span>
+          <span
+            aria-hidden="true"
+            className="surface-demo-trend__bar"
+            style={{ width: `${point.share}%` }}
+          />
+          <b>{point.value}</b>
+        </li>
+      ))}
+    </ul>
   );
 }
 

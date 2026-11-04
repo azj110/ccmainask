@@ -1,0 +1,560 @@
+﻿id,name,prd_definition,pbi_measure_dax,redshift_sources,filters,op_vs_advised,sql_ref,unit_mapping,status,hitech_mar2026_value,decision_question,proposed_sql
+F1,Date Range and Period,"Period default MoM; Date range default current month, all pages except Pipeline; ""Custom dates switch Period off""","Date DIM relationships: opd_captured.cons_date, opvisit.date, admission.admissiondate, master.'invoice date', 'ER Footfall'.admissiondate","opvisit.date; opd_captured_ultimate.cons_date; admission_report.admissiondate; master.""invoice date""/""discharge date""",Pipeline ignores date (D-47),n/a,date_coverage,none,READY,"Hitech Mar-2026: opv_days=31, cap_days=31, adm_days=31",,"-- date_coverage
+select (select count(distinct date) from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s) opv_days, (select count(distinct cons_date) from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s) cap_days,
+ (select count(distinct admissiondate) from care.admission_report where facility=%(adm)s and coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s) adm_days"
+F2,Payor - CTI / Non-CTI,"Payor filter ""All / CTI / Non-CTI"", every page",No CTI measure. Payor_Ref (69 hard-coded corporate payors) is used only to filter ER Footfall; Pipeline_payors = estimate_payors,"opvisit.companyname/comptype; opd_captured_ultimate.estimate_payors, admission_payor; admission_report.companyname",undefined,filter on both,cti_split,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",NEEDS-DECISION,"PBI Payor_Ref applied to opvisit.companyname: cti_opd=8411, opd=10127 (83% — not a credible CTI split)","What is CTI exactly (which payor/company types = CTI) and which column defines it on each leg: opvisit.comptype (OP), estimate_payors/admission_payor (captured/advised), admission_report.companyname (IP)?","-- cti_split
+select sum(case when upper(trim(companyname)) in %(cti)s then 1 else 0 end) cti_opd, count(*) opd from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s"
+F3,Medical / Surgical,"""Medical versus surgical classification is set once at hospital configuration (D-35); where it is absent the Case Mix filter is inactive""",none (opd_captured[admissiontype] used raw as slicer; 'Not Advised'->'None'),opd_captured_ultimate.admissiontype (Surgery/MM/DC/OPP/None),admissiontype,filter on both,med_surg_mix,loc,NEEDS-DECISION,advised/admitted by type: Surgery/518/318; MM/394/326; DC/198/186; None/0/0; OPP/0/0,"Map admissiontype to Case Mix: Surgery=Surgical, MM=Medical — where do DC (day care) and OPP go? IP side (admission_report) has no case-type column; is the IP case mix taken from the linked advised lead?","-- med_surg_mix
+select coalesce(admissiontype,'(null)') case_type, sum(admission) advised, sum(case when admission=1 then ""admission converted"" else 0 end) admitted
+ from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1 order by 2 desc"
+G1,OP to IP %,"OP to IP % / Advised to IP %: ""Admission recorded. Headline includes all admissions; a separate without-ER view excludes emergency (D-09)""; glossary: ""Admissions as a share of all OPD"" / ""Admissions as a share of advised cases""","Converted (out of billed) % = DIVIDE(COUNT(admission[registrationno]),[OPD Billed]); Admission Converted % = DIVIDE([Admitted from Advised],SUM(opd_captured[admission])); Admitted from Advised = CALCULATE(SUM(opd_captured[admission converted]),opd_captured[admission]=1)","opvisit(registrationno,date,unitname); admission_report(registrationno,facility,admissiondate,admission_from); opd_captured_ultimate(admission,""admission converted"")","admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS'); opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'). PBI page also excludes 11 departments + ER-only (ER OP-IP Flag) — PRD headline includes all (D-09)",OP: admissions/OPD billed. Advised: admitted-from-advised/advised,op_to_ip,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",READY,OP-base 13.90% (1408/10127); Advised-base 74.77% (830/1110) [group = sum of unit numerators/denominators],,"-- op_to_ip
+with a as (select count(registrationno) v from care.admission_report where facility=%(adm)s and coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s),
+c as (select sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s)
+select a.v admissions, d.v opd_billed, round(100.0*a.v/nullif(d.v,0),2) op_to_ip_pct,
+ c.conv admitted_from_advised, c.adv advised, round(100.0*c.conv/nullif(c.adv,0),2) advised_to_ip_pct from a,d,c"
+G2,OP to OPP %,"OP to OPP %: ""Procedure marked converted after advice (D-06) — not on billing""",no OPP-specific measure (Conversion-OPP page reuses admission measures),"opd_captured_ultimate.opp, ""opp converted""; care.opp (HIS OPP bills: Hitech+Nampally only, ends 2026-01-29)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",OP: opp converted/OPD billed; Advised: opp converted/opp advised,"opp,opp_his,opp_facilities",loc,NO-SOURCE,"advised=85, converted=0, advised_based_pct=0.00, opd_billed=10127, op_based_pct=0.00, conv_wo_adv=0; ""opp converted"" flag is 0 for every Hitech month since Feb-2026; care.opp has no rows after 2026-01-29","Who restores the OPP-converted flag / care.opp feed, and what is the per-unit OPP service list (Settings)?","-- opp
+with c as (select sum(""opp"") adv, sum(""opp converted"") conv, sum(case when ""opp""=0 and ""opp converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d
+
+-- opp_his
+select count(*) opp_rows, count(distinct registrationno) opp_patients, min(invoicedate) mn, max(invoicedate) mx
+ from care.opp where facilityname=%(mst)s and invoicedate >= %(f)s::date and invoicedate < %(t)s::date + 1
+
+-- opp_facilities
+select facilityname, count(*), min(invoicedate), max(invoicedate) from care.opp group by 1 order by 1"
+G3,OP to PET %,"PET-CT: ""Billed, inside the unit's service window""; hidden when unit has no PET; cluster/group include PET-enabled units only","PET-CT Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""PET CT SCAN""); OP TO PET CONVERTED % = DIVIDE([PET-CT Converted (HIS)],[OPD Billed]); PET-CT Conversion % = DIVIDE(SUM(opd_captured[petct converted]),SUM(opd_captured[petct])) (petct converted = renamed source col 'petct quality')","opd_captured_ultimate.petct (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"pet_billed,pet_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,OP-base 1.56% (158 rows/10127; distinct pts 1.50%); Advised-base (billed≤7d) 32.31% (21/65); CRM flag 30.30% [PET units only],,"-- pet_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""petct""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='PET CT SCAN'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='PET CT SCAN'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- pet_flag
+with c as (select sum(""petct"") adv, sum(""petct quality"") conv, sum(case when ""petct""=0 and ""petct quality""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+G4,OP to CT %,"""Billed, inside the unit's service window (D-07)""; window per service per unit, group default 7 days (D-08, D-10)","CT Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""CT SCAN""); OP TO ct CONVERTED % = DIVIDE([CT Converted (HIS)],[OPD Billed]); CT Converted % = DIVIDE(SUM(opd_captured[ct converted]),SUM(opd_captured[ctscan]))","opd_captured_ultimate.ctscan (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"ct_billed,ct_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,OP-base 4.99% (505 rows/10127; distinct pts 3.72%); Advised-base (billed≤7d) 33.68% (96/285); CRM flag 27.68%,,"-- ct_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""ctscan""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='CT SCAN'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='CT SCAN'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- ct_flag
+with c as (select sum(""ctscan"") adv, sum(""ct converted"") conv, sum(case when ""ctscan""=0 and ""ct converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+G5,OP to MRI %,"""Billed, inside the unit's service window (D-07)""; window per service per unit, group default 7 days (D-08, D-10)","MRI Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""MRI""); OP TO MRI CONVERTED % = DIVIDE([MRI Converted (HIS)],[OPD Billed]); MRI Converted % = DIVIDE(SUM(opd_captured[mri converted]),SUM(opd_captured[mri]))","opd_captured_ultimate.mri (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"mri_billed,mri_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,OP-base 4.30% (435 rows/10127; distinct pts 2.87%); Advised-base (billed≤7d) 30.44% (130/427); CRM flag 27.60%,,"-- mri_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""mri""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='MRI'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='MRI'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- mri_flag
+with c as (select sum(""mri"") adv, sum(""mri converted"") conv, sum(case when ""mri""=0 and ""mri converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+G6,OP to Pharmacy %,"Pharmacy: ""Dispensed and billed inside window"" (D-07)",no PBI equivalent,"opd_captured_ultimate.pharmacy, ""pharmacy converted""; master ""department name"" like 'OP PHARMACY%' ; opvisit","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); window 7d",OP: OP visits with OP-pharmacy bill ≤7d / OP visits; Advised: advised billed ≤7d,"pharmacy_op_visit,pharmacy_billed,pharmacy_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master",NEEDS-DECISION,Advised-base 55.11% (626/1136); OP-base (visit→bill≤7d) 43.60% (3943/9044 visit pairs); CRM flag 50.30%,"New OCTA definition (no DAX): approve OP-based = OP visits with an OP-pharmacy bill within 7 days ÷ OP visits, and which master departments count as pharmacy (OP PHARMACY-CH, -CHOPC?)","-- pharmacy_op_visit
+with v as (select distinct trim(registrationno::varchar) r, date from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s),
+b as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""department name"" like 'OP PHARMACY%%'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+h as (select v.r, v.date, max(case when b.r is not null then 1 else 0 end) x from v left join b on b.r=v.r and b.dt between v.date and v.date + %(win)s group by 1,2)
+select count(*) op_visits, sum(x) with_pharmacy_bill, round(100.0*sum(x)/nullif(count(*),0),2) op_to_pharmacy_pct from h
+
+-- pharmacy_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""pharmacy""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""department name"" like 'OP PHARMACY%%'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""department name"" like 'OP PHARMACY%%'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- pharmacy_flag
+with c as (select sum(""pharmacy"") adv, sum(""pharmacy converted"") conv, sum(case when ""pharmacy""=0 and ""pharmacy converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+G7,Cluster League,"""The Cluster League ranks on OP→IP conversion, ties broken by higher admission volume, with no minimum volume"" (D-26, D-44, D-17)",no PBI equivalent,"opvisit, admission_report (all units)","admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS')",rank on OP-base OP→IP,league_all_units,all 11 units,NEEDS-DECISION,Sep-2026 all-unit OP→IP league: 1.Banjara Hills (IP) 21.26%; 2.Raipur (Ramkrishna) 18.21%; 3.Indore (CHL) 14.89%; 4.Vizag Ramnagar 14.37%; 5.Nampally 12.88%; 6.Musheerabad 12.05%; 7.Bhubaneswar 12.04%; 8.Malakpet 11.76%; 9.Vizag Health City 10.12%; 10.Hitech City 9.77%; 11.COPC (Banjara outpatient centre) 2.65%,Clusters are not defined anywhere real (prototype CLUSTER_DEFS uses fictitious units Gachibowli/Kukatpally/...). Supply cluster→unit assignment for the 11 units; and should COPC (outpatient centre whose admissions land at Banjara Hills) be merged with Banjara for OP→IP?,"-- league_all_units
+with m as (select 'Hitech City' unit, 'HITECH CITY' ov, 'CARE Hospital Hi-Tech City' fac union all select 'Nampally' unit, 'NAMPALLY' ov, 'CARE Hospital,Nampally' fac union all select 'Banjara Hills (IP)' unit, 'Banjara' ov, 'CARE Hospital Banjara Hills' fac union all select 'COPC (Banjara outpatient centre)' unit, 'COPC' ov, 'CARE Hospital COPC' fac union all select 'Malakpet' unit, 'MALAKPET' ov, 'CARE Hospital Malakpet' fac union all select 'Musheerabad' unit, 'MSRD' ov, 'CARE Hospital Musheerabad' fac union all select 'Bhubaneswar' unit, 'BBSR2' ov, 'CARE Hospital Bhubaneswar' fac union all select 'Indore (CHL)' unit, 'CARECHL' ov, 'CARE CHL Hospital-Indore' fac union all select 'Raipur (Ramkrishna)' unit, 'RAIPUR' ov, 'Ramkrishna CARE Hospital-Raipur' fac union all select 'Vizag Ramnagar' unit, 'VISAKHA1' ov, 'CARE Hospital Ramnagar-Vizag' fac union all select 'Vizag Health City' unit, 'VizagHC' ov, 'CARE Hospital Healthcity-Vizag' fac),
+o as (select unitname, count(registrationno) b from care.opvisit where date between %(f)s and %(t)s group by 1),
+a as (select facility, count(registrationno) n from care.admission_report where coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s group by 1)
+select m.unit, o.b opd_billed, a.n admissions, round(100.0*a.n/nullif(o.b,0),2) op_to_ip_pct,
+ rank() over (order by 1.0*a.n/nullif(o.b,0) desc nulls last, a.n desc) league_rank
+from m left join o on o.unitname=m.ov left join a on a.facility=m.fac order by league_rank"
+G8,Conversion Heatmap Group,"""Heatmap colour runs against an approved target and stays grey where none is set"" (D-28)","none (prototype HEAT_COLS: OPD Billed, Captured, Advised, Admitted, Lost, never-called, pipeline value, adm% vs target, revenue vs target)","opd_captured_ultimate.department; doc(octa_dep,op_dep,bi_doc=department_bi)",rank_in_concat=1 etc.,both,dept_matrix,loc + doc.unit,NEEDS-DECISION,"Hitech dept grain: departments=36, captured=9138, advised=1110, admitted=830","OQ2 (open): which high-value specialties are the heatmap rows, and the cross-unit specialty master (doc.bi_doc/department_bi differ per unit)?","-- dept_matrix
+with c as (select department, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1)
+select count(*) departments, sum(cap) captured, sum(adv) advised, sum(conv) admitted from c"
+G9,Lost Reasons Group,"""A lead leaves the pipeline when it converts, is marked lost, or reaches 90 days, at which point it is marked lost with the reason aged out (D-50, D-53)""","calc cols Reason Standardized = IF(SEARCH(""Chose another hospital"",[lead_lost_reason],1,0)>0,""Move to Another Hospital"",[lead_lost_reason]); Reason Sub-Cat strips 'Chose another hospital - Which Hospital ' prefix; population = [Lost Leads]","opd_captured_ultimate.lead_lost_reason, ""admission lost""","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); admission=1, converted=0, lost=1, reason not in bad-entry list",advised-only (lost exists only for advised),lost_reasons,loc,READY,"top: Expiration of 60 days/115; Expiration of 90 days/38; LAMA/29; Move to Another Hospital/25; Not Responding Anymore/15; Opted for MM, no requirement for surgery/13",,"-- lost_reasons
+select case when lead_lost_reason like 'Chose another hospital%%' then 'Move to Another Hospital'
+ else coalesce(lead_lost_reason,'(blank)') end reason, count(*) n from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s
+ and admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised')
+ group by 1 order by 2 desc limit 6"
+G10,Exceptions and Intervention panel,"Priority queue of five, RED/AMBER rules (D-30); four monitored logics",no PBI equivalent,derived from metrics,rule engine,n/a,,n/a,NEEDS-DECISION,—,"OPEN-1: rule list behind priority queue, insight lines and diagnostic panel, and what each action opens",
+C1,OP to IP %,"OP to IP % / Advised to IP %: ""Admission recorded. Headline includes all admissions; a separate without-ER view excludes emergency (D-09)""; glossary: ""Admissions as a share of all OPD"" / ""Admissions as a share of advised cases""","Converted (out of billed) % = DIVIDE(COUNT(admission[registrationno]),[OPD Billed]); Admission Converted % = DIVIDE([Admitted from Advised],SUM(opd_captured[admission])); Admitted from Advised = CALCULATE(SUM(opd_captured[admission converted]),opd_captured[admission]=1)","opvisit(registrationno,date,unitname); admission_report(registrationno,facility,admissiondate,admission_from); opd_captured_ultimate(admission,""admission converted"")","admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS'); opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'). PBI page also excludes 11 departments + ER-only (ER OP-IP Flag) — PRD headline includes all (D-09)",OP: admissions/OPD billed. Advised: admitted-from-advised/advised,op_to_ip,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",READY,OP-base 13.90% (1408/10127); Advised-base 74.77% (830/1110) [cluster = sum over member units],,"-- op_to_ip
+with a as (select count(registrationno) v from care.admission_report where facility=%(adm)s and coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s),
+c as (select sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s)
+select a.v admissions, d.v opd_billed, round(100.0*a.v/nullif(d.v,0),2) op_to_ip_pct,
+ c.conv admitted_from_advised, c.adv advised, round(100.0*c.conv/nullif(c.adv,0),2) advised_to_ip_pct from a,d,c"
+C2,Admission Volume,"Admission Volume: ""Count of admissions, compared against previous period or target via a toggle (D-33)""",COUNT(admission[registrationno]) (partition excludes admission_from='OPP'; card visual excludes DIALYSIS),"admission_report(registrationno,facility,admissiondate,admission_from)","admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS')",volume (no base),admission_volume,admission_report.facility,READY,"admissions=1408, day_care=617",,"-- admission_volume
+select count(registrationno) admissions, sum(case when admission_from='DAY CARE' then 1 else 0 end) day_care from care.admission_report where facility=%(adm)s and coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s"
+C3,OPD Billed,"Used in Logic 2: ""OPD Billed falls, dragging Advised %"" (no standalone definition)",OPD Billed = COUNT(opvisit[registrationno]),"opvisit(registrationno,date,unitname)",unitname=<unit>,denominator,opd_billed,opvisit.unitname,READY,opd_billed=10127,,"-- opd_billed
+select count(registrationno) opd_billed from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s"
+C4,Prescription Capture Rate,"Compliance %: ""Prescription captured against those written""; glossary ""Share of OPD consultations captured into OCTA; benchmark 95%""","opd_Capture = count(opd_captured[uhid]); Compliance Rate = DIVIDE([opd_Capture],[OPD Billed])","opd_captured_ultimate(uhid,cons_date,location,rank_in_concat,""captured by""); opvisit","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",single form (captured/OPD billed),compliance,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",READY,90.23% (9138/10127),,"-- compliance
+with n as (select count(uhid) v from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select n.v captured, d.v opd_billed, round(100.0*n.v/nullif(d.v,0),2) compliance_pct from n,d"
+C5,Advised-to-Admit Ratio,"Advised %: ""OP patient advised for admission""; glossary ""Advised cases as a share of captured OPD; benchmark 9%""","Advised % = DIVIDE(SUM(opd_captured[admission]),[opd_Capture]) (dup: 'admisison Adviced %')",opd_captured_ultimate.admission; opvisit,"opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",Advised: advised/captured (PBI). OP: advised/OPD billed,advised,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",READY,Advised-base 12.15% (1110/9138); OP-base 10.96% (1110/10127),,"-- advised
+with c as (select sum(admission) adv, count(uhid) cap from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.cap captured, round(100.0*c.adv/nullif(c.cap,0),2) advised_pct_of_captured,
+ d.v opd_billed, round(100.0*c.adv/nullif(d.v,0),2) advised_pct_of_billed from c,d"
+C6,Pipeline value/volume,"Open pipeline: ""Advised, not admitted, not lost, under 90 days old. As on today, since inception""; Pipeline value ""ARPD × pipeline volume (D-11)""","Pipeline_ = CALCULATE(COUNTROWS('opd_captured'),'opd_captured'[admission]=1,'opd_captured'[admission converted]=0,opd_captured[admission lost]=0); arpd_pipeline = (CALCULATE(SUM('opd_captured'[arpd1]),[admission]=1,[admission converted]=0,[Pipeline]=1)-[Lost Leads arpd])/10^5; arpd1 = LOOKUPVALUE(doc[arpd],doc[octa_doc],opd_captured[doctor]); doc[arpd] = LOOKUPVALUE(arpd[arpd],arpd[odep],doc[department_bi]); calc col Age_Days = DATEDIFF(cons_date,TODAY(),DAY) when Pipeline=1; Age_Bucket 0d/1d/2-7/8-14/15-30/>30; Average Lead Age = AVERAGE(opd_captured[Age_Days])","opd_captured_ultimate(admission,""admission converted"",""admission lost"",cons_date,doctor); doc(octa_doc,bi_doc); arpd(odep,arpd,unit)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); admission=1, converted=0, lost=0, cons_date > today-90; NO date filter",volume/value (as on today),"pipeline_today,pipeline_value_today,pipeline_pbi_march","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, doc.unit, arpd.unit",READY,"as on 2026-11-01: 666 open, value ₹1052.43 L (65 leads with no ARPD); stale≥14d 394 (59.2%). PBI date-filtered March pipeline = 0",,"-- pipeline_today
+select count(*) open_pipeline, count(distinct nullif(assigned,'')) slms,
+ round(1.0*count(*)/nullif(count(distinct nullif(assigned,'')),0),1) pipeline_per_slm,
+ sum(case when current_date-cons_date>=14 then 1 else 0 end) stale_14d,
+ round(100.0*sum(case when current_date-cons_date>=14 then 1 else 0 end)/nullif(count(*),0),1) stale_pct from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and admission=1 and ""admission converted""=0 and ""admission lost""=0 and cons_date > current_date - 90
+
+-- pipeline_value_today
+with p as (select doctor from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and admission=1 and ""admission converted""=0 and ""admission lost""=0 and cons_date > current_date - 90),
+dd as (select octa_doc, max(lower(trim(bi_doc))) dept from care.doc where unit=%(docu)s group by 1),
+ar as (select lower(trim(odep)) odep, max(arpd::float) arpd from care.arpd where unit=%(arpdu)s group by 1)
+select count(*) volume, round(sum(ar.arpd)/1e5,2) value_lakh, sum(case when ar.arpd is null then 1 else 0 end) unpriced
+from p left join dd on dd.octa_doc=p.doctor left join ar on ar.odep=dd.dept
+
+-- pipeline_pbi_march
+select count(*) pipeline_pbi from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and admission=1 and ""admission converted""=0 and ""admission lost""=0"
+C7,Lost,"""A lead leaves the pipeline when it converts, is marked lost, or reaches 90 days, at which point it is marked lost with the reason aged out (D-50, D-53)""","Lost Leads = CALCULATE(COUNTROWS('opd_captured'),[admission]=1,[admission converted]=0,[admission lost]=1,[IS Bad Lost entry]=""False""); IS Bad Lost entry = reason in {""Duplicate lead"",""Prescription not clear / Wrong prescription uploaded / Detail Mismatch"",""No Further Treatment Advised""}; Lost Leads % = DIVIDE([Lost Leads],SUM(opd_captured[admission]))","opd_captured_ultimate(""admission lost"",lead_lost_reason)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); excl. bad-entry reasons",Lost % = lost/advised,lost,loc,READY,280 lost of 1110 advised (25.2%); of which 153 system 'Expiration of 60/90 days',,"-- lost
+select count(*) lost, sum(case when lead_lost_reason like 'Expiration%%' then 1 else 0 end) expired_auto,
+ (select sum(admission) from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s) advised from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s
+ and admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised')"
+C8,Revenue,"Revenue: ""Taken from the Discharge Report; lands on the discharge date (D-12)""","admission_revenue = CALCULATE(sum(opd_captured[admission_rev]),opd_captured[admission converted]=1)/100000","master(""net amount"",opip,""discharge date"",""encounter no"") [PRD]; opd_captured_ultimate.admission_rev [PBI]",PRD: IPD lines by discharge date. PBI: converted leads by cons_date,value,"revenue_discharge,revenue_pbi","master.""facility name"", loc",NEEDS-DECISION,master IPD net by discharge date ₹2460.23 L (1356 encounters) vs PBI admission_revenue ₹1679.07 L,"Revenue = ALL IP revenue on discharge date (master ""net amount"", opip='IPD') or only converted-lead admissions (ledger wording, PBI)? Is care.master the 'Discharge Report'? Gross or net-of-tax?","-- revenue_discharge
+select round(sum(""net amount""::float)/1e5,2) ip_net_lakh, count(distinct ""encounter no"") ip_encounters from care.master where ""facility name""=%(mst)s
+ and opip='IPD' and ""discharge date"" >= %(f)s::date and ""discharge date"" < %(t)s::date + 1
+
+-- revenue_pbi
+select round(sum(admission_rev::float)/1e5,2) admission_rev_lakh_pbi from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""admission converted""=1"
+C9,Medical vs Surgical Admission Mix,"""Medical versus surgical classification is set once at hospital configuration (D-35); where it is absent the Case Mix filter is inactive""",none,opd_captured_ultimate.admissiontype,"opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",split of admitted,med_surg_mix,loc,NEEDS-DECISION,admitted Surgery 318 / MM 326 / DC 186,Same as F3: classify DC/OPP; and mix of all IP admissions (admission_report has no type) vs advised-converted only?,"-- med_surg_mix
+select coalesce(admissiontype,'(null)') case_type, sum(admission) advised, sum(case when admission=1 then ""admission converted"" else 0 end) admitted
+ from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1 order by 2 desc"
+C10,Unit Comparison Table,"""The Cluster League ranks on OP→IP conversion, ties broken by higher admission volume, with no minimum volume"" (D-26, D-44, D-17)",no PBI equivalent,"opvisit, admission_report","admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS')",rank on OP→IP; ties by admissions,league_all_units,all 11 units,NEEDS-DECISION,see G7 league,Cluster membership (as G7),"-- league_all_units
+with m as (select 'Hitech City' unit, 'HITECH CITY' ov, 'CARE Hospital Hi-Tech City' fac union all select 'Nampally' unit, 'NAMPALLY' ov, 'CARE Hospital,Nampally' fac union all select 'Banjara Hills (IP)' unit, 'Banjara' ov, 'CARE Hospital Banjara Hills' fac union all select 'COPC (Banjara outpatient centre)' unit, 'COPC' ov, 'CARE Hospital COPC' fac union all select 'Malakpet' unit, 'MALAKPET' ov, 'CARE Hospital Malakpet' fac union all select 'Musheerabad' unit, 'MSRD' ov, 'CARE Hospital Musheerabad' fac union all select 'Bhubaneswar' unit, 'BBSR2' ov, 'CARE Hospital Bhubaneswar' fac union all select 'Indore (CHL)' unit, 'CARECHL' ov, 'CARE CHL Hospital-Indore' fac union all select 'Raipur (Ramkrishna)' unit, 'RAIPUR' ov, 'Ramkrishna CARE Hospital-Raipur' fac union all select 'Vizag Ramnagar' unit, 'VISAKHA1' ov, 'CARE Hospital Ramnagar-Vizag' fac union all select 'Vizag Health City' unit, 'VizagHC' ov, 'CARE Hospital Healthcity-Vizag' fac),
+o as (select unitname, count(registrationno) b from care.opvisit where date between %(f)s and %(t)s group by 1),
+a as (select facility, count(registrationno) n from care.admission_report where coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s group by 1)
+select m.unit, o.b opd_billed, a.n admissions, round(100.0*a.n/nullif(o.b,0),2) op_to_ip_pct,
+ rank() over (order by 1.0*a.n/nullif(o.b,0) desc nulls last, a.n desc) league_rank
+from m left join o on o.unitname=m.ov left join a on a.facility=m.fac order by league_rank"
+C11,Conversion Heatmap Cluster,"""Heatmap colour runs against an approved target and stays grey where none is set"" (D-28)",none,as G8,as G8,both,dept_matrix,loc + doc.unit,NEEDS-DECISION,see G8,OQ2 specialty list + cross-unit specialty master (as G8),"-- dept_matrix
+with c as (select department, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1)
+select count(*) departments, sum(cap) captured, sum(adv) advised, sum(conv) admitted from c"
+U1,OP to IP %,"OP to IP % / Advised to IP %: ""Admission recorded. Headline includes all admissions; a separate without-ER view excludes emergency (D-09)""; glossary: ""Admissions as a share of all OPD"" / ""Admissions as a share of advised cases""","Converted (out of billed) % = DIVIDE(COUNT(admission[registrationno]),[OPD Billed]); Admission Converted % = DIVIDE([Admitted from Advised],SUM(opd_captured[admission])); Admitted from Advised = CALCULATE(SUM(opd_captured[admission converted]),opd_captured[admission]=1)","opvisit(registrationno,date,unitname); admission_report(registrationno,facility,admissiondate,admission_from); opd_captured_ultimate(admission,""admission converted"")","admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS'); opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'). PBI page also excludes 11 departments + ER-only (ER OP-IP Flag) — PRD headline includes all (D-09)",OP: admissions/OPD billed. Advised: admitted-from-advised/advised,op_to_ip,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",READY,OP-base 13.90% (1408/10127); Advised-base 74.77% (830/1110),,"-- op_to_ip
+with a as (select count(registrationno) v from care.admission_report where facility=%(adm)s and coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s),
+c as (select sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s)
+select a.v admissions, d.v opd_billed, round(100.0*a.v/nullif(d.v,0),2) op_to_ip_pct,
+ c.conv admitted_from_advised, c.adv advised, round(100.0*c.conv/nullif(c.adv,0),2) advised_to_ip_pct from a,d,c"
+U2,Admission Volume,"Admission Volume: ""Count of admissions, compared against previous period or target via a toggle (D-33)""",COUNT(admission[registrationno]) (partition excludes admission_from='OPP'; card visual excludes DIALYSIS),"admission_report(registrationno,facility,admissiondate,admission_from)","admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS')",volume (no base),admission_volume,admission_report.facility,READY,"admissions=1408, day_care=617",,"-- admission_volume
+select count(registrationno) admissions, sum(case when admission_from='DAY CARE' then 1 else 0 end) day_care from care.admission_report where facility=%(adm)s and coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s"
+U3,OPD Billed,"Used in Logic 2: ""OPD Billed falls, dragging Advised %"" (no standalone definition)",OPD Billed = COUNT(opvisit[registrationno]),"opvisit(registrationno,date,unitname)",unitname=<unit>,denominator,opd_billed,opvisit.unitname,READY,opd_billed=10127,,"-- opd_billed
+select count(registrationno) opd_billed from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s"
+U4,Prescription Capture Rate,"Compliance %: ""Prescription captured against those written""; glossary ""Share of OPD consultations captured into OCTA; benchmark 95%""","opd_Capture = count(opd_captured[uhid]); Compliance Rate = DIVIDE([opd_Capture],[OPD Billed])","opd_captured_ultimate(uhid,cons_date,location,rank_in_concat,""captured by""); opvisit","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",single form (captured/OPD billed),compliance,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",READY,90.23% (9138/10127),,"-- compliance
+with n as (select count(uhid) v from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select n.v captured, d.v opd_billed, round(100.0*n.v/nullif(d.v,0),2) compliance_pct from n,d"
+U5,Advised-to-Admit Ratio,"Advised %: ""OP patient advised for admission""; glossary ""Advised cases as a share of captured OPD; benchmark 9%""","Advised % = DIVIDE(SUM(opd_captured[admission]),[opd_Capture]) (dup: 'admisison Adviced %')",opd_captured_ultimate.admission; opvisit,"opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",Advised: advised/captured (PBI). OP: advised/OPD billed,advised,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",READY,Advised-base 12.15% (1110/9138); OP-base 10.96% (1110/10127),,"-- advised
+with c as (select sum(admission) adv, count(uhid) cap from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.cap captured, round(100.0*c.adv/nullif(c.cap,0),2) advised_pct_of_captured,
+ d.v opd_billed, round(100.0*c.adv/nullif(d.v,0),2) advised_pct_of_billed from c,d"
+U6,SLM to Pipeline Ratio,"SLM to Pipeline Ratio: ""Open pipeline carried per SLM, as on today; moves with remapping (D-25)""",no PBI equivalent,opd_captured_ultimate.assigned (current SLM); slm_op_map/slmop (mapping),"opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); open pipeline as on today",workload ratio,pipeline_today,loc,READY,666 open / 9 SLMs = 74.0 per SLM (as on 2026-11-01),,"-- pipeline_today
+select count(*) open_pipeline, count(distinct nullif(assigned,'')) slms,
+ round(1.0*count(*)/nullif(count(distinct nullif(assigned,'')),0),1) pipeline_per_slm,
+ sum(case when current_date-cons_date>=14 then 1 else 0 end) stale_14d,
+ round(100.0*sum(case when current_date-cons_date>=14 then 1 else 0 end)/nullif(count(*),0),1) stale_pct from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and admission=1 and ""admission converted""=0 and ""admission lost""=0 and cons_date > current_date - 90"
+U7,Pipeline value/volume,"Open pipeline: ""Advised, not admitted, not lost, under 90 days old. As on today, since inception""; Pipeline value ""ARPD × pipeline volume (D-11)""","Pipeline_ = CALCULATE(COUNTROWS('opd_captured'),'opd_captured'[admission]=1,'opd_captured'[admission converted]=0,opd_captured[admission lost]=0); arpd_pipeline = (CALCULATE(SUM('opd_captured'[arpd1]),[admission]=1,[admission converted]=0,[Pipeline]=1)-[Lost Leads arpd])/10^5; arpd1 = LOOKUPVALUE(doc[arpd],doc[octa_doc],opd_captured[doctor]); doc[arpd] = LOOKUPVALUE(arpd[arpd],arpd[odep],doc[department_bi]); calc col Age_Days = DATEDIFF(cons_date,TODAY(),DAY) when Pipeline=1; Age_Bucket 0d/1d/2-7/8-14/15-30/>30; Average Lead Age = AVERAGE(opd_captured[Age_Days])","opd_captured_ultimate(admission,""admission converted"",""admission lost"",cons_date,doctor); doc(octa_doc,bi_doc); arpd(odep,arpd,unit)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); admission=1, converted=0, lost=0, cons_date > today-90; NO date filter",volume/value (as on today),"pipeline_today,pipeline_value_today,pipeline_pbi_march","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, doc.unit, arpd.unit",READY,"as on 2026-11-01: 666 open, value ₹1052.43 L (65 leads with no ARPD); stale≥14d 394 (59.2%). PBI date-filtered March pipeline = 0",,"-- pipeline_today
+select count(*) open_pipeline, count(distinct nullif(assigned,'')) slms,
+ round(1.0*count(*)/nullif(count(distinct nullif(assigned,'')),0),1) pipeline_per_slm,
+ sum(case when current_date-cons_date>=14 then 1 else 0 end) stale_14d,
+ round(100.0*sum(case when current_date-cons_date>=14 then 1 else 0 end)/nullif(count(*),0),1) stale_pct from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and admission=1 and ""admission converted""=0 and ""admission lost""=0 and cons_date > current_date - 90
+
+-- pipeline_value_today
+with p as (select doctor from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and admission=1 and ""admission converted""=0 and ""admission lost""=0 and cons_date > current_date - 90),
+dd as (select octa_doc, max(lower(trim(bi_doc))) dept from care.doc where unit=%(docu)s group by 1),
+ar as (select lower(trim(odep)) odep, max(arpd::float) arpd from care.arpd where unit=%(arpdu)s group by 1)
+select count(*) volume, round(sum(ar.arpd)/1e5,2) value_lakh, sum(case when ar.arpd is null then 1 else 0 end) unpriced
+from p left join dd on dd.octa_doc=p.doctor left join ar on ar.odep=dd.dept
+
+-- pipeline_pbi_march
+select count(*) pipeline_pbi from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and admission=1 and ""admission converted""=0 and ""admission lost""=0"
+U8,Lost,"""A lead leaves the pipeline when it converts, is marked lost, or reaches 90 days, at which point it is marked lost with the reason aged out (D-50, D-53)""","Lost Leads = CALCULATE(COUNTROWS('opd_captured'),[admission]=1,[admission converted]=0,[admission lost]=1,[IS Bad Lost entry]=""False""); IS Bad Lost entry = reason in {""Duplicate lead"",""Prescription not clear / Wrong prescription uploaded / Detail Mismatch"",""No Further Treatment Advised""}; Lost Leads % = DIVIDE([Lost Leads],SUM(opd_captured[admission]))","opd_captured_ultimate(""admission lost"",lead_lost_reason)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); excl. bad-entry reasons",Lost % = lost/advised,lost,loc,READY,280 lost of 1110 advised (25.2%); of which 153 system 'Expiration of 60/90 days',,"-- lost
+select count(*) lost, sum(case when lead_lost_reason like 'Expiration%%' then 1 else 0 end) expired_auto,
+ (select sum(admission) from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s) advised from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s
+ and admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised')"
+U9,Revenue,"Revenue: ""Taken from the Discharge Report; lands on the discharge date (D-12)""","admission_revenue = CALCULATE(sum(opd_captured[admission_rev]),opd_captured[admission converted]=1)/100000","master(""net amount"",opip,""discharge date"",""encounter no"") [PRD]; opd_captured_ultimate.admission_rev [PBI]",PRD: IPD lines by discharge date. PBI: converted leads by cons_date,value,"revenue_discharge,revenue_pbi","master.""facility name"", loc",NEEDS-DECISION,master IPD net by discharge date ₹2460.23 L (1356 encounters) vs PBI admission_revenue ₹1679.07 L,"Revenue = ALL IP revenue on discharge date (master ""net amount"", opip='IPD') or only converted-lead admissions (ledger wording, PBI)? Is care.master the 'Discharge Report'? Gross or net-of-tax?","-- revenue_discharge
+select round(sum(""net amount""::float)/1e5,2) ip_net_lakh, count(distinct ""encounter no"") ip_encounters from care.master where ""facility name""=%(mst)s
+ and opip='IPD' and ""discharge date"" >= %(f)s::date and ""discharge date"" < %(t)s::date + 1
+
+-- revenue_pbi
+select round(sum(admission_rev::float)/1e5,2) admission_rev_lakh_pbi from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""admission converted""=1"
+U10,Medical vs Surgical Admission Mix,"""Medical versus surgical classification is set once at hospital configuration (D-35); where it is absent the Case Mix filter is inactive""",none,opd_captured_ultimate.admissiontype,"opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",split of admitted,med_surg_mix,loc,NEEDS-DECISION,admitted Surgery 318 / MM 326 / DC 186,Same as F3: classify DC/OPP; and mix of all IP admissions (admission_report has no type) vs advised-converted only?,"-- med_surg_mix
+select coalesce(admissiontype,'(null)') case_type, sum(admission) advised, sum(case when admission=1 then ""admission converted"" else 0 end) admitted
+ from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1 order by 2 desc"
+U11,Lost Reasons Unit,"""A lead leaves the pipeline when it converts, is marked lost, or reaches 90 days, at which point it is marked lost with the reason aged out (D-50, D-53)""","calc cols Reason Standardized = IF(SEARCH(""Chose another hospital"",[lead_lost_reason],1,0)>0,""Move to Another Hospital"",[lead_lost_reason]); Reason Sub-Cat strips 'Chose another hospital - Which Hospital ' prefix; population = [Lost Leads]","opd_captured_ultimate.lead_lost_reason, ""admission lost""","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); admission=1, converted=0, lost=1, reason not in bad-entry list",advised-only (lost exists only for advised),lost_reasons,loc,READY,"top: Expiration of 60 days/115; Expiration of 90 days/38; LAMA/29; Move to Another Hospital/25; Not Responding Anymore/15; Opted for MM, no requirement for surgery/13",,"-- lost_reasons
+select case when lead_lost_reason like 'Chose another hospital%%' then 'Move to Another Hospital'
+ else coalesce(lead_lost_reason,'(blank)') end reason, count(*) n from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s
+ and admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised')
+ group by 1 order by 2 desc limit 6"
+U12,Dept / Doctor Matrix,"Standard drill chain Department → Doctor → Payor → Patient; ""Department & Doctor Advices Report keeps the prototype's columns unchanged (D-32)""","OPD Billed, opd_Capture, Advised %, Admission Converted % by doc[department_bi]/doc[bi_Doc]",opvisit.doctorname↔doc.op_doc; opd_captured_ultimate.doctor↔doc.octa_doc; admission_report.doctorname↔doc.op_doc,"opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); doctor names trimmed + double-space collapsed",both,"doctor_grain,dept_matrix",doc.unit,READY,"98 doctors; sums reconcile: billed 10127 (unmapped 0), admissions 1408 (unmapped 2), captured 9138, advised 1110, admitted 830",,"-- doctor_grain
+with dd as (select regexp_replace(trim(op_doc),' +',' ') op_doc, max(octa_doc) octa_doc from care.doc where unit=%(docu)s group by 1),
+o as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(o.registrationno) billed from care.opvisit o left join dd on dd.op_doc=regexp_replace(trim(o.doctorname),' +',' ')
+  where o.unitname=%(ov)s and o.date between %(f)s and %(t)s group by 1),
+a as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(a.registrationno) adm from care.admission_report a left join dd on dd.op_doc=regexp_replace(trim(a.doctorname),' +',' ')
+  where a.facility=%(adm)s and coalesce(a.admission_from,'') not in ('OPP','DIALYSIS') and a.admissiondate between %(f)s and %(t)s group by 1),
+c as (select doctor doc, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv,
+  sum(case when admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised') then 1 else 0 end) lost from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1),
+j as (select coalesce(o.doc,a.doc,c.doc) doc, o.billed, a.adm, c.cap, c.adv, c.conv, c.lost from o full outer join a on a.doc=o.doc full outer join c on c.doc=coalesce(o.doc,a.doc))
+select count(*) doctors, sum(billed) opd_billed, sum(case when doc='(unmapped)' then billed else 0 end) billed_unmapped,
+ sum(adm) admissions, sum(case when doc='(unmapped)' then adm else 0 end) adm_unmapped,
+ sum(cap) captured, sum(adv) advised, sum(conv) admitted_from_advised, sum(lost) lost from j
+
+-- dept_matrix
+with c as (select department, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1)
+select count(*) departments, sum(cap) captured, sum(adv) advised, sum(conv) admitted from c"
+U13,Top 5 Problem Doctors,"""Top 5 Problem Doctors"" title kept (D-18); no minimum volume (D-17); doctor never sees it",no PBI equivalent,as U12,as U12,both,doctor_grain,doc.unit,NEEDS-DECISION,inputs validated (U12),Ranking formula for 'high OPD volume but poor conversion' (e.g. OPD billed × gap to unit Adv→IP %?) and tie-break (OPEN-11),"-- doctor_grain
+with dd as (select regexp_replace(trim(op_doc),' +',' ') op_doc, max(octa_doc) octa_doc from care.doc where unit=%(docu)s group by 1),
+o as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(o.registrationno) billed from care.opvisit o left join dd on dd.op_doc=regexp_replace(trim(o.doctorname),' +',' ')
+  where o.unitname=%(ov)s and o.date between %(f)s and %(t)s group by 1),
+a as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(a.registrationno) adm from care.admission_report a left join dd on dd.op_doc=regexp_replace(trim(a.doctorname),' +',' ')
+  where a.facility=%(adm)s and coalesce(a.admission_from,'') not in ('OPP','DIALYSIS') and a.admissiondate between %(f)s and %(t)s group by 1),
+c as (select doctor doc, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv,
+  sum(case when admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised') then 1 else 0 end) lost from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1),
+j as (select coalesce(o.doc,a.doc,c.doc) doc, o.billed, a.adm, c.cap, c.adv, c.conv, c.lost from o full outer join a on a.doc=o.doc full outer join c on c.doc=coalesce(o.doc,a.doc))
+select count(*) doctors, sum(billed) opd_billed, sum(case when doc='(unmapped)' then billed else 0 end) billed_unmapped,
+ sum(adm) admissions, sum(case when doc='(unmapped)' then adm else 0 end) adm_unmapped,
+ sum(cap) captured, sum(adv) advised, sum(conv) admitted_from_advised, sum(lost) lost from j"
+U14,OP to Pharmacy %,"Pharmacy: ""Dispensed and billed inside window"" (D-07)",no PBI equivalent,"opd_captured_ultimate.pharmacy, ""pharmacy converted""; master ""department name"" like 'OP PHARMACY%' ; opvisit","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); window 7d",OP: OP visits with OP-pharmacy bill ≤7d / OP visits; Advised: advised billed ≤7d,"pharmacy_op_visit,pharmacy_billed,pharmacy_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master",NEEDS-DECISION,Advised-base 55.11% (626/1136); OP-base (visit→bill≤7d) 43.60% (3943/9044 visit pairs); CRM flag 50.30%,"New OCTA definition (no DAX): approve OP-based = OP visits with an OP-pharmacy bill within 7 days ÷ OP visits, and which master departments count as pharmacy (OP PHARMACY-CH, -CHOPC?)","-- pharmacy_op_visit
+with v as (select distinct trim(registrationno::varchar) r, date from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s),
+b as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""department name"" like 'OP PHARMACY%%'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+h as (select v.r, v.date, max(case when b.r is not null then 1 else 0 end) x from v left join b on b.r=v.r and b.dt between v.date and v.date + %(win)s group by 1,2)
+select count(*) op_visits, sum(x) with_pharmacy_bill, round(100.0*sum(x)/nullif(count(*),0),2) op_to_pharmacy_pct from h
+
+-- pharmacy_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""pharmacy""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""department name"" like 'OP PHARMACY%%'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""department name"" like 'OP PHARMACY%%'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- pharmacy_flag
+with c as (select sum(""pharmacy"") adv, sum(""pharmacy converted"") conv, sum(case when ""pharmacy""=0 and ""pharmacy converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+U15,OP to PET %,"PET-CT: ""Billed, inside the unit's service window""; hidden when unit has no PET; cluster/group include PET-enabled units only","PET-CT Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""PET CT SCAN""); OP TO PET CONVERTED % = DIVIDE([PET-CT Converted (HIS)],[OPD Billed]); PET-CT Conversion % = DIVIDE(SUM(opd_captured[petct converted]),SUM(opd_captured[petct])) (petct converted = renamed source col 'petct quality')","opd_captured_ultimate.petct (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"pet_billed,pet_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,OP-base 1.56% (158 rows/10127; distinct pts 1.50%); Advised-base (billed≤7d) 32.31% (21/65); CRM flag 30.30%,,"-- pet_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""petct""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='PET CT SCAN'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='PET CT SCAN'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- pet_flag
+with c as (select sum(""petct"") adv, sum(""petct quality"") conv, sum(case when ""petct""=0 and ""petct quality""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+U16,OP to CT %,"""Billed, inside the unit's service window (D-07)""; window per service per unit, group default 7 days (D-08, D-10)","CT Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""CT SCAN""); OP TO ct CONVERTED % = DIVIDE([CT Converted (HIS)],[OPD Billed]); CT Converted % = DIVIDE(SUM(opd_captured[ct converted]),SUM(opd_captured[ctscan]))","opd_captured_ultimate.ctscan (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"ct_billed,ct_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,OP-base 4.99% (505 rows/10127; distinct pts 3.72%); Advised-base (billed≤7d) 33.68% (96/285); CRM flag 27.68%,,"-- ct_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""ctscan""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='CT SCAN'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='CT SCAN'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- ct_flag
+with c as (select sum(""ctscan"") adv, sum(""ct converted"") conv, sum(case when ""ctscan""=0 and ""ct converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+U17,OP to MRI %,"""Billed, inside the unit's service window (D-07)""; window per service per unit, group default 7 days (D-08, D-10)","MRI Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""MRI""); OP TO MRI CONVERTED % = DIVIDE([MRI Converted (HIS)],[OPD Billed]); MRI Converted % = DIVIDE(SUM(opd_captured[mri converted]),SUM(opd_captured[mri]))","opd_captured_ultimate.mri (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"mri_billed,mri_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,OP-base 4.30% (435 rows/10127; distinct pts 2.87%); Advised-base (billed≤7d) 30.44% (130/427); CRM flag 27.60%,,"-- mri_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""mri""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='MRI'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='MRI'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- mri_flag
+with c as (select sum(""mri"") adv, sum(""mri converted"") conv, sum(case when ""mri""=0 and ""mri converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+D1,OP Consults,"Used in Logic 2: ""OPD Billed falls, dragging Advised %"" (no standalone definition)",OPD Billed = COUNT(opvisit[registrationno]) sliced by doc[bi_Doc],opvisit.doctorname↔doc.op_doc,unitname,volume,doctor_grain,doc.unit,READY,"sum over doctors = 10127, unmapped 0",,"-- doctor_grain
+with dd as (select regexp_replace(trim(op_doc),' +',' ') op_doc, max(octa_doc) octa_doc from care.doc where unit=%(docu)s group by 1),
+o as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(o.registrationno) billed from care.opvisit o left join dd on dd.op_doc=regexp_replace(trim(o.doctorname),' +',' ')
+  where o.unitname=%(ov)s and o.date between %(f)s and %(t)s group by 1),
+a as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(a.registrationno) adm from care.admission_report a left join dd on dd.op_doc=regexp_replace(trim(a.doctorname),' +',' ')
+  where a.facility=%(adm)s and coalesce(a.admission_from,'') not in ('OPP','DIALYSIS') and a.admissiondate between %(f)s and %(t)s group by 1),
+c as (select doctor doc, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv,
+  sum(case when admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised') then 1 else 0 end) lost from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1),
+j as (select coalesce(o.doc,a.doc,c.doc) doc, o.billed, a.adm, c.cap, c.adv, c.conv, c.lost from o full outer join a on a.doc=o.doc full outer join c on c.doc=coalesce(o.doc,a.doc))
+select count(*) doctors, sum(billed) opd_billed, sum(case when doc='(unmapped)' then billed else 0 end) billed_unmapped,
+ sum(adm) admissions, sum(case when doc='(unmapped)' then adm else 0 end) adm_unmapped,
+ sum(cap) captured, sum(adv) advised, sum(conv) admitted_from_advised, sum(lost) lost from j"
+D2,OP to IP Conv %,"OP to IP % / Advised to IP %: ""Admission recorded. Headline includes all admissions; a separate without-ER view excludes emergency (D-09)""; glossary: ""Admissions as a share of all OPD"" / ""Admissions as a share of advised cases""","Converted (out of billed) % = DIVIDE(COUNT(admission[registrationno]),[OPD Billed]); Admission Converted % = DIVIDE([Admitted from Advised],SUM(opd_captured[admission])); Admitted from Advised = CALCULATE(SUM(opd_captured[admission converted]),opd_captured[admission]=1) sliced by doctor",admission_report.doctorname↔doc.op_doc; opd_captured_ultimate.doctor,"admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS'); opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",OP: doctor admissions/doctor OPD billed; Advised: doctor conv/advised,doctor_grain,doc.unit,READY,"doctor sums reconcile to unit: admissions 1408 (2 unmapped), admitted-from-advised 830",,"-- doctor_grain
+with dd as (select regexp_replace(trim(op_doc),' +',' ') op_doc, max(octa_doc) octa_doc from care.doc where unit=%(docu)s group by 1),
+o as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(o.registrationno) billed from care.opvisit o left join dd on dd.op_doc=regexp_replace(trim(o.doctorname),' +',' ')
+  where o.unitname=%(ov)s and o.date between %(f)s and %(t)s group by 1),
+a as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(a.registrationno) adm from care.admission_report a left join dd on dd.op_doc=regexp_replace(trim(a.doctorname),' +',' ')
+  where a.facility=%(adm)s and coalesce(a.admission_from,'') not in ('OPP','DIALYSIS') and a.admissiondate between %(f)s and %(t)s group by 1),
+c as (select doctor doc, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv,
+  sum(case when admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised') then 1 else 0 end) lost from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1),
+j as (select coalesce(o.doc,a.doc,c.doc) doc, o.billed, a.adm, c.cap, c.adv, c.conv, c.lost from o full outer join a on a.doc=o.doc full outer join c on c.doc=coalesce(o.doc,a.doc))
+select count(*) doctors, sum(billed) opd_billed, sum(case when doc='(unmapped)' then billed else 0 end) billed_unmapped,
+ sum(adm) admissions, sum(case when doc='(unmapped)' then adm else 0 end) adm_unmapped,
+ sum(cap) captured, sum(adv) advised, sum(conv) admitted_from_advised, sum(lost) lost from j"
+D3,Advised Ratio,"Advised %: ""OP patient advised for admission""; glossary ""Advised cases as a share of captured OPD; benchmark 9%""","Advised % = DIVIDE(SUM(opd_captured[admission]),[opd_Capture]) (dup: 'admisison Adviced %')",opd_captured_ultimate.doctor,"opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",both,doctor_grain,doc.unit,READY,sum advised 1110 / captured 9138,,"-- doctor_grain
+with dd as (select regexp_replace(trim(op_doc),' +',' ') op_doc, max(octa_doc) octa_doc from care.doc where unit=%(docu)s group by 1),
+o as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(o.registrationno) billed from care.opvisit o left join dd on dd.op_doc=regexp_replace(trim(o.doctorname),' +',' ')
+  where o.unitname=%(ov)s and o.date between %(f)s and %(t)s group by 1),
+a as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(a.registrationno) adm from care.admission_report a left join dd on dd.op_doc=regexp_replace(trim(a.doctorname),' +',' ')
+  where a.facility=%(adm)s and coalesce(a.admission_from,'') not in ('OPP','DIALYSIS') and a.admissiondate between %(f)s and %(t)s group by 1),
+c as (select doctor doc, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv,
+  sum(case when admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised') then 1 else 0 end) lost from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1),
+j as (select coalesce(o.doc,a.doc,c.doc) doc, o.billed, a.adm, c.cap, c.adv, c.conv, c.lost from o full outer join a on a.doc=o.doc full outer join c on c.doc=coalesce(o.doc,a.doc))
+select count(*) doctors, sum(billed) opd_billed, sum(case when doc='(unmapped)' then billed else 0 end) billed_unmapped,
+ sum(adm) admissions, sum(case when doc='(unmapped)' then adm else 0 end) adm_unmapped,
+ sum(cap) captured, sum(adv) advised, sum(conv) admitted_from_advised, sum(lost) lost from j"
+D4,Pipeline volume/value,"Open pipeline: ""Advised, not admitted, not lost, under 90 days old. As on today, since inception""; Pipeline value ""ARPD × pipeline volume (D-11)""","Pipeline_ = CALCULATE(COUNTROWS('opd_captured'),'opd_captured'[admission]=1,'opd_captured'[admission converted]=0,opd_captured[admission lost]=0); arpd_pipeline = (CALCULATE(SUM('opd_captured'[arpd1]),[admission]=1,[admission converted]=0,[Pipeline]=1)-[Lost Leads arpd])/10^5; arpd1 = LOOKUPVALUE(doc[arpd],doc[octa_doc],opd_captured[doctor]); doc[arpd] = LOOKUPVALUE(arpd[arpd],arpd[odep],doc[department_bi])",as C6 grouped by doctor,as C6,volume/value,"pipeline_today,pipeline_value_today",doc.unit,READY,"as C6 (666 open), group by opd_captured_ultimate.doctor",,"-- pipeline_today
+select count(*) open_pipeline, count(distinct nullif(assigned,'')) slms,
+ round(1.0*count(*)/nullif(count(distinct nullif(assigned,'')),0),1) pipeline_per_slm,
+ sum(case when current_date-cons_date>=14 then 1 else 0 end) stale_14d,
+ round(100.0*sum(case when current_date-cons_date>=14 then 1 else 0 end)/nullif(count(*),0),1) stale_pct from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and admission=1 and ""admission converted""=0 and ""admission lost""=0 and cons_date > current_date - 90
+
+-- pipeline_value_today
+with p as (select doctor from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and admission=1 and ""admission converted""=0 and ""admission lost""=0 and cons_date > current_date - 90),
+dd as (select octa_doc, max(lower(trim(bi_doc))) dept from care.doc where unit=%(docu)s group by 1),
+ar as (select lower(trim(odep)) odep, max(arpd::float) arpd from care.arpd where unit=%(arpdu)s group by 1)
+select count(*) volume, round(sum(ar.arpd)/1e5,2) value_lakh, sum(case when ar.arpd is null then 1 else 0 end) unpriced
+from p left join dd on dd.octa_doc=p.doctor left join ar on ar.odep=dd.dept"
+D5,Procedure Mix,"""Procedure Mix — advised versus completed, each row opening the patients behind it""",no PBI equivalent,"opd_captured_ultimate.servicename/admissiontype; master ""service name""","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",advised vs completed,,loc,NEEDS-DECISION,—,OPEN-4 window after advice; what is a 'procedure' row (opd_captured servicename vs master service name)?,
+D6,Lead Lost Doctor,"""A lead leaves the pipeline when it converts, is marked lost, or reaches 90 days, at which point it is marked lost with the reason aged out (D-50, D-53)""","Lost Leads = CALCULATE(COUNTROWS('opd_captured'),[admission]=1,[admission converted]=0,[admission lost]=1,[IS Bad Lost entry]=""False""); IS Bad Lost entry = reason in {""Duplicate lead"",""Prescription not clear / Wrong prescription uploaded / Detail Mismatch"",""No Further Treatment Advised""}; Lost Leads % = DIVIDE([Lost Leads],SUM(opd_captured[admission])) sliced by doctor","opd_captured_ultimate.doctor, lead_lost_reason","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",advised,doctor_grain,doc.unit,READY,sum lost over doctors = 280,,"-- doctor_grain
+with dd as (select regexp_replace(trim(op_doc),' +',' ') op_doc, max(octa_doc) octa_doc from care.doc where unit=%(docu)s group by 1),
+o as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(o.registrationno) billed from care.opvisit o left join dd on dd.op_doc=regexp_replace(trim(o.doctorname),' +',' ')
+  where o.unitname=%(ov)s and o.date between %(f)s and %(t)s group by 1),
+a as (select coalesce(dd.octa_doc,'(unmapped)') doc, count(a.registrationno) adm from care.admission_report a left join dd on dd.op_doc=regexp_replace(trim(a.doctorname),' +',' ')
+  where a.facility=%(adm)s and coalesce(a.admission_from,'') not in ('OPP','DIALYSIS') and a.admissiondate between %(f)s and %(t)s group by 1),
+c as (select doctor doc, count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv,
+  sum(case when admission=1 and ""admission converted""=0 and ""admission lost""=1 and coalesce(lead_lost_reason,'') not in ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised') then 1 else 0 end) lost from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s group by 1),
+j as (select coalesce(o.doc,a.doc,c.doc) doc, o.billed, a.adm, c.cap, c.adv, c.conv, c.lost from o full outer join a on a.doc=o.doc full outer join c on c.doc=coalesce(o.doc,a.doc))
+select count(*) doctors, sum(billed) opd_billed, sum(case when doc='(unmapped)' then billed else 0 end) billed_unmapped,
+ sum(adm) admissions, sum(case when doc='(unmapped)' then adm else 0 end) adm_unmapped,
+ sum(cap) captured, sum(adv) advised, sum(conv) admitted_from_advised, sum(lost) lost from j"
+D7,How You Compare,"""his rate against the same specialty across the whole group, as a group average only"" (D-21, D-22); hidden if <2 doctors in specialty group-wide",no PBI equivalent,doc.department_bi per unit,as D2,both,,all doc.unit,NEEDS-DECISION,—,Cross-unit specialty master to define 'same specialty group-wide'; group average = pooled rate or mean of doctor rates?,
+D8,OP to Pharmacy %,"Pharmacy: ""Dispensed and billed inside window"" (D-07)",no PBI equivalent,"opd_captured_ultimate.pharmacy, ""pharmacy converted""; master ""department name"" like 'OP PHARMACY%' ; opvisit","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); window 7d",OP: OP visits with OP-pharmacy bill ≤7d / OP visits; Advised: advised billed ≤7d,"pharmacy_op_visit,pharmacy_billed,pharmacy_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master",NEEDS-DECISION,Advised-base 55.11% (626/1136); OP-base (visit→bill≤7d) 43.60% (3943/9044 visit pairs); CRM flag 50.30%,"New OCTA definition (no DAX): approve OP-based = OP visits with an OP-pharmacy bill within 7 days ÷ OP visits, and which master departments count as pharmacy (OP PHARMACY-CH, -CHOPC?)","-- pharmacy_op_visit
+with v as (select distinct trim(registrationno::varchar) r, date from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s),
+b as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""department name"" like 'OP PHARMACY%%'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+h as (select v.r, v.date, max(case when b.r is not null then 1 else 0 end) x from v left join b on b.r=v.r and b.dt between v.date and v.date + %(win)s group by 1,2)
+select count(*) op_visits, sum(x) with_pharmacy_bill, round(100.0*sum(x)/nullif(count(*),0),2) op_to_pharmacy_pct from h
+
+-- pharmacy_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""pharmacy""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""department name"" like 'OP PHARMACY%%'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""department name"" like 'OP PHARMACY%%'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- pharmacy_flag
+with c as (select sum(""pharmacy"") adv, sum(""pharmacy converted"") conv, sum(case when ""pharmacy""=0 and ""pharmacy converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+D9,OP to PET %,"PET-CT: ""Billed, inside the unit's service window""; hidden when unit has no PET; cluster/group include PET-enabled units only","PET-CT Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""PET CT SCAN""); OP TO PET CONVERTED % = DIVIDE([PET-CT Converted (HIS)],[OPD Billed]); PET-CT Conversion % = DIVIDE(SUM(opd_captured[petct converted]),SUM(opd_captured[petct])) (petct converted = renamed source col 'petct quality')","opd_captured_ultimate.petct (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"pet_billed,pet_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,"OP-base 1.56% (158 rows/10127; distinct pts 1.50%); Advised-base (billed≤7d) 32.31% (21/65); CRM flag 30.30% [doctor attribution: opd_captured.doctor (advised) / master.""advising doctor""↔doc.op_doc (HIS)]",,"-- pet_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""petct""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='PET CT SCAN'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='PET CT SCAN'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- pet_flag
+with c as (select sum(""petct"") adv, sum(""petct quality"") conv, sum(case when ""petct""=0 and ""petct quality""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+D10,OP to CT %,"""Billed, inside the unit's service window (D-07)""; window per service per unit, group default 7 days (D-08, D-10)","CT Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""CT SCAN""); OP TO ct CONVERTED % = DIVIDE([CT Converted (HIS)],[OPD Billed]); CT Converted % = DIVIDE(SUM(opd_captured[ct converted]),SUM(opd_captured[ctscan]))","opd_captured_ultimate.ctscan (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"ct_billed,ct_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,"OP-base 4.99% (505 rows/10127; distinct pts 3.72%); Advised-base (billed≤7d) 33.68% (96/285); CRM flag 27.68% [doctor attribution: opd_captured.doctor (advised) / master.""advising doctor""↔doc.op_doc (HIS)]",,"-- ct_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""ctscan""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='CT SCAN'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='CT SCAN'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- ct_flag
+with c as (select sum(""ctscan"") adv, sum(""ct converted"") conv, sum(case when ""ctscan""=0 and ""ct converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+D11,OP to MRI %,"""Billed, inside the unit's service window (D-07)""; window per service per unit, group default 7 days (D-08, D-10)","MRI Converted (HIS) = CALCULATE(COUNTROWS(master),master[sub department name]=""MRI""); OP TO MRI CONVERTED % = DIVIDE([MRI Converted (HIS)],[OPD Billed]); MRI Converted % = DIVIDE(SUM(opd_captured[mri converted]),SUM(opd_captured[mri]))","opd_captured_ultimate.mri (advised); master(""registration no"",""invoice date"",""sub department name"") (billed)","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin'); master.""facility name""=<unit>; window = 7 days (unit override)",OP: HIS billed / OPD billed (PBI rows). Advised: advised leads billed within window,"mri_billed,mri_flag","opvisit.unitname, opd_captured_ultimate.location, admission_report.facility, master.""facility name""",READY,"OP-base 4.30% (435 rows/10127; distinct pts 2.87%); Advised-base (billed≤7d) 30.44% (130/427); CRM flag 27.60% [doctor attribution: opd_captured.doctor (advised) / master.""advising doctor""↔doc.op_doc (HIS)]",,"-- mri_billed
+with adv as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and ""mri""=1),
+bill as (select distinct trim(""registration no"") r, ""invoice date""::date dt from care.master where ""facility name""=%(mst)s and ""sub department name""='MRI'
+  and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 + %(win)s),
+hit as (select a.u, a.cons_date, max(case when b.r is not null then 1 else 0 end) h
+  from adv a left join bill b on b.r=a.u and b.dt between a.cons_date and a.cons_date + %(win)s group by 1,2),
+his as (select count(*) rows_, count(distinct ""registration no"") pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='MRI'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) advised_pairs, sum(h) converted_in_window, round(100.0*sum(h)/nullif(count(*),0),2) advised_based_pct_prd,
+ max(his.rows_) his_rows, max(his.pts) his_patients, max(d.v) opd_billed,
+ round(100.0*max(his.rows_)/nullif(max(d.v),0),2) op_based_pct_pbi_rows,
+ round(100.0*max(his.pts)/nullif(max(d.v),0),2) op_based_pct_patients
+from hit, his, d
+
+-- mri_flag
+with c as (select sum(""mri"") adv, sum(""mri converted"") conv, sum(case when ""mri""=0 and ""mri converted""=1 then 1 else 0 end) conv_wo_adv from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.adv advised, c.conv converted, round(100.0*c.conv/nullif(c.adv,0),2) advised_based_pct,
+ d.v opd_billed, round(100.0*c.conv/nullif(d.v,0),2) op_based_pct, c.conv_wo_adv from c,d"
+X1,Radiotherapy View,"""Special views X1 to X4 are dropped entirely (D-36)""; but LINAC KPI card kept: ""Radiation oncology conversion; Radiation Oncology is a department each unit names at onboarding (D-14)""",no PBI equivalent,"opd_captured_ultimate.department like 'radiation%'; master ""sub department name""='RADIATION ONCOLOGY RADIOTHERAPY'","opd_captured_ultimate: location=<unit>, rank_in_concat=1, lower(""captured by"") not in ('purnika','sachin')",both,linac,"loc, master",NEEDS-DECISION,"rt_captured=66, rt_advised=17, rt_admitted=8, radiotherapy_billed_pts=25, opd_billed=10127, op_to_linac_pct_proposed=0.25",Dropped by D-36 — remove from ledger? If LINAC card stays: is conversion = RT billed patients ÷ OPD billed (all) or ÷ Radiation-Oncology OPD?,"-- linac
+with c as (select count(uhid) cap, sum(admission) adv, sum(case when admission=1 then ""admission converted"" else 0 end) conv
+  from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s and %(t)s and lower(department) like 'radiation%%'),
+b as (select count(distinct ""registration no"") rt_pts from care.master where ""facility name""=%(mst)s and ""invoice date"" >= %(f)s::date and ""invoice date"" < %(t)s::date + 1 and ""sub department name""='RADIATION ONCOLOGY RADIOTHERAPY'), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select c.cap rt_captured, c.adv rt_advised, c.conv rt_admitted, b.rt_pts radiotherapy_billed_pts, d.v opd_billed,
+ round(100.0*b.rt_pts/nullif(d.v,0),2) op_to_linac_pct_proposed from c,b,d"
+X2,Medical Oncology View,"""Special views X1 to X4 are dropped entirely (D-36)""","Converted Chemo % = DIVIDE(CALCULATE(COUNT(admission[registrationno]),admission[admission_from]=""DAY CARE""),COUNT(admission[registrationno])); Converted Chemo % New/Recurring (90-day prior chemo lookback); page filter Oncology/Haematology","admission_report(speciality,admission_from='DAY CARE')",Onc/Haem page filter,n/a,chemo_daycare,admission_report.facility,NEEDS-DECISION,daycare_onco=307,Dropped by D-36 — confirm removal from ledger,"-- chemo_daycare
+select count(*) daycare_onco from care.admission_report where facility=%(adm)s and admission_from='DAY CARE'
+ and speciality in ('HAEMATO ONCOLOGY','MEDICAL ONCOLOGY') and admissiondate between %(f)s and %(t)s"
+X3,ER to IP View,"""Special views X1 to X4 are dropped entirely (D-36)""","ER Admn Conv % = DIVIDE(CALCULATE(COUNT(admission[registrationno]),admission[ER OP-IP Flag]=""ER"",admission[admission_from]=""EMERGENCY""),COUNT('ER Footfall'[registrationid]))","erfootfall_new(registrationid,admissiondate,location,ertype); admission_report",NB: since 2026-02-11 erfootfall_new.location holds ER type and ertype holds unit (columns swapped) — PBI filter location='Hitech' returns 0,n/a,er_to_ip,erfootfall unit = ertype (post Feb-26) / location (pre),NEEDS-DECISION,"emergency_admissions=316, er_footfall=735, er_to_ip_pct=42.99",Dropped by D-36 — confirm removal; and fix erfootfall_new location/ertype swap at source,"-- er_to_ip
+with er as (select count(distinct registrationno::varchar||admissiondate::date) v from care.erfootfall_new
+  where (location=%(erloc)s or ertype=%(erloc)s) and admissiondate >= %(f)s::date and admissiondate < %(t)s::date + 1),
+a as (select count(*) v from care.admission_report where facility=%(adm)s and admission_from='EMERGENCY' and admissiondate between %(f)s and %(t)s)
+select a.v emergency_admissions, er.v er_footfall, round(100.0*a.v/nullif(er.v,0),2) er_to_ip_pct from a, er"
+X4,OP to IP W/O ER,"D-09: ""a separate without-ER view excludes emergency"" (X4 as a special view dropped by D-36, but the without-ER variant is required)","Converted All Admission % from OP = DIVIDE(CALCULATE(COUNT(admission[registrationno]),admission[admission_from]<>""DAY CARE"",NOT(ISBLANK(admission[ernumber]))),CALCULATE(COUNT(admission[registrationno]),admission[admission_from]<>""DAY CARE"")); calc col admission[ER OP-IP Flag] = EMERGENCY admission with no opd_captured row (same uhid, doc_, dept_) in prior 45 days -> ""ER"" else ""OP-IP""; Conversion-Admission page filter: ER OP-IP Flag <> ""ER""","admission_report; opd_captured_ultimate(uhid,cons_date)","admission_report: facility=<unit>, admission_from not in ('OPP','DIALYSIS'); exclude EMERGENCY admissions with no captured OP (any doctor) in prior 45 days",OP-base,op_to_ip_wo_er,"opvisit.unitname, opd_captured_ultimate.location, admission_report.facility",READY,13.59% (1376/10127; 32 ER-only excluded),,"-- op_to_ip_wo_er
+with cap45 as (select distinct trim(uhid::varchar) u, cons_date from care.opd_captured_ultimate where location=%(loc)s and rank_in_concat=1
+  and coalesce(lower(""captured by""),'') not in ('purnika','sachin') and cons_date between %(f)s::date-45 and %(t)s),
+a as (select row_number() over () rid, trim(registrationno::varchar) r, admissiondate, admission_from from care.admission_report where facility=%(adm)s and coalesce(admission_from,'') not in ('OPP','DIALYSIS')
+  and admissiondate between %(f)s and %(t)s),
+fl as (select a.rid, a.admission_from, max(case when c.u is not null then 1 else 0 end) has_op
+  from a left join cap45 c on c.u=a.r and c.cons_date between a.admissiondate-45 and a.admissiondate group by 1,2), d as (select count(registrationno) v from care.opvisit where unitname=%(ov)s and date between %(f)s and %(t)s)
+select count(*) all_adm, sum(case when admission_from='EMERGENCY' and has_op=0 then 1 else 0 end) er_only,
+ count(*)-sum(case when admission_from='EMERGENCY' and has_op=0 then 1 else 0 end) adm_wo_er,
+ max(d.v) opd_billed, round(100.0*(count(*)-sum(case when admission_from='EMERGENCY' and has_op=0 then 1 else 0 end))/nullif(max(d.v),0),2) op_to_ip_wo_er_pct
+from fl, d"

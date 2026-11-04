@@ -1,0 +1,41 @@
+v21_id,v20_id_or_new,decision_ref,spec_range,behavior,disposition,automated_test,evidence_status
+V21-P01,NEW,S-v2.1:D-01,S:634-634,P1 Unit Head sign-in lands on own Command Center without role buttons or tabs; unit plain text,changed,NONE,UNVERIFIED
+V21-P02,NEW,S-v2.1:B,S:635-635,P2 SLM sign-in lands on Compliance with six tabs and no Command Center or Settings route,open,NONE,UNVERIFIED
+V21-P03,NEW,S-v2.1:D-20,S:636-636,P3 doctor sign-in shows own Doctor page and patients without download or email,added,NONE,UNVERIFIED
+V21-P04,INT-L1054-5F1CE9BB28,S-v2.1:B,S:637-637,P4 SLM direct Settings link names admin and exposes no data,changed,NONE,UNVERIFIED
+V21-P05,INT-L1071-7ADA64680A,S-v2.1:C,S:640-640,P5 June date filter persists between pages,changed,NONE,UNVERIFIED
+V21-P06,NEW,S-v2.1:C,S:641-641,P6 Surgical Case Mix hidden and not applied on Compliance,open,NONE,UNVERIFIED
+V21-P07,NEW,S-v2.1:C,S:642-642,P7 Surgical Case Mix restored on return to Conversion,open,NONE,UNVERIFIED
+V21-P08,NEW,S-v2.1:C,S:643-643,P8 YoY updates custom date box to full year,open,NONE,UNVERIFIED
+V21-P09,NEW,S-v2.1:C,S:644-644,P9 choosing custom dates switches off YoY,open,NONE,UNVERIFIED
+V21-P10,INT-L1072-5FAD465B1A,S-v2.1:C,S:645-645,P10 reversed date is unselectable in picker rather than corrected on Apply,changed,NONE,UNVERIFIED
+V21-P11,INT-L1036-D706AB99B6,S-v2.1:C,S:648-648,P11 four-step cluster to doctor Back restores each step and all filters; shell fixture checks only one doctor-to-Conversion Back,changed,tests/e2e/shell.spec.ts,CODE
+V21-P12,INT-L1099-61FD276EA1,S-v2.1:C,S:649-649,P12 Back closes popup without changing underlying page,changed,NONE,UNVERIFIED
+V21-P13,INT-L3005-12F1B10559,S-v2.1:D-43,S:650-650,P13 expanded Cardiology survives month change with refreshed figures,changed,NONE,UNVERIFIED
+V21-P14,NEW,S-v2.1:D.3,S:653-653,P14 any department row drills Department to Doctor to Payor to patients across three pages,changed,NONE,UNVERIFIED
+V21-P15,INT-L4668-FFE0E6A17F,S-v2.1:D.8,S:654-654,P15 Cluster League unit opens Command Center and Back restores league,changed,NONE,UNVERIFIED
+V21-P16,INT-L4535-00BB81DB94,S-v2.1:D.8,S:655-655,P16 Performance Matrix Compliance unit opens that unit Compliance,changed,NONE,UNVERIFIED
+V21-P17,INT-L3636-9E26090E8C,S-v2.1:D-31,S:658-658,P17 missing target leaves illustrative number visible and badge and heatmap grey,changed,NONE,UNVERIFIED
+V21-P18,INT-L4364-8FD2708101,S-v2.1:D-45,S:659-659,P18 admin target save is immediate audited and emails CEO,changed,NONE,UNVERIFIED
+V21-P19,INT-L3371-2CEB3380CF,S-v2.1:D-29,S:662-662,P19 Select All ticks only 30 filtered visible rows of 400,changed,NONE,UNVERIFIED
+V21-P20,INT-L3372-C1E32B7560,S-v2.1:F,S:663-663,P20 selection alone sends nothing and changes no record,changed,NONE,UNVERIFIED
+V21-P21,INT-L2522-4D5F9F4218,S-v2.1:D.1,S:664-664,P21 missed-captures empty popup opens with clear empty state,changed,NONE,UNVERIFIED
+V21-P22,NEW,S-v2.1:G,S:667-667,P22 four ticked SLMs each get isolated attributed emails,open,NONE,BLOCKED
+V21-P23,INT-L2701-153BE8E367,S-v2.1:D-42,S:668-668,P23 missing SLM recipient blocks sending and names recipient,open,NONE,BLOCKED
+V21-P24,NEW,S-v2.1:D-27,S:669-669,P24 follow-up nudge at two days then SLM Head copy at four days,open,NONE,BLOCKED
+V21-P25,INT-L2777-8CB0C8825D,S-v2.1:H,S:672-672,P25 June CTI Surgical conversion export matches scope filename and filter header,open,NONE,BLOCKED
+V21-P26,INT-L4025-12DEBBD97D,S-v2.1:D.10,S:673-673,P26 custom report Generate previews before download,changed,NONE,UNVERIFIED
+V21-P27,NEW,S-v2.1:D.10,S:674-674,P27 weekly scheduled report reaches owner and added recipient,added,NONE,BLOCKED
+V21-P28A,NEW,S-v2.1:D-47,S:677-677,P28a Pipeline ignores date and shows since-inception as-on-today count with date control hidden,open,NONE,UNVERIFIED
+V21-P28B,NEW,S-v2.1:D-49,S:678-678,P28b SLM period activity uses September while labelled pipeline workload uses today,open,NONE,UNVERIFIED
+V21-P28C,NEW,S-v2.1:D-53,S:679-679,P28c day-95 unconverted lead excluded from pipeline and listed as aged out lost,open,NONE,UNVERIFIED
+V21-P28D,NEW,S-v2.1:D-46,S:680-680,P28d remapping moves ten open leads to incoming SLM but leaves closed history,open,NONE,UNVERIFIED
+V21-P28E,NEW,S-v2.1:D-48,S:681-681,P28e transferred lead conversion credited to mapped SLM at conversion time,open,NONE,UNVERIFIED
+V21-P28F,NEW,S-v2.1:D-52,S:682-682,P28f four age buckets end at 90 days,open,NONE,UNVERIFIED
+V21-P28,INT-L4663-08A6CA83A3,S-v2.1:D-44,S:685-685,P28 OP to IP league tie broken by admission volume,changed,NONE,UNVERIFIED
+V21-P29,NEW,S-v2.1:D-17,S:686-686,P29 three-patient doctor remains ranked and coloured with no minimum volume,open,NONE,UNVERIFIED
+V21-P30,NEW,S-v2.1:D-13,S:689-689,P30 missing ARPD shows correct count and visibly sample value,changed,NONE,UNVERIFIED
+V21-P31,NEW,S-v2.1:D-34,S:690-690,P31 no-PET unit and its doctors hide PET and cluster excludes unit; fixture checks only unit-level PET controls,open,tests/e2e/pet-capability-viewer.spec.ts,CODE
+V21-P32,NEW,S-v2.1:D.1,S:693-693,P32 phone cards stack and tables scroll internally without page overflow; shell fixture checks only document horizontal overflow,open,tests/e2e/shell.spec.ts,CODE
+V21-RETAIN-MOM,INT-L5782-E8F7609EEC,S-v2.1:L,S:525-534,Month-on-month reference table stays nonclickable pending v21 parity,retained,NONE,UNVERIFIED
+V21-SUPERSEDE-ROLE,INT-L1042-46708F9794,S-v2.1:D-01,S:476-485,v20 role-switch control superseded by sign-in role authority pending v21 parity,superseded,NONE,UNVERIFIED

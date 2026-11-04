@@ -610,3 +610,26 @@ button.surface-card {
     width: 100%;
   }
 }
+
+/* ponytail: synthetic sandbox trend list until real charts are wired */
+.surface-demo-trend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.surface-demo-trend li {
+  display: grid;
+  grid-template-columns: 90px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.surface-demo-trend__bar {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--teal, #0e7490);
+  opacity: 0.65;
+}

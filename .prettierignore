@@ -6,3 +6,5 @@ coverage/
 infra/cdk/cdk.out/
 playwright-report/
 test-results/
+# Byte-pinned upstream UMD; see docs/third-party/chartjs.md.
+/apps/web/public/octa/chart.js

@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Preserve byte-pinned Chart.js vendor EOF; owned files retain all whitespace checks.
+apps/web/public/octa/chart.js whitespace=-blank-at-eof

@@ -1,4 +1,4 @@
-import { expect, test } from "./fixture.js";
+import { expect, test, type Page } from "./fixture.js";
 import { getDatePresetRange } from "../../apps/web/src/shell/date.js";
 import {
   ADMIN_E2E_CREDENTIALS,
@@ -11,6 +11,45 @@ import {
 } from "./auth-helper.js";
 
 const LAST_30_DAYS = getDatePresetRange("last-30-days", E2E_SHELL_STATE.to);
+
+async function expectSandboxMasters(page: Page) {
+  for (const [label, options] of [
+    [
+      "Department availability",
+      [
+        "All departments",
+        "Cardiology",
+        "Orthopaedics",
+        "Oncology",
+        "Neurology",
+        "Gastroenterology",
+        "Urology",
+        "General Surgery",
+        "Pulmonology",
+      ],
+    ],
+    [
+      "Doctor availability",
+      [
+        "All doctors",
+        "Dr. Meera Nair",
+        "Dr. Arjun Rao",
+        "Dr. Kavitha Iyer",
+        "Dr. Sanjay Menon",
+        "Dr. Priya Sharma",
+        "Dr. Rahul Verma",
+      ],
+    ],
+  ] as const) {
+    const select = page.getByLabel(label, { exact: true });
+    await expect(select).toBeEnabled();
+    await expect(select.locator("option")).toHaveText([...options]);
+    await select.selectOption(options[1]);
+    await expect(select).toHaveValue(options[1]);
+  }
+  // Demo filters are local drafts; they do not grant doctor scope.
+  await expect(page.getByLabel("Doctor", { exact: true })).toBeDisabled();
+}
 
 test("exposes only authorized default-user routes and canonicalizes the command alias", async ({
   page,
@@ -30,17 +69,17 @@ test("exposes only authorized default-user routes and canonicalizes the command 
     {
       label: "Compliance",
       title: "Prescription Capture Compliance",
-      note: "Authoritative department and doctor masters are unavailable in this worktree.",
+      note: "Sandbox department and doctor masters (synthetic demo data).",
     },
     {
       label: "Conversion",
       title: "Conversion Analysis",
-      note: "Governed conversion metrics are not connected in this worktree.",
+      note: "Sandbox department and doctor masters (synthetic demo data).",
     },
     {
       label: "Advised",
       title: "Admission Advisory",
-      note: "Governed advised detail is not connected in this worktree.",
+      note: "Sandbox advised rate for the selected window.",
     },
     {
       label: "Pipeline",
@@ -50,7 +89,7 @@ test("exposes only authorized default-user routes and canonicalizes the command 
     {
       label: "SLM Performance",
       title: "SLM Conversion Analysis",
-      note: "Governed period-on-period SLM metrics are not connected in this worktree.",
+      note: "Governed SLM output metrics are not connected in this worktree.",
     },
   ]) {
     await page
@@ -61,6 +100,16 @@ test("exposes only authorized default-user routes and canonicalizes the command 
       page.getByRole("heading", { name: route.title, level: 1 }),
     ).toBeVisible();
     await expect(page.getByText(route.note).first()).toBeVisible();
+    if (route.label === "Advised") {
+      await expect(
+        page.getByRole("cell", { name: "Cardiology", exact: true }),
+      ).toBeVisible();
+    }
+    if (route.label === "SLM Performance") {
+      await expect(
+        page.getByRole("cell", { name: "Advised Leads", exact: true }),
+      ).toBeVisible();
+    }
     await expect(page).not.toHaveURL(/comparison=|basis=/);
   }
 });
@@ -77,8 +126,7 @@ test("shows reports only for report-entitled users", async ({ page }) => {
     page.getByRole("heading", { name: "Reports", level: 1 }),
   ).toBeVisible();
   await expect(page.getByText("Custom Report Builder")).toBeVisible();
-  await expect(page.getByLabel("Department availability")).toBeDisabled();
-  await expect(page.getByLabel("Doctor availability")).toBeDisabled();
+  await expectSandboxMasters(page);
 });
 
 test("rejects direct reports URLs for users without exact report entitlements", async ({
@@ -137,7 +185,8 @@ test("restores navigation and filters through browser history and shell navigati
     page.getByRole("heading", { name: "Admission Pipeline", level: 1 }),
   ).toBeVisible();
   await expect(page).toHaveURL(/view=pipeline/);
-  await expect(page.locator(".pet-chip")).toContainText("OP to PET");
+  // Without exact-unit PET approval, navigation must never reveal its chip.
+  await expect(page.locator(".pet-chip")).toHaveCount(0);
 
   await page.goBack();
   await expect(
@@ -154,6 +203,7 @@ test("restores navigation and filters through browser history and shell navigati
   await expect(
     page.getByRole("heading", { name: "Admission Pipeline", level: 1 }),
   ).toBeVisible();
+  await expect(page.locator(".pet-chip")).toHaveCount(0);
   await expect(page.getByLabel("Payor availability")).toHaveValue(
     "Overview only",
   );
@@ -339,8 +389,7 @@ test("disables overview-only global payor and case mix on non-overview routes an
   await expect(page.getByLabel("Case mix availability")).toHaveValue(
     "Overview only",
   );
-  await expect(page.getByLabel("Department availability")).toBeDisabled();
-  await expect(page.getByLabel("Doctor availability")).toBeDisabled();
+  await expectSandboxMasters(page);
   await page
     .getByLabel("Pipeline payor filter")
     .selectOption("tpa-star-health");
@@ -354,9 +403,19 @@ test("disables overview-only global payor and case mix on non-overview routes an
   await expect(summaryRequests).toHaveLength(0);
 
   await page.getByRole("button", { name: "SLM Performance" }).click();
-  await expect(page.getByLabel("Department availability")).toBeDisabled();
-  await expect(page.getByLabel("Doctor availability")).toBeDisabled();
-  await expect(page.getByLabel("SLM availability")).toBeDisabled();
+  await expectSandboxMasters(page);
+  const slm = page.getByLabel("SLM availability");
+  await expect(slm).toBeEnabled();
+  await expect(slm.locator("option")).toHaveText([
+    "All SLMs",
+    "Anita Joseph",
+    "Ravi Kumar",
+    "Deepa Pillai",
+    "Mohammed Faisal",
+    "Lakshmi Devi",
+  ]);
+  await slm.selectOption("Anita Joseph");
+  await expect(slm).toHaveValue("Anita Joseph");
   await expect(page.getByLabel("Lead age filter")).toHaveCount(0);
   await expect(page.getByLabel("SLM status")).toHaveCount(0);
   await expect(summaryRequests).toHaveLength(0);

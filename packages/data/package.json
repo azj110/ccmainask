@@ -17,6 +17,6 @@
   },
   "dependencies": {
     "@aster/contracts": "0.1.0",
-    "zod": "4.1.5"
+    "zod": "4.6.7"
   }
 }

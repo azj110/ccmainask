@@ -88,20 +88,54 @@ test("traces authenticated browser to API policy and aggregate data for HITECH",
   await expect(page.getByRole("article", { name: "OPD Billed" })).toHaveText(
     /280/,
   );
+  // The server has no PET approval repository; its summary masks U15 and
+  // the viewer gate hides that card even when the source fixture contains it.
+  const governedSummary = await page.evaluate(async (path) => {
+    const response = await fetch(path, { credentials: "include" });
+    return response.json();
+  }, hitechSummaryPath);
+  expect(governedSummary.capabilities.pet).toBe("not_eligible");
+  expect(
+    governedSummary.metrics.find(
+      (metric: { metricId: string }) => metric.metricId === "U15",
+    ),
+  ).toMatchObject({
+    value: null,
+    numerator: null,
+    denominator: null,
+    quality: { status: "unavailable", reason: "pet_capability_unapproved" },
+  });
+  expect(
+    responses.some(
+      (response) =>
+        response.url.includes("/api/v1/capabilities/pet/HITECH?") &&
+        response.method === "GET" &&
+        response.status === 404,
+    ),
+  ).toBe(true);
   await expect(
     page.locator(".summary-card").filter({ hasText: "U15" }),
-  ).toContainText("Unavailable");
+  ).toHaveCount(0);
   await expect(page.locator(".status-card__metric dt").first()).toHaveText(
     "Value",
   );
   await expect(
     page.locator(".status-card__metric").getByText("Target", { exact: true }),
-  ).toHaveCount(4);
-  await expect(
-    page
-      .locator(".status-card__metric")
-      .getByText("Not configured", { exact: true }),
-  ).toHaveCount(4);
+  ).toHaveCount(3);
+  // Approved sandbox targets are presentation fixtures, not API target approval.
+  for (const [name, target] of [
+    ["OP to IP %", "16.0%"],
+    ["Admission Volume", "1,450"],
+    ["OPD Billed", "28,000"],
+  ]) {
+    await expect(
+      page
+        .getByRole("article", { name, exact: true })
+        .locator(".status-card__metric > div")
+        .filter({ has: page.getByText("Target", { exact: true }) })
+        .locator("dd"),
+    ).toHaveText(target);
+  }
 
   const visibleText = await page.locator("body").innerText();
   expect(visibleText).not.toMatch(

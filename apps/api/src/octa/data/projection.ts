@@ -1,0 +1,330 @@
+import { buildPayload } from "./payload.js";
+import type { OctaProfile } from "../platform-routes.js";
+
+// Mirrors platform navigation's PRD role ceiling. User ticks can only narrow it.
+export function payloadPages(profile: OctaProfile): string[] {
+  if (profile.role === "none") return [];
+  const core = [
+    "compliance",
+    "conversion",
+    "advised",
+    "pipeline",
+    "slm",
+    "reports",
+    "doctor",
+  ];
+  const defaults =
+    profile.role === "doctor"
+      ? ["doctor"]
+      : [
+          ...(["admin", "cxo", "cluster-head", "unit-head"].includes(
+            profile.role,
+          )
+            ? ["command-center"]
+            : []),
+          ...core,
+          ...(profile.admin ? ["settings"] : []),
+        ];
+  return defaults.filter(
+    (page) => !profile.pages || profile.pages.includes(page),
+  );
+}
+
+// Actual octa-app.js page reads, not client-selected paths. Only currently
+// implemented numeric aggregates cross this boundary. No wholesale DB sections,
+// canonical metric blobs, diagnostic/rule results, reports or embedded PHI.
+const PAGE_NUMBERS: Record<string, string[]> = {
+  compliance: [
+    "db.compliance.billed",
+    "db.compliance.captured",
+    "db.compliance.rate",
+  ],
+  conversion: [
+    ...[
+      "billed",
+      "captured",
+      "capPct",
+      "advised",
+      "advPct",
+      "admitted",
+      "convPct",
+      "pipeline",
+      "hisAdm",
+      "opip",
+      "revenue",
+    ].map((k) => `db.conversion.cards.${k}`),
+    "db.conversion.opdRevenueL",
+    "db.conversion.pipelineValueL",
+    ...["tracked", "his", "pct"].map((k) => `db.conversion.attribution.${k}`),
+    ...["vol", "pct", "valueLacs"].map((k) => `db.conversion.leadLost.${k}`),
+    "db.conversion.moveHospital.vol",
+    "db.conversion.leadSourceBlank",
+  ],
+  pipeline: [
+    ...["vol", "valueLacs", "avgAge", "olderOpen"].map(
+      (k) => `db.pipeline.${k}`,
+    ),
+    ...["count", "pct", "over1mo"].map((k) => `db.pipeline.stale.${k}`),
+    "db.pipeline.estimate.yes",
+    "db.pipeline.estimate.no",
+    ...["vol", "valLacs", "avgAge"].map((k) => `db.pipeline.slmTotal.${k}`),
+  ],
+  advised: ["captured", "advised", "fulfilled"].map(
+    (k) => `advised.detail.opip.funnel.${k}`,
+  ),
+};
+
+function copyNumber(from: object, to: object, path: string): boolean {
+  const parts = path.split(".");
+  let source = from as Record<string, unknown>,
+    target = to as Record<string, unknown>;
+  for (const part of parts.slice(0, -1)) {
+    if (
+      !source[part] ||
+      typeof source[part] !== "object" ||
+      !target[part] ||
+      typeof target[part] !== "object"
+    )
+      return false;
+    source = source[part] as Record<string, unknown>;
+    target = target[part] as Record<string, unknown>;
+  }
+  const key = parts.at(-1)!;
+  const value = source[key];
+  target[key] =
+    typeof value === "number" && Number.isFinite(value) ? value : null;
+  return target[key] !== null;
+}
+
+const AGE_LABELS = ["0–14 days", "15–30 days", "31–60 days", "61–89 days"];
+function copyAgeBuckets(value: unknown): [string, number | null][] {
+  return AGE_LABELS.map((label, i) => {
+    const row = Array.isArray(value) && value.length === 4 ? value[i] : null;
+    const count =
+      Array.isArray(row) &&
+      row.length === 2 &&
+      row[0] === label &&
+      typeof row[1] === "number" &&
+      Number.isSafeInteger(row[1]) &&
+      row[1] >= 0
+        ? row[1]
+        : null;
+    return [label, count];
+  });
+}
+
+/** The legacy renderer dereferences every page container during boot. Keep a
+ * data-free structural shell, then copy only the authorized aggregate leaves.
+ * ponytail: other positional arrays stay unavailable until validated schemas
+ * exist; never pass through arbitrary nested objects.
+ */
+export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
+  const [result, filter, profile, period, today, configuration = []] = args;
+  const pages = payloadPages(profile);
+  const full = buildPayload(
+    result,
+    filter,
+    profile,
+    period,
+    today,
+    configuration.filter((c) => pages.includes(c.page)),
+  );
+  const shell = buildPayload(
+    {
+      ...result,
+      periods: undefined,
+      units: result.units.map((u) => ({ ...u, facts: {}, metrics: {} })),
+    },
+    filter,
+    profile,
+    period,
+    today,
+  );
+  shell.config = full.config;
+  shell.meta.metrics = {};
+  shell.focus = {} as typeof shell.focus;
+  let available = false;
+  for (const page of pages) {
+    for (const path of PAGE_NUMBERS[page] ?? [])
+      available = copyNumber(full, shell, path) || available;
+  }
+  if (pages.includes("pipeline")) {
+    shell.db.pipeline.ageBuckets = copyAgeBuckets(full.db.pipeline.ageBuckets);
+    const complete = shell.db.pipeline.ageBuckets.every(
+      ([, count]) => count !== null,
+    );
+    if (complete) delete shell.meta.unavailable.pipelineAgeBuckets;
+    available = complete || available;
+  }
+  for (const [name, unit] of Object.entries(shell.units)) {
+    const source = full.units[name]!;
+    unit.metrics = {};
+    if (pages.includes("command-center")) {
+      // Command Center reads these inputs without detail-page access; its
+      // renderer gates rule evaluation on approved targets and approvedOnly.
+      for (const key of [
+        "billed",
+        "captured",
+        "advisedN",
+        "trackedAdmits",
+        "hisAdmits",
+        "convPct",
+        "opipWithER",
+        "pipelineOpenN",
+        "olderOpenN",
+        "pipelineValueL",
+        "staleN",
+        "over1moN",
+        "lost.n",
+      ]) {
+        available = copyNumber(source, unit, `ruleInput.${key}`) || available;
+      }
+      unit.ruleInput.ageBuckets = copyAgeBuckets(source.ruleInput.ageBuckets);
+      for (const key of [
+        "compliance",
+        "opip",
+        "opct",
+        "opmri",
+        "oppet",
+        "oppharm",
+      ]) {
+        for (const basis of ["op", "adv"])
+          available =
+            copyNumber(source, unit, `matrix.${key}.${basis}`) || available;
+      }
+    } else {
+      Reflect.deleteProperty(unit, "ruleInput");
+      unit.matrix = {};
+    }
+  }
+  // Copy only generated scorecard numeric leaves; never canonical/source blobs.
+  const copyScorecard = (
+    source: (typeof full.scopes)[string],
+    target: (typeof full.scopes)[string],
+  ) => {
+    target.metrics = {};
+    if (!pages.includes("command-center")) {
+      Reflect.deleteProperty(target, "cmdKpis");
+      Reflect.deleteProperty(target, "kpiSeries");
+      target.matrix = {};
+      Reflect.deleteProperty(target, "totals");
+      Reflect.deleteProperty(target, "reasons");
+      return;
+    }
+    for (const key of ["billed", "admissions", "lost", "revenueL", "olderOpen"])
+      available = copyNumber(source, target, `totals.${key}`) || available;
+    target.reasons = Array.isArray(source.reasons)
+      ? source.reasons
+          .filter(
+            (r) => typeof r.reason === "string" && Number.isFinite(r.count),
+          )
+          .map((r) => ({ reason: r.reason, count: r.count }))
+      : null;
+    for (const card of target.cmdKpis) {
+      const original = source.cmdKpis.find((c) => c.key === card.key);
+      if (!original) continue;
+      card.targetApproved = original.targetApproved === true;
+      card.target = card.targetApproved ? original.target : null;
+      card.statusBands = original.statusBands;
+      card.status = ["available", "no-data", "partial", "rolled-up"].includes(
+        original.status,
+      )
+        ? original.status
+        : "source_unavailable";
+      card.comparisonLabel =
+        typeof original.comparisonLabel === "string" &&
+        /^\d{4}-\d{2}-\d{2} – \d{4}-\d{2}-\d{2}$/.test(original.comparisonLabel)
+          ? original.comparisonLabel
+          : null;
+      for (const key of [
+        "currentValue",
+        "previousValue",
+        "numerator",
+        "denominator",
+      ])
+        available = copyNumber(original, card, key) || available;
+      card.series = (source.kpiSeries[card.key] ?? []).map((n) =>
+        typeof n === "number" && Number.isFinite(n) ? n : null,
+      );
+      target.kpiSeries[card.key] = card.series;
+    }
+    for (const key of Object.keys(target.matrix))
+      for (const basis of ["op", "adv"])
+        available =
+          copyNumber(source, target, `matrix.${key}.${basis}`) || available;
+  };
+  for (const [name, target] of Object.entries(shell.scopes))
+    copyScorecard(full.scopes[name]!, target);
+  for (const [name, target] of Object.entries(shell.units))
+    copyScorecard(full.units[name]!, target);
+  shell.cmdKpis = shell.units[shell.scope.homeUnit]!.cmdKpis ?? [];
+  shell.cmdMom = pages.includes("command-center")
+    ? {
+        Admission: [
+          [
+            "Admission conversion",
+            shell.units[shell.scope.homeUnit]!.kpiSeries.opip,
+          ],
+        ],
+        CT: [
+          ["CT conversion", shell.units[shell.scope.homeUnit]!.kpiSeries.ct],
+        ],
+      }
+    : { Admission: [], CT: [] };
+  const rows = (value: unknown, size: number, textColumns: number) =>
+    Array.isArray(value)
+      ? value
+          .filter(
+            (r) =>
+              Array.isArray(r) &&
+              r.length === size &&
+              r.every((v, i) =>
+                i < textColumns
+                  ? typeof v === "string"
+                  : v === null || (typeof v === "number" && Number.isFinite(v)),
+              ),
+          )
+          .map((r) => [...r])
+      : [];
+  if (pages.includes("conversion")) {
+    shell.db.conversion.depts = rows(full.db.conversion.depts, 16, 1);
+    shell.db.conversion.cardiologyDoctors = rows(
+      full.db.conversion.cardiologyDoctors,
+      10,
+      1,
+    );
+    shell.db.conversion.leadLost.reasons = rows(
+      full.db.conversion.leadLost.reasons,
+      2,
+      1,
+    );
+  }
+  const series = (value: unknown) =>
+    Array.isArray(value)
+      ? value.map((n) =>
+          typeof n === "number" && Number.isFinite(n) ? n : null,
+        )
+      : [];
+  if (pages.includes("compliance"))
+    shell.db.compliance.trend.capture = series(
+      full.db.compliance.trend.capture,
+    );
+  if (pages.includes("conversion")) {
+    for (const key of ["advIP", "opipER", "opipNoER"] as const)
+      shell.db.conversion.trend[key] = series(full.db.conversion.trend[key]);
+  }
+  if (pages.includes("advised")) {
+    shell.advised.detail.opip.deptDoc = rows(
+      full.advised.detail.opip.deptDoc,
+      8,
+      2,
+    );
+    shell.advised.detail.opip.trend = series(full.advised.detail.opip.trend);
+    if (full.advised.detail.opip.status === "available") {
+      shell.advised.detail.opip.status = "available";
+      delete shell.meta.unavailable.advised;
+    }
+  }
+  shell.meta.sourceStatus = available ? "partial" : "source_unavailable";
+  return shell;
+}

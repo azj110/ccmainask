@@ -1,4 +1,4 @@
-import { getDoctorById } from "./authority.js";
+import { getDoctorById, getUnitForSelection } from "./authority.js";
 import { getDoctorUnitLabel, getPetEligibleUnits } from "./capabilities.js";
 import type {
   ShellAuthority,
@@ -13,7 +13,7 @@ export const VIEW_META: Record<ShellView, ViewMeta> = {
     title: "Command Center",
     crumb: "Daily Operations Briefing",
     description:
-      "The governed HITECH operational summary is the only live data surface in this isolated shell.",
+      "The governed unit operational summary is the only live data surface in this isolated shell.",
   },
   compliance: {
     title: "Prescription Capture Compliance",
@@ -90,8 +90,11 @@ function StatusCard({ tone, title, description, value }: StatusCardProps) {
 
 function placeholderDeck(state: ShellUrlState, authority: ShellAuthority) {
   const petUnits = getPetEligibleUnits(state, authority).length;
-  const doctor = getDoctorById(state.doctor, authority);
-  const doctorUnit = getDoctorUnitLabel(state.doctor, authority);
+  const doctor = getDoctorById(
+    state.doctor,
+    getUnitForSelection(state, authority),
+  );
+  const doctorUnit = getDoctorUnitLabel(state, authority);
   const doctorLabel = doctor?.label ?? "Doctor";
 
   return {

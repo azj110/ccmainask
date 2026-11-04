@@ -1,0 +1,1051 @@
+import pg from "pg";
+import {
+  capturedImport,
+  headlineCtes,
+  hasHeadlineProfile,
+  HEADLINE_MAPPING_BLOCKER,
+} from "./cohort.js";
+import { loadRedshiftCredentials } from "../../redshift.js";
+import { UNITS, UNIT_BY_KEY, type UnitDef } from "../units.js";
+
+export type DataFilter = {
+  from: string;
+  to: string;
+  unitKeys: string[];
+  doctor?: string;
+  payor: "All" | "CTI" | "Non-CTI";
+  casemix: "All" | "Medical" | "Surgical";
+  base: "op" | "advised";
+};
+export type AggregateSource = (
+  sql: string,
+  params: unknown[],
+) => Promise<Record<string, unknown>[]>;
+export type MetricValue = {
+  value: unknown;
+  status: string;
+  reason?: string;
+  numerator?: number;
+  denominator?: number;
+};
+export type MetricsUnit = {
+  key: string;
+  label: string;
+  metrics: Record<string, MetricValue>;
+  facts: Record<string, number | null>;
+};
+export type MetricsPeriod = { from: string; to: string; units: MetricsUnit[] };
+export type MetricsResult = {
+  units: MetricsUnit[];
+  generatedAt: string;
+  periods?: {
+    months: MetricsPeriod[];
+    previous: Record<"MoM" | "QoQ" | "YoY", MetricsPeriod>;
+  };
+};
+export const METRIC_IDS = [
+  "F1",
+  "F2",
+  "F3",
+  "G1",
+  "G2",
+  "G3",
+  "G4",
+  "G5",
+  "G6",
+  "G7",
+  "G8",
+  "G9",
+  "G10",
+  "C1",
+  "C2",
+  "C3",
+  "C4",
+  "C5",
+  "C6",
+  "C7",
+  "C8",
+  "C9",
+  "C10",
+  "C11",
+  "U1",
+  "U2",
+  "U3",
+  "U4",
+  "U5",
+  "U6",
+  "U7",
+  "U8",
+  "U9",
+  "U10",
+  "U11",
+  "U12",
+  "U13",
+  "U14",
+  "U15",
+  "U16",
+  "U17",
+  "D1",
+  "D2",
+  "D3",
+  "D4",
+  "D5",
+  "D6",
+  "D7",
+  "D8",
+  "D9",
+  "D10",
+  "D11",
+  "X1",
+  "X2",
+  "X3",
+  "X4",
+];
+const unavailable = (reason: string, status = "unsupported"): MetricValue => ({
+  value: null,
+  status,
+  reason,
+});
+const available = (value: unknown): MetricValue => ({
+  value,
+  status: "available",
+});
+const number = (row: Record<string, unknown>, key: string): number | null => {
+  const v = row[key];
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const rate = (n: number | null, d: number | null): MetricValue =>
+  n === null || d === null
+    ? unavailable("Source aggregate unavailable", "unavailable")
+    : {
+        ...(d === 0
+          ? unavailable("Zero denominator", "no-data")
+          : available(Math.round((n / d) * 10000) / 100)),
+        numerator: n,
+        denominator: d,
+      };
+/** Explicit, source-resolved cohort only; never infer global specialty from local labels.
+ * doctorId must be a canonical group-wide identity (including multi-unit doctors).
+ * The caller supplies the complete eligible specialty/service cohort and authorized
+ * aggregate units. This helper grants neither cross-unit nor patient access.
+ */
+export function pooledDoctorPeerConversion(
+  scope: {
+    doctorId: string;
+    specialtyId: string;
+    service: string;
+    authorizedUnitKeys: readonly string[];
+  },
+  cohort:
+    | readonly {
+        doctorId: string;
+        unitKey: string;
+        specialtyId: string;
+        service: string;
+        eligible: boolean;
+        converted: number | null;
+        advised: number | null;
+      }[]
+    | null,
+): MetricValue {
+  if (!cohort || !scope.doctorId || !scope.specialtyId || !scope.service)
+    return unavailable("Validated peer cohort unavailable", "unavailable");
+  const members = cohort.filter(
+    (row) =>
+      row.eligible &&
+      row.specialtyId === scope.specialtyId &&
+      row.service === scope.service,
+  );
+  // Reject incomplete authorization, rather than silently relabel a local subset group-wide.
+  if (members.some((row) => !scope.authorizedUnitKeys.includes(row.unitKey)))
+    return unavailable("Peer cohort unit scope denied", "unavailable");
+  const identities = new Set(members.map((row) => row.doctorId));
+  const keys = members.map((row) =>
+    JSON.stringify([row.unitKey, row.doctorId]),
+  );
+  if (
+    identities.has("") ||
+    new Set(keys).size !== keys.length ||
+    !identities.has(scope.doctorId)
+  )
+    return unavailable("Validated peer cohort unavailable", "unavailable");
+  // Spec E: fewer than two doctors in the specialty group-wide (not two peer rows).
+  if (identities.size < 2)
+    return unavailable(
+      "Fewer than two doctors in specialty cohort",
+      "suppressed",
+    );
+  const peers = members.filter((row) => row.doctorId !== scope.doctorId);
+  let converted = 0;
+  let advised = 0;
+  for (const peer of peers) {
+    if (
+      peer.converted === null ||
+      peer.advised === null ||
+      !Number.isSafeInteger(peer.converted) ||
+      !Number.isSafeInteger(peer.advised) ||
+      peer.converted < 0 ||
+      peer.advised < 0 ||
+      peer.converted > peer.advised
+    )
+      return unavailable("Peer source aggregate unavailable", "unavailable");
+    converted += peer.converted;
+    advised += peer.advised;
+  }
+  if (!Number.isSafeInteger(converted) || !Number.isSafeInteger(advised))
+    return unavailable("Peer source aggregate unavailable", "unavailable");
+  // Only the anonymous pooled rate leaves this boundary, never peer counts or identities.
+  const pooled = rate(converted, advised);
+  return {
+    value: pooled.value,
+    status: pooled.status,
+    ...(pooled.reason ? { reason: pooled.reason } : {}),
+  };
+}
+
+// PRD v1.1 / D-52 supersede the older six Power BI presentation bands.
+export const pipelineAgeBuckets = (
+  facts: Record<string, number | null>,
+): [string, number | null][] =>
+  [
+    ["0–14 days", "pipelineAge0To14"],
+    ["15–30 days", "pipelineAge15To30"],
+    ["31–60 days", "pipelineAge31To60"],
+    ["61–89 days", "pipelineAge61To90"],
+  ].map(([label, key]) => [label, facts[key] ?? null]);
+
+const BAD_LOST =
+  "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
+const LOST = `admission=1 AND "admission converted"=0 AND "admission lost"=1 AND COALESCE(lead_lost_reason,'') NOT IN (${BAD_LOST})`;
+const CAPTURED = `LOWER(TRIM(location)) IN (LOWER($4),LOWER($13)) AND ${capturedImport()} AND ($9::varchar IS NULL OR doctor=$9) AND ($10::varchar='All' OR ($10='Medical' AND admissiontype='MM') OR ($10='Surgical' AND admissiontype IN ('Surgery','DC')))`;
+const INPUT_CTES = `WITH input AS (SELECT $1::date f,$2::date t,$3::varchar ov,$4::varchar loc,$5::varchar adm,$6::varchar mst,$7::varchar doc,$8::varchar arpd,$9::varchar doctor,$10::varchar mix,$11::varchar own,$12::varchar copc_op,$13::varchar copc_loc,$14::varchar copc_adm,$15::varchar copc_mst), dd AS (SELECT REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc, MAX(octa_doc) octa_doc FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1)`;
+const CTES = `${INPUT_CTES},
+ c AS (SELECT * FROM care.opd_captured_ultimate WHERE ${CAPTURED} AND cons_date::date BETWEEN $1::date AND $2::date),
+ o AS (SELECT o.* FROM care.opvisit o WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND date::date BETWEEN $1::date AND $2::date AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(o.doctorname),' +',' ') AND dd.octa_doc=$9)))`;
+
+// Aggregates only; no report-date predicate. PRD v1.1 / D-19: calendar age >=14, unaffected by SLM calls.
+// Owner 2026-11-02: operational pipeline <90 days; older source-open stays Open separately.
+// Never derive Lost from this cutoff: source status controls Lost, including 60-day expirations.
+const ADMISSION_SCOPE = `LOWER(TRIM(facility)) IN (LOWER($5),LOWER($14)) AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(a.doctorname),' +',' ') AND dd.octa_doc=$9))`;
+const HEADLINE_FIELDS = [
+  "headline_billed",
+  "headline_admitted",
+  "er_only",
+  "headline_op_rows",
+  "headline_admission_rows",
+  "headline_capture_rows",
+  "headline_unknown",
+];
+const coreSql = (historical = false) => `${CTES},
+ ${headlineCtes(`SELECT a.* FROM care.admission_report a WHERE ${ADMISSION_SCOPE} AND admissiondate::date BETWEEN $1::date AND $2::date`)},
+ older_open_leads AS (SELECT * FROM care.opd_captured_ultimate WHERE ${CAPTURED} AND ${historical ? "FALSE" : 'admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date <= current_date-90'}),
+ p AS (SELECT * FROM care.opd_captured_ultimate WHERE ${CAPTURED} AND ${historical ? "FALSE" : 'admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-90 AND cons_date::date <= current_date'}),
+ price_doc AS (SELECT octa_doc, MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1),
+ ar AS (SELECT LOWER(TRIM(odep)) dept, MAX(arpd::float) price FROM care.arpd WHERE LOWER(TRIM(unit))=LOWER($8) GROUP BY 1)
+ SELECT
+ (SELECT COUNT(registrationno) FROM headline_visits WHERE eligible=1) headline_billed,
+ (SELECT COUNT(registrationno) FROM headline_admissions WHERE eligible=1) headline_admitted,
+ (SELECT COUNT(registrationno) FROM headline_admissions WHERE er_only=1) er_only,
+ (SELECT COUNT(*) FROM headline_visits) headline_op_rows,
+ (SELECT COUNT(*) FROM headline_admissions) headline_admission_rows,
+ (SELECT COUNT(*) FROM er_captured) headline_capture_rows,
+ ((SELECT COUNT(*) FROM headline_visits WHERE registrationno IS NOT NULL AND headline_specialty IS NULL)+(SELECT COUNT(*) FROM headline_admissions WHERE registrationno IS NOT NULL AND (headline_specialty IS NULL OR attribution_unknown=1))+(SELECT COUNT(*) FROM er_captured WHERE invalid_uhid=1)) headline_unknown,
+ (SELECT COUNT(registrationno) FROM o WHERE LOWER(TRIM(unitname))=LOWER($11)) billed,
+ (SELECT COUNT(registrationno) FROM o) conversion_billed,
+ (SELECT COUNT(uhid) FROM c) captured,
+ (SELECT COALESCE(SUM(admission),0) FROM c) advised,
+ (SELECT COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) FROM c) admitted,
+ (SELECT COUNT(registrationno) FROM care.admission_report a WHERE LOWER(TRIM(facility)) IN (LOWER($5),LOWER($14)) AND admissiondate::date BETWEEN $1::date AND $2::date AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(a.doctorname),' +',' ') AND dd.octa_doc=$9))) his_adm,
+ (SELECT COALESCE(SUM(admission_rev::float),0)/1e5 FROM c WHERE "admission converted"=1) revenue_l,
+ (SELECT COUNT(*) FROM c WHERE ${LOST}) lost,
+ (SELECT COUNT(*) FROM c WHERE ${LOST} AND lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days')) aged_out,
+ (SELECT COALESCE(SUM(CASE WHEN admission=1 AND admissiontype IN ('Surgery','DC') THEN "admission converted" ELSE 0 END),0) FROM c) surgical,
+ (SELECT COALESCE(SUM(CASE WHEN admission=1 AND admissiontype='MM' THEN "admission converted" ELSE 0 END),0) FROM c) medical,
+ (SELECT COUNT(*) FROM p) pipeline,
+ (SELECT COUNT(*) FROM older_open_leads) older_open,
+ (SELECT AVG((current_date-cons_date::date)::float) FROM p) pipeline_avg_age,
+ (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 0 AND 14) pipeline_age_0_14,
+ (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 15 AND 30) pipeline_age_15_30,
+ (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 31 AND 60) pipeline_age_31_60,
+ (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 61 AND 90) pipeline_age_61_90,
+ (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date > 30) pipeline_over_30,
+ (SELECT COUNT(DISTINCT NULLIF(TRIM(assigned),'')) FROM p) slms,
+ (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date>=14) stale,
+ (SELECT SUM(ar.price)/1e5 FROM p LEFT JOIN price_doc d ON d.octa_doc=p.doctor LEFT JOIN ar ON ar.dept=d.dept) pipeline_value_l,
+ (SELECT COUNT(*) FROM p LEFT JOIN price_doc d ON d.octa_doc=p.doctor LEFT JOIN ar ON ar.dept=d.dept WHERE ar.price IS NULL) unpriced`;
+
+const SERVICES = [
+  ["pet", "petct", `"sub department name"='PET CT SCAN'`],
+  ["ct", "ctscan", `"sub department name"='CT SCAN'`],
+  ["mri", "mri", `"sub department name"='MRI'`],
+  [
+    "pharmacy",
+    "pharmacy",
+    `"department name" IN ('OP PHARMACY-CH','OP PHARMACY-CHOPC')`,
+  ],
+  ["lab", "lab", `"department name"='LABORATORY'`],
+];
+
+function serviceSql(): string {
+  return (
+    `${CTES}, b AS (SELECT * FROM care.master WHERE LOWER(TRIM("facility name")) IN (LOWER($6),LOWER($15)) AND "invoice date"::date BETWEEN $1::date AND $2::date+7), v AS (SELECT DISTINCT TRIM(registrationno::varchar) r,date::date dt FROM o) SELECT (SELECT COUNT(*) FROM b WHERE "invoice date"::date <= $2::date) master_source_rows, ` +
+    SERVICES.flatMap(([name, flag, predicate]) => [
+      `(SELECT COUNT(*) FROM b WHERE ${predicate} AND "invoice date"::date <= $2::date AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(b."advising doctor"),' +',' ') AND dd.octa_doc=$9))) ${name}_rows`,
+      `(SELECT COUNT(*) FROM (SELECT DISTINCT TRIM(uhid::varchar) r,cons_date::date dt FROM c WHERE "${flag}"=1) a) ${name}_advised`,
+      `(SELECT COUNT(*) FROM (SELECT DISTINCT TRIM(uhid::varchar) r,cons_date::date dt FROM c WHERE "${flag}"=1) a WHERE EXISTS (SELECT 1 FROM b WHERE ${predicate} AND TRIM(b."registration no"::varchar)=a.r AND b."invoice date"::date BETWEEN a.dt AND a.dt+7)) ${name}_converted`,
+      `(SELECT COUNT(*) FROM v) ${name}_visits`,
+      `(SELECT COUNT(*) FROM v WHERE EXISTS (SELECT 1 FROM b WHERE ${predicate} AND TRIM(b."registration no"::varchar)=v.r AND b."invoice date"::date BETWEEN v.dt AND v.dt+7)) ${name}_billed`,
+    ]).join(",\n")
+  );
+}
+
+type QueryKind = "core" | "reasons" | "matrix" | "service";
+type WindowSource = (
+  kind: QueryKind,
+  sql: string,
+  values: unknown[],
+) => ReturnType<AggregateSource>;
+
+// One bounded relation holds calendar months AND exact shifted custom windows.
+// Overlapping windows intentionally retain their own cohorts (never sum monthly rates).
+function periodSql(kind: QueryKind, count: number): string {
+  const windows = Array.from(
+    { length: count },
+    (_, i) =>
+      `SELECT ${i}::integer period_id,$${16 + i * 2}::date f,$${17 + i * 2}::date t`,
+  ).join(" UNION ALL ");
+  const ctes = `${INPUT_CTES},
+ windows AS (${windows}), bounds AS (SELECT MIN(f) f,MAX(t) t FROM windows),
+ c AS (SELECT w.period_id,c.* FROM care.opd_captured_ultimate c JOIN windows w ON c.cons_date::date BETWEEN w.f AND w.t WHERE ${CAPTURED}),
+ o AS (SELECT w.period_id,o.* FROM care.opvisit o JOIN windows w ON o.date::date BETWEEN w.f AND w.t WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(o.doctorname),' +',' ') AND dd.octa_doc=$9)))`;
+  if (kind === "reasons")
+    return `${ctes} SELECT period_id,CASE WHEN lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(lead_lost_reason,'(blank)') END reason,COUNT(*) n FROM c WHERE ${LOST} GROUP BY 1,2 ORDER BY period_id,n DESC`;
+  if (kind === "matrix")
+    return `${ctes} SELECT period_id,department,doctor,COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c GROUP BY period_id,department,doctor ORDER BY period_id,department,doctor`;
+  if (kind === "core")
+    return `${ctes},
+ ${headlineCtes(`SELECT w.period_id,a.* FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t WHERE ${ADMISSION_SCOPE}`)},
+ hop AS (SELECT period_id,COUNT(*) headline_op_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN registrationno IS NOT NULL AND headline_specialty IS NULL THEN 1 ELSE 0 END) op_unknown FROM headline_visits GROUP BY period_id),
+ hip AS (SELECT period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (headline_specialty IS NULL OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown FROM headline_admissions GROUP BY period_id),
+ hcap AS (SELECT w.period_id,COUNT(*) headline_capture_rows,SUM(e.invalid_uhid) capture_unknown FROM (SELECT period_id,MIN(admissiondate)::date f,MAX(admissiondate)::date t FROM admission_scope GROUP BY period_id) w JOIN er_captured e ON e.cons_date::date BETWEEN w.f-45 AND w.t GROUP BY w.period_id),
+ ca AS (SELECT period_id,COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,
+ COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,
+ COALESCE(SUM(CASE WHEN "admission converted"=1 THEN admission_rev::float ELSE 0 END),0)/1e5 revenue_l,
+ SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost,
+ SUM(CASE WHEN ${LOST} AND lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 1 ELSE 0 END) aged_out,
+ COALESCE(SUM(CASE WHEN admission=1 AND admissiontype IN ('Surgery','DC') THEN "admission converted" ELSE 0 END),0) surgical,
+ COALESCE(SUM(CASE WHEN admission=1 AND admissiontype='MM' THEN "admission converted" ELSE 0 END),0) medical FROM c GROUP BY period_id),
+ oa AS (SELECT period_id,COUNT(CASE WHEN LOWER(TRIM(unitname))=LOWER($11) THEN registrationno END) billed,COUNT(registrationno) conversion_billed FROM o GROUP BY period_id),
+ ha AS (SELECT w.period_id,COUNT(registrationno) his_adm FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t WHERE LOWER(TRIM(facility)) IN (LOWER($5),LOWER($14)) AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(a.doctorname),' +',' ') AND dd.octa_doc=$9)) GROUP BY w.period_id)
+ SELECT w.period_id,COALESCE(op_unknown,0)+COALESCE(admission_unknown,0)+COALESCE(capture_unknown,0) headline_unknown,${[...HEADLINE_FIELDS.filter((k) => k !== "headline_unknown"), "billed", "conversion_billed", "captured", "advised", "admitted", "his_adm", "revenue_l", "lost", "aged_out", "surgical", "medical"].map((k) => `COALESCE(${k},0) ${k}`).join(",")}
+ FROM windows w LEFT JOIN ca ON ca.period_id=w.period_id LEFT JOIN oa ON oa.period_id=w.period_id LEFT JOIN ha ON ha.period_id=w.period_id LEFT JOIN hop ON hop.period_id=w.period_id LEFT JOIN hip ON hip.period_id=w.period_id LEFT JOIN hcap ON hcap.period_id=w.period_id ORDER BY w.period_id`;
+  // Deduplicate patient/date pairs BEFORE joining bills, so duplicate invoices
+  // cannot multiply converted visits/advice. Billing-row metrics stay row counts.
+  return `${ctes},
+ b AS (SELECT b.* FROM care.master b CROSS JOIN bounds WHERE LOWER(TRIM("facility name")) IN (LOWER($6),LOWER($15)) AND "invoice date"::date BETWEEN bounds.f AND bounds.t+7),
+ sb AS (${SERVICES.map(([name, , predicate]) => `SELECT '${name}'::varchar service,TRIM("registration no"::varchar) r,"invoice date"::date dt,"advising doctor" doctor FROM b WHERE ${predicate}`).join(" UNION ALL ")}),
+ advice AS (${SERVICES.map(([name, flag]) => `SELECT DISTINCT period_id,'${name}'::varchar service,TRIM(uhid::varchar) r,cons_date::date dt FROM c WHERE "${flag}"=1`).join(" UNION ALL ")}),
+ am AS (SELECT DISTINCT a.period_id,a.service,a.r,a.dt FROM advice a JOIN sb b ON b.service=a.service AND b.r=a.r AND b.dt BETWEEN a.dt AND a.dt+7),
+ ac AS (SELECT a.period_id,${SERVICES.flatMap(([name]) => [
+   `SUM(CASE WHEN a.service='${name}' THEN 1 ELSE 0 END) ${name}_advised`,
+   `SUM(CASE WHEN a.service='${name}' AND m.service IS NOT NULL THEN 1 ELSE 0 END) ${name}_converted`,
+ ]).join(
+   ",",
+ )} FROM advice a LEFT JOIN am m ON m.period_id=a.period_id AND m.service=a.service AND m.r=a.r AND m.dt=a.dt GROUP BY a.period_id),
+ v AS (SELECT DISTINCT period_id,TRIM(registrationno::varchar) r,date::date dt FROM o),
+ vc AS (SELECT period_id,COUNT(*) visits FROM v GROUP BY period_id),
+ vm AS (SELECT DISTINCT v.period_id,v.r,v.dt,b.service FROM v JOIN sb b ON b.r=v.r AND b.dt BETWEEN v.dt AND v.dt+7),
+ bc AS (SELECT period_id,${SERVICES.map(([name]) => `SUM(CASE WHEN service='${name}' THEN 1 ELSE 0 END) ${name}_billed`).join(",")} FROM vm GROUP BY period_id),
+ rc AS (SELECT w.period_id,${SERVICES.map(([name]) => `SUM(CASE WHEN b.service='${name}' THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM windows w JOIN sb b ON b.dt BETWEEN w.f AND w.t WHERE ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(b.doctor),' +',' ') AND dd.octa_doc=$9)) GROUP BY w.period_id),
+ mc AS (SELECT w.period_id,COUNT(*) master_source_rows FROM windows w JOIN b ON b."invoice date"::date BETWEEN w.f AND w.t GROUP BY w.period_id)
+ SELECT w.period_id,COALESCE(master_source_rows,0) master_source_rows,${SERVICES.flatMap(
+   ([name]) => [
+     ...["rows", "advised", "converted", "billed"].map(
+       (suffix) => `COALESCE(${name}_${suffix},0) ${name}_${suffix}`,
+     ),
+     `COALESCE(visits,0) ${name}_visits`,
+   ],
+ ).join(",")}
+ FROM windows w LEFT JOIN ac ON ac.period_id=w.period_id LEFT JOIN vc ON vc.period_id=w.period_id LEFT JOIN bc ON bc.period_id=w.period_id LEFT JOIN rc ON rc.period_id=w.period_id LEFT JOIN mc ON mc.period_id=w.period_id ORDER BY w.period_id`;
+}
+
+function validate(filter: DataFilter): void {
+  const date = (s: string) =>
+    typeof s === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+    Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0, 10) === s;
+  if (!date(filter.from) || !date(filter.to) || filter.from > filter.to)
+    throw new Error("Invalid metric date range");
+  if (
+    !Array.isArray(filter.unitKeys) ||
+    !filter.unitKeys.length ||
+    filter.unitKeys.some((k) => !UNIT_BY_KEY.has(k)) ||
+    new Set(filter.unitKeys).size !== filter.unitKeys.length
+  )
+    throw new Error("Invalid metric unit keys");
+  if (
+    !["All", "CTI", "Non-CTI"].includes(filter.payor) ||
+    !["All", "Medical", "Surgical"].includes(filter.casemix) ||
+    !["op", "advised"].includes(filter.base) ||
+    (filter.doctor !== undefined &&
+      (typeof filter.doctor !== "string" ||
+        !filter.doctor.trim() ||
+        filter.doctor.length > 200))
+  )
+    throw new Error("Invalid metric filters");
+}
+function params(filter: DataFilter, unit: UnitDef): unknown[] {
+  // Never widen the authorized unitKeys. COPC contributes only when explicitly selected.
+  const roll = UNITS.find(
+    (u) => u.conversionInto === unit.key && filter.unitKeys.includes(u.key),
+  );
+  return [
+    filter.from,
+    filter.to,
+    unit.opvisit,
+    unit.captured,
+    unit.admission,
+    unit.master,
+    unit.doc,
+    unit.arpd,
+    filter.doctor ?? null,
+    filter.casemix,
+    unit.opvisit,
+    roll?.opvisit ?? null,
+    roll?.captured ?? null,
+    roll?.admission ?? null,
+    roll?.master ?? null,
+  ];
+}
+
+export function createMetricsLoader(source: AggregateSource) {
+  const loadWindow = async (
+    filter: DataFilter,
+    historical = false,
+    query: WindowSource = (_, sql, values) => source(sql, values),
+  ): Promise<MetricsResult> => {
+    validate(filter);
+    const units: MetricsUnit[] = [];
+    for (const key of filter.unitKeys) {
+      const unit = UNIT_BY_KEY.get(key)!;
+      const metrics: Record<string, MetricValue> = Object.fromEntries(
+        METRIC_IDS.map((id) => [
+          id,
+          unavailable("Definition or source mapping not implemented"),
+        ]),
+      );
+      for (const [id, reason] of Object.entries({
+        G7: "League requires validated conversion rates for the selected base",
+        C10: "Comparison requires validated conversion rates for the selected base",
+        G10: "Priority queue requires approved rule definitions and configured thresholds",
+        U13: "Problem-doctor ranking formula is not approved",
+        D5: "Procedure advice-to-billing service mapping is not validated",
+        D7: "Pooled peer conversion approved; global specialty/doctor cohort mapping remains unvalidated",
+      }))
+        metrics[id] = unavailable(reason);
+      const facts: Record<string, number | null> = Object.fromEntries(
+        [
+          "billed",
+          "conversionBilled",
+          "captured",
+          "advised",
+          "admitted",
+          "hisAdm",
+          "revenueL",
+          "pipeline",
+          "olderOpen",
+          "pipelineAvgAge",
+          "pipelineAge0To14",
+          "pipelineAge15To30",
+          "pipelineAge31To60",
+          "pipelineAge61To90",
+          "pipelineOver30",
+          "pipelineValueL",
+          "lost",
+          "agedOut",
+          "slms",
+          "stale",
+          "unpriced",
+          "medical",
+          "surgical",
+          "labPct",
+        ].map((k) => [k, null]),
+      );
+      const set = (ids: string[], v: MetricValue) =>
+        ids.forEach((id) => (metrics[id] = v));
+      metrics.F1 = available({ from: filter.from, to: filter.to });
+      metrics.F2 = available(filter.payor);
+      metrics.F3 = available(filter.casemix);
+      if (filter.payor !== "All") {
+        for (const id of METRIC_IDS.filter((id) => !id.startsWith("F")))
+          metrics[id] = unavailable(
+            "CTI categories approved; source-column mapping across OP, leads and HIS not validated",
+          );
+        units.push({ key, label: unit.label, metrics, facts });
+        continue;
+      }
+      const values = params(filter, unit);
+      let row: Record<string, unknown>;
+      try {
+        row = (await query("core", coreSql(historical), values))[0] ?? {};
+      } catch {
+        for (const id of METRIC_IDS.filter((id) => !id.startsWith("F")))
+          metrics[id] = unavailable(
+            "Aggregate source query failed",
+            "unavailable",
+          );
+        units.push({ key, label: unit.label, metrics, facts });
+        continue;
+      }
+      const fields: Record<string, string> = {
+        billed: "billed",
+        conversionBilled: "conversion_billed",
+        captured: "captured",
+        advised: "advised",
+        admitted: "admitted",
+        hisAdm: "his_adm",
+        revenueL: "revenue_l",
+        pipeline: "pipeline",
+        olderOpen: "older_open",
+        pipelineAvgAge: "pipeline_avg_age",
+        pipelineAge0To14: "pipeline_age_0_14",
+        pipelineAge15To30: "pipeline_age_15_30",
+        pipelineAge31To60: "pipeline_age_31_60",
+        pipelineAge61To90: "pipeline_age_61_90",
+        pipelineOver30: "pipeline_over_30",
+        pipelineValueL: "pipeline_value_l",
+        lost: "lost",
+        agedOut: "aged_out",
+        slms: "slms",
+        stale: "stale",
+        unpriced: "unpriced",
+        medical: "medical",
+        surgical: "surgical",
+      };
+      for (const [k, column] of Object.entries(fields))
+        facts[k] = number(row, column);
+      if (facts.conversionBilled === null && unit.key !== "banjara")
+        facts.conversionBilled = facts.billed;
+      if (facts.unpriced !== 0) facts.pipelineValueL = null;
+      if (facts.pipeline === 0) facts.pipelineValueL = 0;
+      const fact = (k: string) =>
+        facts[k] === null
+          ? unavailable("Source aggregate unavailable", "unavailable")
+          : available(facts[k]);
+      set(["C3", "U3", "D1"], fact("billed"));
+      set(["C2", "U2"], fact("hisAdm"));
+      set(["C4", "U4"], rate(facts.captured, facts.conversionBilled));
+      set(
+        ["C5", "U5"],
+        rate(
+          facts.advised,
+          filter.base === "op" ? facts.conversionBilled : facts.captured,
+        ),
+      );
+      const headlineReady =
+        hasHeadlineProfile(unit) &&
+        number(row, "headline_unknown") === 0 &&
+        [
+          "headline_op_rows",
+          "headline_admission_rows",
+          "headline_capture_rows",
+        ].every((k) => (number(row, k) ?? 0) > 0);
+      const headline = headlineReady
+        ? rate(number(row, "headline_admitted"), number(row, "headline_billed"))
+        : unavailable(
+            hasHeadlineProfile(unit)
+              ? HEADLINE_MAPPING_BLOCKER
+              : "Power BI source transformations are recovered for Hitech only; unit-specific doctor/specialty profile is not validated",
+            "unavailable",
+          );
+      set(
+        ["G1", "C1", "U1", "D2"],
+        filter.base === "advised"
+          ? rate(facts.admitted, facts.advised)
+          : headline,
+      );
+      metrics.D3 = rate(facts.advised, facts.captured);
+      set(["C7", "U8", "D6"], fact("lost"));
+      set(["C8", "U9"], fact("revenueL"));
+      set(
+        ["C9", "U10"],
+        facts.medical === null || facts.surgical === null
+          ? unavailable("Source aggregate unavailable", "unavailable")
+          : available({ medical: facts.medical, surgical: facts.surgical }),
+      );
+      const pipelineGaps = [
+        ...(facts.olderOpen === null
+          ? ["Older source-open aggregate unavailable"]
+          : []),
+        ...(facts.pipelineValueL === null
+          ? ["ARPD missing for one or more pipeline leads"]
+          : []),
+        ...(pipelineAgeBuckets(facts).some(([, n]) => n === null) ||
+        facts.pipelineOver30 === null ||
+        facts.stale === null ||
+        (facts.pipeline !== 0 && facts.pipelineAvgAge === null)
+          ? ["Pipeline age aggregates unavailable"]
+          : []),
+      ];
+      set(
+        ["C6", "U7", "D4"],
+        facts.pipeline === null
+          ? unavailable("Source aggregate unavailable", "unavailable")
+          : {
+              value: {
+                volume: facts.pipeline,
+                olderOpen: facts.olderOpen,
+                avgAge: facts.pipelineAvgAge,
+                ageBuckets: pipelineAgeBuckets(facts),
+                over30: facts.pipelineOver30,
+                valueL: facts.pipelineValueL,
+                unpriced: facts.unpriced,
+                stale: facts.stale,
+              },
+              status: pipelineGaps.length ? "partial" : "available",
+              ...(pipelineGaps.length
+                ? { reason: pipelineGaps.join("; ") }
+                : {}),
+            },
+      );
+      metrics.U6 =
+        facts.pipeline === null || facts.slms === null
+          ? unavailable("Source aggregate unavailable", "unavailable")
+          : {
+              ...(facts.slms === 0
+                ? unavailable("Zero SLM denominator", "no-data")
+                : available(facts.pipeline / facts.slms)),
+              numerator: facts.pipeline,
+              denominator: facts.slms,
+            };
+      try {
+        const reasons = await query(
+          "reasons",
+          `${CTES} SELECT CASE WHEN lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(lead_lost_reason,'(blank)') END reason, COUNT(*) n FROM c WHERE ${LOST} GROUP BY 1 ORDER BY 2 DESC`,
+          values,
+        );
+        if (
+          facts.lost === null ||
+          reasons.some(
+            (r) => typeof r.reason !== "string" || number(r, "n") === null,
+          )
+        )
+          throw new Error("Incomplete lost reasons");
+        set(
+          ["G9", "U11"],
+          available(
+            reasons.map((r) => ({ reason: r.reason, count: number(r, "n") })),
+          ),
+        );
+      } catch {
+        set(
+          ["G9", "U11"],
+          unavailable("Lost-reason aggregate query failed", "unavailable"),
+        );
+      }
+      if (filter.base === "advised") {
+        try {
+          const matrix = await query(
+            "matrix",
+            `${CTES} SELECT department,doctor,COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c GROUP BY department,doctor ORDER BY department,doctor`,
+            values,
+          );
+          const doctors = matrix.map((r) => ({
+            department: r.department ?? "(blank)",
+            doctor: r.doctor ?? "(unmapped)",
+            captured: number(r, "captured"),
+            advised: number(r, "advised"),
+            admitted: number(r, "admitted"),
+            lost: number(r, "lost"),
+            conversionPct: rate(number(r, "admitted"), number(r, "advised"))
+              .value,
+          }));
+          if (
+            facts.captured === null ||
+            facts.advised === null ||
+            facts.admitted === null ||
+            doctors.some(
+              (r) =>
+                r.captured === null ||
+                r.advised === null ||
+                r.admitted === null ||
+                r.lost === null,
+            )
+          )
+            throw new Error("Incomplete matrix");
+          metrics.U12 = available(doctors);
+          const departments = new Map<
+            unknown,
+            {
+              department: unknown;
+              captured: number;
+              advised: number;
+              admitted: number;
+            }
+          >();
+          for (const r of doctors) {
+            const d = departments.get(r.department) ?? {
+              department: r.department,
+              captured: 0,
+              advised: 0,
+              admitted: 0,
+            };
+            d.captured += r.captured!;
+            d.advised += r.advised!;
+            d.admitted += r.admitted!;
+            departments.set(r.department, d);
+          }
+          set(
+            ["G8", "C11"],
+            available(
+              [...departments.values()].map((d) => ({
+                ...d,
+                conversionPct: rate(d.admitted, d.advised).value,
+              })),
+            ),
+          );
+        } catch {
+          set(
+            ["G8", "C11", "U12"],
+            unavailable("Matrix aggregate query failed", "unavailable"),
+          );
+        }
+      } else
+        set(
+          ["G8", "C11", "U12"],
+          unavailable(
+            "OP-based matrix requires validated department attribution and headline exclusions",
+          ),
+        );
+      const serviceIds = [
+        "G3",
+        "G4",
+        "G5",
+        "G6",
+        "U14",
+        "U15",
+        "U16",
+        "U17",
+        "D8",
+        "D9",
+        "D10",
+        "D11",
+      ];
+      if (!unit.master)
+        set(
+          serviceIds,
+          unavailable("Source not available for this unit", "no-source"),
+        );
+      else {
+        try {
+          const service =
+            (await query("service", serviceSql(), values))[0] ?? {};
+          for (const [name, ids] of [
+            ["pet", ["G3", "U15", "D9"]],
+            ["ct", ["G4", "U16", "D10"]],
+            ["mri", ["G5", "U17", "D11"]],
+            ["pharmacy", ["G6", "U14", "D8"]],
+            ["lab", []],
+          ] as [string, string[]][]) {
+            const n = number(
+              service,
+              `${name}_${filter.base === "advised" ? "converted" : name === "pharmacy" || name === "lab" ? "billed" : "rows"}`,
+            );
+            const d =
+              filter.base === "advised"
+                ? number(service, `${name}_advised`)
+                : name === "pharmacy" || name === "lab"
+                  ? number(service, `${name}_visits`)
+                  : facts.conversionBilled;
+            const result =
+              (number(service, "master_source_rows") ?? 0) <= 0
+                ? unavailable(
+                    "No billing feed rows in selected period",
+                    "no-source",
+                  )
+                : rate(n, d);
+            set(ids, result);
+            if (name === "lab")
+              facts.labPct =
+                typeof result.value === "number" ? result.value : null;
+          }
+        } catch {
+          set(
+            serviceIds,
+            unavailable("Service aggregate query failed", "unavailable"),
+          );
+        }
+      }
+      metrics.G2 = unavailable(
+        "OPP service catalogue has missing service IDs; validated master service-ID mapping required (legacy OPP feed is stopped)",
+        "no-source",
+      );
+      set(
+        ["X1", "X2", "X3"],
+        unavailable("Special view dropped by D-36", "dropped"),
+      );
+      metrics.X4 = headline;
+      if (filter.casemix !== "All") {
+        set(
+          ["C2", "U2", "C3", "U3", "D1", "C4", "U4", "X4"],
+          unavailable("Case mix applies to lead-based metrics only"),
+        );
+        facts.billed = null;
+        facts.conversionBilled = null;
+        facts.hisAdm = null;
+        if (filter.base === "op") {
+          set(
+            ["G1", "C1", "U1", "D2", "C5", "U5", ...serviceIds],
+            unavailable("OP denominator has no validated case-mix mapping"),
+          );
+          facts.labPct = null;
+        }
+      }
+      if (
+        unit.conversionInto ||
+        (unit.key === "banjara" && !filter.unitKeys.includes("copc"))
+      ) {
+        const reason = unit.conversionInto
+          ? "Conversion metrics rolled into Banjara; OPD volume remains separate"
+          : "Banjara conversion requires COPC in the authorized selection";
+        for (const id of METRIC_IDS.filter(
+          (id) => !["F1", "F2", "F3", "C3", "U3", "D1"].includes(id),
+        ))
+          metrics[id] = unavailable(reason, "rolled-up");
+        for (const k of Object.keys(facts).filter((k) => k !== "billed"))
+          facts[k] = null;
+      }
+      units.push({ key, label: unit.label, metrics, facts });
+    }
+    if (historical) {
+      for (const unit of units) {
+        for (const key of Object.keys(unit.facts))
+          if (
+            key.startsWith("pipeline") ||
+            ["olderOpen", "slms", "stale", "unpriced"].includes(key)
+          )
+            unit.facts[key] = null;
+        for (const id of ["C6", "U7", "D4", "U6"])
+          if (unit.metrics[id].status !== "rolled-up")
+            unit.metrics[id] = unavailable(
+              "Historical pipeline snapshots are not available",
+              "unavailable",
+            );
+      }
+    }
+    if (filter.base === "advised" && filter.payor === "All") {
+      const comparable = units.filter(
+        (u) => !UNIT_BY_KEY.get(u.key)!.conversionInto,
+      );
+      const comparison = comparable.map((u) => ({
+        key: u.key,
+        label: u.label,
+        cluster: UNIT_BY_KEY.get(u.key)!.cluster,
+        ...u.facts,
+        conversionPct: u.metrics.G1.value,
+      }));
+      const complete = comparable.every(
+        (u) => u.facts.advised !== null && u.facts.admitted !== null,
+      );
+      const clusters = new Map<
+        string,
+        {
+          cluster: string;
+          advised: number;
+          admitted: number;
+          admissions: number;
+        }
+      >();
+      if (complete)
+        for (const u of comparable) {
+          const key = UNIT_BY_KEY.get(u.key)!.cluster;
+          const c = clusters.get(key) ?? {
+            cluster: key,
+            advised: 0,
+            admitted: 0,
+            admissions: 0,
+          };
+          c.advised += u.facts.advised!;
+          c.admitted += u.facts.admitted!;
+          // Case-mix is lead-only: tie-break uses converted-lead admission volume for that cohort.
+          c.admissions +=
+            filter.casemix === "All"
+              ? (u.facts.hisAdm ?? u.facts.admitted!)
+              : u.facts.admitted!;
+          clusters.set(key, c);
+        }
+      const league = [...clusters.values()]
+        .map((c) => ({
+          ...c,
+          conversionPct: rate(c.admitted, c.advised).value as number | null,
+        }))
+        .sort(
+          (a, b) =>
+            b.admitted / (b.advised || Infinity) -
+              a.admitted / (a.advised || Infinity) ||
+            b.admissions - a.admissions,
+        )
+        .map((c, i) => ({
+          ...c,
+          rank: c.conversionPct === null ? null : i + 1,
+        }));
+      for (const u of comparable) {
+        if (u.metrics.G1.status === "rolled-up") continue;
+        u.metrics.C10 = {
+          value: comparison,
+          status: complete ? "available" : "partial",
+          ...(!complete
+            ? {
+                reason:
+                  "One or more selected units have unavailable aggregates",
+              }
+            : {}),
+        };
+        u.metrics.G7 = complete
+          ? available(league)
+          : unavailable(
+              "One or more selected units have unavailable conversion aggregates",
+              "unavailable",
+            );
+      }
+    }
+    return { units, generatedAt: new Date().toISOString() };
+  };
+  return async (
+    filter: DataFilter,
+    includePeriods = false,
+  ): Promise<MetricsResult> => {
+    const result = await loadWindow(filter);
+    if (!includePeriods) return result;
+    const windows: { from: string; to: string }[] = [];
+    const selectedMonth = filter.to.slice(0, 8) + "01";
+    for (let offset = 12; offset >= 0; offset--) {
+      const from = shiftMonth(selectedMonth, -offset, false);
+      const end = new Date(shiftMonth(from, 1, false));
+      end.setUTCDate(0);
+      const to = offset === 0 ? filter.to : end.toISOString().slice(0, 10);
+      windows.push({ from, to });
+    }
+    for (const offset of [1, 3, 12])
+      windows.push({
+        from: shiftMonth(filter.from, -offset),
+        to: shiftMonth(filter.to, -offset),
+      });
+    // Request-local grouped results only; no cross-request cache or concurrent DB fan-out.
+    // ponytail: four grouped reads/unit plus current reads; batch units if unit count grows.
+    const grouped = new Map<
+      string,
+      Map<QueryKind, Record<string, unknown>[] | Error>
+    >();
+    if (filter.payor === "All")
+      for (const key of filter.unitKeys) {
+        const unit = UNIT_BY_KEY.get(key)!;
+        const batches = new Map<QueryKind, Record<string, unknown>[] | Error>();
+        grouped.set(key, batches);
+        const values = [
+          ...params(filter, unit),
+          ...windows.flatMap((w) => [w.from, w.to]),
+        ];
+        const kinds: QueryKind[] = ["core", "reasons"];
+        if (filter.base === "advised") kinds.push("matrix");
+        if (unit.master) kinds.push("service");
+        for (const kind of kinds) {
+          try {
+            batches.set(
+              kind,
+              await source(periodSql(kind, windows.length), values),
+            );
+          } catch {
+            batches.set(kind, new Error("Period aggregate unavailable"));
+            if (kind === "core") break;
+          }
+        }
+      }
+    const periods: MetricsPeriod[] = [];
+    for (const [index, window] of windows.entries()) {
+      const query: WindowSource = async (kind, _, values) => {
+        const unit = filter.unitKeys.find(
+          (key) => UNIT_BY_KEY.get(key)!.captured === values[3],
+        )!;
+        const rows = grouped.get(unit)?.get(kind);
+        if (rows instanceof Error) throw rows;
+        return (rows ?? []).filter(
+          (row) =>
+            (typeof row.period_id === "number" ||
+              (typeof row.period_id === "string" &&
+                /^\d+$/.test(row.period_id))) &&
+            Number(row.period_id) === index,
+        );
+      };
+      periods.push({
+        ...window,
+        units: (await loadWindow({ ...filter, ...window }, true, query)).units,
+      });
+    }
+    const months = periods.slice(0, 13);
+    const previous = { MoM: periods[13], QoQ: periods[14], YoY: periods[15] };
+    result.periods = { months, previous };
+    return result;
+  };
+}
+
+/** Shift calendar dates, preserving month-end and clamping other days. */
+function shiftMonth(value: string, offset: number, preserveEnd = true): string {
+  const date = new Date(value);
+  const day = date.getUTCDate();
+  const end = new Date(date);
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  const targetEnd = new Date(date);
+  targetEnd.setUTCMonth(targetEnd.getUTCMonth() + 1, 0);
+  date.setUTCDate(
+    preserveEnd && day === end.getUTCDate()
+      ? targetEnd.getUTCDate()
+      : Math.min(day, targetEnd.getUTCDate()),
+  );
+  return date.toISOString().slice(0, 10);
+}
+
+let credentials: ReturnType<typeof loadRedshiftCredentials> | undefined;
+/** Lazy connection; merely importing this module never loads credentials or queries patient data. */
+export async function loadMetrics(
+  filter: DataFilter,
+  includePeriods = false,
+): Promise<MetricsResult> {
+  validate(filter);
+  if (filter.payor !== "All")
+    return createMetricsLoader(async () => [])(filter, includePeriods);
+  credentials ??= loadRedshiftCredentials();
+  let auth;
+  try {
+    auth = await credentials;
+  } catch {
+    credentials = undefined;
+    throw new Error("Metric source credentials unavailable");
+  }
+  const client = new pg.Client({
+    host: auth.host,
+    port: auth.port,
+    database: auth.dbname,
+    user: auth.user,
+    password: auth.password,
+    ssl: { rejectUnauthorized: true },
+    connectionTimeoutMillis: 8000,
+    query_timeout: 12000,
+    statement_timeout: 12000,
+  });
+  try {
+    await client.connect();
+    return await createMetricsLoader(
+      async (sql, params) => (await client.query(sql, params)).rows,
+    )(filter, includePeriods);
+  } catch {
+    throw new Error("Metric source unavailable");
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}

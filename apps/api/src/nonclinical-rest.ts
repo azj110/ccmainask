@@ -1,0 +1,303 @@
+import { createHash } from "node:crypto";
+import { isIP } from "node:net";
+import { admitted } from "@aster/runtime";
+import type {
+  HttpApiV2Event,
+  HttpApiV2Response,
+} from "./nonclinical-lambda.js";
+
+type RecordValue = Record<string, unknown>;
+const object = (value: unknown): value is RecordValue =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const token = /^[!#$%&'*+.^_`|~0-9a-z-]+$/;
+const pathPattern = /^\/[A-Za-z0-9_./-]*$/;
+const mime = new Set([
+  "text/html; charset=utf-8",
+  "text/css; charset=utf-8",
+  "application/javascript; charset=utf-8",
+  "image/svg+xml",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/x-icon",
+  "font/woff2",
+]);
+const reply = (statusCode: number, error: string) => ({
+  statusCode,
+  multiValueHeaders: {
+    "content-type": ["application/json; charset=utf-8"],
+    "cache-control": ["no-store"],
+  } as Record<string, string[]>,
+  body: JSON.stringify({ error }),
+  isBase64Encoded: false,
+});
+export type RestResponse = ReturnType<typeof reply>;
+export type AssetManifest = Record<
+  string,
+  { body: string; sha256: string; size: number; mime: string }
+>;
+const base64 =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+export function checkedAssets(
+  manifest: unknown,
+): Map<string, { bytes: Buffer; mime: string }> {
+  if (!object(manifest) || !object(manifest["/index.html"]))
+    throw new Error("Assets unavailable");
+  const assets = new Map<string, { bytes: Buffer; mime: string }>();
+  let total = 0;
+  for (const [path, value] of Object.entries(manifest)) {
+    if (
+      !pathPattern.test(path) ||
+      path.includes("//") ||
+      path.split("/").some((part) => part.startsWith(".")) ||
+      !object(value) ||
+      Object.keys(value).sort().join(",") !== "body,mime,sha256,size" ||
+      typeof value.body !== "string" ||
+      !base64.test(value.body) ||
+      !(
+        mime.has(value.mime as string) ||
+        (path === "/octa/chart.LICENSE.txt" &&
+          value.mime === "text/plain; charset=utf-8")
+      ) ||
+      !Number.isSafeInteger(value.size) ||
+      (value.size as number) > 1024 * 1024 ||
+      typeof value.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(value.sha256)
+    )
+      throw new Error("Assets unavailable");
+    const bytes = Buffer.from(value.body, "base64");
+    total += bytes.length;
+    if (
+      bytes.length !== value.size ||
+      total > 5 * 1024 * 1024 ||
+      createHash("sha256").update(bytes).digest("hex") !== value.sha256
+    )
+      throw new Error("Assets unavailable");
+    assets.set(path, { bytes, mime: value.mime as string });
+  }
+  if (assets.get("/index.html")?.mime !== "text/html; charset=utf-8")
+    throw new Error("Assets unavailable");
+  return assets;
+}
+
+/** REST proxy v1 only: gate before assets and API; v2 invocation reuses the hardened Express bridge. */
+export async function adaptRest(
+  input: unknown,
+  invoke: (event: HttpApiV2Event) => Promise<HttpApiV2Response>,
+  options: {
+    apiId: string;
+    digests: readonly [Buffer, Buffer];
+    assets: Map<string, { bytes: Buffer; mime: string }>;
+  },
+): Promise<RestResponse> {
+  try {
+    if (
+      !/^[a-z0-9]{10}$/.test(options.apiId) ||
+      !object(input) ||
+      !object(input.requestContext)
+    )
+      return reply(403, "forbidden");
+    const context = input.requestContext;
+    const host = `${options.apiId}.execute-api.ap-south-1.amazonaws.com`;
+    if (
+      context.apiId !== options.apiId ||
+      context.stage !== "uat" ||
+      context.domainName !== host ||
+      !object(context.identity) ||
+      typeof context.identity.sourceIp !== "string" ||
+      !isIP(context.identity.sourceIp) ||
+      context.httpMethod !== input.httpMethod
+    )
+      return reply(403, "forbidden");
+    if (!object(input.multiValueHeaders) || !object(input.headers))
+      return reply(400, "invalid_request");
+    const headers: Record<string, string> = {};
+    for (const [name, entries] of Object.entries(input.multiValueHeaders)) {
+      const key = name.toLowerCase();
+      if (
+        !token.test(key) ||
+        Object.hasOwn(headers, key) ||
+        !Array.isArray(entries) ||
+        entries.length !== 1 ||
+        typeof entries[0] !== "string" ||
+        /[\r\n\0]/.test(entries[0])
+      )
+        return reply(400, "invalid_request");
+      headers[key] = entries[0];
+    }
+    const singles: Record<string, string> = {};
+    for (const [name, value] of Object.entries(input.headers)) {
+      const key = name.toLowerCase();
+      if (
+        !token.test(key) ||
+        Object.hasOwn(singles, key) ||
+        typeof value !== "string" ||
+        /[\r\n\0]/.test(value) ||
+        headers[key] !== value
+      )
+        return reply(400, "invalid_request");
+      singles[key] = value;
+    }
+    if (
+      Object.keys(singles).length !== Object.keys(headers).length ||
+      headers.host !== host
+    )
+      return reply(403, "forbidden");
+    if (!admitted(headers.authorization, options.digests))
+      return {
+        ...reply(401, "unauthorized"),
+        multiValueHeaders: {
+          ...reply(401, "unauthorized").multiValueHeaders,
+          "www-authenticate": ['Basic realm="Aster UAT"'],
+        },
+      };
+    delete headers.authorization;
+    if (
+      typeof input.path !== "string" ||
+      input.path.length > 512 ||
+      !pathPattern.test(input.path) ||
+      input.path.includes("//") ||
+      input.path.split("/").some((part) => part.startsWith(".")) ||
+      typeof input.httpMethod !== "string" ||
+      !/^[A-Z]+$/.test(input.httpMethod) ||
+      !["/", "/{proxy+}"].includes(input.resource as string) ||
+      (input.resource === "/" && input.path !== "/")
+    )
+      return reply(400, "invalid_request");
+    const query = input.multiValueQueryStringParameters;
+    if (query !== null && query !== undefined && !object(query))
+      return reply(400, "invalid_request");
+    const parts: string[] = [];
+    for (const [key, values] of Object.entries(query ?? {})) {
+      if (
+        !/^[A-Za-z][A-Za-z0-9]{0,31}$/.test(key) ||
+        !Array.isArray(values) ||
+        values.length < 1 ||
+        values.length > (["payorIds", "payorGroupIds"].includes(key) ? 16 : 1)
+      )
+        return reply(400, "invalid_request");
+      for (const value of values) {
+        if (
+          typeof value !== "string" ||
+          value.length > 256 ||
+          [...value].some(
+            (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
+          )
+        )
+          return reply(400, "invalid_request");
+        parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+      }
+    }
+    const rawQueryString = parts.join("&");
+    if (
+      rawQueryString.length > 2048 ||
+      (input.queryStringParameters !== null &&
+        input.queryStringParameters !== undefined &&
+        (!object(input.queryStringParameters) ||
+          Object.entries(input.queryStringParameters).some(
+            ([key, value]) =>
+              !Array.isArray(query?.[key]) ||
+              !(query[key] as string[]).includes(value as string),
+          )))
+    )
+      return reply(400, "invalid_request");
+    const cookie = headers.cookie;
+    const cookies: string[] = [];
+    if (cookie !== undefined) {
+      const seen = new Set<string>();
+      for (const item of cookie.split(";")) {
+        const part = item.trim();
+        const match = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+)=([^;,\s]*)$/.exec(part);
+        if (!match || seen.has(match[1])) return reply(400, "invalid_request");
+        seen.add(match[1]);
+        cookies.push(part);
+      }
+    }
+    delete headers.cookie;
+    for (const key of Object.keys(headers))
+      if (
+        key === "forwarded" ||
+        key === "x-real-ip" ||
+        key.startsWith("x-forwarded-") ||
+        ["content-length", "transfer-encoding", "connection"].includes(key)
+      )
+        delete headers[key];
+    if (
+      (input.isBase64Encoded !== true && input.isBase64Encoded !== false) ||
+      (input.body !== null &&
+        input.body !== undefined &&
+        typeof input.body !== "string")
+    )
+      return reply(400, "invalid_request");
+    const body = (input.body ?? undefined) as string | undefined;
+    if (body && input.isBase64Encoded && !base64.test(body))
+      return reply(400, "invalid_request");
+    if (
+      body &&
+      Buffer.from(body, input.isBase64Encoded ? "base64" : "utf8").length >
+        16 * 1024
+    )
+      return reply(413, "payload_too_large");
+    if (
+      (input.httpMethod === "GET" || input.httpMethod === "HEAD") &&
+      (input.path === "/" ||
+        input.path.startsWith("/assets/") ||
+        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js)$/.test(
+          input.path,
+        ))
+    ) {
+      if (input.path !== "/" && rawQueryString)
+        return reply(400, "invalid_request");
+      const asset = options.assets.get(
+        input.path === "/" ? "/index.html" : input.path,
+      );
+      if (!asset) return reply(404, "not_found");
+      return {
+        statusCode: 200,
+        multiValueHeaders: {
+          "content-type": [asset.mime],
+          "cache-control": ["no-store"],
+          "x-content-type-options": ["nosniff"],
+        },
+        body: input.httpMethod === "HEAD" ? "" : asset.bytes.toString("base64"),
+        isBase64Encoded: input.httpMethod !== "HEAD",
+      };
+    }
+    if (!/^(?:\/api\/|\/auth\/|\/(?:health|ready|version)$)/.test(input.path))
+      return reply(404, "not_found");
+    const result = await invoke({
+      version: "2.0",
+      rawPath: input.path,
+      rawQueryString,
+      headers,
+      cookies,
+      body,
+      isBase64Encoded: input.isBase64Encoded,
+      requestContext: {
+        http: { method: input.httpMethod, sourceIp: context.identity.sourceIp },
+      },
+    });
+    const multiValueHeaders: Record<string, string[]> = {};
+    for (const [key, value] of Object.entries(result.headers))
+      if (
+        ![
+          "content-length",
+          "transfer-encoding",
+          "connection",
+          "set-cookie",
+        ].includes(key)
+      )
+        multiValueHeaders[key] = [value];
+    if (result.cookies?.length)
+      multiValueHeaders["set-cookie"] = result.cookies;
+    return {
+      statusCode: result.statusCode,
+      multiValueHeaders,
+      body: result.body,
+      isBase64Encoded: result.isBase64Encoded,
+    };
+  } catch {
+    return reply(503, "service_unavailable");
+  }
+}

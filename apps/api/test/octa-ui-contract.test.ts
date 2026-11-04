@@ -1,0 +1,1405 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
+import { createDefaultAuthDependencies, hashPassword } from "@aster/auth";
+import type { Principal, SessionRecord } from "@aster/contracts";
+import {
+  NONCLINICAL_SCOPE,
+  type NonclinicalRuntimeDependencies,
+} from "@aster/runtime";
+import request, { type Response } from "supertest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  createNonclinicalApp,
+  validateNonclinicalApiEnv,
+} from "../src/nonclinical-app.js";
+import { deps, type Item } from "../src/octa/platform/store.js";
+
+// Real merged app, authentication, profile, audit, SQL builders and both UI scripts.
+// Only persistence/source rows are synthetic; no AWS, live data, mail or browser.
+const source = vi.hoisted(() => ({
+  aggregate: vi.fn(),
+  drill: vi.fn(),
+  credentials: vi.fn(),
+  connect: vi.fn(),
+  end: vi.fn(),
+}));
+// Keep the default loadExport -> drillSource wiring intact. Only the pg I/O
+// boundary is synthetic; no real client or credential provider can be reached.
+vi.mock("pg", () => ({
+  default: {
+    Client: class extends EventEmitter {
+      connect = source.connect;
+      end = source.end;
+      async query({ text, values }: { text: string; values: unknown[] }) {
+        return { rows: await source.drill(text, values) };
+      }
+    },
+  },
+}));
+vi.mock("../src/redshift.js", () => ({
+  loadRedshiftCredentials: source.credentials,
+  createRedshiftSummarySource: () => {
+    throw new Error("live source forbidden");
+  },
+}));
+vi.mock("../src/octa/data/engine.js", async (original) => {
+  const actual = await original<typeof import("../src/octa/data/engine.js")>();
+  return {
+    ...actual,
+    loadMetrics: actual.createMetricsLoader(source.aggregate),
+  };
+});
+vi.mock("../src/octa/data/drill.js", async (original) => {
+  const actual = await original<typeof import("../src/octa/data/drill.js")>();
+  return { ...actual, loadDrill: actual.createDrillLoader(source.drill) };
+});
+import * as drillModule from "../src/octa/data/drill.js";
+const assets = new URL("../../web/public/octa/", import.meta.url);
+const script = (name: string) => readFileSync(new URL(name, assets), "utf8");
+const originalDeps = { ...deps };
+const records = new Map<string, Item>();
+const password = randomUUID();
+let passwordHash: string;
+beforeAll(async () => {
+  passwordHash = await hashPassword(password);
+});
+beforeEach(() => {
+  records.clear();
+  source.credentials.mockReset().mockResolvedValue({
+    host: "synthetic.invalid",
+    port: 5439,
+    dbname: "synthetic",
+    user: "synthetic",
+    password: randomUUID(),
+  });
+  source.connect.mockReset().mockResolvedValue(undefined);
+  source.end.mockReset().mockResolvedValue(undefined);
+  source.aggregate.mockReset().mockResolvedValue([
+    {
+      billed: 10,
+      conversion_billed: 10,
+      captured: 8,
+      advised: 4,
+      admitted: 2,
+      pipeline: 3,
+      lost: 1,
+      his_adm: 2,
+    },
+  ]);
+  source.drill
+    .mockReset()
+    .mockImplementation(async (sql: string, params: unknown[]) => {
+      const paged = / OFFSET \$\d+$/.test(sql);
+      const limit = Number(params.at(paged ? -2 : -1)),
+        offset = paged ? Number(params.at(-1)) : 0;
+      return Array.from({ length: 101 }, (_, index) => ({
+        date: "2026-03-01",
+        unit: "hitech",
+        department: `Synthetic ${index}`,
+      })).slice(offset, offset + limit);
+    });
+  deps.tables = { config: "test-only-config", auth: "test-only-auth" };
+  deps.db = {
+    get: async (_table, pk, sk) => records.get(`${pk}|${sk}`),
+    query: async (_table, pk) => ({
+      items: [...records.values()].filter((r) => r.pk === pk),
+    }),
+    transact: async (puts) => {
+      for (const { item } of puts) records.set(`${item.pk}|${item.sk}`, item);
+      return true;
+    },
+    delete: async () => {
+      throw new Error("unexpected delete");
+    },
+    bump: async () => {
+      throw new Error("unexpected mutation");
+    },
+  };
+  deps.sendMail = async () => {
+    throw new Error("mail forbidden");
+  };
+});
+afterEach(() => Object.assign(deps, originalDeps));
+
+async function server(role: string, pages?: string[], unitKeys = ["hitech"]) {
+  const admin = role === "admin";
+  const principal: Principal = {
+    userId: "ui-test",
+    displayName: "Synthetic User",
+    roleId: admin ? "nonclinical-admin" : "nonclinical-viewer",
+    permissions: admin ? ["dashboard.read", "admin.write"] : ["dashboard.read"],
+    scope: {
+      authorizedUnits: [NONCLINICAL_SCOPE],
+      admin,
+      patientDetail: false,
+      phiExport: false,
+      reportIds: [],
+      exportIds: [],
+      actionIds: [],
+    },
+  };
+  records.set("OCTA#USERS|USER#ui-test", {
+    pk: "OCTA#USERS",
+    sk: "USER#ui-test",
+    version: 1,
+    user: {
+      role,
+      displayName: "Synthetic User",
+      unitKeys,
+      ...(pages ? { pages } : {}),
+      ...(role === "cluster-head" ? { clusterKey: "hyderabad" } : {}),
+      ...(role === "doctor" ? { doctorName: "SYNTHETIC DOCTOR" } : {}),
+    },
+  });
+  const sessions = new Map<string, SessionRecord>();
+  const auth = createDefaultAuthDependencies({
+    env: "production",
+    sessionSecret: "synthetic-session-secret-".repeat(3),
+    roleIds: ["nonclinical-admin", "nonclinical-viewer"],
+    session: { absoluteTtlSeconds: 3600, idleTtlSeconds: 1800 },
+    users: {
+      findByUsername: async () => ({
+        username: "ui-test",
+        passwordHash,
+        principal,
+      }),
+      findPrincipalByUserId: async () => principal,
+      findLoginFailures: async () => null,
+      recordLoginFailure: async () => {
+        throw new Error("unexpected login failure");
+      },
+      clearLoginFailures: async () => {},
+    },
+    sessions: {
+      create: async (record) => {
+        sessions.set(record.tokenHash, record);
+      },
+      findByTokenHash: async (hash) => sessions.get(hash) ?? null,
+      updateIdleExpiry: async (id, date) => {
+        for (const record of sessions.values())
+          if (record.sessionId === id)
+            record.idleExpiresAt = date.toISOString();
+      },
+      revoke: async (id, date) => {
+        for (const record of sessions.values())
+          if (record.sessionId === id) record.revokedAt = date.toISOString();
+      },
+    },
+  });
+  const dependencies: NonclinicalRuntimeDependencies = {
+    profile: "nonclinical",
+    scope: NONCLINICAL_SCOPE,
+    auth,
+    activateFirstUser: async () => false,
+    limitActivation: async () => true,
+    limitLogin: async () => true,
+    serviceWindowRepository: {
+      findServiceWindowConfig: async () => ({
+        days: 7,
+        version: 0,
+        source: "default",
+      }),
+      listServiceWindowAudit: async () => ({
+        entries: [],
+        nextBeforeVersion: null,
+      }),
+      saveServiceWindowConfig: async () => {
+        throw new Error("unexpected mutation");
+      },
+    },
+    governanceRateLimiter: { consume: async () => true },
+    readinessChecks: [{ name: "nonclinical-dynamodb", check: async () => {} }],
+  };
+  const app = createNonclinicalApp(
+    validateNonclinicalApiEnv({
+      ASTER_RUNTIME_PROFILE: "nonclinical",
+      NODE_ENV: "production",
+      AWS_REGION: "ap-south-1",
+      AWS_ACCOUNT_ID: "417675911859",
+      ASTER_AUTH_TABLE_NAME: "aster-stage1-nonclinical-auth",
+      ASTER_GOVERNANCE_TABLE_NAME: "aster-stage1-nonclinical-governance",
+      ASTER_GOVERNANCE_CONFIG_TABLE_NAME: "aster-stage1-nonclinical-config",
+      APP_RELEASE_ID: "ui-contract-test",
+      ALLOWED_ORIGIN: "https://example.test",
+      API_GATEWAY_HOST: "abc123.execute-api.ap-south-1.amazonaws.com",
+    }),
+    dependencies,
+    async () => {
+      throw new Error("live summary forbidden");
+    },
+  );
+  const login = await request(app)
+    .post("/auth/login")
+    .set({ Host: "example.test", Origin: "https://example.test" })
+    .send({ username: "ui-test", password })
+    .expect(200);
+  return {
+    app,
+    cookie: login.headers["set-cookie"][0].split(";")[0] as string,
+  };
+}
+
+// ponytail: DOM models script loading, events and text, not CSS/layout or HTML parsing.
+// The actual renderer still runs; browser visual/accessibility coverage belongs in e2e.
+class Element {
+  id = "";
+  className = "";
+  text = "";
+  html = "";
+  value = "";
+  options: Element[] = [];
+  hidden = false;
+  disabled = false;
+  style: Record<string, string> = {};
+  dataset: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  children: Element[] = [];
+  parentNode?: Element;
+  onclick?: () => Promise<unknown>;
+  onload?: () => void;
+  src?: string;
+  classList = { add() {}, remove() {}, toggle() {} };
+  constructor(
+    readonly tagName: string,
+    readonly document: MiniDocument,
+  ) {}
+  set textContent(value: string) {
+    this.text = String(value);
+    this.children = [];
+  }
+  get textContent(): string {
+    return this.text + this.children.map((c) => c.textContent).join(" ");
+  }
+  set innerHTML(value: string) {
+    this.html = value;
+    this.children = [];
+    this.text = "";
+    // Materialize only IDs required by legacy follow-up render calls.
+    for (const match of value.matchAll(/\bid=["']([^"']+)["']/g)) {
+      const child = new Element("DIV", this.document);
+      child.id = match[1]!;
+      if (match[1]!.startsWith("tbl-"))
+        child.append(new Element("TBODY", this.document));
+      this.append(child);
+    }
+  }
+  get innerHTML() {
+    return this.html;
+  }
+  append(...children: Element[]) {
+    for (const child of children) {
+      child.parentNode = this;
+      this.children.push(child);
+      if (child.tagName === "SCRIPT") this.document.loadScript?.(child);
+    }
+  }
+  appendChild(child: Element) {
+    this.append(child);
+    return child;
+  }
+  prepend(child: Element) {
+    child.parentNode = this;
+    this.children.unshift(child);
+  }
+  replaceChildren(...children: Element[]) {
+    this.text = "";
+    this.html = "";
+    this.children = [];
+    this.append(...children);
+  }
+  remove() {
+    if (this.parentNode)
+      this.parentNode.children = this.parentNode.children.filter(
+        (c) => c !== this,
+      );
+  }
+  getContext() {
+    return {};
+  }
+  setAttribute(key: string, value: string) {
+    this.attributes[key] = value;
+  }
+  getAttribute(key: string) {
+    return this.attributes[key] ?? null;
+  }
+  addEventListener() {}
+  removeEventListener() {}
+  showModal() {}
+  click() {
+    this.document.downloads.push(this);
+  }
+  close() {
+    this.remove();
+  }
+  querySelectorAll(selector: string): Element[] {
+    if (selector.includes(" ")) {
+      const [parent, child] = selector.split(" ");
+      return this.querySelectorAll(parent!).flatMap((e) =>
+        e.querySelectorAll(child!),
+      );
+    }
+    const all = this.children.flatMap((c) => [c, ...c.querySelectorAll("*")]);
+    return all.filter(
+      (e) =>
+        selector === "*" ||
+        selector
+          .split(",")
+          .some((s) =>
+            s.startsWith("#")
+              ? e.id === s.slice(1)
+              : s.startsWith(".")
+                ? e.className.split(" ").includes(s.slice(1))
+                : e.tagName === s.toUpperCase(),
+          ),
+    );
+  }
+  querySelector(selector: string) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+class MiniDocument {
+  downloads: Element[] = [];
+  body = new Element("BODY", this);
+  head = this.body;
+  documentElement = this.body;
+  loadScript?: (element: Element) => void;
+  listeners = new Map<string, (() => void)[]>();
+  createElement(tag: string) {
+    return new Element(tag.toUpperCase(), this);
+  }
+  getElementById(id: string) {
+    return this.body.querySelector(`#${id}`);
+  }
+  querySelector(selector: string) {
+    return this.body.querySelector(selector);
+  }
+  querySelectorAll(selector: string) {
+    return this.body.querySelectorAll(selector);
+  }
+  addEventListener(name: string, callback: () => void) {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), callback]);
+  }
+  dispatchEvent(event: { type: string }) {
+    this.listeners.get(event.type)?.forEach((f) => f());
+  }
+}
+async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
+  const { app, cookie } = await server(role, pages, unitKeys);
+  const document = new MiniDocument();
+  const page = document.createElement("main");
+  page.className = "page";
+  document.body.append(page);
+  for (const id of script("body.html").matchAll(/\bid=["']([^"']+)["']/g)) {
+    const node = document.createElement("div");
+    node.id = id[1]!;
+    if (node.id.startsWith("view-")) node.className = "view";
+    page.append(node);
+  }
+  const title = document.createElement("div");
+  title.className = "mh-title-row";
+  page.append(title);
+  const nav = document.createElement("button");
+  nav.className = "nav-btn";
+  nav.dataset.v = nav.dataset.view = "settings";
+  page.append(nav);
+  const calls: { url: URL; status: number; body: Response["body"] }[] = [];
+  const errors: unknown[] = [];
+  const blobs: Blob[] = [];
+  const confirmations: string[] = [];
+  const context = createContext({
+    document,
+    Chart: class {
+      static defaults = { font: {} };
+      destroy() {}
+    },
+    console,
+    URL: class extends URL {
+      static createObjectURL(blob: Blob) {
+        blobs.push(blob);
+        return "blob:synthetic";
+      }
+      static revokeObjectURL() {}
+    },
+    confirm: (text: string) => {
+      confirmations.push(text);
+      return true;
+    },
+    URLSearchParams,
+    AbortController,
+    DOMException,
+    CustomEvent: class {
+      constructor(readonly type: string) {}
+    },
+    setTimeout,
+    clearTimeout,
+    scrollTo() {},
+    addEventListener() {},
+    location: {
+      reload() {
+        throw new Error("unexpected reload");
+      },
+    },
+    fetch: async (
+      path: string,
+      options: {
+        method?: string;
+        body?: string;
+        signal?: AbortSignal;
+        headers?: Record<string, string>;
+        credentials?: string;
+      } = {},
+    ) => {
+      const url = new URL(path, "https://example.test");
+      expect(url.pathname.startsWith("/uat/")).toBe(true);
+      const pathName = url.pathname.slice(4) + url.search;
+      const mutation = options.method === "POST";
+      if (mutation) {
+        expect(options.credentials).toBe("include");
+        expect(options.headers?.["x-aster-csrf"]).toBe("governed-mutation");
+      }
+      const req = mutation
+        ? request(app).post(pathName)
+        : request(app).get(pathName);
+      req.set({
+        Host: "example.test",
+        Cookie: cookie,
+        Origin: "https://example.test",
+        ...options.headers,
+      });
+      const response = await (mutation ? req.send(options.body) : req);
+      calls.push({ url, status: response.status, body: response.body });
+      return {
+        ok: response.status < 400,
+        status: response.status,
+        json: async () => response.body,
+        headers: new Headers(response.headers as Record<string, string>),
+        blob: async () =>
+          new Blob([response.text], { type: response.headers["content-type"] }),
+      };
+    },
+  });
+  context.window = context;
+  document.loadScript = (node) => {
+    try {
+      expect(node.src).toBe("/uat/octa/octa-app.js");
+      runInContext(script("octa-app.js"), context, {
+        filename: "octa-app.js",
+        timeout: 2000,
+      });
+      node.onload?.();
+    } catch (error) {
+      errors.push(error);
+      throw error;
+    }
+  };
+  runInContext(script("octa-rules.js"), context, {
+    filename: "octa-rules.js",
+    timeout: 2000,
+  });
+  runInContext(script("runtime.js"), context, {
+    filename: "runtime.js",
+    timeout: 2000,
+  });
+  // Boot deliberately catches errors; inspect its actual status node, not just payload creation.
+  await vi.waitFor(
+    () => {
+      expect(errors).toEqual([]);
+      expect(
+        page.children[0]?.textContent,
+        JSON.stringify(calls.map((c) => [c.url.pathname, c.status])),
+      ).toBe("");
+      expect(page.children[0]?.hidden).toBe(true);
+      expect(typeof context.OCTA_RENDER).toBe("function");
+      expect(
+        document.body
+          .querySelectorAll("button")
+          .some((b) => b.textContent === "Sign out"),
+      ).toBe(true);
+    },
+    { timeout: 3000, interval: 10 },
+  );
+  return { context, document, calls, nav, page, blobs, confirmations };
+}
+
+it.each(["admin", "unit-user", "cluster-head", "cxo", "doctor"])(
+  "boots %s with actual role-aware settings hydration",
+  async (role) => {
+    const ui = await boot(role);
+    expect(ui.calls.every((c) => c.status === 200)).toBe(true);
+    const settingKeys = ui.calls
+      .filter((c) => c.url.pathname.includes("/settings/"))
+      .map((c) => c.url.pathname.split("/").at(-1));
+    if (role === "admin") expect(settingKeys).toContain("octaExceptions");
+    else {
+      expect(settingKeys.filter((key) => key !== "octaConvViews")).toEqual([]);
+      expect(ui.nav.hidden).toBe(true);
+    }
+    const me = ui.calls.find((c) => c.url.pathname.endsWith("/me"))!.body;
+    expect(me.profile.role).toBe(role);
+    expect(
+      ui.context.OCTA_PAYLOAD.scope.units.map(
+        (u: { unitId: string }) => u.unitId,
+      ),
+    ).toEqual(me.units.map((u: { key: string }) => u.key));
+  },
+);
+
+it.each([
+  ["Hitech City", "adv", "hitech", "advised"],
+  ["hitech", "adv", "hitech", "advised"],
+  ["hitech", "op", "hitech", "op"],
+  ["All units", "adv", null, "advised"],
+] as const)(
+  "maps unit %s / basis %s to the server query",
+  async (unit, basis, expectedUnit, expectedBase) => {
+    const { context, calls } = await boot("admin");
+    const payload = await context.OCTA.refetch({
+      unit,
+      basis,
+      dateFrom: "2026-03-01",
+      dateTo: "2026-03-31",
+    });
+    const call = calls.at(-1)!;
+    expect(call.status).toBe(200);
+    expect(call.url.searchParams.get("unit")).toBe(expectedUnit);
+    expect(call.url.searchParams.get("base")).toBe(expectedBase);
+    expect(call.url.searchParams.has("basis")).toBe(false);
+    expect(payload.db.compliance.rate).toBe(80);
+    expect(payload.meta.metrics).toEqual({});
+  },
+);
+
+it.each(["adv", "op"])(
+  "renderer refetch carries its %s basis into transport",
+  async (basis) => {
+    const { context, calls } = await boot("admin");
+    runInContext(
+      "ACTIVE_UNIT = 'hitech'; BASIS = " + JSON.stringify(basis),
+      context,
+    );
+    await context.OCTA_RENDER.refetch();
+    const call = calls
+      .filter((c) => c.url.pathname.endsWith("/payload"))
+      .at(-1)!;
+    expect(call.status).toBe(200);
+    expect(call.url.searchParams.get("base")).toBe(
+      basis === "adv" ? "advised" : "op",
+    );
+  },
+);
+
+it("renders the actual doctor status and per-unit metric envelope for an explicit selected name", async () => {
+  const { context, document, calls } = await boot("admin");
+  runInContext("ACTIVE_UNIT = 'hitech'", context);
+  await context.go("doctor", { name: "SYNTHETIC SELECTED DOCTOR" });
+  const call = calls.at(-1)!;
+  expect(call.url.pathname).toBe("/uat/api/octa/doctor");
+  expect(call.url.searchParams.get("name")).toBe("SYNTHETIC SELECTED DOCTOR");
+  expect(call.status).toBe(200);
+  expect(call.body.status).toBe("partial");
+  expect(call.body.units[0].metrics.D1.value).not.toBeNull();
+  const view = document.getElementById("view-doctor")!;
+  expect(view.textContent).toContain("SYNTHETIC SELECTED DOCTOR");
+  expect(view.textContent).toContain(call.body.units[0].name);
+  expect(view.textContent).toContain(
+    String(call.body.units[0].metrics.D1.value),
+  );
+  source.aggregate.mockResolvedValue([]);
+  await context.go("doctor", { name: "SYNTHETIC SELECTED DOCTOR" });
+  expect(calls.at(-1)!.body.status).toBe("source_unavailable");
+  expect(view.textContent).toMatch(/unavailable|not available/i);
+  expect(view.textContent).not.toContain("No rows for this selection");
+});
+
+it("distinguishes unavailable drills from an empty successful result", async () => {
+  const { context, document, calls } = await boot("admin");
+  runInContext(
+    "ACTIVE_UNIT = 'hitech'; OCTA_RENDER.selectedUnit = 'hitech'",
+    context,
+  );
+  await context.OCTA.drill("recon");
+  const unavailable = calls.at(-1)!;
+  expect(unavailable.status).toBe(200);
+  expect(unavailable.body.status).toBe("source_unavailable");
+  expect(document.getElementById("octa-dialog")!.textContent).toContain(
+    unavailable.body.reason,
+  );
+  expect(document.getElementById("octa-dialog")!.textContent).not.toContain(
+    "No rows for this selection",
+  );
+});
+
+it("uses drill page/pageSize/hasMore rather than cursor pagination", async () => {
+  const { context, document, calls } = await boot("admin");
+  runInContext(
+    "ACTIVE_UNIT = 'hitech'; OCTA_RENDER.selectedUnit = 'hitech'",
+    context,
+  );
+  await context.OCTA.drill("lost");
+  const first = calls.at(-1)!;
+  expect(first.status).toBe(200);
+  expect(first.url.searchParams.get("page")).toBe("1");
+  expect(first.url.searchParams.get("pageSize")).toBe("100");
+  expect(first.url.searchParams.has("cursor")).toBe(false);
+  expect(first.body).toMatchObject({ page: 1, pageSize: 100, hasMore: true });
+  const next = document
+    .getElementById("octa-dialog")!
+    .querySelectorAll("button")
+    .find((b) => b.textContent === "Load more")!;
+  expect(next.hidden).toBe(false);
+  await next.onclick!();
+  const second = calls.at(-1)!;
+  expect(second.status).toBe(200);
+  expect(second.url.searchParams.get("page")).toBe("2");
+  expect(second.url.searchParams.get("pageSize")).toBe("100");
+  expect(second.url.searchParams.has("cursor")).toBe(false);
+  expect(second.body).toMatchObject({ page: 2, pageSize: 100, hasMore: false });
+  expect(second.body.rows).toHaveLength(1);
+  expect(next.hidden).toBe(true);
+});
+
+it("does not evaluate default target rules or rank unavailable metrics", async () => {
+  const { context } = await boot("admin");
+  runInContext(
+    "OCTARules.evaluateGroup = () => { throw new Error('unapproved rules'); }; GROUP_CACHE=null;",
+    context,
+  );
+  expect(() => runInContext("getGroup()", context)).not.toThrow();
+  runInContext(
+    "Object.values(P.units).forEach(u => Object.values(u.matrix).forEach(m => { m.adv=null; m.op=null; }));",
+    context,
+  );
+  const html = runInContext(
+    "buildKpiMatrix(getGroup().units, 'Group') + leagueBody(getGroup().units, 'Group')",
+    context,
+  );
+  expect(html).not.toContain("(0.0%)");
+  expect(html).not.toContain("▲ best");
+  expect(html).toContain("Not available");
+});
+
+it("basis toggle actually fetches the newly selected server basis", async () => {
+  const { context, calls } = await boot("admin");
+  await context.setBasis("op");
+  const payloads = calls.filter((c) => c.url.pathname.endsWith("/payload"));
+  expect(payloads).toHaveLength(2);
+  expect(payloads[0]!.url.searchParams.get("base")).toBe("advised");
+  expect(payloads[1]!.url.searchParams.get("base")).toBe("op");
+});
+
+it("renders the authorized pipeline-only HTTP payload without disclosing other domains", async () => {
+  const { context, document, calls, page, nav } = await boot("unit-user", [
+    "pipeline",
+  ]);
+  expect(calls.every((c) => c.status === 200)).toBe(true);
+  const me = calls.find((c) => c.url.pathname.endsWith("/me"))!.body;
+  expect(me.pages).toEqual(["pipeline"]);
+  expect(me.landing).toBe("pipeline");
+  const p = calls.find((c) => c.url.pathname.endsWith("/payload"))!.body;
+  expect(context.OCTA_PAYLOAD).toEqual(p);
+  expect(p.db.pipeline.vol).toBe(3);
+  expect(p.meta.metrics).toEqual({});
+  expect(p.units).toEqual({
+    "Hitech City": { metrics: {}, matrix: {}, staleLeads: [] },
+  });
+  expect(p.db.compliance).toMatchObject({
+    billed: null,
+    captured: null,
+    rate: null,
+  });
+  expect(Object.values(p.db.conversion.cards).every((v) => v === null)).toBe(
+    true,
+  );
+  expect(Object.values(p.db.slm.cards).every((v) => v === null)).toBe(true);
+  expect(p.db.conversion.leadLost.vol).toBeNull();
+  expect(p.db.conversion.leadLost.reasons).toEqual([]);
+  expect(p.advised.detail.opip.funnel).toEqual({
+    captured: null,
+    advised: null,
+    fulfilled: null,
+  });
+  expect(p.focus).toEqual({});
+  expect(p.diag).toEqual({});
+  expect(p.reports).toEqual({ momHeaders: [], momData: [], flash: [] });
+  expect(p.db.pipeline.fullDetail).toEqual([]);
+  expect(p.db.pipeline.staleHot).toEqual([]);
+  expect(runInContext("state.view", context)).toBe("pipeline");
+  const html = document.getElementById("view-pipeline")!.innerHTML;
+  expect(html).toContain("Pipeline Volume");
+  expect(html).toContain('<div class="u-val">3</div>');
+  expect(nav.hidden).toBe(true);
+  const requestCount = calls.length;
+  for (const view of [
+    "compliance",
+    "conversion",
+    "advised",
+    "slm",
+    "reports",
+    "doctor",
+    "settings",
+    "command",
+  ]) {
+    await context.go(view);
+    expect(page.children[0]!.textContent).toMatch(/not authorized/i);
+    expect(runInContext("state.view", context)).toBe("pipeline");
+    expect(document.getElementById(`view-${view}`)?.innerHTML ?? "").toBe("");
+  }
+  expect(calls).toHaveLength(requestCount);
+});
+
+it("keeps missing conversion and unavailable datasets visible rather than zero", async () => {
+  const { context, document } = await boot("admin");
+  runInContext("renderConversion()", context);
+  const html = document.getElementById("view-conversion")!.innerHTML;
+  expect(html).not.toContain("null%");
+  expect(html).not.toContain(">0% of advised");
+  expect(html).toContain("Not available");
+  runInContext(
+    "P.meta.sourceStatus='source_unavailable'; rendered.conversion=false; go('conversion')",
+    context,
+  );
+  expect(document.getElementById("view-conversion")!.textContent).toMatch(
+    /unavailable/i,
+  );
+});
+
+it("preserves all-unit group scope when switching basis", async () => {
+  const { context, calls } = await boot("cxo", undefined, [
+    "hitech",
+    "banjara",
+  ]);
+  await context.setBasis("op");
+  const payloads = calls.filter((c) => c.url.pathname.endsWith("/payload"));
+  expect(payloads).toHaveLength(2);
+  expect(payloads[1]!.url.searchParams.has("unit")).toBe(false);
+  expect(payloads[0]!.body.scope.units.length).toBeGreaterThan(1);
+  expect(context.OCTA_PAYLOAD.scope.units).toEqual(
+    payloads[0]!.body.scope.units,
+  );
+});
+
+it("uses four age bands consistently in pipeline, lost, never-called and stale filters", async () => {
+  const { context, document } = await boot("admin");
+  const labels = ["0–14 days", "15–30 days", "31–60 days", "61–89 days"];
+  for (const [age, label] of [
+    [0, labels[0]],
+    [13, labels[0]],
+    [14, labels[0]],
+    [15, labels[1]],
+    [30, labels[1]],
+    [31, labels[2]],
+    [60, labels[2]],
+    [61, labels[3]],
+    [89, labels[3]],
+  ] as const) {
+    expect(runInContext(`ageBucketOf(${age})`, context)).toBe(label);
+    expect(context.ncAgeBucket(age)).toBe(label);
+  }
+  for (const age of [null, -1, 90, 91]) {
+    expect(runInContext(`ageBucketOf(${JSON.stringify(age)})`, context)).toBe(
+      "Not available",
+    );
+  }
+  const pipelineOptions = runInContext(
+    "selHTML('pf-age','Lead Age',PIPE_AGE_BUCKETS)",
+    context,
+  );
+  for (const label of labels)
+    expect(pipelineOptions).toContain(`<option>${label}</option>`);
+  runInContext("renderLostModal()", context);
+  for (const label of labels)
+    expect(document.getElementById("m-body")!.innerHTML).toContain(label);
+  runInContext("renderStaleModal()", context);
+  for (const label of labels)
+    expect(document.getElementById("m-body")!.innerHTML).toContain(label);
+  expect(runInContext("NC_AGE_BUCKETS", context)).toEqual(labels);
+  for (const label of labels)
+    expect(runInContext("PAGE_FILTERS.pipeline", context)).toContain(label);
+});
+
+it("renders stale from explicit home counts including day 14 without unapproved age colors", async () => {
+  const { context, document } = await boot("admin");
+  runInContext(
+    `DB.pipeline.vol=100; DB.pipeline.stale={count:40,pct:40,over1mo:20};
+    DB.pipeline.ageBuckets=[['0–14 days',70],['15–30 days',10],['31–60 days',10],['61–89 days',10]];
+    globalThis.ageCharts={}; makeChart=(id,cfg)=>{ageCharts[id]=cfg;}; renderPipeline();`,
+    context,
+  );
+  let html = document.getElementById("view-pipeline")!.innerHTML;
+  expect(html).toContain("Stale share (≥14 d)");
+  expect(html).toContain("40 leads");
+  expect(html).toContain("ageSubset:'stale'");
+  const card = html.slice(
+    html.indexOf("label:'Stale leads"),
+    html.indexOf("label:'Estimate coverage"),
+  );
+  expect(card).not.toContain("delta-bad");
+  expect(context.ageCharts["ch-age"].data.labels).toEqual([
+    "0–14 days",
+    "15–30 days",
+    "31–60 days",
+    "61–89 days",
+  ]);
+  expect(
+    new Set(context.ageCharts["ch-age"].data.datasets[0].backgroundColor).size,
+  ).toBe(1);
+  runInContext(
+    "DB.pipeline.stale={count:null,pct:null,over1mo:null}; renderPipeline()",
+    context,
+  );
+  html = document.getElementById("view-pipeline")!.innerHTML;
+  expect(html).toContain("ageSubset:'stale',total:null");
+  expect(html).toContain("Not available leads");
+  expect(html).not.toContain("conversion odds decay");
+});
+
+it("counts day 14 in legacy detail and preserves explicit unavailable stale totals", async () => {
+  const { context, document } = await boot("admin");
+  for (const id of ["pf-count", "pf-k3", "pf-table"]) {
+    const node = document.createElement("div");
+    node.id = id;
+    document.body.append(node);
+  }
+  runInContext(
+    `DB.pipeline.vol=100; PIPE_PRESET={total:null};
+    DB.pipeline.fullDetail=[13,14,15].map(age=>['date','id','name','slm','dept','doctor','payor',age,'No','challenge']);
+    fillPipeFull();`,
+    context,
+  );
+  expect(document.getElementById("pf-k3")!.textContent).toBe("2");
+  expect(document.getElementById("pf-count")!.textContent).toContain(
+    "total Not available",
+  );
+  runInContext("PIPE_PRESET.total=0; fillPipeFull()", context);
+  expect(document.getElementById("pf-count")!.textContent).toContain("total 0");
+});
+
+it("keeps the missing EMR/OCTA split unavailable without NaN widths", async () => {
+  const { context, document } = await boot("admin");
+  runInContext("renderCompliance()", context);
+  const html = document.getElementById("view-compliance")!.innerHTML;
+  expect(html).not.toContain("NaN");
+  expect(html).not.toContain("width:Not available%");
+  expect(html).toContain("Not available");
+});
+
+// Real authenticated Express export -> actual runtime -> Blob; only URL/browser click is modeled.
+async function exportUI() {
+  const ui = await boot("unit-head");
+  runInContext(
+    "ACTIVE_UNIT='hitech';gstate.dateFrom='2026-03-01';gstate.dateTo='2026-03-31';BASIS='op'",
+    ui.context,
+  );
+  source.drill.mockResolvedValue([
+    {
+      date: "2026-03-01",
+      unit: "hitech",
+      department: "Synthetic CSV",
+      name: "DOM must not appear",
+      uhid: "private-id",
+    },
+  ]);
+  return ui;
+}
+it.each([
+  ["downloadPipeUhid", "pipeline"],
+  ["downloadOlderOpen", "olderOpen"],
+  ["downloadLostList", "lost"],
+])(
+  "downloads %s using the default single-read loader and audited source endpoint",
+  async (fn, kind) => {
+    const actual = await vi.importActual<
+      typeof import("../src/octa/data/drill.js")
+    >("../src/octa/data/drill.js");
+    expect(drillModule.loadExport).toBe(actual.loadExport);
+    const ui = await exportUI();
+    await ui.context[fn]();
+    expect(ui.calls.at(-1)!.url.pathname).toBe("/uat/api/octa/actions/export");
+    expect(ui.calls.at(-1)!.status).toBe(200);
+    expect(ui.blobs).toHaveLength(1);
+    const csv = await ui.blobs[0]!.text();
+    expect(csv).toContain("Synthetic CSV");
+    expect(csv).not.toContain("private-id");
+    expect(csv).not.toContain("DOM must not appear");
+    for (const text of [ui.confirmations[0], ui.page.textContent]) {
+      expect(text).toContain("single-query-source-snapshot-unverified");
+      expect(text).toContain(
+        "Snapshot isolation and source feed completeness are not verified",
+      );
+      expect(text).not.toContain("Source-offset pagination");
+    }
+    expect(source.drill).toHaveBeenCalledTimes(1);
+    const [sql, params] = source.drill.mock.calls[0];
+    expect(sql).toMatch(/^SELECT /);
+    expect(sql.match(/\bSELECT\b/g)).toHaveLength(1);
+    expect(sql).not.toMatch(/\bOFFSET\b/);
+    expect(sql).toMatch(/LIMIT \$\d+$/);
+    expect(params.at(-1)).toBe(10001);
+    expect(source.credentials).toHaveBeenCalledTimes(1);
+    expect(source.connect).toHaveBeenCalledTimes(1);
+    expect(source.end).toHaveBeenCalledTimes(1);
+    expect(
+      (ui.document.downloads[0] as unknown as { download: string }).download,
+    ).toBe("octa-" + kind + "-hitech-2026-03-01-2026-03-31.csv");
+    expect(
+      [...records.values()].some((r) => r.action === "octa.export.release"),
+    ).toBe(true);
+  },
+);
+it("exports the full bounded result rather than just the displayed drill page", async () => {
+  const ui = await boot("unit-head");
+  runInContext("ACTIVE_UNIT='hitech'", ui.context);
+  await ui.context.OCTA.drill("pipeline");
+  expect(ui.calls.at(-1)!.body.rows).toHaveLength(100);
+  expect(ui.calls.at(-1)!.body.hasMore).toBe(true);
+  const dialog = ui.document.getElementById("octa-dialog")!;
+  await dialog
+    .querySelectorAll("button")
+    .find((b) => b.textContent.startsWith("Download CSV"))!.onclick!();
+  expect(ui.calls.at(-1)!.status).toBe(200);
+  expect(ui.blobs).toHaveLength(1);
+  const csv = await ui.blobs[0]!.text();
+  expect(csv.split("\r\n")).toHaveLength(103);
+  expect(csv).toContain('"Synthetic 100"');
+  expect(source.drill).toHaveBeenCalledTimes(2);
+  const [[drillSql, drillParams], [exportSql, exportParams]] =
+    source.drill.mock.calls;
+  expect(drillSql).toMatch(/OFFSET \$\d+$/);
+  expect(drillParams.slice(-2)).toEqual([101, 0]);
+  expect(exportSql).not.toMatch(/\bOFFSET\b/);
+  expect(exportParams.at(-1)).toBe(10001);
+});
+
+it.each([0, 10000, 10001])(
+  "releases all %i rows or rejects the entire oversized export before Blob creation",
+  async (count) => {
+    const ui = await exportUI();
+    source.drill.mockResolvedValue(
+      Array.from({ length: count }, () => ({
+        unit: "hitech",
+        department: "Synthetic duplicate",
+      })),
+    );
+    await ui.context.downloadPipeUhid();
+    expect(source.drill).toHaveBeenCalledTimes(1);
+    expect(source.drill.mock.calls[0][1].at(-1)).toBe(10001);
+    expect(source.end).toHaveBeenCalledTimes(1);
+    if (count <= 10000) {
+      expect(ui.calls.at(-1)!.status).toBe(200);
+      expect(ui.blobs).toHaveLength(1);
+      const csv = await ui.blobs[0]!.text();
+      expect(csv.split("\r\n")).toHaveLength(count + 2);
+      const release = [...records.values()].find(
+        (r) => r.action === "octa.export.release",
+      )!;
+      expect(release.detail).toMatchObject({
+        rowCount: count,
+        consistency: "single-query-source-snapshot-unverified",
+      });
+    } else {
+      expect(ui.calls.at(-1)!.status).toBe(413);
+      expect(ui.page.textContent).toContain("export_limit_exceeded");
+      expect(ui.confirmations).toHaveLength(0);
+      expect(ui.blobs).toHaveLength(0);
+      expect(ui.document.downloads).toHaveLength(0);
+      expect(
+        [...records.values()].some((r) => r.action === "octa.export.release"),
+      ).toBe(false);
+    }
+  },
+);
+
+it("shows partial metadata before download and supports cancel", async () => {
+  const ui = await exportUI();
+  const spy = vi.spyOn(drillModule, "loadExport").mockResolvedValueOnce({
+    rows: [],
+    status: "partial",
+    reason: "Synthetic partial reason",
+  });
+  const confirm = vi.fn((text: string) => {
+    expect(text).toContain("Partial data:");
+    expect(ui.blobs).toHaveLength(0);
+    return false;
+  });
+  ui.context.confirm = confirm;
+  try {
+    await ui.context.downloadPipeUhid();
+    expect(ui.calls.at(-1)!.status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(ui.page.textContent).toContain("Partial data:");
+    expect(ui.blobs).toHaveLength(0);
+    expect(ui.document.downloads).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+it.each(["doctor", "unit-user"])(
+  "does not offer exports to %s with export denied",
+  async (role) => {
+    const ui = await boot(role);
+    if (role === "unit-user") ui.context.OCTA_PROFILE.exportAndEmail = false;
+    await ui.context.downloadPipeUhid();
+    expect(ui.page.textContent).toContain("Export is not authorized");
+    expect(ui.blobs).toHaveLength(0);
+  },
+);
+it.each(["revoked", "wrong-unit", "source-unavailable", "size"])(
+  "shows %s errors without a download",
+  async (failure) => {
+    const ui = await exportUI();
+    if (failure === "revoked") {
+      const r = records.get("OCTA#USERS|USER#ui-test")!;
+      r.user = {
+        ...(r.user as object),
+        role: "doctor",
+        doctorName: "Synthetic doctor",
+      };
+    } else if (failure === "wrong-unit")
+      source.drill.mockResolvedValue([{ unit: "banjaraip" }]);
+    else if (failure === "source-unavailable")
+      source.drill.mockRejectedValue(Error("synthetic failure"));
+    else
+      source.drill.mockResolvedValue([
+        { unit: "hitech", department: "x".repeat(10_000_001) },
+      ]);
+    await ui.context.downloadPipeUhid();
+    expect(ui.page.textContent).toContain(
+      {
+        revoked: "export_scope_denied",
+        "wrong-unit": "source_scope_denied",
+        "source-unavailable": "source_unavailable",
+        size: "export_limit_exceeded",
+      }[failure]!,
+    );
+    expect(ui.blobs).toHaveLength(0);
+    expect(ui.document.downloads).toHaveLength(0);
+  },
+);
+it("shows a real server timeout with no file", async () => {
+  const ui = await exportUI();
+  source.drill.mockImplementation(() => new Promise(() => {}));
+  await ui.context.downloadPipeUhid();
+  expect(ui.page.textContent).toContain("export_timeout");
+  expect(ui.blobs).toHaveLength(0);
+}, 35000);
+it("keeps unsupported datasets unavailable and exposes all three drill downloads", async () => {
+  const ui = await exportUI();
+  for (const fn of [
+    "downloadConvReport",
+    "downloadCustomReport",
+    "downloadCustomPDF",
+    "exportReportXLS",
+    "exportMomXLS",
+    "downloadOppReport",
+  ]) {
+    await ui.context[fn]();
+    expect(ui.page.textContent).toContain("Download unavailable");
+  }
+  for (const kind of ["pipeline", "olderOpen", "lost"]) {
+    await ui.context.OCTA.drill(kind);
+    const button = ui.document
+      .getElementById("octa-dialog")!
+      .querySelectorAll("button")
+      .find((b) => b.textContent.startsWith("Download CSV"));
+    expect(button).toBeDefined();
+    await button!.onclick!();
+  }
+  expect(ui.blobs).toHaveLength(3);
+});
+
+it.each([
+  ["page", { pages: [] }, "page_scope_denied"],
+  ["unit", { unitKeys: ["banjara"] }, "unit_scope_denied"],
+  [
+    "role",
+    { role: "doctor", doctorName: "Synthetic doctor" },
+    "export_scope_denied",
+  ],
+] as const)(
+  "rejects %s revocation during export and shows session expiry",
+  async (_scope, revoked, error) => {
+    const ui = await exportUI();
+    source.drill.mockImplementationOnce(async () => {
+      const r = records.get("OCTA#USERS|USER#ui-test")!;
+      r.user = { ...(r.user as object), ...revoked };
+      return [{ unit: "hitech" }];
+    });
+    await ui.context.downloadPipeUhid();
+    expect(ui.calls.at(-1)!.status).toBe(403);
+    expect(ui.page.textContent).toContain(error);
+    expect(source.drill).toHaveBeenCalledTimes(1);
+    expect(
+      [...records.values()].some((r) => r.action === "octa.export.release"),
+    ).toBe(false);
+    expect(ui.blobs).toHaveLength(0);
+    await ui.context.OCTA.request("/auth/logout", {
+      method: "POST",
+      body: "{}",
+    });
+    await ui.context.downloadPipeUhid();
+    expect(ui.document.getElementById("octa-login")!.textContent).toContain(
+      "Session expired",
+    );
+    expect(ui.blobs).toHaveLength(0);
+  },
+);
+it("sends scoped filters only, refuses all units and propagates unvalidated payor", async () => {
+  const ui = await exportUI();
+  const load = vi.spyOn(drillModule, "loadExport");
+  await expect(
+    ui.context.OCTA.exportView("lost", {
+      unit: "Hitech City",
+      dateFrom: "2026-03-02",
+      dateTo: "2026-03-03",
+      casemix: "Surgical",
+      base: "advised",
+      doctor: "Synthetic doctor",
+    }),
+  ).rejects.toThrow("source_scope_denied");
+  expect(load).toHaveBeenCalledWith(
+    {
+      from: "2026-03-02",
+      to: "2026-03-03",
+      unitKeys: ["hitech"],
+      payor: "All",
+      casemix: "Surgical",
+      base: "advised",
+      doctor: "Synthetic doctor",
+    },
+    "lost",
+    false,
+  );
+  // Scope mismatch is deliberate: a source returning a different doctor cannot release a file.
+  expect(ui.blobs).toHaveLength(0);
+  load.mockRestore();
+  await expect(
+    ui.context.OCTA.exportView("pipeline", { unit: "All units" }),
+  ).rejects.toThrow("Choose one authorized unit");
+  runInContext("gstate.payor='CTI'", ui.context);
+  await ui.context.downloadPipeUhid();
+  expect(ui.page.textContent).toContain("source_unavailable");
+  expect(ui.blobs).toHaveLength(0);
+});
+
+it("shows export failures inside the open drill dialog", async () => {
+  const ui = await exportUI();
+  await ui.context.OCTA.drill("pipeline");
+  source.drill.mockRejectedValue(Error("synthetic source failure"));
+  const d = ui.document.getElementById("octa-dialog")!;
+  await d
+    .querySelectorAll("button")
+    .find((b) => b.textContent.startsWith("Download CSV"))!.onclick!();
+  expect(d.textContent).toContain("source_unavailable");
+  expect(ui.blobs).toHaveLength(0);
+});
+it("fails closed on absent consistency metadata and displays a supplied partial reason", async () => {
+  const ui = await exportUI();
+  const fetch = ui.context.fetch;
+  ui.context.fetch = async (...args: unknown[]) => {
+    const response = await fetch(...args);
+    response.headers.delete("X-Export-Consistency");
+    return response;
+  };
+  await ui.context.downloadPipeUhid();
+  expect(ui.page.textContent).toContain("consistency metadata");
+  expect(ui.blobs).toHaveLength(0);
+  ui.context.fetch = async (...args: unknown[]) => {
+    const response = await fetch(...args);
+    response.headers.set("X-Export-Source-Status", "partial");
+    response.headers.set(
+      "X-Export-Reason",
+      "Synthetic field mapping unavailable",
+    );
+    return response;
+  };
+  await ui.context.downloadPipeUhid();
+  expect(ui.confirmations.at(-1)).toContain(
+    "Synthetic field mapping unavailable",
+  );
+  expect(ui.blobs).toHaveLength(1);
+});
+
+it("requests only the clicked stale unit subset", async () => {
+  const ui = await boot("cxo", undefined, ["hitech", "banjara"]);
+  const before = ui.calls.length;
+  await ui.context.openStaleDrill("Banjara Hills");
+  expect(ui.calls).toHaveLength(before + 1);
+  expect(ui.calls.at(-1)!.url.searchParams.get("unit")).toBe("banjara");
+  expect(ui.calls.at(-1)!.url.searchParams.get("ageSubset")).toBe("stale");
+  expect(ui.calls.at(-1)!.status).toBe(200);
+});
+
+it("preserves clicked unit through list and its CSV instead of the global unit", async () => {
+  const ui = await boot("cxo", undefined, ["hitech", "banjara"]);
+  runInContext(
+    "ACTIVE_UNIT='hitech';OCTA_RENDER.selectedUnit='hitech'",
+    ui.context,
+  );
+  source.drill.mockResolvedValue([
+    { unit: "banjaraip", department: "Clicked unit only" },
+  ]);
+  await ui.context.openPipeDetail({ unit: "Banjara Hills" });
+  expect(ui.calls.at(-1)!.url.searchParams.get("unit")).toBe("banjara");
+  const d = ui.document.getElementById("octa-dialog")!;
+  expect(d.textContent).toContain("Clicked unit only");
+  await d
+    .querySelectorAll("button")
+    .find((b) => b.textContent.startsWith("Download CSV"))!.onclick!();
+  expect(ui.calls.at(-1)!.status).toBe(200);
+  expect(
+    (ui.document.downloads[0] as unknown as { download: string }).download,
+  ).toContain("-banjara-");
+});
+it("queries the actual stale-age preset independently of zero or unavailable displayed counts", async () => {
+  const ui = await exportUI();
+  for (const count of [0, null]) {
+    runInContext(
+      `DB.pipeline.stale.count=${count};renderPipeline()`,
+      ui.context,
+    );
+    const html = ui.document.getElementById("view-pipeline")!.innerHTML;
+    const action = [...html.matchAll(/onclick="([^"]+)"/g)]
+      .map((m) => m[1]!)
+      .find((s) => s.includes("ageSubset:'stale'"))!;
+    const before = ui.calls.length;
+    await runInContext(action, ui.context);
+    expect(ui.calls).toHaveLength(before + 1);
+    expect(ui.calls.at(-1)!.url.searchParams.get("ageSubset")).toBe("stale");
+    expect(ui.calls.at(-1)!.status).toBe(200);
+    expect(ui.document.downloads).toHaveLength(0);
+  }
+});
+
+it.each([
+  "pipe-age",
+  "pipe-dept",
+  "pipe-payor",
+  "pipe-chal",
+  "pf-age",
+  "pf-est",
+  "pf-chal",
+  "slm-slm",
+])("blocks selected %s in list and export", async (id) => {
+  const ui = await exportUI();
+  const select = ui.document.createElement("select");
+  select.id = id;
+  select.value = "Selected subset";
+  ui.document.body.append(select);
+  const before = ui.calls.length;
+  await expect(ui.context.OCTA.drill("pipeline")).rejects.toThrow(
+    "No broader rows requested",
+  );
+  await expect(ui.context.OCTA.exportView("pipeline")).rejects.toThrow(
+    "No broader rows requested",
+  );
+  expect(ui.calls).toHaveLength(before);
+});
+it("does not broaden named subset modals or lost selections", async () => {
+  const ui = await exportUI();
+  const before = ui.calls.length;
+  for (const key of [
+    "capnotbilled",
+    "billednotcap",
+    "movehosp",
+    "leadsource",
+    "oppleak",
+    "unknown",
+  ]) {
+    await ui.context.openModal(key);
+    expect(ui.page.textContent).toMatch(/pending backend support/);
+  }
+  runInContext("LOST_FILTERS.dept='Synthetic department'", ui.context);
+  await expect(ui.context.OCTA.exportView("lost")).rejects.toThrow(
+    "pending backend support",
+  );
+  runInContext(
+    "LOST_FILTERS.dept='';LOST_SELECTED.add('synthetic-id')",
+    ui.context,
+  );
+  await expect(ui.context.OCTA.exportView("lost")).rejects.toThrow(
+    "pending backend support",
+  );
+  expect(ui.calls).toHaveLength(before);
+});
+it("preserves doctor scope in lists and exports", async () => {
+  const ui = await exportUI();
+  source.drill.mockResolvedValue([
+    { unit: "hitech", doctor: "Synthetic doctor" },
+  ]);
+  await ui.context.OCTA.drill("pipeline", { doctor: "Synthetic doctor" });
+  expect(ui.calls.at(-1)!.url.searchParams.get("doctor")).toBe(
+    "Synthetic doctor",
+  );
+  expect(ui.calls.at(-1)!.status).toBe(200);
+  source.drill.mockClear();
+  await ui.context.OCTA.exportView("pipeline", { doctor: "Synthetic doctor" });
+  expect(ui.calls.at(-1)!.status).toBe(200);
+  expect(ui.blobs).toHaveLength(1);
+  expect(await ui.blobs[0]!.text()).toContain("Synthetic doctor");
+  expect(source.drill).toHaveBeenCalledTimes(1);
+  expect(source.drill.mock.calls[0][1]).toEqual([
+    "hitech",
+    "Synthetic doctor",
+    "All",
+    10001,
+  ]);
+});
+
+it.each(["Estimate coverage", "By challenge"])(
+  "labels %s detail as pending rather than a broader list",
+  async (label) => {
+    const ui = await exportUI();
+    runInContext("DB.pipeline.vol=null;renderPipeline()", ui.context);
+    const html = ui.document.getElementById("view-pipeline")!.innerHTML;
+    const action = [...html.matchAll(/onclick="([^"]+)"/g)]
+      .map((m) => m[1]!)
+      .find((s) => s.includes("label:'" + label + "'"))!;
+    const before = ui.calls.length;
+    await runInContext(action, ui.context);
+    expect(ui.calls).toHaveLength(before);
+    expect(ui.page.textContent).toContain("pending backend support");
+    if (label === "Estimate coverage") expect(action).toContain("total:null");
+  },
+);
+it("accepts server consistency labels without asserting snapshot proof", async () => {
+  const ui = await exportUI();
+  const fetch = ui.context.fetch;
+  ui.context.fetch = async (...args: unknown[]) => {
+    const response = await fetch(...args);
+    response.headers.set("X-Export-Consistency", "source-single-result");
+    response.headers.set("X-Export-Source-Status", "partial");
+    response.headers.set("X-Export-Reason", "Synthetic unavailable fields");
+    return response;
+  };
+  await ui.context.downloadPipeUhid();
+  expect(ui.blobs).toHaveLength(1);
+  expect(ui.confirmations[0]).toContain("source-single-result");
+  expect(ui.confirmations[0]).toContain("Synthetic unavailable fields");
+  expect(ui.confirmations[0]).toContain("not verified");
+  expect(ui.confirmations[0]).toContain("report dates are not applied");
+});
+
+it("never clears the global payor with empty legacy lost filters", async () => {
+  const ui = await exportUI();
+  runInContext("gstate.payor='CTI'", ui.context);
+  await ui.context.downloadLostList();
+  expect(ui.page.textContent).toContain("source_unavailable");
+  expect(ui.blobs).toHaveLength(0);
+  await ui.context.openLostModal();
+  expect(ui.calls.at(-1)!.url.searchParams.get("payor")).toBe("CTI");
+});
+it.each(["downloadPipeUhid", "downloadOlderOpen", "downloadLostList"])(
+  "preserves explicit export scope for %s",
+  async (fn) => {
+    const ui = await boot("cxo", undefined, ["hitech", "banjara"]);
+    source.drill.mockResolvedValue([{ unit: "banjaraip" }]);
+    await ui.context[fn]({ unit: "Banjara Hills" });
+    expect(ui.blobs).toHaveLength(1);
+    expect(
+      (ui.document.downloads[0] as unknown as { download: string }).download,
+    ).toContain("-banjara-");
+  },
+);

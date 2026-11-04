@@ -1,4 +1,4 @@
-import { getDoctorById, getUnitById } from "./authority.js";
+import { getDoctorById, getUnitForSelection } from "./authority.js";
 import type {
   ShellAuthority,
   ShellScopeSelection,
@@ -10,11 +10,12 @@ function uniqueUnits(units: ShellUnit[]): ShellUnit[] {
   const eligible: ShellUnit[] = [];
 
   for (const unit of units) {
-    if (!unit.petEnabled || seen.has(unit.id)) {
+    const key = JSON.stringify([unit.clusterId, unit.id]);
+    if (!unit.petEnabled || seen.has(key)) {
       continue;
     }
 
-    seen.add(unit.id);
+    seen.add(key);
     eligible.push(unit);
   }
 
@@ -30,7 +31,12 @@ export function getPetEligibleUnits(
   }
 
   if (selection.scopeLevel === "unit") {
-    const unit = getUnitById(selection.unit, authority);
+    const cluster = authority.clusters.find(
+      (candidate) => candidate.id === selection.cluster,
+    );
+    const unit = cluster?.units.find(
+      (candidate) => candidate.id === selection.unit,
+    );
     return unit?.petEnabled ? [unit] : [];
   }
 
@@ -56,13 +62,9 @@ export function isPetShellVisible(
 }
 
 export function getDoctorUnitLabel(
-  doctorId: string | null,
+  selection: ShellScopeSelection,
   authority: ShellAuthority,
 ): string | null {
-  const doctor = getDoctorById(doctorId, authority);
-  if (!doctor) {
-    return null;
-  }
-
-  return getUnitById(doctor.unitId, authority)?.label ?? null;
+  const unit = getUnitForSelection(selection, authority);
+  return getDoctorById(selection.doctor, unit) ? (unit?.label ?? null) : null;
 }

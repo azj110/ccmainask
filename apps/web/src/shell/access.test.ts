@@ -1,6 +1,6 @@
 import type { Principal } from "@aster/contracts";
 import { describe, expect, it } from "vitest";
-import { SHELL_AUTHORITY } from "./authority.js";
+import { NONCLINICAL_SHELL_AUTHORITY, SHELL_AUTHORITY } from "./authority.js";
 import {
   REPORTS_SURFACE_EXPORT_IDS,
   REPORTS_SURFACE_REPORT_IDS,
@@ -36,6 +36,71 @@ function createPrincipal(overrides?: Partial<Principal>): Principal {
 }
 
 describe("principal-scoped shell access", () => {
+  it("selects only the exact synthetic nonclinical tuple and Settings; denies mixed and clinical scope", () => {
+    const authority = NONCLINICAL_SHELL_AUTHORITY;
+    const admin = createPrincipal({
+      permissions: ["dashboard.read", "admin.write"],
+      scope: {
+        ...createPrincipal().scope,
+        admin: true,
+        authorizedUnits: [
+          { orgId: "nonclinical", clusterId: "sandbox", unitId: "unit-1" },
+        ],
+      },
+    });
+    expect(
+      createAuthorizedShellAuthority(authority, admin).clusters[0]?.units.map(
+        (unit) => unit.id,
+      ),
+    ).toEqual(["unit-1"]);
+    expect(getAccessibleViews(admin, authority)).toEqual([
+      "overview",
+      "compliance",
+      "conversion",
+      "advised",
+      "pipeline",
+      "slm",
+      "doctor",
+      "settings",
+    ]);
+    const selected = normalizeShellStateForPrincipal(
+      {
+        ...createDefaultShellState(REFERENCE_NOW),
+        view: "settings",
+        scopeLevel: "unit",
+        cluster: "sandbox",
+        unit: "unit-1",
+      },
+      authority,
+      admin,
+    );
+    expect([selected.view, selected.cluster, selected.unit]).toEqual([
+      "settings",
+      "sandbox",
+      "unit-1",
+    ]);
+    expect(
+      normalizeShellStateForPrincipal(
+        { ...selected, view: "compliance" },
+        authority,
+        admin,
+      ).view,
+    ).toBe("compliance");
+    for (const authorizedUnits of [
+      [{ orgId: "aster-india", clusterId: "south", unitId: "HITECH" }],
+      [
+        ...admin.scope.authorizedUnits,
+        { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+      ],
+    ]) {
+      expect(
+        createAuthorizedShellAuthority(authority, {
+          ...admin,
+          scope: { ...admin.scope, authorizedUnits },
+        }).clusters,
+      ).toEqual([]);
+    }
+  });
   it("derives selectable scope metadata from authorized units only and strips synthetic doctors", () => {
     const authority = createAuthorizedShellAuthority(
       SHELL_AUTHORITY,
@@ -51,7 +116,7 @@ describe("principal-scoped shell access", () => {
             id: "HITECH",
             label: "Hitech City",
             clusterId: "south",
-            petEnabled: true,
+            petEnabled: false,
             doctors: [],
           },
         ],

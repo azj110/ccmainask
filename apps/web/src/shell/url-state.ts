@@ -1,5 +1,6 @@
 import { SHELL_AUTHORITY, SHELL_CLUSTERS, SHELL_UNITS } from "./authority.js";
 import { createDefaultDateState, defaultPeriodForDatePreset } from "./date.js";
+import { stagePath } from "./stage-path.js";
 import type {
   CaseMixKey,
   ChallengeKey,
@@ -169,10 +170,6 @@ function getUnits(authority: ShellAuthority): ShellUnit[] {
   return getClusters(authority).flatMap((cluster) => cluster.units);
 }
 
-function getDoctors(authority: ShellAuthority): ShellDoctor[] {
-  return getUnits(authority).flatMap((unit) => unit.doctors);
-}
-
 function findCluster(
   authority: ShellAuthority,
   clusterId: string | null,
@@ -189,23 +186,23 @@ function findCluster(
 function findUnit(
   authority: ShellAuthority,
   unitId: string | null,
+  clusterId?: string | null,
 ): ShellUnit | null {
-  if (!unitId) {
-    return null;
-  }
-
-  return getUnits(authority).find((unit) => unit.id === unitId) ?? null;
+  if (!unitId) return null;
+  const cluster = clusterId ? findCluster(authority, clusterId) : null;
+  return (
+    (cluster ? cluster.units : getUnits(authority)).find(
+      (unit) => unit.id === unitId,
+    ) ?? null
+  );
 }
 
 function findDoctor(
-  authority: ShellAuthority,
   doctorId: string | null,
+  unit: ShellUnit | null,
 ): ShellDoctor | null {
-  if (!doctorId) {
-    return null;
-  }
-
-  return getDoctors(authority).find((doctor) => doctor.id === doctorId) ?? null;
+  if (!doctorId || !unit) return null;
+  return unit.doctors.find((doctor) => doctor.id === doctorId) ?? null;
 }
 
 function createDefaultScope(
@@ -252,14 +249,14 @@ function normalizeScopeSelection(
     };
   }
 
-  const unit = findUnit(authority, nextScope.unit);
+  const unit = findUnit(authority, nextScope.unit, cluster.id);
 
   if (!unit || unit.clusterId !== cluster.id) {
     return fallback;
   }
 
   if (nextScope.scopeLevel === "doctor") {
-    const doctor = findDoctor(authority, nextScope.doctor);
+    const doctor = findDoctor(nextScope.doctor, unit);
 
     if (!doctor || doctor.unitId !== unit.id) {
       return fallback;
@@ -339,8 +336,11 @@ export function transitionScopeLevel(
 ): ShellScopeSelection {
   const defaultScope = createDefaultScope(authority, DEFAULT_SHELL_STATE);
   const nextSelection = { ...selection, scopeLevel: nextScopeLevel };
-  const currentDoctor = findDoctor(authority, nextSelection.doctor);
-  const currentUnit = findUnit(authority, nextSelection.unit);
+  const currentUnit = findUnit(
+    authority,
+    nextSelection.unit,
+    nextSelection.cluster,
+  );
   const currentCluster =
     findCluster(authority, nextSelection.cluster) ??
     (currentUnit ? findCluster(authority, currentUnit.clusterId) : null) ??
@@ -371,7 +371,8 @@ export function transitionScopeLevel(
   const currentUnitInCluster =
     currentUnit && currentUnit.clusterId === currentCluster.id
       ? currentUnit
-      : (currentCluster.units[0] ?? findUnit(authority, defaultScope.unit));
+      : (currentCluster.units[0] ??
+        findUnit(authority, defaultScope.unit, defaultScope.cluster));
 
   if (!currentUnitInCluster) {
     return defaultScope;
@@ -386,6 +387,7 @@ export function transitionScopeLevel(
     };
   }
 
+  const currentDoctor = findDoctor(nextSelection.doctor, currentUnitInCluster);
   const currentDoctorInUnit =
     currentDoctor && currentDoctor.unitId === currentUnitInCluster.id
       ? currentDoctor
@@ -575,32 +577,59 @@ export function toUrl(
   options: ParseShellOptions = {},
 ): string {
   const search = toSearchParams(state, options).toString();
-  return search ? `/?${search}` : "/";
+  return stagePath(search ? `/?${search}` : "/");
 }
 
 export function readHistoryState(value: unknown): ShellHistoryState {
+  if (!value || typeof value !== "object" || !("backView" in value)) {
+    return DEFAULT_HISTORY_STATE;
+  }
   if (
-    value &&
-    typeof value === "object" &&
-    "backView" in value &&
-    (value.backView === null ||
-      (typeof value.backView === "string" &&
-        VIEWS.has(value.backView as ShellView)))
+    value.backView === null &&
+    ("backState" in value ? value.backState : null) === null
   ) {
-    const candidateBackState =
-      "backState" in value &&
-      value.backState &&
-      typeof value.backState === "object"
-        ? normalizeShellState(value.backState as ShellUrlState, SHELL_AUTHORITY)
-        : null;
-
-    return {
-      backView: value.backView as ShellView | null,
-      backState: candidateBackState,
-    };
+    return DEFAULT_HISTORY_STATE;
+  }
+  if (
+    typeof value.backView !== "string" ||
+    !VIEWS.has(value.backView as ShellView) ||
+    !("backState" in value) ||
+    !value.backState ||
+    typeof value.backState !== "object" ||
+    Array.isArray(value.backState)
+  ) {
+    return DEFAULT_HISTORY_STATE;
   }
 
-  return DEFAULT_HISTORY_STATE;
+  const backState = value.backState as Record<string, unknown>;
+  const keys = Object.keys(DEFAULT_SHELL_STATE) as (keyof ShellUrlState)[];
+  if (
+    !keys.every((key) =>
+      Array.isArray(DEFAULT_SHELL_STATE[key])
+        ? Array.isArray(backState[key]) &&
+          backState[key].every((item: unknown) => typeof item === "string")
+        : typeof backState[key] === "string" ||
+          (backState[key] === null &&
+            ["cluster", "unit", "doctor", "filterDoctor"].includes(key)),
+    ) ||
+    backState.view !== value.backView
+  ) {
+    return DEFAULT_HISTORY_STATE;
+  }
+
+  const normalized = normalizeShellState(
+    backState as ShellUrlState,
+    SHELL_AUTHORITY,
+  );
+  if (
+    !keys.every(
+      (key) =>
+        JSON.stringify(backState[key]) === JSON.stringify(normalized[key]),
+    )
+  ) {
+    return DEFAULT_HISTORY_STATE;
+  }
+  return { backView: value.backView as ShellView, backState: normalized };
 }
 
 export function createDoctorDrillState(

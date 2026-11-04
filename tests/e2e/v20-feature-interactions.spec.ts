@@ -352,6 +352,8 @@ test("proves draft-only reports, settings, and conversion controls stay local af
   await expect(
     page.getByRole("heading", { name: "Reports", level: 1 }),
   ).toBeVisible();
+  // Route bootstrap may log unavailable governed endpoints; draft actions must not.
+  await page.waitForLoadState("networkidle");
   await resetSideEffects();
 
   await expect(page.locator("#rep-unit")).toBeDisabled();
@@ -369,6 +371,7 @@ test("proves draft-only reports, settings, and conversion controls stay local af
   await expect(
     page.getByRole("heading", { name: "Settings", level: 1 }),
   ).toBeVisible();
+  await page.waitForLoadState("networkidle");
   await resetSideEffects();
 
   await expect(
@@ -386,6 +389,7 @@ test("proves draft-only reports, settings, and conversion controls stay local af
   await expect(
     page.getByRole("heading", { name: "Conversion Analysis", level: 1 }),
   ).toBeVisible();
+  await page.waitForLoadState("networkidle");
   await resetSideEffects();
 
   await page.getByRole("button", { name: "Choose columns" }).click();
@@ -397,7 +401,13 @@ test("proves draft-only reports, settings, and conversion controls stay local af
   await opdBilled.uncheck();
   await page.getByLabel("Name this view").fill("Scoped admission draft");
   await expect(
-    page.getByRole("button", { name: "Save view unavailable" }),
+    page.getByText("Views unavailable. Reload before saving."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save new view" }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Update selected view" }),
   ).toBeDisabled();
   await page.getByRole("button", { name: "Reset (all columns)" }).click();
   await expect(opdBilled).toBeChecked();
@@ -437,6 +447,20 @@ test("resets only route-local draft state on same-view scope changes", async ({
   await page.getByLabel("Name this view").fill("Scope reset draft");
   await page.getByLabel("Scope level").selectOption("group");
   await expect(page).toHaveURL(/view=conversion&scopeLevel=group/);
+  await expect(
+    page.getByRole("heading", { name: "Trendline", level: 2 }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Name this view")).toHaveValue("");
+  await expect(
+    page.getByRole("columnheader", { name: /OPD Billed/i }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Save view unavailable outside an authorized unit or session.",
+    ),
+  ).toBeVisible();
+  await expect(page.locator("#conv-tpl-sel")).toBeDisabled();
+  await page.getByLabel("Scope level").selectOption("unit");
   await expect(
     page.getByRole("heading", { name: "Trendline", level: 2 }),
   ).toBeVisible();

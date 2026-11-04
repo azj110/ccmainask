@@ -1,9 +1,10 @@
 import { useState } from "react";
 import type { ShellUrlState } from "../../../shell/types.js";
 import { SOURCE_PROVEN_TOOLTIP_TEXT } from "../../help-tooltips/source-proven-tooltips.js";
+// ponytail: synthetic sandbox data until real governed sources are wired.
+import { buildSlmDemo, formatCount, formatPct } from "../demo-data.js";
 import type { FeatureModalDefinition } from "../feature-state.js";
 import {
-  EmptyState,
   ReadOnlyMetricCard,
   SectionTitle,
   SurfaceDialog,
@@ -40,10 +41,10 @@ const PERIOD_COLUMNS = [
 ];
 
 export function SlmSurface({ state }: { state: ShellUrlState }) {
-  void state;
   const [modalKey, setModalKey] = useState<
     keyof typeof SLM_MODAL_REGISTRY | null
   >(null);
+  const demo = buildSlmDemo(state);
 
   return (
     <section
@@ -69,6 +70,7 @@ export function SlmSurface({ state }: { state: ShellUrlState }) {
             description="Governed SLM output metrics are not connected in this worktree."
             helpText={card.helpText}
             title={card.title}
+            value={demo.outputs[card.title]}
             tone={
               index === 0 || index === 1 || index === 2
                 ? "teal"
@@ -85,7 +87,16 @@ export function SlmSurface({ state }: { state: ShellUrlState }) {
       <TableShell
         columns={["Metrics", ...PERIOD_COLUMNS]}
         emptyMessage="Governed period-on-period SLM metrics are not connected in this worktree."
-      />
+      >
+        {demo.periodRows.map((row) => (
+          <tr key={row.metric}>
+            <td>{row.metric}</td>
+            {row.values.map((value, index) => (
+              <td key={index}>{value}</td>
+            ))}
+          </tr>
+        ))}
+      </TableShell>
 
       <SectionTitle title="Input Metrics" />
       <div className="surface-slm-actions">
@@ -113,7 +124,16 @@ export function SlmSurface({ state }: { state: ShellUrlState }) {
           ...PERIOD_COLUMNS,
         ]}
         emptyMessage="Governed call-coverage metrics are not connected in this worktree."
-      />
+      >
+        {demo.callCoverageRows.map((row) => (
+          <tr key={row.metric}>
+            <td>{row.metric}</td>
+            {row.values.map((value, index) => (
+              <td key={index}>{value}</td>
+            ))}
+          </tr>
+        ))}
+      </TableShell>
 
       <TableShell
         columns={[
@@ -134,7 +154,16 @@ export function SlmSurface({ state }: { state: ShellUrlState }) {
           "Previous 3",
         ]}
         emptyMessage="Governed conversion split metrics are not connected in this worktree."
-      />
+      >
+        {demo.convertedRows.map((row) => (
+          <tr key={row.metric}>
+            <td>{row.metric}</td>
+            {row.values.map((value, index) => (
+              <td key={index}>{value}</td>
+            ))}
+          </tr>
+        ))}
+      </TableShell>
 
       <SectionTitle title="Detailed SLM Conversion Report" />
       <TableShell
@@ -152,14 +181,41 @@ export function SlmSurface({ state }: { state: ShellUrlState }) {
           "Advised to IP (%)",
         ]}
         emptyMessage="Governed SLM assignee rows are not connected in this worktree."
-      />
+      >
+        {demo.detailRows.map((row) => (
+          <tr key={row.slm}>
+            <td>{row.slm}</td>
+            <td>{formatCount(row.captured)}</td>
+            <td>{formatCount(row.advised)}</td>
+            <td>{formatCount(row.won)}</td>
+            <td>
+              {formatPct(row.advised > 0 ? (row.won / row.advised) * 100 : 0)}
+            </td>
+            <td>{formatCount(row.lost)}</td>
+            <td>
+              {formatPct(row.advised > 0 ? (row.lost / row.advised) * 100 : 0)}
+            </td>
+            <td>{formatCount(row.pipeline)}</td>
+            <td>
+              {formatPct(
+                row.advised > 0 ? (row.pipeline / row.advised) * 100 : 0,
+              )}
+            </td>
+            <td>{formatPct(row.capturePct)}</td>
+            <td>{formatPct(row.advisedToIpPct)}</td>
+          </tr>
+        ))}
+      </TableShell>
 
       <article className="surface-chart-card">
         <h3>Insights</h3>
-        <EmptyState
-          description="Insight narratives that depend on staff performance rows are intentionally withheld in this worktree."
-          title="No data"
-        />
+        {/* ponytail: synthetic sandbox insight until governed narratives exist */}
+        <p>
+          {demo.detailRows[0].slm} leads conversion this period;{" "}
+          {demo.detailRows[demo.detailRows.length - 1].slm} has the largest open
+          pipeline share. Call coverage within 48 hours remains the strongest
+          lever on won leads.
+        </p>
       </article>
 
       <SurfaceDialog

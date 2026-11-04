@@ -1,0 +1,1389 @@
+/* OCTA authenticated transport. No operational fixtures or browser persistence. */
+"use strict";
+(() => {
+  const base = "/uat",
+    api = "/api/octa";
+  let me,
+    payload,
+    generation = 0,
+    controller,
+    current = "command";
+  const settings = new Map();
+  const page = document.querySelector(".page");
+  const notice = document.createElement("div");
+  notice.setAttribute("role", "status");
+  notice.style.cssText = "padding:14px;background:#f1f3f7;color:#334155";
+  page.prepend(notice);
+  const show = (text) => {
+    notice.textContent = text;
+    notice.hidden = !text;
+  };
+  const fail = (e) =>
+    show(
+      e.status === 401
+        ? "Session expired. Sign in again."
+        : e.message || "Data unavailable. Retry.",
+    );
+  async function request(path, options = {}, raw = false) {
+    const mutation = options.method && options.method !== "GET";
+    const r = await fetch(base + path, {
+      credentials: "include",
+      ...options,
+      headers: {
+        ...(mutation
+          ? {
+              "Content-Type": "application/json",
+              "x-aster-csrf": "governed-mutation",
+            }
+          : {}),
+        ...options.headers,
+      },
+    });
+    if (!r.ok) {
+      const e = Object.assign(
+        new Error(
+          r.status === 403
+            ? "Not authorized for this action"
+            : r.status === 409
+              ? "Settings changed. Reload before saving."
+              : "Data unavailable (" + r.status + "). Retry.",
+        ),
+        { status: r.status },
+      );
+      if (r.status === 401) {
+        generation++;
+        controller?.abort();
+        document.querySelectorAll(".view").forEach((v) => v.replaceChildren());
+        document.querySelectorAll("dialog").forEach((d) => d.remove());
+        document.getElementById("modal")?.classList.remove("open");
+        settings.clear();
+        login("Session expired. Sign in again.");
+      }
+      if (raw) {
+        const detail = await r.json().catch(() => ({}));
+        if (typeof detail.error === "string")
+          e.message = "CSV export failed: " + detail.error;
+      }
+      throw e;
+    }
+    return raw ? r : r.status === 204 ? null : r.json();
+  }
+  function element(tag, text, parent, attrs = {}) {
+    const e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    Object.assign(e, attrs);
+    if (tag === "button")
+      e.style.cssText =
+        "padding:7px 12px;margin:6px 6px 6px 0;border:1px solid #dfe4ee;border-radius:6px;background:white;color:#101f4b;cursor:pointer";
+    parent?.append(e);
+    return e;
+  }
+  function modal(title) {
+    document.getElementById("octa-dialog")?.remove();
+    const d = element("dialog", null, document.body, { id: "octa-dialog" });
+    d.style.cssText =
+      "margin:auto;font:14px system-ui;color:#101f4b;width:min(960px,92vw);max-height:85vh;overflow:auto;border:1px solid #dfe4ee;border-radius:12px;padding:24px";
+    element("h2", title, d);
+    element("button", "Close", d, { type: "button", onclick: () => d.close() });
+    d.addEventListener("close", () => d.remove());
+    d.showModal();
+    return d;
+  }
+  function login(message = "Sign in to OCTA") {
+    page.hidden = true;
+    document.getElementById("octa-login")?.remove();
+    const f = element("form", null, document.body, { id: "octa-login" });
+    f.style.cssText =
+      "max-width:380px;margin:15vh auto;padding:30px;background:white;border:1px solid #dfe4ee;border-radius:12px";
+    element("h2", message, f);
+    const field = (label, type, name) => {
+      const l = element("label", label, f);
+      const i = element("input", null, l, {
+        type,
+        name,
+        required: true,
+        autocomplete: name === "username" ? "username" : "current-password",
+      });
+      i.style.cssText =
+        "display:block;width:100%;margin:8px 0 18px;padding:10px";
+      return i;
+    };
+    const username = field("Username", "text", "username"),
+      password = field("Password", "password", "password");
+    const b = element("button", "Sign in", f, { type: "submit" });
+    const error = element("p", "", f);
+    error.setAttribute("role", "alert");
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      b.disabled = true;
+      try {
+        await request("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            username: username.value,
+            password: password.value,
+          }),
+        });
+        password.value = "";
+        location.reload();
+      } catch (e) {
+        error.textContent =
+          e.status === 401 ? "Invalid credentials" : e.message;
+      } finally {
+        b.disabled = false;
+      }
+    };
+  }
+  const viewName = (v) => (v === "command-center" ? "command" : v);
+  const activeView = () => window.OCTA_RENDER?.currentView?.() ?? current;
+  function permitted(v) {
+    return (
+      me?.pages?.map(viewName).includes(v) ||
+      (v === "cluster" && me?.profile.role === "cluster-head") ||
+      (v === "group" && ["cxo", "admin"].includes(me?.profile.role))
+    );
+  }
+  function unitKey() {
+    const name = window.OCTA_RENDER?.filters().unit;
+    const u = me.units.find((u) => u.label === name || u.key === name);
+    if (!u) throw new Error("Choose one authorized unit");
+    return u.key;
+  }
+  function filterQuery(filters) {
+    filters = {
+      ...filters,
+      from: filters.from ?? filters.dateFrom,
+      to: filters.to ?? filters.dateTo,
+    };
+    const q = new URLSearchParams();
+    const name = filters.unit;
+    if (name && !["All", "All units"].includes(name)) {
+      const unit = me.units.find((u) => u.key === name || u.label === name);
+      if (!unit) throw new Error("Unit is not authorized");
+      q.set("unit", unit.key);
+    }
+    const basis = filters.base ?? filters.basis ?? "adv";
+    if (!["adv", "advised", "op"].includes(basis))
+      throw new Error("Invalid basis");
+    q.set("base", basis === "op" ? "op" : "advised");
+    for (const k of ["from", "to", "payor", "casemix", "period"])
+      if (filters[k] != null) q.set(k, String(filters[k]));
+    return q;
+  }
+  function validate(p) {
+    // Quotes are data, not a reason to reject identities: JS/attribute sinks encode them.
+    // ponytail: retain markup/entity/backslash/backtick rejection until every legacy text sink is migrated.
+    const check = (v, path = "payload") => {
+      if (
+        typeof v === "string" &&
+        (/[<`\\]/.test(v) || /&(?:#|[A-Za-z][A-Za-z0-9]+;)/.test(v))
+      ) {
+        if (path.startsWith("payload.reports.momHeaders.") && !/[<]/.test(v))
+          return;
+        if (
+          path.startsWith("payload.meta.viewWindows.") &&
+          !/[<`\\]/.test(v.replace(/<\/?b>/g, ""))
+        )
+          return;
+        throw new Error(
+          "Unsafe legacy template value at " + path + "; data unavailable",
+        );
+      }
+      if (v && typeof v === "object")
+        for (const [k, x] of Object.entries(v)) {
+          if (/[<`\\]/.test(k) || /&(?:#|[A-Za-z][A-Za-z0-9]+;)/.test(k))
+            throw new Error("Unsafe template key; data unavailable");
+          check(x, path + "." + k);
+        }
+    };
+    check(p);
+    if (
+      p?.meta?.schemaVersion !== "v21.1" ||
+      !p.scope?.units?.length ||
+      !p.db ||
+      !p.units
+    )
+      throw new Error("Payload contract unavailable");
+    for (const u of p.scope.units)
+      if (!me.units.some((a) => a.label === u.name || a.key === u.unitId))
+        throw new Error("Payload scope mismatch");
+    return p;
+  }
+  async function refetch(filters = {}) {
+    const id = ++generation;
+    controller?.abort();
+    controller = new AbortController();
+    show("Loading…");
+    document
+      .querySelectorAll(".view")
+      .forEach((v) => (v.style.visibility = "hidden"));
+    try {
+      const p = validate(
+        await request(api + "/payload?" + filterQuery(filters), {
+          signal: controller.signal,
+        }),
+      );
+      if (id !== generation) throw new DOMException("Superseded", "AbortError");
+      payload = p;
+      show("");
+      return p;
+    } catch (e) {
+      if (e.name !== "AbortError") {
+        document.querySelectorAll(".view").forEach((v) => v.replaceChildren());
+        fail(e);
+      }
+      throw e;
+    } finally {
+      if (id === generation)
+        document
+          .querySelectorAll(".view")
+          .forEach((v) => (v.style.visibility = ""));
+    }
+  }
+  const store = {
+    async getItem(key) {
+      if (
+        key !== "octaConvViews" &&
+        typeof me !== "undefined" &&
+        (!me?.profile.admin || !permitted("settings"))
+      )
+        throw new Error("Not authorized for this action");
+      if (!settings.has(key)) {
+        const v = await request(api + "/settings/" + encodeURIComponent(key));
+        if (!Number.isInteger(v.version))
+          throw new Error("Invalid setting version");
+        settings.set(key, v);
+      }
+      return settings.get(key).value;
+    },
+    async setItem(key, value, expectedVersion) {
+      if (
+        key !== "octaConvViews" &&
+        typeof me !== "undefined" &&
+        (!me?.profile.admin || !permitted("settings"))
+      )
+        throw new Error("Not authorized for this action");
+      if (!settings.has(key)) await store.getItem(key);
+      const prior = settings.get(key);
+      const parsed = typeof value === "string" ? JSON.parse(value) : value;
+      try {
+        if (expectedVersion !== undefined && prior.version !== expectedVersion)
+          throw new Error("Setting version changed; reload before approving");
+        const result = await request(
+          api + "/settings/" + encodeURIComponent(key),
+          {
+            method: "PUT",
+            body: JSON.stringify({
+              value: parsed,
+              expectedVersion: prior.version,
+            }),
+          },
+        );
+        const check = await request(
+          api + "/settings/" + encodeURIComponent(key),
+        );
+        if (
+          check.version !== prior.version + 1 ||
+          JSON.stringify(check.value) !== JSON.stringify(parsed) ||
+          result.version !== check.version
+        )
+          throw new Error("Save could not be verified; reload settings");
+        settings.set(key, check);
+        return check.value;
+      } catch (e) {
+        settings.delete(key);
+        throw e;
+      }
+    },
+  };
+  function actionFilters(kind, scope) {
+    const selected = window.OCTA_RENDER.actionFilters?.(kind) || {};
+    // Legacy department selectors display aliases, not proven raw source values.
+    if (Object.hasOwn(selected, "department"))
+      throw new Error(
+        "Department alias selection unavailable. No broader rows requested.",
+      );
+    const filters = { ...window.OCTA_RENDER.filters(), ...selected, ...scope };
+    // Validate the clicked unit before rejecting unsupported subsets; never use the global unit instead.
+    filterQuery(filters);
+    const supported = [
+      "unit",
+      "from",
+      "to",
+      "dateFrom",
+      "dateTo",
+      "payor",
+      "casemix",
+      "base",
+      "basis",
+      "period",
+      "persona",
+      "datePreset",
+      "label",
+      "title",
+      "sub",
+      "total",
+    ];
+    // Only exact legacy labels are aliases; predicates are never evaluated.
+    if (
+      kind === "pipeline" &&
+      filters.age != null &&
+      filters.age !== "" &&
+      filters.age !== "All"
+    ) {
+      const ageSubset = new Map([
+        [">=14 days", "stale"],
+        ["0–14 days", "0-14"],
+        ["15–30 days", "15-30"],
+        ["31–60 days", "31-60"],
+        ["61–89 days", "61-89"],
+      ]).get(filters.age);
+      if (
+        !ageSubset ||
+        (Object.hasOwn(filters, "ageSubset") && filters.ageSubset !== ageSubset)
+      )
+        throw new Error(
+          "Unsupported or conflicting pipeline age selection. No broader rows requested.",
+        );
+      filters.ageSubset = ageSubset;
+      delete filters.age;
+    }
+    if (
+      Object.hasOwn(filters, "ageSubset") &&
+      (kind !== "pipeline" ||
+        !["stale", "0-14", "15-30", "31-60", "61-89", "over30"].includes(
+          filters.ageSubset,
+        ))
+    )
+      throw new Error(
+        "Invalid pipeline age subset. No broader rows requested.",
+      );
+    supported.push("ageSubset", "doctor", "department");
+    if (
+      Object.hasOwn(filters, "department") &&
+      (typeof filters.department !== "string" ||
+        filters.department.length > 200 ||
+        // eslint-disable-next-line no-control-regex -- exact server-side C0 boundary
+        /[\x00-\x1f\x7f]/.test(filters.department))
+    )
+      throw new Error(
+        "Invalid raw department selection. No broader rows requested.",
+      );
+    const unsupported = Object.keys(filters).filter(
+      (k) =>
+        !supported.includes(k) &&
+        filters[k] != null &&
+        filters[k] !== "" &&
+        filters[k] !== "All",
+    );
+    if (unsupported.length)
+      throw new Error(
+        "Selected list/export unavailable for " +
+          (filters.unit || "current scope") +
+          ": " +
+          unsupported.join(", ") +
+          " filtering pending backend support. No broader rows requested.",
+      );
+    return filters;
+  }
+  async function drill(kind, scope = {}) {
+    if (!me.profile.patientDetail)
+      throw new Error("Patient detail is not authorized");
+    if (
+      ![
+        "pipeline",
+        "olderOpen",
+        "lost",
+        "recon",
+        "neverCalled",
+        "calls",
+        "converted",
+      ].includes(kind)
+    )
+      throw new Error("Drill kind unavailable");
+    const filters = actionFilters(kind, scope);
+    if (!filterQuery(filters).has("unit"))
+      throw new Error("Choose one authorized unit for patient detail");
+    if (
+      filters.department !== undefined &&
+      !["pipeline", "olderOpen", "lost"].includes(kind)
+    )
+      throw new Error("Department detail unavailable for this dataset");
+    const d = modal("Patient detail — " + kind);
+    const body = element("div", null, d),
+      next = element("button", "Load more", d, { type: "button" });
+    let pageNo = 1,
+      busy = false;
+    if (
+      me.profile.exportAndEmail &&
+      me.profile.role !== "doctor" &&
+      ["pipeline", "olderOpen", "lost"].includes(kind)
+    ) {
+      const exportStatus = element("p", "", d, { role: "alert" });
+      element("button", "Download CSV (identifiers masked)", d, {
+        type: "button",
+        onclick: () =>
+          exportView(kind, filters).catch((e) => {
+            exportStatus.textContent =
+              e.status === 401 ? "Session expired. Sign in again." : e.message;
+            fail(e);
+          }),
+      });
+    }
+    const load = async () => {
+      if (busy) return;
+      busy = true;
+      next.disabled = true;
+      try {
+        const q = filterQuery(filters);
+        if (filters.ageSubset) q.set("ageSubset", filters.ageSubset);
+        if (filters.doctor) q.set("doctor", filters.doctor);
+        if (filters.department !== undefined)
+          q.set("department", filters.department);
+        q.set("page", String(pageNo));
+        q.set("pageSize", "100");
+        const r = await request(
+          api + "/drill/" + encodeURIComponent(kind) + "?" + q,
+        );
+        if (r.status === "source_unavailable") {
+          element("p", r.reason || "Patient detail source unavailable", body);
+          next.hidden = true;
+          return;
+        }
+        if (
+          !Array.isArray(r.rows) ||
+          r.page !== pageNo ||
+          r.pageSize !== 100 ||
+          typeof r.hasMore !== "boolean"
+        )
+          throw new Error("Drill response unavailable");
+        if (r.status === "partial")
+          element(
+            "p",
+            "Partial data: " +
+              (r.reason || "Some patient detail fields are unavailable"),
+            body,
+            { role: "status" },
+          );
+        table(body, r.columns, r.rows);
+        pageNo++;
+        next.hidden = !r.hasMore;
+        element("p", r.rows.length + " rows loaded", body);
+      } catch (e) {
+        element("p", e.message, body);
+      } finally {
+        busy = false;
+        next.disabled = false;
+      }
+    };
+    next.onclick = load;
+    await load();
+  }
+  function table(parent, columns, rows) {
+    if (!rows.length) {
+      element("p", "No rows for this selection", parent);
+      return;
+    }
+    const keys =
+      Array.isArray(columns) && columns.length
+        ? columns
+        : Array.isArray(rows[0])
+          ? rows[0].map((_, i) => "Column " + (i + 1))
+          : Object.keys(rows[0]);
+    const t = element("table", null, parent);
+    t.className = "data-table";
+    const h = element("tr", null, element("thead", null, t));
+    keys.forEach((k) => element("th", typeof k === "string" ? k : k.label, h));
+    const b = element("tbody", null, t);
+    rows.forEach((row) => {
+      const tr = element("tr", null, b);
+      keys.forEach((k, i) =>
+        element(
+          "td",
+          Array.isArray(row)
+            ? row[i]
+            : (row[typeof k === "string" ? k : k.key] ?? "—"),
+          tr,
+        ),
+      );
+    });
+  }
+  async function doctor(name, options) {
+    const v =
+      document.getElementById("view-doctor") ||
+      element("section", null, document.querySelector("main") || page, {
+        id: "view-doctor",
+        className: "view",
+      });
+    window.OCTA_RENDER.selectView("doctor", options);
+    v.replaceChildren();
+    element("h2", "Doctor", v);
+    if (me.profile.role !== "doctor" && !name) {
+      element("p", "Enter a doctor name to request authorized data.", v);
+      const input = element("input", null, v, { type: "text" });
+      input.setAttribute("aria-label", "Doctor name");
+      element("button", "Load doctor", v, {
+        onclick: () => doctor(input.value.trim()),
+      });
+      return;
+    }
+    element("p", "Loading…", v);
+    try {
+      const q = filterQuery(window.OCTA_RENDER.filters());
+      if (me.profile.role !== "doctor") q.set("name", name);
+      const r = await request(api + "/doctor?" + q);
+      v.replaceChildren();
+      element("h2", r.name || me.profile.doctorName, v);
+      if (!Array.isArray(r.units)) throw new Error("Doctor data unavailable");
+      if (r.status === "source_unavailable")
+        element("p", "Doctor data source unavailable", v);
+      for (const unit of r.units) {
+        element("h3", unit.name, v);
+        for (const [id, metric] of Object.entries(unit.metrics || {})) {
+          const card = element("div", null, v, { className: "ucard neutral" });
+          element("div", id, card, { className: "u-lbl" });
+          if (id === "D4") {
+            element(
+              "div",
+              "Pipeline (0–89 days): " +
+                (metric.value?.volume ?? "Not available"),
+              card,
+            );
+            element("div", "90+ days source-open", card, {
+              className: "u-lbl",
+            });
+            element(
+              "div",
+              metric.value?.olderOpen == null
+                ? "Not available"
+                : String(metric.value.olderOpen),
+              card,
+              { className: "u-val" },
+            );
+            element("p", "Excluded from under-90 pipeline; not Lost", card);
+            // Other roles select a doctor by name, which the drill API does not accept.
+            if (me.profile.role === "doctor")
+              element("button", "View older open leads →", card, {
+                type: "button",
+                onclick: () =>
+                  drill("olderOpen", { unit: unit.name }).catch(fail),
+              });
+          } else
+            element(
+              "div",
+              metric.value == null ? "Not available" : String(metric.value),
+              card,
+              { className: "u-val" },
+            );
+          if (metric.reason) element("p", metric.reason, card);
+        }
+      }
+    } catch (e) {
+      v.replaceChildren();
+      element("p", e.message, v);
+    }
+  }
+  async function compose(to = "", subject = "", body = "", followup = false) {
+    if (!me.profile.exportAndEmail)
+      throw new Error("Messaging is not authorized");
+    const view = activeView();
+    if (!permitted(view)) throw new Error("This page is not authorized");
+    const context = {
+      unitKey: unitKey(),
+      page: view === "command" ? "command-center" : view,
+    };
+    const d = modal(followup ? "Request follow-up" : "Email composer"),
+      f = element("form", null, d);
+    const input = (label, value, multi = false) => {
+      const l = element("label", label, f),
+        e = element(multi ? "textarea" : "input", null, l, { value });
+      e.style.cssText = "display:block;width:100%;margin:8px 0;padding:8px";
+      return e;
+    };
+    const recipients = input("To — one personalized message per recipient", to),
+      cc = input("CC", ""),
+      bcc = input("BCC", ""),
+      sub = input("Subject", subject),
+      text = input("Message", body, true);
+    element("button", followup ? "Request follow-up" : "Send", f, {
+      type: "submit",
+    });
+    const check = followup
+      ? element("button", "Check status", f, { type: "button" })
+      : null;
+    if (check) check.hidden = true;
+    const msg = element(
+      "p",
+      "Recipients must be authorized by the server. Review before sending.",
+      f,
+    );
+    const split = (s) =>
+      s
+        .split(/[;,]/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+    let busy = false,
+      attempted = false,
+      requestId;
+    if (check)
+      check.onclick = async () => {
+        if (busy) return;
+        busy = true;
+        check.disabled = true;
+        try {
+          const r = await request(api + "/followups");
+          const record = r.followups?.find(
+            (x) => x.id === me.userId + "-" + requestId,
+          );
+          msg.textContent =
+            record &&
+            record.unitKey === context.unitKey &&
+            record.page === context.page
+              ? record.deliveryStatus === "sent"
+                ? "Saved — delivery confirmed by server."
+                : record.deliveryStatus === "pending"
+                  ? "Saved — delivery pending. Check status later."
+                  : record.deliveryStatus === "failed"
+                    ? "Saved — delivery failed. Do not resend automatically."
+                    : "Saved — delivery unavailable or unconfirmed. Do not resend automatically."
+              : "Follow-up status unavailable. Do not resend; check with an administrator.";
+        } catch (e) {
+          msg.textContent =
+            e.status === 401
+              ? "Session expired. Sign in again."
+              : "Follow-up status unavailable. Do not resend; check later.";
+        } finally {
+          busy = false;
+          check.disabled = false;
+        }
+      };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (busy || attempted) return;
+      const addresses = split(recipients.value);
+      if (
+        !addresses.length ||
+        (followup && addresses.length !== 1) ||
+        !sub.value.trim() ||
+        !text.value.trim()
+      ) {
+        msg.textContent = "Recipient, subject and message are required";
+        return;
+      }
+      busy = true;
+      d.querySelectorAll("button,input,textarea").forEach(
+        (e) => (e.disabled = true),
+      );
+      const prevent = (e) => e.preventDefault();
+      d.addEventListener("cancel", prevent);
+      try {
+        const messages = addresses.map((address) => ({
+          ...context,
+          to: [address],
+          cc: split(cc.value),
+          bcc: split(bcc.value),
+          subject: sub.value,
+          body: text.value,
+        }));
+        if (followup) requestId = crypto.randomUUID();
+        attempted = true;
+        const r = await request(
+          api + "/actions/" + (followup ? "followup" : "email"),
+          {
+            method: "POST",
+            body: JSON.stringify(
+              followup ? { ...messages[0], requestId } : { messages },
+            ),
+          },
+        );
+        if (followup || r.results?.every((x) => x.status === "sent"))
+          f.onsubmit = (e) => e.preventDefault();
+        msg.textContent = followup
+          ? "Checking saved follow-up status…"
+          : r.results?.every((x) => x.status === "sent")
+            ? "Sent"
+            : "Send status could not be confirmed. Do not resend automatically.";
+      } catch (e) {
+        msg.textContent =
+          followup && attempted
+            ? "Checking saved follow-up status…"
+            : attempted
+              ? "Send status unavailable. Do not resend automatically."
+              : e.message;
+      } finally {
+        if (followup && attempted) {
+          check.hidden = false;
+          busy = false;
+          await check.onclick();
+        } else {
+          d.querySelectorAll("button,input,textarea").forEach(
+            (e) => (e.disabled = false),
+          );
+          if (attempted)
+            f.querySelectorAll("button").forEach((e) => (e.disabled = true));
+          busy = false;
+        }
+        d.removeEventListener("cancel", prevent);
+      }
+    };
+  }
+  async function exportView(kind, scope = {}) {
+    if (!me.profile.exportAndEmail || me.profile.role === "doctor")
+      throw new Error("Export is not authorized");
+    if (!["pipeline", "olderOpen", "lost"].includes(kind))
+      throw new Error(
+        "Download unavailable for this dataset/format. XLSX and PDF are not supported.",
+      );
+    const filters = actionFilters(kind, scope);
+    const q = filterQuery(filters);
+    if (!q.has("unit"))
+      throw new Error("Choose one authorized unit for CSV export");
+    const body = {
+      format: "csv",
+      kind,
+      unitKey: q.get("unit"),
+      from: q.get("from"),
+      to: q.get("to"),
+      payor: q.get("payor") || "All",
+      casemix: q.get("casemix") || "All",
+      base: q.get("base"),
+      patientDetail: false,
+      ...(filters.doctor ? { doctor: filters.doctor } : {}),
+      ...(filters.ageSubset ? { ageSubset: filters.ageSubset } : {}),
+      ...(filters.department !== undefined
+        ? { department: filters.department }
+        : {}),
+    };
+    show("Preparing server CSV…");
+    const r = await request(
+      api + "/actions/export",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+      true,
+    );
+    const status = r.headers.get("X-Export-Source-Status"),
+      consistency = r.headers.get("X-Export-Consistency");
+    if (
+      !r.headers.get("Content-Type")?.startsWith("text/csv") ||
+      !["available", "partial"].includes(status) ||
+      r.headers.get("X-Export-Pagination") !== "complete" ||
+      !consistency?.trim()
+    )
+      throw new Error(
+        "CSV unavailable: missing or unsupported source consistency metadata",
+      );
+    const warning =
+      (status === "partial"
+        ? "Partial data: " +
+          (r.headers.get("X-Export-Reason") ||
+            "Some source fields are unavailable; this is not a complete clinical record.") +
+          " "
+        : "") +
+      (consistency === "source-offset-not-snapshot"
+        ? "Source-offset pagination is not a snapshot; rows may change during export. "
+        : "Server consistency: " +
+          consistency +
+          ". Snapshot isolation and source feed completeness are not verified by this UI. ") +
+      "Patient identifiers are masked. " +
+      (kind === "lost"
+        ? "Dates filter consultation dates, not loss-event dates."
+        : "Current source-open cohort (" +
+          (kind === "pipeline" ? "0–89" : "90+") +
+          " days); report dates are not applied, including dates in the filename.");
+    show(warning);
+    if (!window.confirm(warning + "\nDownload CSV?")) return;
+    const url = URL.createObjectURL(await r.blob());
+    const a = element("a", null, document.body, {
+      href: url,
+      download:
+        "octa-" +
+        kind +
+        "-" +
+        body.unitKey +
+        "-" +
+        body.from +
+        "-" +
+        body.to +
+        ".csv",
+    });
+    try {
+      a.click();
+    } finally {
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  }
+  async function reports() {
+    const d = modal("Saved / shared reports"),
+      list = element("div", null, d),
+      f = element("form", null, d);
+    const field = (label, type = "text") => {
+      const l = element("label", label, f);
+      const e = element("input", null, l, { type });
+      e.style.cssText = "display:block;margin:8px 0;padding:8px";
+      return e;
+    };
+    const name = field("Report name"),
+      shared = field("Share within authorized unit", "checkbox");
+    const cadence = element("select", null, f);
+    cadence.setAttribute("aria-label", "Schedule");
+    ["None", "daily", "weekly"].forEach((x) =>
+      element("option", x, cadence, { value: x }),
+    );
+    const hour = field("Hour (IST)", "number");
+    hour.min = "0";
+    hour.max = "23";
+    hour.value = "8";
+    const weekday = field("Weekday (0 Sunday–6 Saturday)", "number");
+    weekday.min = "0";
+    weekday.max = "6";
+    weekday.value = "1";
+    const recipients = field("Scheduled recipients (comma separated)");
+    const save = element("button", "Save current report configuration", f, {
+        type: "submit",
+      }),
+      message = element(
+        "p",
+        "Schedules are server-managed; saving is not proof of delivery.",
+        f,
+      );
+    const refresh = async () => {
+      const r = await request(api + "/reports");
+      if (!Array.isArray(r.reports)) throw new Error("Reports unavailable");
+      list.replaceChildren();
+      r.reports.forEach((report) => {
+        const row = element("div", null, list);
+        element(
+          "span",
+          report.name +
+            " · " +
+            (report.shared ? "Shared" : "Private") +
+            " · " +
+            report.unitKey,
+          row,
+        );
+        element("button", "Apply", row, {
+          type: "button",
+          onclick: async () => {
+            try {
+              const fresh = await request(api + "/reports");
+              const item = fresh.reports.find((x) => x.id === report.id);
+              if (!item) throw new Error("Report no longer available");
+              const filter = item.definition?.filters;
+              if (!filter || !me.units.some((u) => u.key === item.unitKey))
+                throw new Error("Report scope not authorized");
+              const p = await refetch(filter);
+              await OCTA_RENDER(p, { view: "reports" });
+              d.close();
+            } catch (e) {
+              message.textContent = e.message;
+            }
+          },
+        });
+      });
+      return r;
+    };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!name.value.trim()) {
+        message.textContent = "Name required";
+        return;
+      }
+      save.disabled = true;
+      try {
+        const schedule =
+          cadence.value === "None"
+            ? null
+            : {
+                cadence: cadence.value,
+                hour: Number(hour.value),
+                ...(cadence.value === "weekly"
+                  ? { weekday: Number(weekday.value) }
+                  : {}),
+                recipients: recipients.value
+                  .split(",")
+                  .map((x) => x.trim())
+                  .filter(Boolean),
+              };
+        const result = await request(api + "/reports", {
+          method: "POST",
+          body: JSON.stringify({
+            name: name.value,
+            unitKey: unitKey(),
+            shared: shared.checked,
+            definition: {
+              filters:
+                filterQuery(OCTA_RENDER.filters()) &&
+                Object.fromEntries(filterQuery(OCTA_RENDER.filters())),
+            },
+            schedule,
+          }),
+        });
+        const check = await refresh();
+        if (!check.reports.some((r) => r.id === result.report?.id))
+          throw new Error("Saved report could not be verified");
+        message.textContent = "Saved and verified";
+      } catch (e) {
+        message.textContent = e.message;
+      } finally {
+        save.disabled = false;
+      }
+    };
+    try {
+      await refresh();
+    } catch (e) {
+      message.textContent = e.message;
+    }
+  }
+  function hooks() {
+    const original = window.go;
+    const originalNav = window.navTo;
+    window.go = (view, options) => {
+      if (!permitted(view)) {
+        show("This page is not authorized");
+        return;
+      }
+      current = view;
+      return view === "doctor"
+        ? doctor(options?.name, options)
+        : original(view, options);
+    };
+    window.navTo = (v) => {
+      if (!permitted(v)) return window.go(v, { noPush: true });
+      return originalNav(v);
+    };
+    const drillMap = {
+      openReconModal: "recon",
+      openLostModal: "lost",
+      openNeverCalled: "neverCalled",
+      openPipeDetail: "pipeline",
+      openOlderOpen: "olderOpen",
+    };
+    Object.entries(drillMap).forEach(
+      ([fn, kind]) =>
+        (window[fn] = (scope = {}) =>
+          drill(
+            kind,
+            typeof scope === "string" ? { unit: scope } : scope,
+          ).catch(fail)),
+    );
+    window.openStaleDrill = (unit) =>
+      drill("pipeline", { unit, ageSubset: "stale" }).catch(fail);
+    window.openModal = (key) => {
+      const kind = {
+        reconcile: "recon",
+        leadlost: "lost",
+        slmcalls: "calls",
+        slmconv: "converted",
+        pipefull: "pipeline",
+      }[key];
+      return drill(
+        kind || "recon",
+        kind ? {} : { unsupportedSelection: key || "Unknown selection" },
+      ).catch(fail);
+    };
+    [
+      "emailOwner",
+      "emailComplianceSLM",
+      "workNowStale",
+      "emailReconList",
+      "emailLostList",
+      "emailMissedCaptures",
+      "emailAdvDoctor",
+      "emailNeverCalled",
+      "testException",
+      "emailStaleList",
+      "emailAllHco",
+      "emailHcoDirect",
+    ].forEach(
+      (fn) =>
+        (window[fn] = () =>
+          compose("", "OCTA action — " + activeView(), "").catch(fail)),
+    );
+    window.sendMail = (to, subject, body) =>
+      compose(to, subject, body).catch(fail);
+    window.emailSpoc = (unit, subject, body) =>
+      compose(
+        payload.scope.units.find((u) => u.name === unit)?.spoc || "",
+        subject,
+        body,
+      ).catch(fail);
+    window.OCTA.sendLeads = () =>
+      compose("", "OCTA follow-up", "", true).catch(fail);
+    [
+      "downloadConvReport",
+      "downloadCustomReport",
+      "exportReportXLS",
+      "exportMomXLS",
+      "downloadOppReport",
+    ].forEach((fn) => (window[fn] = () => exportView().catch(fail)));
+    window.downloadPipeUhid = (scope = {}) =>
+      exportView("pipeline", scope).catch(fail);
+    window.downloadOlderOpen = (scope = {}) =>
+      exportView("olderOpen", scope).catch(fail);
+    window.downloadLostList = (scope = {}) =>
+      exportView("lost", scope).catch(fail);
+    window.downloadCustomPDF = () => exportView("pdf").catch(fail);
+    const oldSet = window.setPersona;
+    window.setPersona = (p) => {
+      if (p !== persona()) return;
+      return oldSet(p);
+    };
+  }
+  function persona() {
+    return me.profile.role === "cxo"
+      ? "group"
+      : me.profile.role === "cluster-head"
+        ? "cluster"
+        : "unit";
+  }
+  async function boot() {
+    try {
+      show("Loading session…");
+      const session = await request("/auth/session");
+      if (!session.principal) {
+        login();
+        return;
+      }
+      me = await request(api + "/me");
+      if (!Array.isArray(me.pages) || !me.units?.length)
+        throw new Error("No OCTA access assigned");
+      window.OCTA_PRINCIPAL = session.principal;
+      window.OCTA_PROFILE = me.profile;
+      payload = await refetch();
+      window.OCTA_PAYLOAD = payload;
+      await new Promise((resolve, reject) => {
+        element("script", null, document.body, {
+          src: base + "/octa/octa-app.js",
+          onload: resolve,
+          onerror: () => reject(new Error("Application unavailable")),
+        });
+      });
+      hooks();
+      const landing = viewName(me.landing);
+      current = landing;
+      await window.OCTA_RENDER(payload, {
+        persona: persona(),
+        view: landing === "doctor" ? "command" : landing,
+        render: landing !== "doctor",
+        refetch,
+      });
+      if (landing === "doctor") await doctor();
+      document.querySelectorAll(".nav-btn").forEach((b) => {
+        const v =
+          b.dataset.v ||
+          b.getAttribute("onclick")?.match(/['"]([^'"]+)['"]/)?.[1];
+        b.hidden = !permitted(v);
+      });
+      const brand = document.querySelector(".mh-brand span");
+      if (brand) brand.textContent = payload.scope.homeUnit;
+      const menu = element(
+        "div",
+        null,
+        document.querySelector(".mh-title-row"),
+      );
+      element("span", me.displayName + " · " + me.profile.role, menu);
+      element("button", "Sign out", menu, {
+        onclick: async () => {
+          try {
+            await request("/auth/logout", { method: "POST", body: "{}" });
+            location.reload();
+          } catch (e) {
+            fail(e);
+          }
+        },
+      });
+      show("");
+    } catch (e) {
+      if (e.status !== 401) fail(e);
+    }
+  }
+  window.OCTA = {
+    request,
+    store,
+    canAccessSettings: () => !!me?.profile.admin && permitted("settings"),
+    refetch,
+    drill,
+    compose,
+    exportView,
+    reports,
+  };
+  let staffRequest = 0;
+  async function staffDirectory() {
+    const root = document.getElementById("staff-directory");
+    if (!root || !me?.profile.admin || !permitted("settings")) return;
+    const requestId = ++staffRequest;
+    root.replaceChildren();
+    const status = element("p", "Loading staff directory…", root);
+    status.setAttribute("role", "status");
+    try {
+      const { users } = await request(api + "/users");
+      if (
+        !root.isConnected ||
+        requestId !== staffRequest ||
+        !permitted("settings")
+      )
+        return;
+      root.replaceChildren(status);
+      status.textContent = users.length ? "" : "No staff accounts found.";
+      element("button", "Refresh directory", root, {
+        type: "button",
+        onclick: staffDirectory,
+      });
+      const table = element("table", null, root);
+      const header = element("tr", null, element("thead", null, table));
+      ["User", "Role", "Units", "Pages", "Status", ""].forEach((name) =>
+        element("th", name, header),
+      );
+      const body = element("tbody", null, table);
+      users.forEach((record) => {
+        const row = element("tr", null, body);
+        [
+          record.displayName + " (" + record.userId + ")",
+          record.role,
+          record.unitKeys?.join(", ") || record.clusterKey || "All units",
+          record.pages?.join(", ") || "Role default",
+          record.disabled ? "Disabled" : "Enabled",
+        ].forEach((value) => element("td", value, row));
+        element("button", "Edit", element("td", null, row), {
+          type: "button",
+          onclick: () => editStaff(record, status),
+        });
+      });
+    } catch (e) {
+      if (requestId !== staffRequest) return;
+      status.textContent = e.message;
+      element("button", "Retry", root, {
+        type: "button",
+        onclick: staffDirectory,
+      });
+    }
+  }
+  window.OCTA.staffDirectory = staffDirectory;
+  let historyRequest = 0;
+  async function targetHistory(cursor) {
+    const root = document.getElementById("target-history");
+    if (!root || !me?.profile.admin || !permitted("settings")) return;
+    const id = ++historyRequest;
+    const status =
+      root.querySelector('[role="status"]') || element("p", "", root);
+    status.setAttribute("role", "status");
+    const more = root.querySelector("button");
+    if (more) more.disabled = true;
+    status.textContent = "Loading target history…";
+    try {
+      const page = await request(
+        api +
+          "/settings/targets/history" +
+          (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+      );
+      if (id !== historyRequest || !root.isConnected || !permitted("settings"))
+        return;
+      if (page.key !== "targets" || !Array.isArray(page.versions))
+        throw new Error("Invalid target history");
+      if (!cursor) root.replaceChildren(status);
+      else more?.remove();
+      const list = root.querySelector("ol") || element("ol", null, root);
+      for (const item of page.versions) {
+        const state = item.approval?.state ?? item.approval;
+        const approval =
+          state === "approved"
+            ? "approved"
+            : state === "revoked"
+              ? "revoked"
+              : "not recorded";
+        element(
+          "li",
+          "Version " +
+            String(item.version ?? "unknown") +
+            " · " +
+            String(item.updatedBy ?? "unknown actor") +
+            " · " +
+            String(item.updatedAt ?? "unknown time") +
+            " · " +
+            approval,
+          list,
+        );
+      }
+      status.textContent = page.versions.length
+        ? "Target history loaded."
+        : cursor
+          ? "No more target versions."
+          : "No target versions recorded.";
+      if (page.nextCursor)
+        element("button", "Load more history", root, {
+          type: "button",
+          onclick: () => targetHistory(page.nextCursor),
+        });
+    } catch (e) {
+      if (id !== historyRequest || !root.isConnected) return;
+      status.textContent = e.message;
+      if (more) more.disabled = false;
+      else
+        element("button", "Retry history", root, {
+          type: "button",
+          onclick: () => targetHistory(cursor),
+        });
+    }
+  }
+  window.OCTA.targetHistory = targetHistory;
+  function editStaff(record, status) {
+    if (!me?.profile.admin || !permitted("settings")) return;
+    const dialog = modal(
+      "Edit " + record.userId + " · version " + record.version,
+    );
+    const form = element("form", null, dialog);
+    const field = (label, value, type = "text") => {
+      const wrapper = element("label", label + " ", form);
+      const input = element("input", null, wrapper, {
+        type,
+        value: value || "",
+      });
+      return input;
+    };
+    const name = field("Display name", record.displayName);
+    name.required = true;
+    const email = field("Email", record.email, "email");
+    const roleLabel = element("label", "Role ", form);
+    const role = element("select", null, roleLabel);
+    const roles = [
+      "admin",
+      "cxo",
+      "cluster-head",
+      "unit-head",
+      "ops-head",
+      "opd-manager",
+      "slm-head",
+      "finance",
+      "slm",
+      "coordinator",
+      "unit-user",
+      "doctor",
+    ];
+    roles
+      .filter((r) => (r === "admin") === (record.role === "admin"))
+      .forEach((r) => {
+        const option = element("option", r, role, { value: r });
+        option.selected = r === record.role;
+      });
+    const clusterLabel = element("label", "Cluster ", form);
+    const cluster = element("select", null, clusterLabel);
+    element("option", "None", cluster, { value: "" });
+    me.clusters.forEach((c) => {
+      const option = element("option", c.label, cluster, { value: c.key });
+      option.selected = c.key === record.clusterKey;
+    });
+    const doctor = field("Doctor name", record.doctorName);
+    const checks = (title, entries, selected) => {
+      const box = element("fieldset", null, form);
+      element("legend", title, box);
+      return entries.map(([key, label]) => {
+        const wrapper = element("label", label + " ", box);
+        return [
+          key,
+          element("input", null, wrapper, {
+            type: "checkbox",
+            checked: selected.includes(key),
+          }),
+        ];
+      });
+    };
+    const units = checks(
+      "Units",
+      me.units.map((u) => [u.key, u.label]),
+      record.unitKeys || [],
+    );
+    const pageKeys = [
+      "command-center",
+      "compliance",
+      "conversion",
+      "advised",
+      "pipeline",
+      "slm",
+      "reports",
+      "doctor",
+      "settings",
+    ];
+    const pages = checks(
+      "Pages (ticks only narrow role access)",
+      pageKeys
+        .filter((p) => p !== "settings" || record.role === "admin")
+        .map((p) => [p, p]),
+      record.pages || pageKeys,
+    );
+    const disabled = field("Disabled", "", "checkbox");
+    disabled.checked = !!record.disabled;
+    const message = element("p", "", form);
+    message.setAttribute("role", "status");
+    const save = element("button", "Save changes", form, { type: "submit" });
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (save.disabled) return;
+      const user = {
+        role: role.value,
+        displayName: name.value.trim(),
+        disabled: disabled.checked,
+      };
+      if (email.value.trim()) user.email = email.value.trim();
+      const chosenUnits = units
+        .filter(([, input]) => input.checked)
+        .map(([key]) => key);
+      if (chosenUnits.length) user.unitKeys = chosenUnits;
+      if (cluster.value) user.clusterKey = cluster.value;
+      if (doctor.value.trim()) user.doctorName = doctor.value.trim();
+      user.pages = pages
+        .filter(([, input]) => input.checked)
+        .map(([key]) => key);
+      if (
+        (role.value === "cluster-head" && !user.clusterKey) ||
+        (!["admin", "cxo", "cluster-head"].includes(role.value) &&
+          !chosenUnits.length) ||
+        (role.value === "doctor" && !user.doctorName)
+      ) {
+        message.textContent =
+          "Select the required cluster, units or doctor name for this role.";
+        return;
+      }
+      save.disabled = true;
+      message.textContent = "Saving…";
+      try {
+        await request(api + "/users/" + encodeURIComponent(record.userId), {
+          method: "PUT",
+          body: JSON.stringify({ user, expectedVersion: record.version }),
+        });
+        dialog.close();
+        status.textContent = "Saved. Refreshing staff directory…";
+        await staffDirectory();
+      } catch (e) {
+        message.textContent =
+          e.status === 409
+            ? "Version stale: another admin changed this account. Close and reload the directory before editing."
+            : e.message;
+      } finally {
+        save.disabled = false;
+      }
+    };
+    dialog.showModal();
+  }
+  document.addEventListener("octa:rendered", () => {
+    const root = document.getElementById("view-reports");
+    if (
+      root &&
+      !root.querySelector("[data-saved-reports]") &&
+      permitted("reports")
+    ) {
+      const b = element("button", "Saved / shared reports", root, {
+        onclick: () => reports().catch(fail),
+      });
+      b.dataset.savedReports = "true";
+    }
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    if (e.reason?.name === "AbortError") return;
+    e.preventDefault();
+    fail(e.reason);
+  });
+  boot();
+})();

@@ -146,18 +146,18 @@ No micro-frontends, SSR, Redux, custom component library, Redis, Kubernetes, or 
 
 Create a new restricted Redshift schema, `aster_cc`. Start with views over existing `care` sources; materialize only page queries that miss performance targets.
 
-| Governed subject | Current source | Required treatment |
-|---|---|---|
-| OP billed/consults | `care.opvisit` | Deduplicate at approved encounter/consult grain; normalize unit, doctor, date, case type. |
-| OCTA capture/advice/lost/pipeline | `care.opd_captured_ultimate` | Enforce rank/filter rules once; resolve impossible flag combinations; preserve lead grain. |
-| Admissions/OP→IP | `care.admission_report` | Normalize facility; exclude OPP only where contract requires. Recovered no-ER parity rule excludes `admission_from = EMERGENCY`, `AdmissionFrom_OPD = EMERGENCY`, and populated `ernumber`; validate casing/nulls/source values before canonical SQL. |
-| Revenue/procedure/ancillary | `care.master` | Aggregate billing lines before encounter metrics; never count raw lines as patients. |
-| ER | `care.erfootfall_new` | Normalize ER encounter grain and location; map ER→IP explicitly. |
-| Raw CarePro service/ticket data | `care.octa_care` | Quarantine from production metric path until zero-row discrepancy and grain are resolved. |
-| Doctor/specialty | `care.doc`, PBIX `doc_dep1` | Effective-dated crosswalk; fail duplicate active mappings. |
-| ARPD/value | `care.arpd` | Unit + department mapping; approved currency/scaling only. |
-| Date | `care.date_dim` | IST calendar, explicit inclusive/exclusive boundaries, fiscal fields if used. |
-| Payor/unit | PBIX `Payor_Ref`, `unit`, source labels | Governed effective-dated `dim_payor` and `dim_org`; preserve aliases. |
+| Governed subject                  | Current source                          | Required treatment                                                                                                                                                                                                                                    |
+| --------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OP billed/consults                | `care.opvisit`                          | Deduplicate at approved encounter/consult grain; normalize unit, doctor, date, case type.                                                                                                                                                             |
+| OCTA capture/advice/lost/pipeline | `care.opd_captured_ultimate`            | Enforce rank/filter rules once; resolve impossible flag combinations; preserve lead grain.                                                                                                                                                            |
+| Admissions/OP→IP                  | `care.admission_report`                 | Normalize facility; exclude OPP only where contract requires. Recovered no-ER parity rule excludes `admission_from = EMERGENCY`, `AdmissionFrom_OPD = EMERGENCY`, and populated `ernumber`; validate casing/nulls/source values before canonical SQL. |
+| Revenue/procedure/ancillary       | `care.master`                           | Aggregate billing lines before encounter metrics; never count raw lines as patients.                                                                                                                                                                  |
+| ER                                | `care.erfootfall_new`                   | Normalize ER encounter grain and location; map ER→IP explicitly.                                                                                                                                                                                      |
+| Raw CarePro service/ticket data   | `care.octa_care`                        | Quarantine from production metric path until zero-row discrepancy and grain are resolved.                                                                                                                                                             |
+| Doctor/specialty                  | `care.doc`, PBIX `doc_dep1`             | Effective-dated crosswalk; fail duplicate active mappings.                                                                                                                                                                                            |
+| ARPD/value                        | `care.arpd`                             | Unit + department mapping; approved currency/scaling only.                                                                                                                                                                                            |
+| Date                              | `care.date_dim`                         | IST calendar, explicit inclusive/exclusive boundaries, fiscal fields if used.                                                                                                                                                                         |
+| Payor/unit                        | PBIX `Payor_Ref`, `unit`, source labels | Governed effective-dated `dim_payor` and `dim_org`; preserve aliases.                                                                                                                                                                                 |
 
 Minimum serving objects:
 
@@ -449,19 +449,19 @@ Production is **NO-GO** if any applies:
 
 ## 12. Main risks and mitigations
 
-| Risk | Mitigation |
-|---|---|
-| PBIX DAX, HTML values, and business definitions disagree | Product-truth order + per-ID ledger + fixed-period parity + sign-off. |
-| `master` billing lines multiply encounters/revenue | Aggregate to approved grain before joins; cardinality tests. |
-| Doctor/department mappings are ambiguous | Effective-dated crosswalk; reject duplicate active mappings; Unknown bucket. |
-| Multi-source refreshes produce inconsistent funnels | Dependency-set freshness and partial-load quarantine. |
-| Synthetic units are mistaken for live | Only `dim_org` approved units appear; synthetic fixtures clearly isolated. |
-| Frontend/API duplicate rule logic | One shared rules package; backend persisted output authoritative; golden fixtures. |
-| Filter drift between card/chart/drill/export | One typed filter snapshot reused in query key, API, drill, action, and export. |
-| PHI leaks through detail/export/email | Minimum necessary fields, distinct permission, no-store, server export, audit, recipient IDs. |
-| Dashboard workload harms ETL/Redshift | Curated aggregates, query limits/timeouts, WLM separation, measured materialization. |
-| Existing AWS session/state assumptions are wrong | Read-only inventory after approved browser reauth before infrastructure decisions. |
-| Big-bang rewrite loses behavior | Hitech vertical slice, interaction ledger, route-by-route visual/E2E migration. |
+| Risk                                                     | Mitigation                                                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| PBIX DAX, HTML values, and business definitions disagree | Product-truth order + per-ID ledger + fixed-period parity + sign-off.                         |
+| `master` billing lines multiply encounters/revenue       | Aggregate to approved grain before joins; cardinality tests.                                  |
+| Doctor/department mappings are ambiguous                 | Effective-dated crosswalk; reject duplicate active mappings; Unknown bucket.                  |
+| Multi-source refreshes produce inconsistent funnels      | Dependency-set freshness and partial-load quarantine.                                         |
+| Synthetic units are mistaken for live                    | Only `dim_org` approved units appear; synthetic fixtures clearly isolated.                    |
+| Frontend/API duplicate rule logic                        | One shared rules package; backend persisted output authoritative; golden fixtures.            |
+| Filter drift between card/chart/drill/export             | One typed filter snapshot reused in query key, API, drill, action, and export.                |
+| PHI leaks through detail/export/email                    | Minimum necessary fields, distinct permission, no-store, server export, audit, recipient IDs. |
+| Dashboard workload harms ETL/Redshift                    | Curated aggregates, query limits/timeouts, WLM separation, measured materialization.          |
+| Existing AWS session/state assumptions are wrong         | Read-only inventory after approved browser reauth before infrastructure decisions.            |
+| Big-bang rewrite loses behavior                          | Hitech vertical slice, interaction ledger, route-by-route visual/E2E migration.               |
 
 ---
 

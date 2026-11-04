@@ -14,9 +14,11 @@ function renderView(
     | "slm"
     | "reports"
     | "settings",
+  petEnabled = false,
 ) {
   return renderToStaticMarkup(
     <FeatureSurfaceOutlet
+      petEnabled={petEnabled}
       state={{
         ...createDefaultShellState(REFERENCE_NOW),
         view,
@@ -35,7 +37,8 @@ describe("FeatureSurfaceOutlet", () => {
     expect(html).toContain("Coordinator Compliance Report");
     expect(html).toContain("Capture, not billed");
     expect(html).toContain("Billed, not captured");
-    expect(html).toContain("Not configured");
+    // ponytail: synthetic sandbox values replace "Not configured".
+    expect(html).toContain("Sandbox");
     expect(html).toContain("Department drill unavailable");
   });
 
@@ -51,6 +54,8 @@ describe("FeatureSurfaceOutlet", () => {
     expect(html).toContain('role="tablist"');
     expect(html).toContain('aria-labelledby="page-title"');
     expect(html).toContain('role="tabpanel"');
+    expect(html).not.toContain("Conversion - PET-CT");
+    expect(renderView("conversion", true)).toContain("Conversion - PET-CT");
   });
 
   it("renders the authoritative advised shell hierarchy and service cards", () => {
@@ -62,6 +67,8 @@ describe("FeatureSurfaceOutlet", () => {
     expect(html).toContain("Top 5 Diagnosis");
     expect(html).toContain("OP to IP");
     expect(html).toContain("OP to Pharmacy");
+    expect(html).not.toContain("OP to PET-CT");
+    expect(renderView("advised", true)).toContain("OP to PET-CT");
   });
 
   it("renders the authoritative pipeline shell hierarchy and detail entry points", () => {

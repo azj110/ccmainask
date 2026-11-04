@@ -1,0 +1,451 @@
+{
+  "meta": {
+    "schemaVersion": "v21.1",
+    "asOf": "2026-11-02T06:00:00+05:30",
+    "today": "2026-11-02",
+    "window": {
+      "from": "2026-11-01",
+      "to": "2026-11-02",
+      "label": "Contract test window"
+    },
+    "slmWindow": { "label": "Contract test SLM window" },
+    "kpiEndMonth": 10,
+    "monthLabels": [
+      "Nov 25",
+      "Dec 25",
+      "Jan 26",
+      "Feb 26",
+      "Mar 26",
+      "Apr 26",
+      "May 26",
+      "MTD"
+    ],
+    "momCols": [
+      "MTD",
+      "May 2026",
+      "Apr 2026",
+      "Mar 2026",
+      "Feb 2026",
+      "Jan 2026",
+      "Dec 2025",
+      "Nov 2025"
+    ],
+    "periodBuckets": {
+      "QoQ": ["Q3 FY25", "Q4 FY25", "Q1 FY26", "Q2 FY26"],
+      "YoY": ["FY 2024", "FY 2025", "FY 2026"]
+    },
+    "viewWindows": {}
+  },
+  "scope": {
+    "homeUnit": "Contract test unit",
+    "homeCluster": "Contract cluster",
+    "clusters": [
+      { "name": "Contract cluster", "units": ["Contract test unit"] }
+    ],
+    "units": [
+      {
+        "name": "Contract test unit",
+        "services": [],
+        "spoc": "",
+        "opsHead": "",
+        "unitId": "test-unit"
+      }
+    ]
+  },
+  "db": {
+    "compliance": {
+      "billed": 0,
+      "captured": 0,
+      "rate": 0,
+      "depts": [],
+      "coordinators": [],
+      "coordTotal": { "billed": 0, "captured": 0, "rate": 0 },
+      "emrOctaSplit": { "octa": 0, "emr": 0 },
+      "deptDoctors": {
+        "Cardiology": [],
+        "Neurology": [],
+        "Obstetrics & Gynaecology": [],
+        "Orthopaedics": [],
+        "Pulmonology": [],
+        "Neurosurgery": [],
+        "Urology & Renal Transplant": [],
+        "Medical Oncology": [],
+        "General Surgery": [],
+        "Nephrology": [],
+        "Ophthalmology": [],
+        "Endocrinology": [],
+        "Dermatology": [],
+        "Cardiothoracic & Vascular Surgery": [],
+        "Surgical Oncology": []
+      },
+      "trend": { "labels": [], "capture": [] },
+      "recon": {
+        "capNotBilled": { "vol": 0, "leak": 0, "rows": [] },
+        "billedNotCap": { "vol": 0, "rows": [] }
+      }
+    },
+    "conversion": {
+      "cards": {
+        "billed": 0,
+        "captured": 0,
+        "capPct": 0,
+        "advised": 0,
+        "advPct": 0,
+        "admitted": 0,
+        "convPct": 0,
+        "pipeline": 0,
+        "hisAdm": 0,
+        "opip": 0,
+        "revenue": 0
+      },
+      "opdRevenueL": 0,
+      "pipelineValueL": 0,
+      "attribution": { "tracked": 0, "his": 0, "pct": 0 },
+      "depts": [],
+      "cardiologyDoctors": [],
+      "leadLost": {
+        "vol": 0,
+        "pct": 0,
+        "valueLacs": 0,
+        "window": "Test fixture",
+        "reasons": [],
+        "rows": []
+      },
+      "moveHospital": { "vol": 0, "rows": [] },
+      "leadSourceBlank": true,
+      "trend": { "labels": [], "advIP": [], "opipER": [], "opipNoER": [] }
+    },
+    "pipeline": {
+      "vol": 0,
+      "valueLacs": 0,
+      "avgAge": 0,
+      "window": "Test fixture",
+      "ageBuckets": [],
+      "stale": { "count": 0, "pct": 0, "over1mo": 0 },
+      "estimate": { "yes": 0, "no": 0 },
+      "challenges": [],
+      "slmRows": [],
+      "slmTotal": { "vol": 0, "valLacs": 0, "avgAge": 0 },
+      "fullDetail": [],
+      "staleHot": []
+    },
+    "slm": {
+      "window": "Test fixture",
+      "cards": {
+        "captured": 0,
+        "capPct": 0,
+        "advised": 0,
+        "advPct": 0,
+        "won": 0,
+        "wonPct": 0,
+        "lost": 0,
+        "lostPct": 0,
+        "pipe": 0,
+        "pipePct": 0,
+        "pipeVal": 0
+      },
+      "monthly": {
+        "labels": [],
+        "rxCapture": [],
+        "advIP": [],
+        "opipER": [],
+        "opipNoER": []
+      },
+      "callCoverage": {
+        "labels": [],
+        "done": [],
+        "donePct": [],
+        "notAttempted": [],
+        "naPct": [],
+        "attemptedNC": []
+      },
+      "converted": {
+        "labels": [],
+        "inorganic": [],
+        "organic": [],
+        "fuPerConv": 0
+      },
+      "report": [],
+      "jethulaLDrill": [],
+      "reportTotal": {
+        "captured": 0,
+        "advised": 0,
+        "won": 0,
+        "wonPct": 0,
+        "lost": 0,
+        "lostPct": 0,
+        "pipe": 0,
+        "pipePct": 0,
+        "rxCap": 0
+      },
+      "notAttempted": { "vol": 0 },
+      "callDrill": [],
+      "convertedRows": []
+    }
+  },
+  "cmdKpis": [
+    {
+      "key": "compliance",
+      "label": "Compliance %",
+      "series": [12, 34, 56],
+      "target": 95,
+      "targetLabel": "Benchmark",
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "red",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "targetApproved": false,
+      "adv": null
+    },
+    {
+      "key": "advrate",
+      "label": "Advised %",
+      "series": [12, 34, 56],
+      "target": 9,
+      "targetLabel": "Benchmark",
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "green",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "targetApproved": false,
+      "adv": null
+    },
+    {
+      "key": "opip",
+      "label": "OP to IP %",
+      "series": [12, 34, 56],
+      "target": 12,
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "amber",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "adv": null,
+      "targetApproved": false
+    },
+    {
+      "key": "opp",
+      "label": "OP to OPP %",
+      "series": [12, 34, 56],
+      "target": 10,
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "amber",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "adv": null,
+      "targetApproved": false
+    },
+    {
+      "key": "pet",
+      "label": "OP to PET %",
+      "series": [12, 34, 56],
+      "target": 1.2,
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "teal",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "adv": null,
+      "targetApproved": false
+    },
+    {
+      "key": "ct",
+      "label": "OP to CT %",
+      "series": [12, 34, 56],
+      "target": 6,
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "amber",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "adv": null,
+      "targetApproved": false
+    },
+    {
+      "key": "mri",
+      "label": "OP to MRI %",
+      "series": [12, 34, 56],
+      "target": 4,
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "amber",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "adv": null,
+      "targetApproved": false
+    },
+    {
+      "key": "linac",
+      "label": "OP to LINAC %",
+      "series": [12, 34, 56],
+      "target": 0.8,
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "teal",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "adv": null,
+      "targetApproved": false
+    },
+    {
+      "key": "pharm",
+      "label": "OP to Pharmacy %",
+      "series": [12, 34, 56],
+      "target": 70,
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "amber",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "adv": null,
+      "targetApproved": false
+    },
+    {
+      "key": "lab",
+      "label": "OP to Lab %",
+      "series": [12, 34, 56],
+      "target": 55,
+      "best": "Contract test unit",
+      "bestVal": 56,
+      "accent": "amber",
+      "nav": "",
+      "info": "Explicit test fixture",
+      "adv": null,
+      "targetApproved": false
+    }
+  ],
+  "cmdMom": { "Admission": [["Capture", [95, 98, 90, 93, 91, 74, 78, 72]]] },
+  "focus": {},
+  "diag": {},
+  "advised": {
+    "services": [],
+    "detail": {},
+    "dxConstant": [],
+    "deptBestUnit": {},
+    "doctorDirectory": { "unit": [], "cluster": [], "group": [] }
+  },
+  "opp": { "cards": {}, "depts": [], "leak": [], "trend": { "labels": [] } },
+  "linac": null,
+  "deptEcon": {},
+  "metricOwners": {},
+  "metricInsights": {},
+  "reports": {
+    "momHeaders": [
+      "Department",
+      "Doctor",
+      "Nov'25 Adv-Adm",
+      "Dec'25 Adv-Adm",
+      "Jan'26 Adv-Adm",
+      "Feb'26 Adv-Adm",
+      "Mar'26 Adv-Adm",
+      "Apr'26 Adv-Adm",
+      "May'26 Adv-Adm",
+      "Jun'26 Adv-Adm",
+      "Jul'26 Adv-Adm",
+      "Apr'26-Jul'26(1-4) Adv-Adm Converted",
+      "OPD Billed",
+      "OPD Captured",
+      "Compliance %",
+      "Advised from Captured",
+      "Advised %",
+      "Admitted from Advised",
+      "Admitted (HIS)",
+      "OP To IP Conv %",
+      "Pipeline",
+      "Pipeline %",
+      "Pipeline Value (Lacs)",
+      "Lost Leads",
+      "Lost %",
+      "Wayforward cases",
+      "Revenue",
+      "Pipeline Remarks"
+    ],
+    "momData": [],
+    "flash": []
+  },
+  "units": {
+    "Contract test unit": {
+      "ruleInput": {
+        "window": "Test fixture",
+        "billed": 2941,
+        "captured": 1969,
+        "advisedN": 98,
+        "trackedAdmits": 26,
+        "hisAdmits": 199,
+        "convPct": 0.26530000000000004,
+        "opipWithER": 0.102,
+        "pipelineOpenN": 358,
+        "pipelineValueL": 640.74,
+        "pipelineWindowN": 68,
+        "ageBuckets": [
+          ["0–14 days", 208],
+          ["15–30 days", 113],
+          ["31–60 days", 37],
+          ["61–90 days", 0]
+        ],
+        "staleN": 160,
+        "over1moN": 37,
+        "estimateYes": 10,
+        "challenges": [
+          ["No decision yet", 179],
+          ["Not marked", 76],
+          ["Surgery date set", 35],
+          ["Awaiting test results", 24],
+          ["Awaiting TPA approvals", 12],
+          ["Financial constraints", 11],
+          ["Under MM", 8],
+          ["Contact unavailable", 7],
+          ["Estimate pending", 6]
+        ],
+        "pockets": [],
+        "deptConv": [],
+        "reconCapNotBilled": { "n": 148, "valueL": 1.3095 },
+        "reconBilledNotCap": { "n": 1109 },
+        "overCaptureRows": [],
+        "complianceSeries": [95, 98, 90, 93, 91, 74, 78, 72],
+        "complianceLabels": [
+          "Nov 25",
+          "Dec 25",
+          "Jan 26",
+          "Feb 26",
+          "Mar 26",
+          "Apr 26",
+          "May 26",
+          "MTD Jul"
+        ],
+        "advIPSeries": [72.8, 70.04, 70.21, 69.96, 74.39, 75.1, 72.51, 61.81],
+        "lost": { "n": 136, "valueL": 232.62, "byDeptSample": [] },
+        "moveHospitalN": 7,
+        "slmReport": [],
+        "inorganicShare": 0.91,
+        "fuPerConv": 1,
+        "neverAttSeriesPct": [37, 21, 14, 11, 15],
+        "neverAttN": 61,
+        "neverAttTotal": 419,
+        "neverAttERShare": 0.5,
+        "leadSourceBlank": true,
+        "services": null,
+        "incentiveConfigured": false
+      },
+      "matrix": { "compliance": { "op": 0.67, "adv": 0.67 } },
+      "staleLeads": []
+    }
+  },
+  "scopes": {
+    "Contract cluster": { "kpiSeries": {} },
+    "Group": { "kpiSeries": {} }
+  },
+  "config": {
+    "engine": {},
+    "statusBands": { "on": 95, "watch": 80 },
+    "diagCfg": {},
+    "matrixBudgets": {},
+    "admPctTarget": null,
+    "revTargetMult": null
+  },
+  "settings": { "users": [], "exceptions": {}, "octaConvViews": [] },
+  "doctor": null
+}

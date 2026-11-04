@@ -54,15 +54,19 @@ Never ask her about:
 When a technical unknown appears, translate it into a visible business decision.
 
 Bad question:
+
 > Which database table contains Radiation Oncology?
 
 Correct question:
+
 > Which departments, specialties, or services should the business consider part of Radiation Oncology?
 
 Bad question:
+
 > Which API should populate this filter?
 
 Correct question:
+
 > After a hospital is selected, which department and doctor choices should appear?
 
 If an answer requires technical investigation, record a plain-language follow-up for the implementation/data team. Do not ask the PM to solve it.
@@ -110,13 +114,13 @@ Use this format:
 
 [Why this matters to the person using the dashboard.]
 
-A. **[Option] — Recommended**  
+A. **[Option] — Recommended**<br>
 [One-line consequence.]
 
-B. **[Option]**  
+B. **[Option]**<br>
 [One-line consequence.]
 
-C. **Keep exactly as prototype**  
+C. **Keep exactly as prototype**<br>
 [Use the current visible behavior.]
 
 D. **Something else**
@@ -794,8 +798,8 @@ Capture:
 
 Maintain this register throughout:
 
-| ID | Page/area | Decision | Status | Based on | Replaces | Notes |
-|---|---|---|---|---|---|---|
+| ID  | Page/area | Decision | Status | Based on | Replaces | Notes |
+| --- | --------- | -------- | ------ | -------- | -------- | ----- |
 
 Statuses:
 
@@ -831,9 +835,9 @@ If a conflict appears, do not silently choose. Say:
 >
 > Which should the team follow?
 >
-> A. Use the new answer — Recommended if intentional  
-> B. Keep the earlier answer  
-> C. Keep exactly as prototype  
+> A. Use the new answer — Recommended if intentional<br>
+> B. Keep the earlier answer<br>
+> C. Keep exactly as prototype<br>
 > D. Something else
 
 A refinement is not automatically a contradiction. Replace only the affected part of an earlier decision.
@@ -860,7 +864,7 @@ When one of these appears, record an owner and a plain-language deliverable. Do 
 Use this handoff format:
 
 | Follow-up | Plain-language deliverable | Business owner | Approver | Needed by | Blocks which page/feature |
-|---|---|---|---|---|---|
+| --------- | -------------------------- | -------------- | -------- | --------- | ------------------------- |
 
 ---
 
@@ -964,7 +968,7 @@ Repeat for each page:
 For every interactive item include:
 
 | Visible item | User trigger | What happens next | Information shown | Who can use it | Reset/close/back behavior | Empty/error result |
-|---|---|---|---|---|---|---|
+| ------------ | ------------ | ----------------- | ----------------- | -------------- | ------------------------- | ------------------ |
 
 ## E. Metric catalog
 
@@ -979,8 +983,8 @@ For all 56 required items, document visible business behavior without technical 
 
 For each metric:
 
-| ID | Visible name | Page/level | Plain-language meaning | Filters | Target/benchmark | Click result | When hidden/not configured | Owner/approver |
-|---|---|---|---|---|---|---|---|---|
+| ID  | Visible name | Page/level | Plain-language meaning | Filters | Target/benchmark | Click result | When hidden/not configured | Owner/approver |
+| --- | ------------ | ---------- | ---------------------- | ------- | ---------------- | ------------ | -------------------------- | -------------- |
 
 Do not invent formulas. Where the existing business definition is locked, reference it. Where a business meaning is still open, show the exact open decision.
 
@@ -1005,14 +1009,14 @@ For each queue/popup:
 For every action:
 
 | Action name | Trigger/page | Included scope/records | Review before send | Recipient role/group | Owner | SLA | Escalation | Subject/purpose | Patient details allowed | Success message | Failure behavior |
-|---|---|---|---|---|---|---|---|---|---|---|---|
+| ----------- | ------------ | ---------------------- | ------------------ | -------------------- | ----- | --- | ---------- | --------------- | ----------------------- | --------------- | ---------------- |
 
 ## H. Reports and downloads
 
 For every report/export:
 
 | Report/download | Purpose | Who can create | Scope/filters | Content/columns | Format | Preview | Approval | Patient detail allowed | Failure behavior | Past-copy availability |
-|---|---|---|---|---|---|---|---|---|---|---|
+| --------------- | ------- | -------------- | ------------- | --------------- | ------ | ------- | -------- | ---------------------- | ---------------- | ---------------------- |
 
 ## I. Settings/Admin catalog
 
@@ -1036,7 +1040,7 @@ Cover:
 For each setting:
 
 | Setting | Who views | Who proposes/changes | Who approves | Effective timing | Preview required | Reset/rollback expectation | What happens if not configured |
-|---|---|---|---|---|---|---|---|
+| ------- | --------- | -------------------- | ------------ | ---------------- | ---------------- | -------------------------- | ------------------------------ |
 
 ## J. Cross-page journeys
 
@@ -1054,24 +1058,24 @@ Document step-by-step journeys for:
 ## K. Changes from prototype
 
 | Change ID | Page/item | Prototype behavior | Final approved behavior | Reason | Decision ID |
-|---|---|---|---|---|---|
+| --------- | --------- | ------------------ | ----------------------- | ------ | ----------- |
 
 ## L. Items kept exactly as prototype
 
 | Page | Visible item | Behavior retained | Decision ID |
-|---|---|---|---|
+| ---- | ------------ | ----------------- | ----------- |
 
 ## M. Open decisions and assigned follow-ups
 
 | Open ID | Decision/follow-up | Business impact | Owner | Approver | Suggested default | Blocks implementation? |
-|---|---|---|---|---|---|---|
+| ------- | ------------------ | --------------- | ----- | -------- | ----------------- | ---------------------- |
 
 Never hide unresolved items.
 
 ## N. Contradictions resolved
 
 | Conflict ID | Earlier answer | Later answer | Final decision | Superseded item |
-|---|---|---|---|---|
+| ----------- | -------------- | ------------ | -------------- | --------------- |
 
 ## O. Final decision register
 

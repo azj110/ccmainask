@@ -10,7 +10,13 @@ import {
 } from "@aster/contracts";
 import type { FormEvent } from "react";
 import { FeatureSurfaceOutlet } from "./features/v20-surfaces/FeatureSurfaceOutlet.js";
+// ponytail: synthetic sandbox targets until a governed target config source exists.
+import { DEMO_TARGETS } from "./features/v20-surfaces/demo-data.js";
+import { resolveConversionSavedViewScope } from "./features/v20-surfaces/conversion-saved-view.js";
+import { resolveServiceWindowScope } from "./features/v20-surfaces/service-window.js";
 import { AppShell } from "./shell/AppShell.js";
+import { getPetEligibleUnits } from "./shell/capabilities.js";
+import { stagePath } from "./shell/stage-path.js";
 import {
   createAuthorizedShellAuthority,
   getAccessibleViews,
@@ -85,6 +91,14 @@ export type AppRuntimeSnapshot = {
     isSubmitting: boolean;
   };
   summary: SummarySnapshot;
+  pet?:
+    | { status: "idle" | "loading" }
+    | {
+        status: "success";
+        principal: Principal;
+        selection: string;
+        enabledScopeKeys: string[];
+      };
 };
 
 type RuntimeDependencies = {
@@ -149,19 +163,85 @@ const INITIAL_SNAPSHOT: AppRuntimeSnapshot = {
   summary: {
     status: "idle",
   },
+  pet: { status: "idle" },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function parsePrincipalEnvelope(payload: unknown): Principal | null {
+function petUnitScopeKey(
+  orgId: string,
+  clusterId: string,
+  unitId: string,
+): string {
+  return JSON.stringify([orgId, clusterId, unitId]);
+}
+
+function petSelection(state: ShellUrlState): string {
+  return JSON.stringify([
+    state.view,
+    state.scopeLevel,
+    state.cluster,
+    state.unit,
+  ]);
+}
+
+function isApprovedPetResponse(
+  payload: unknown,
+  orgId: string,
+  clusterId: string,
+  unitId: string,
+): payload is { enabled: boolean } {
+  if (
+    !isRecord(payload) ||
+    Object.keys(payload).length !== 2 ||
+    typeof payload.enabled !== "boolean" ||
+    !isRecord(payload.scope)
+  )
+    return false;
+  return (
+    Object.keys(payload.scope).length === 3 &&
+    payload.scope.orgId === orgId &&
+    payload.scope.clusterId === clusterId &&
+    payload.scope.unitId === unitId
+  );
+}
+
+function parsePrincipalEnvelope(
+  payload: unknown,
+  authority: ShellAuthority,
+): Principal | null {
   if (!isRecord(payload) || Object.keys(payload).length !== 1) {
     return null;
   }
 
   const principalResult = PrincipalSchema.safeParse(payload.principal);
-  return principalResult.success ? principalResult.data : null;
+  if (!principalResult.success) return null;
+  const principal = principalResult.data;
+  if (
+    authority.group.id === "nonclinical" &&
+    ((principal.roleId !== "nonclinical-admin" &&
+      principal.roleId !== "nonclinical-viewer") ||
+      principal.scope.admin !== (principal.roleId === "nonclinical-admin") ||
+      new Set(principal.permissions).size !== (principal.scope.admin ? 2 : 1) ||
+      !principal.permissions.includes("dashboard.read") ||
+      principal.scope.admin !== principal.permissions.includes("admin.write") ||
+      principal.scope.authorizedUnits.length !== 1 ||
+      principal.scope.authorizedUnits[0]?.orgId !== "nonclinical" ||
+      principal.scope.authorizedUnits[0]?.clusterId !== "sandbox" ||
+      principal.scope.authorizedUnits[0]?.unitId !== "unit-1" ||
+      principal.scope.patientDetail ||
+      principal.scope.phiExport ||
+      principal.scope.reportIds.length > 0 ||
+      principal.scope.exportIds.length > 0 ||
+      (principal.scope.actionIds?.length ?? 0) > 0 ||
+      principal.permissions.some(
+        (permission) => !["dashboard.read", "admin.write"].includes(permission),
+      ))
+  )
+    return null;
+  return principal;
 }
 
 function buildSessionExpiredSnapshot(
@@ -275,7 +355,9 @@ function buildOperationalSummaryRequest(
     unitId: state.unit,
     query,
     requestKey: `${state.view}|${state.scopeLevel}|${state.cluster}|${state.unit}|${state.period}|${state.from}|${state.to}|${query.payorIds.join(",")}|${query.payorGroupIds.join(",")}|${query.caseMix}`,
-    url: `/api/units/${encodeURIComponent(state.unit)}/operational-summary?${searchParams.toString()}`,
+    url: stagePath(
+      `/api/units/${encodeURIComponent(state.unit)}/operational-summary?${searchParams.toString()}`,
+    ),
   };
 }
 
@@ -479,10 +561,12 @@ function getMetricDisplay(
 function SummaryContent({
   shellState,
   summary,
+  petEnabled,
   onRetry,
 }: {
   shellState: ShellUrlState;
   summary: SummarySnapshot;
+  petEnabled: boolean;
   onRetry?: () => void;
 }) {
   if (shellState.view !== "overview") {
@@ -603,7 +687,7 @@ function SummaryContent({
         ).map((metricId) => {
           const metric = metricsById.get(metricId);
 
-          if (!metric) {
+          if (!metric || (metricId === "U15" && !petEnabled)) {
             return null;
           }
 
@@ -629,7 +713,7 @@ function SummaryContent({
                 </div>
                 <div>
                   <dt>Target</dt>
-                  <dd>Not configured</dd>
+                  <dd>{DEMO_TARGETS[metricId] ?? "Not configured"}</dd>
                 </div>
               </dl>
               <p>{display.note}</p>
@@ -765,6 +849,7 @@ export type AppScreenProps = {
   onSubmitLogin?: (event: FormEvent<HTMLFormElement>) => void;
   onLogout?: () => void;
   onRetrySummary?: () => void;
+  onPetCapabilitySaved?: () => void;
 };
 
 export function AppScreen({
@@ -783,6 +868,7 @@ export function AppScreen({
   onSubmitLogin,
   onLogout,
   onRetrySummary,
+  onPetCapabilitySaved,
 }: AppScreenProps) {
   if (runtimeSnapshot.auth.status === "bootstrapping") {
     return <BootstrapScreen />;
@@ -809,16 +895,62 @@ export function AppScreen({
     authority,
     runtimeSnapshot.auth.principal,
   );
-  const availableViews = getAccessibleViews(runtimeSnapshot.auth.principal);
+  const availableViews = getAccessibleViews(
+    runtimeSnapshot.auth.principal,
+    authority,
+  );
+  const approvedUnits =
+    runtimeSnapshot.pet?.status === "success" &&
+    runtimeSnapshot.pet.principal === runtimeSnapshot.auth.principal &&
+    runtimeSnapshot.pet.selection === petSelection(effectiveShellState)
+      ? new Set(runtimeSnapshot.pet.enabledScopeKeys)
+      : new Set<string>();
+  const petAuthority: ShellAuthority = {
+    ...scopedAuthority,
+    clusters: scopedAuthority.clusters.map((cluster) => ({
+      ...cluster,
+      units: cluster.units.map((unit) => ({
+        ...unit,
+        petEnabled: approvedUnits.has(
+          petUnitScopeKey(scopedAuthority.group.id, cluster.id, unit.id),
+        ),
+      })),
+    })),
+  };
+  const petEnabled =
+    getPetEligibleUnits(effectiveShellState, petAuthority).length > 0;
   const contentOverride =
     effectiveShellState.view === "overview" ? (
       <SummaryContent
         onRetry={onRetrySummary}
         shellState={effectiveShellState}
         summary={runtimeSnapshot.summary}
+        petEnabled={effectiveShellState.scopeLevel === "unit" && petEnabled}
       />
     ) : effectiveShellState.view !== "doctor" ? (
-      <FeatureSurfaceOutlet state={effectiveShellState} />
+      <FeatureSurfaceOutlet
+        state={effectiveShellState}
+        nonclinical={authority.group.id === "nonclinical"}
+        petEnabled={petEnabled}
+        savedViewScope={
+          runtimeSnapshot.auth.principal.permissions.includes("dashboard.read")
+            ? resolveConversionSavedViewScope(
+                effectiveShellState,
+                scopedAuthority.group.id,
+                runtimeSnapshot.auth.principal.scope.authorizedUnits,
+              )
+            : null
+        }
+        ownerUserId={runtimeSnapshot.auth.principal.userId}
+        onStateChange={onStateChange}
+        serviceWindowScope={resolveServiceWindowScope(
+          effectiveShellState,
+          scopedAuthority.group.id,
+          runtimeSnapshot.auth.principal.scope.authorizedUnits,
+        )}
+        onSessionExpired={onRetrySession}
+        onPetCapabilitySaved={onPetCapabilitySaved}
+      />
     ) : undefined;
   const liveWindow =
     effectiveShellState.view === "overview" &&
@@ -831,7 +963,7 @@ export function AppScreen({
 
   return (
     <AppShell
-      authority={scopedAuthority}
+      authority={petAuthority}
       availableViews={availableViews}
       contentOverride={contentOverride}
       historyState={historyState}
@@ -860,6 +992,10 @@ export class AppRuntime {
   private shellState: ShellUrlState | null = null;
 
   private summaryAbortController: AbortController | null = null;
+
+  private petAbortController: AbortController | null = null;
+
+  private activePetRequestId = 0;
 
   private activeSummaryRequestId = 0;
 
@@ -914,8 +1050,10 @@ export class AppRuntime {
 
     const authGeneration = this.activeAuthOperationGeneration + 1;
     this.activeAuthOperationGeneration = authGeneration;
+    this.abortPetRequest();
     this.snapshot = {
       ...this.snapshot,
+      pet: { status: "idle" },
       auth: {
         status: "bootstrapping",
         message: null,
@@ -928,7 +1066,7 @@ export class AppRuntime {
     this.emit();
 
     try {
-      const response = await this.fetchImpl("/auth/session", {
+      const response = await this.fetchImpl(stagePath("/auth/session"), {
         credentials: "include",
         method: "GET",
       });
@@ -971,7 +1109,10 @@ export class AppRuntime {
         return;
       }
 
-      const principal = parsePrincipalEnvelope(await response.json());
+      const principal = parsePrincipalEnvelope(
+        await response.json(),
+        this.authority,
+      );
 
       if (authGeneration !== this.activeAuthOperationGeneration) {
         return;
@@ -1003,6 +1144,7 @@ export class AppRuntime {
         },
       };
       this.emit();
+      void this.refreshPet();
       await this.refreshSummary();
     } catch {
       if (authGeneration !== this.activeAuthOperationGeneration) {
@@ -1088,7 +1230,7 @@ export class AppRuntime {
     this.emit();
 
     try {
-      const response = await this.fetchImpl("/auth/login", {
+      const response = await this.fetchImpl(stagePath("/auth/login"), {
         method: "POST",
         credentials: "include",
         headers: {
@@ -1127,7 +1269,10 @@ export class AppRuntime {
         return;
       }
 
-      const principal = parsePrincipalEnvelope(await response.json());
+      const principal = parsePrincipalEnvelope(
+        await response.json(),
+        this.authority,
+      );
 
       if (authGeneration !== this.activeAuthOperationGeneration) {
         return;
@@ -1171,6 +1316,7 @@ export class AppRuntime {
         },
       };
       this.emit();
+      void this.refreshPet();
       await this.refreshSummary();
     } catch {
       if (authGeneration !== this.activeAuthOperationGeneration) {
@@ -1237,6 +1383,7 @@ export class AppRuntime {
   private purgeLogout(authGeneration: number): void {
     this.activeAuthOperationGeneration = authGeneration;
     this.abortSummaryRequest();
+    this.abortPetRequest();
     this.snapshot = {
       auth: {
         status: "unauthenticated",
@@ -1264,9 +1411,12 @@ export class AppRuntime {
     }
 
     try {
-      const response = await this.fetchImpl("/auth/logout", {
+      const response = await this.fetchImpl(stagePath("/auth/logout"), {
         method: "POST",
         credentials: "include",
+        ...(this.authority.group.id === "nonclinical"
+          ? { headers: { "x-aster-csrf": "governed-mutation" } }
+          : {}),
       });
 
       if (
@@ -1321,11 +1471,143 @@ export class AppRuntime {
       return;
     }
 
+    void this.refreshPet();
     await this.refreshSummary();
   }
 
   async retrySummary(): Promise<void> {
     await this.refreshSummary();
+  }
+
+  async refreshPetCapabilities(): Promise<void> {
+    await this.refreshPet();
+  }
+
+  private async refreshPet(): Promise<void> {
+    this.abortPetRequest();
+    const principal =
+      this.snapshot.auth.status === "authenticated"
+        ? this.snapshot.auth.principal
+        : null;
+    if (
+      !principal ||
+      !this.shellState ||
+      this.authority.group.id === "nonclinical" ||
+      !principal.permissions.includes("dashboard.read")
+    ) {
+      this.snapshot = { ...this.snapshot, pet: { status: "idle" } };
+      this.emit();
+      return;
+    }
+    const state = normalizeShellStateForPrincipal(
+      this.shellState,
+      this.authority,
+      principal,
+    );
+    const authority = createAuthorizedShellAuthority(this.authority, principal);
+    const units =
+      state.scopeLevel === "doctor"
+        ? []
+        : authority.clusters.flatMap((cluster) =>
+            cluster.units
+              .filter(
+                (unit) =>
+                  state.scopeLevel === "group" ||
+                  (state.scopeLevel === "cluster" &&
+                    cluster.id === state.cluster) ||
+                  (state.scopeLevel === "unit" &&
+                    cluster.id === state.cluster &&
+                    unit.id === state.unit),
+              )
+              .map((unit) => ({
+                orgId: authority.group.id,
+                clusterId: cluster.id,
+                unitId: unit.id,
+              })),
+          );
+    const selection = petSelection(state);
+    if (units.length === 0) {
+      this.snapshot = { ...this.snapshot, pet: { status: "idle" } };
+      this.emit();
+      return;
+    }
+    const controller = new AbortController();
+    const requestId = ++this.activePetRequestId;
+    this.petAbortController = controller;
+    this.snapshot = { ...this.snapshot, pet: { status: "loading" } };
+    this.emit();
+    try {
+      const responses = await Promise.all(
+        units.map(async ({ orgId, clusterId, unitId }) => {
+          const query = new URLSearchParams({ orgId, clusterId });
+          const response = await this.fetchImpl(
+            stagePath(
+              `/api/v1/capabilities/pet/${encodeURIComponent(unitId)}?${query}`,
+            ),
+            {
+              credentials: "include",
+              method: "GET",
+              signal: controller.signal,
+            },
+          );
+          if (response.status === 401) {
+            if (
+              !controller.signal.aborted &&
+              requestId === this.activePetRequestId &&
+              this.snapshot.auth.status === "authenticated" &&
+              this.snapshot.auth.principal === principal
+            ) {
+              this.abortSummaryRequest();
+              this.abortPetRequest();
+              this.snapshot = {
+                ...buildSessionExpiredSnapshot(this.snapshot.login),
+                pet: { status: "idle" },
+              };
+              this.emit();
+            }
+            throw new Error("PET session expired");
+          }
+          if (response.status !== 200) throw new Error("PET unavailable");
+          const payload: unknown = await response.json();
+          if (!isApprovedPetResponse(payload, orgId, clusterId, unitId))
+            throw new Error("PET response mismatch");
+          return {
+            scopeKey: petUnitScopeKey(orgId, clusterId, unitId),
+            enabled: payload.enabled,
+          };
+        }),
+      );
+      if (
+        controller.signal.aborted ||
+        requestId !== this.activePetRequestId ||
+        this.snapshot.auth.status !== "authenticated" ||
+        this.snapshot.auth.principal !== principal
+      )
+        return;
+      this.snapshot = {
+        ...this.snapshot,
+        pet: {
+          status: "success",
+          principal,
+          selection,
+          enabledScopeKeys: responses
+            .filter((response) => response.enabled)
+            .map((response) => response.scopeKey),
+        },
+      };
+      this.emit();
+    } catch {
+      if (controller.signal.aborted || requestId !== this.activePetRequestId)
+        return;
+      this.snapshot = { ...this.snapshot, pet: { status: "idle" } };
+      this.emit();
+    }
+  }
+
+  private abortPetRequest(): void {
+    this.petAbortController?.abort();
+    this.petAbortController = null;
+    this.activePetRequestId += 1;
   }
 
   private async refreshSummary(): Promise<void> {
@@ -1353,7 +1635,9 @@ export class AppRuntime {
         ...this.snapshot,
         summary:
           this.shellState.view === "overview"
-            ? { status: "forbidden", reason: "forbidden_scope" }
+            ? this.authority.group.id === "nonclinical"
+              ? { status: "error", code: "data_unavailable" }
+              : { status: "forbidden", reason: "forbidden_scope" }
             : { status: "idle" },
       };
       this.emit();
@@ -1390,7 +1674,11 @@ export class AppRuntime {
 
       if (response.status === 401) {
         this.abortSummaryRequest();
-        this.snapshot = buildSessionExpiredSnapshot(this.snapshot.login);
+        this.abortPetRequest();
+        this.snapshot = {
+          ...buildSessionExpiredSnapshot(this.snapshot.login),
+          pet: { status: "idle" },
+        };
         this.emit();
         return;
       }

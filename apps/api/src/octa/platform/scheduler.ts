@@ -1,0 +1,342 @@
+import { MailUnavailableError } from "./smtp.js";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { deps, escapeHtml, istParts, type Item } from "./store.js";
+import {
+  authorizedRecipients,
+  listUsers,
+  OctaUserSchema,
+  userSk,
+  userUnits,
+  USERS_PK,
+} from "./users.js";
+
+const DAY = 86_400_000;
+export const REPORTS_PK = "OCTA#REPORTS";
+export const FOLLOWUPS_PK = "OCTA#FOLLOWUPS";
+
+export const ScheduleSchema = z
+  .object({
+    cadence: z.enum(["daily", "weekly"]),
+    /** 0 = Sunday (IST). Required for weekly. */
+    weekday: z.number().int().min(0).max(6).optional(),
+    /** IST hour at/after which the report is sent. */
+    hour: z.number().int().min(0).max(23).default(8),
+    recipients: z.array(z.string().email().max(254)).min(1).max(50),
+  })
+  .strict()
+  .refine((s) => s.cadence === "daily" || s.weekday !== undefined, {
+    message: "weekday required",
+  });
+
+export type Report = {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  unitKey: string;
+  shared: boolean;
+  definition: unknown;
+  schedule?: z.infer<typeof ScheduleSchema>;
+  lastSentDate?: string;
+};
+export type FollowUp = {
+  id: string;
+  requesterUserId: string;
+  page?: string;
+  deliveryStatus: "pending" | "sent" | "failed" | "uncertain";
+  requesterEmail: string;
+  to: string[];
+  slmHeadEmails: string[];
+  unitKey: string;
+  subject: string;
+  createdAt: string;
+  nudgedAt?: string;
+  escalatedAt?: string;
+  closedAt?: string;
+};
+
+/** The data lane must inject an approved renderer; never substitute fabricated data or a ready link. */
+export const reportRenderer: {
+  render: (report: Report) => Promise<{
+    html: string;
+    attachments?: { filename: string; contentType: string; content: string }[];
+  }>;
+} = {
+  render: async () => {
+    throw new Error("report renderer unavailable");
+  },
+};
+
+/** Durable occurrence claims are separate from success markers and survive report edits.
+ * ponytail: uncertain/failed occurrences require operator reconciliation, never automatic resend.
+ */
+async function deliver(
+  item: Item,
+  occurrence: string,
+  actor: string,
+  prepare: () => Promise<Parameters<typeof deps.sendMail>[0]>,
+  patch: Record<string, unknown>,
+): Promise<"sent" | "failed" | "skipped"> {
+  const version = Number(item.version ?? 0);
+  const attempt: Item = {
+    pk: `OCTA#SCHEDULE#${item.pk}#${item.sk}`,
+    sk: occurrence,
+    status: "claimed",
+    version: 1,
+    at: deps.now().toISOString(),
+  };
+  const auditPut = (action: string, status: string) => ({
+    table: deps.tables.config,
+    item: {
+      pk: `OCTA#AUDIT#${istParts(deps.now()).date}`,
+      sk: `${deps.now().toISOString()}#${randomUUID()}`,
+      at: deps.now().toISOString(),
+      actor,
+      action,
+      detail: { itemPk: item.pk, itemSk: item.sk, occurrence, status },
+    },
+    ifNew: true,
+  });
+  const claimed = { ...item, version: version + 1 };
+  if (
+    !(await deps.db.transact([
+      { table: deps.tables.config, item: claimed, ifVersion: version },
+      { table: deps.tables.config, item: attempt, ifNew: true },
+      auditPut("scheduler.attempt", "claimed"),
+    ]))
+  )
+    return "skipped";
+  let sending = false;
+  try {
+    const mail = await prepare();
+    const current = await deps.db.get(deps.tables.config, item.pk, item.sk);
+    if (current?.version !== version + 1)
+      throw new Error("scheduled item changed before delivery");
+    sending = true;
+    await deps.sendMail(mail);
+    if (
+      !(await deps.db.transact([
+        {
+          table: deps.tables.config,
+          item: { ...claimed, ...patch, version: version + 2 },
+          ifVersion: version + 1,
+        },
+        {
+          table: deps.tables.config,
+          item: {
+            ...attempt,
+            status: "sent",
+            version: 2,
+            completedAt: deps.now().toISOString(),
+          },
+          ifVersion: 1,
+        },
+        auditPut("scheduler.outcome", "sent"),
+      ]))
+    )
+      throw new Error("delivery finalization conflict");
+    return "sent";
+  } catch (error) {
+    const status =
+      sending && !(error instanceof MailUnavailableError)
+        ? "uncertain"
+        : "failed";
+    // If persistence itself fails, the durable claimed record still prevents a duplicate send.
+    if (
+      !(await deps.db.transact([
+        {
+          table: deps.tables.config,
+          item: {
+            ...attempt,
+            status,
+            version: 2,
+            completedAt: deps.now().toISOString(),
+          },
+          ifVersion: 1,
+        },
+        auditPut("scheduler.outcome", status),
+      ]))
+    )
+      throw new Error("delivery outcome requires reconciliation", {
+        cause: error,
+      });
+    return "failed";
+  }
+}
+
+export function reportDue(r: Report, now: Date): boolean {
+  if (!r.schedule) return false;
+  const t = istParts(now);
+  return (
+    r.lastSentDate !== t.date &&
+    t.hour >= r.schedule.hour &&
+    (r.schedule.cadence === "daily" || r.schedule.weekday === t.weekday)
+  );
+}
+
+async function activeOwner(userId: string, unitKey: string) {
+  const record = await deps.db.get(
+    deps.tables.config,
+    USERS_PK,
+    userSk(userId),
+  );
+  const parsed = OctaUserSchema.safeParse(record?.user);
+  if (
+    !parsed.success ||
+    parsed.data.disabled ||
+    parsed.data.role === "doctor" ||
+    !(await userUnits(parsed.data)).includes(unitKey)
+  )
+    throw new Error("scheduled owner unauthorized");
+  return parsed.data;
+}
+
+async function* allItems(pk: string, prefix: string) {
+  let cursor: string | undefined;
+  do {
+    const page = await deps.db.query(deps.tables.config, pk, {
+      prefix,
+      ...(cursor ? { cursor } : {}),
+    });
+    yield* page.items;
+    cursor = page.cursor;
+  } while (cursor);
+}
+
+export async function runScheduledWork(now: Date = deps.now()) {
+  const result = { reports: 0, nudges: 0, escalations: 0, failures: 0 };
+  const count = (
+    outcome: "sent" | "failed" | "skipped",
+    kind: "reports" | "nudges" | "escalations",
+  ) => {
+    if (outcome === "sent") result[kind]++;
+    if (outcome === "failed") result.failures++;
+  };
+  for await (const item of allItems(REPORTS_PK, "REPORT#")) {
+    if (item.deletedAt) continue;
+    const r = item.report as Report;
+    if (!reportDue(r, now)) continue;
+    count(
+      await deliver(
+        item,
+        `report#${istParts(now).date}`,
+        r.ownerUserId,
+        async () => {
+          const owner = await activeOwner(r.ownerUserId, r.unitKey);
+          if (owner.pages && !owner.pages.includes("reports"))
+            throw new Error("report page unauthorized");
+          const schedule = ScheduleSchema.parse(r.schedule);
+          if (!(await authorizedRecipients(r.unitKey, schedule.recipients)))
+            throw new Error("scheduled recipients unauthorized");
+          const body = await reportRenderer.render(r);
+          return {
+            to: r.schedule!.recipients,
+            subject: `OCTA report: ${r.name}`,
+            html: body.html,
+            ...(body.attachments ? { attachments: body.attachments } : {}),
+          };
+        },
+        { report: { ...r, lastSentDate: istParts(now).date } },
+      ),
+      "reports",
+    );
+  }
+  for await (const item of allItems(FOLLOWUPS_PK, "FU#")) {
+    const f = item.followup as FollowUp;
+    if (f.closedAt || f.deliveryStatus !== "sent") continue;
+    const age = now.getTime() - Date.parse(f.createdAt);
+    const escalation = age >= 4 * DAY && !f.escalatedAt;
+    if (!escalation && !(age >= 2 * DAY && !f.nudgedAt && !f.escalatedAt))
+      continue;
+    const at = now.toISOString();
+    count(
+      await deliver(
+        item,
+        escalation ? "escalation" : "nudge",
+        f.requesterUserId,
+        async () => {
+          const owner = await activeOwner(f.requesterUserId, f.unitKey);
+          if (
+            owner.pages &&
+            !owner.pages.some((page) => page === (f.page ?? "pipeline"))
+          )
+            throw new Error("follow-up page unauthorized");
+          if (!owner.email) throw new Error("requester email unavailable");
+          const heads: string[] = [];
+          if (escalation) {
+            for (const u of await listUsers()) {
+              if (
+                u.role === "slm-head" &&
+                !u.disabled &&
+                u.email &&
+                (await userUnits(u)).includes(f.unitKey)
+              )
+                heads.push(u.email.toLowerCase());
+            }
+          }
+          const cc = escalation
+            ? f.slmHeadEmails.length
+              ? f.slmHeadEmails.map((e) => e.toLowerCase())
+              : heads
+            : [];
+          if (escalation && (!cc.length || cc.some((e) => !heads.includes(e))))
+            throw new Error("SLM head unavailable or unauthorized");
+          if (
+            !(await authorizedRecipients(f.unitKey, [
+              owner.email,
+              ...f.to,
+              ...cc,
+            ]))
+          )
+            throw new Error("follow-up recipients unauthorized");
+          return {
+            to: [owner.email],
+            cc,
+            subject: `${escalation ? "Escalation" : "Reminder"}: ${f.subject}`,
+            html: `<p>This follow-up is still open after ${escalation ? 4 : 2} days.</p><p>Follow-up: <b>${escapeHtml(f.subject)}</b><br>Sent to: ${escapeHtml(f.to.join(", "))}<br>Requested: ${escapeHtml(f.createdAt.slice(0, 10))}</p>`,
+          };
+        },
+        {
+          followup: {
+            ...f,
+            ...(escalation
+              ? { escalatedAt: at, nudgedAt: f.nudgedAt ?? at }
+              : { nudgedAt: at }),
+          },
+        },
+      ),
+      escalation ? "escalations" : "nudges",
+    );
+  }
+  return result;
+}
+
+export function isScheduledEvent(event: unknown): boolean {
+  const e = event as {
+    source?: unknown;
+    "detail-type"?: unknown;
+    octaScheduled?: unknown;
+  } | null;
+  return (
+    !!e &&
+    ((e.source === "aws.events" && e["detail-type"] === "Scheduled Event") ||
+      e.octaScheduled === true)
+  );
+}
+
+export async function handleScheduledEvent(event: unknown) {
+  const time = (event as { time?: unknown })?.time;
+  const now =
+    typeof time === "string" && !Number.isNaN(Date.parse(time))
+      ? new Date(time)
+      : deps.now();
+  const result = await runScheduledWork(now);
+  console.log(
+    JSON.stringify({
+      event: "octa_scheduled_work",
+      at: now.toISOString(),
+      ...result,
+    }),
+  );
+  return result;
+}

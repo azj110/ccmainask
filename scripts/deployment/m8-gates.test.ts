@@ -941,7 +941,7 @@ describe("m8 release and rollback gates", () => {
     expect(workflow).not.toContain("docker push");
   });
 
-  it("resolves npm/npx to platform-specific executables", () => {
+  it("resolves npm/npx to platform-specific executables", async () => {
     const npmExecPath = "C:/tools/npm/bin/npm-cli.js";
     const processExecPath = "C:/node/node.exe";
     expect(
@@ -1002,13 +1002,35 @@ describe("m8 release and rollback gates", () => {
       processExecPath,
       env: { npm_execpath: npmExecPath },
     });
-    expect(path.basename(npxResolution.argsPrefix?.[0] ?? "")).toBe(
+    expect(path.win32.basename(npxResolution.argsPrefix?.[0] ?? "")).toBe(
       "npx-cli.js",
     );
-    const normalizedDirname = (value) => String(value).replaceAll("\\", "/");
-    expect(
-      normalizedDirname(path.dirname(npxResolution.argsPrefix?.[0] ?? "")),
-    ).toBe(normalizedDirname(path.dirname(npmExecPath)));
+    expect(path.win32.dirname(npxResolution.argsPrefix?.[0] ?? "")).toBe(
+      path.win32.normalize(path.win32.dirname(npmExecPath)),
+    );
+    for (const invalidPath of ["tools/npm-cli.js", "C:/tools/other-cli.js"]) {
+      for (const command of ["npm", "npx"]) {
+        expect(
+          resolveExecutable(command, {
+            platform: "win32",
+            processExecPath,
+            env: { npm_execpath: invalidPath },
+          }).status,
+        ).toBe("unavailable");
+      }
+    }
+    const unavailable = await runSyncCommand(["npx", "--version"], {
+      platform: "win32",
+      processExecPath,
+      env: { npm_execpath: "C:/tools/other-cli.js" },
+      spawnSync: () => {
+        throw new Error("must not spawn");
+      },
+    });
+    expect(unavailable).toMatchObject({
+      status: 1,
+      stderr: "npx command is unavailable",
+    });
   });
 
   it("validates unsigned release evidence without faking signing", () => {

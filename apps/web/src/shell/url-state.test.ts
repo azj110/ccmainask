@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { SHELL_AUTHORITY } from "./authority.js";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SHELL_AUTHORITY, getDoctorById, getScopeTrail } from "./authority.js";
 import { getDatePresetRange } from "./date.js";
+import { ContentOutlet } from "./views.js";
 import type { ShellAuthority } from "./types.js";
 import {
   createDefaultShellState,
+  DEFAULT_HISTORY_STATE,
   normalizeShellState,
   parseShellUrlState,
+  readHistoryState,
   toSearchParams,
   toUrl,
   transitionScopeLevel,
@@ -34,6 +38,178 @@ const TEST_DOCTOR_AUTHORITY: ShellAuthority = {
 };
 
 describe("shell URL state", () => {
+  it("rejects malformed browser back state without losing canonical Back navigation", () => {
+    const parent = normalizeShellState(
+      {
+        ...createDefaultShellState(REFERENCE_NOW),
+        view: "conversion",
+        filterPayor: "ehs",
+      },
+      SHELL_AUTHORITY,
+    );
+    expect(
+      readHistoryState({ backView: "conversion", backState: parent }),
+    ).toEqual({
+      backView: "conversion",
+      backState: parent,
+    });
+    for (const scopeLevel of ["group", "cluster", "unit"] as const) {
+      const state = normalizeShellState(
+        { ...parent, scopeLevel, cluster: "south", unit: "HITECH" },
+        SHELL_AUTHORITY,
+      );
+      expect(
+        readHistoryState({ backView: state.view, backState: state }),
+      ).toEqual({
+        backView: state.view,
+        backState: state,
+      });
+    }
+
+    for (const backState of [
+      null,
+      {},
+      { view: "conversion", payorIds: [] },
+      { ...parent, payorIds: null },
+      { ...parent, payorGroupIds: [null] },
+      { ...parent, scopeLevel: "group" },
+      { ...parent, cluster: "north" },
+      { ...parent, view: "settings" },
+    ]) {
+      expect(readHistoryState({ backView: "conversion", backState })).toEqual(
+        DEFAULT_HISTORY_STATE,
+      );
+    }
+    expect(readHistoryState({ backView: null, backState: parent })).toEqual(
+      DEFAULT_HISTORY_STATE,
+    );
+  });
+
+  it("resolves a duplicate unit ID in the selected cluster, not the first cluster", () => {
+    const duplicateAuthority: ShellAuthority = {
+      ...SHELL_AUTHORITY,
+      clusters: SHELL_AUTHORITY.clusters.map((cluster) =>
+        cluster.id === "north"
+          ? {
+              ...cluster,
+              units: [
+                ...cluster.units,
+                {
+                  ...SHELL_AUTHORITY.clusters[0]!.units[0]!,
+                  clusterId: "north",
+                  label: "North Hitech",
+                },
+              ],
+            }
+          : cluster,
+      ),
+    };
+    const defaultState = createDefaultShellState(REFERENCE_NOW);
+    const parsed = parseShellUrlState(
+      new URLSearchParams(
+        "scopeLevel=unit&cluster=north&unit=HITECH&view=conversion",
+      ),
+      duplicateAuthority,
+      { defaultState },
+    );
+    expect(parsed).toMatchObject({
+      scopeLevel: "unit",
+      cluster: "north",
+      unit: "HITECH",
+    });
+    expect(getScopeTrail(parsed, duplicateAuthority).at(-1)).toBe(
+      "North Hitech",
+    );
+    expect(
+      transitionScopeLevel(
+        {
+          scopeLevel: "cluster",
+          cluster: "north",
+          unit: "HITECH",
+          doctor: null,
+        },
+        "unit",
+        duplicateAuthority,
+      ),
+    ).toEqual({
+      scopeLevel: "unit",
+      cluster: "north",
+      unit: "HITECH",
+      doctor: null,
+    });
+  });
+
+  it("rejects a foreign-cluster doctor with a duplicate unit ID and resolves local doctor labels", () => {
+    const northUnit = {
+      ...SHELL_AUTHORITY.clusters[0]!.units[0]!,
+      clusterId: "north",
+      label: "North Hitech",
+      doctors: [{ id: "shared-doc", label: "North Doctor", unitId: "HITECH" }],
+    };
+    const authority: ShellAuthority = {
+      ...SHELL_AUTHORITY,
+      clusters: SHELL_AUTHORITY.clusters.map((cluster) => ({
+        ...cluster,
+        units:
+          cluster.id === "north"
+            ? [...cluster.units, northUnit]
+            : cluster.units.map((unit) =>
+                unit.id === "HITECH"
+                  ? {
+                      ...unit,
+                      doctors: [
+                        {
+                          id: "shared-doc",
+                          label: "South Doctor",
+                          unitId: "HITECH",
+                        },
+                        {
+                          id: "south-only",
+                          label: "South Only",
+                          unitId: "HITECH",
+                        },
+                      ],
+                    }
+                  : unit,
+              ),
+      })),
+    };
+    const defaultState = createDefaultShellState(REFERENCE_NOW);
+    const wrong = parseShellUrlState(
+      new URLSearchParams(
+        "scopeLevel=doctor&cluster=north&unit=HITECH&doctor=south-only",
+      ),
+      authority,
+      { defaultState },
+    );
+    expect(wrong).toMatchObject({
+      scopeLevel: "unit",
+      cluster: "south",
+      unit: "HITECH",
+      doctor: null,
+    });
+    const local = parseShellUrlState(
+      new URLSearchParams(
+        "scopeLevel=doctor&cluster=north&unit=HITECH&doctor=shared-doc",
+      ),
+      authority,
+      { defaultState },
+    );
+    expect(local).toMatchObject({
+      cluster: "north",
+      unit: "HITECH",
+      doctor: "shared-doc",
+    });
+    expect(getScopeTrail(local, authority).at(-1)).toBe("North Doctor");
+    expect(getDoctorById("shared-doc", northUnit)?.label).toBe("North Doctor");
+    const html = renderToStaticMarkup(
+      ContentOutlet({ authority, state: { ...local, view: "doctor" } }),
+    );
+    expect(html).toContain("North Doctor detail not connected");
+    expect(html).toContain("North Hitech");
+    expect(html).not.toContain("South Doctor");
+  });
+
   it("derives the production default window from an injected local reference date", () => {
     const defaultState = createDefaultShellState(REFERENCE_NOW);
 

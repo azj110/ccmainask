@@ -4,7 +4,7 @@ import {
   createAuthorizedShellAuthority,
   normalizeShellStateForPrincipal,
 } from "./shell/access.js";
-import { SHELL_AUTHORITY } from "./shell/authority.js";
+import { ACTIVE_SHELL_AUTHORITY } from "./shell/authority.js";
 import type {
   ShellHistoryState,
   ShellUrlState,
@@ -26,11 +26,21 @@ type ShellLocation = {
   shellState: ShellUrlState;
 };
 
+const initialState: ShellUrlState =
+  ACTIVE_SHELL_AUTHORITY.group.id === "nonclinical"
+    ? {
+        ...DEFAULT_SHELL_STATE,
+        scopeLevel: "unit",
+        cluster: "sandbox",
+        unit: "unit-1",
+      }
+    : DEFAULT_SHELL_STATE;
+
 function readLocationState(): ShellLocation {
   if (typeof window === "undefined") {
     return {
       historyState: DEFAULT_HISTORY_STATE,
-      shellState: DEFAULT_SHELL_STATE,
+      shellState: initialState,
     };
   }
 
@@ -38,7 +48,8 @@ function readLocationState(): ShellLocation {
     historyState: readHistoryState(window.history.state),
     shellState: parseShellUrlState(
       new URLSearchParams(window.location.search),
-      SHELL_AUTHORITY,
+      ACTIVE_SHELL_AUTHORITY,
+      { defaultState: initialState },
     ),
   };
 }
@@ -60,7 +71,7 @@ function areHistoryStatesEqual(
 export function App() {
   const [runtime] = useState(() =>
     createAppRuntime({
-      authority: SHELL_AUTHORITY,
+      authority: ACTIVE_SHELL_AUTHORITY,
     }),
   );
   const [locationState, setLocationState] = useState<ShellLocation>(() =>
@@ -77,17 +88,17 @@ export function App() {
   const activeAuthority =
     runtimeSnapshot.auth.status === "authenticated"
       ? createAuthorizedShellAuthority(
-          SHELL_AUTHORITY,
+          ACTIVE_SHELL_AUTHORITY,
           runtimeSnapshot.auth.principal,
         )
-      : SHELL_AUTHORITY;
+      : ACTIVE_SHELL_AUTHORITY;
 
   const commitShellState = useCallback(
     (
       nextState: ShellUrlState,
       nextHistoryState: ShellHistoryState,
       mode: "push" | "replace",
-      authority: typeof SHELL_AUTHORITY = SHELL_AUTHORITY,
+      authority: typeof ACTIVE_SHELL_AUTHORITY = ACTIVE_SHELL_AUTHORITY,
     ) => {
       const normalizedState = normalizeShellState(nextState, authority);
       const nextUrl = toUrl(normalizedState);
@@ -133,7 +144,7 @@ export function App() {
 
     const normalizedState = normalizeShellStateForPrincipal(
       locationState.shellState,
-      SHELL_AUTHORITY,
+      ACTIVE_SHELL_AUTHORITY,
       runtimeSnapshot.auth.principal,
     );
     const nextHistoryState =
@@ -225,7 +236,7 @@ export function App() {
       runtimeSnapshot.auth.status === "authenticated"
         ? normalizeShellStateForPrincipal(
             locationState.shellState,
-            SHELL_AUTHORITY,
+            ACTIVE_SHELL_AUTHORITY,
             runtimeSnapshot.auth.principal,
           )
         : locationState.shellState;
@@ -264,7 +275,7 @@ export function App() {
 
   return (
     <AppScreen
-      authority={SHELL_AUTHORITY}
+      authority={ACTIVE_SHELL_AUTHORITY}
       historyState={locationState.historyState}
       isShellLoading={isLoading}
       onGoBack={handleGoBack}
@@ -281,6 +292,9 @@ export function App() {
       }}
       onRetrySummary={() => {
         void runtime.retrySummary();
+      }}
+      onPetCapabilitySaved={() => {
+        void runtime.refreshPetCapabilities();
       }}
       onStateChange={handleStateChange}
       onSubmitLogin={handleSubmitLogin}

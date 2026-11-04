@@ -13,11 +13,457 @@ import {
   PeriodSnapshotSchema,
   PrincipalSchema,
   RolePolicySchema,
+  ServiceWindowValueSchema,
+  PetCapabilityValueSchema,
+  OppServiceListValueSchema,
+  ConversionSavedViewInputSchema,
+  ConversionSavedViewSchema,
+  ConversionSavedViewShareUpdateSchema,
+  ConversionSavedViewShareStateSchema,
+  ConversionRecipientSavedViewListQuerySchema,
+  ConversionRecipientSavedViewPageSchema,
+  PetCapabilityAuditPageSchema,
+  ServiceWindowAuditPageSchema,
   SessionPermissionsSchema,
   SessionRecordSchema,
 } from "../src/index.js";
 
 describe("contracts", () => {
+  it("validates scoped recipient shared-view pages without ACL fields", () => {
+    const scope = {
+      orgId: "aster-india",
+      clusterId: "south",
+      unitId: "HITECH",
+    };
+    const view = {
+      id: "0c50c86f-541b-4081-b8cc-b8bd79ee7b55",
+      scope,
+      ownerUserId: "owner-1",
+      name: "Admission",
+      config: {
+        tab: "admission",
+        hiddenColumns: [],
+        sort: { key: "department", direction: "asc" },
+        datePreset: "today",
+        from: "2026-10-14",
+        to: "2026-10-14",
+        filterPayor: "all",
+      },
+      version: 1,
+      updatedAt: "2026-10-14T00:00:00.000Z",
+    };
+    const page = { scope, views: [view], nextCursor: "AA" };
+    expect(
+      ConversionRecipientSavedViewPageSchema.safeParse({
+        scope,
+        views: Array.from({ length: 20 }, () => view),
+        nextCursor: "AAA",
+      }).success,
+    ).toBe(true);
+    expect(ConversionRecipientSavedViewPageSchema.parse(page)).toEqual(page);
+    expect(
+      ConversionRecipientSavedViewPageSchema.safeParse({
+        ...page,
+        views: [],
+        nextCursor: null,
+      }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { ...page, views: Array.from({ length: 21 }, () => view) },
+      { ...page, views: [{ ...view, sharedWithUserIds: ["recipient-1"] }] },
+      {
+        ...page,
+        views: [{ ...view, scope: { ...scope, clusterId: "north" } }],
+      },
+      { ...page, scope: { ...scope, unitId: "OTHER" } },
+      { ...page, nextCursor: "AB" },
+      { ...page, nextCursor: "AAB" },
+      { ...page, nextCursor: "A" },
+      { ...page, nextCursor: "AA=" },
+      { ...page, nextCursor: "a+b/" },
+      { ...page, nextCursor: "A".repeat(513) },
+      { ...page, recipientUserId: "recipient-1" },
+    ])
+      expect(
+        ConversionRecipientSavedViewPageSchema.safeParse(invalid).success,
+      ).toBe(false);
+    expect(
+      ConversionRecipientSavedViewListQuerySchema.parse({
+        scope,
+        cursor: "AA",
+      }),
+    ).toEqual({ scope, cursor: "AA" });
+    expect(
+      ConversionRecipientSavedViewListQuerySchema.safeParse({ scope }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { scope: { ...scope, unitId: "" } },
+      { scope, cursor: "AB" },
+      { scope, recipientUserId: "spoof" },
+    ])
+      expect(
+        ConversionRecipientSavedViewListQuerySchema.safeParse(invalid).success,
+      ).toBe(false);
+  });
+
+  it("accepts only bounded Admission Conversion preferences and exact dates", () => {
+    const input = {
+      name: "My admission view",
+      config: {
+        tab: "admission",
+        hiddenColumns: ["opd-billed", "lost-pct"],
+        sort: { key: "department", direction: "asc" },
+        datePreset: "custom-range",
+        from: "2026-10-01",
+        to: "2026-10-14",
+        filterPayor: "cash-self-pay",
+      },
+    };
+    expect(ConversionSavedViewInputSchema.parse(input)).toEqual(input);
+    for (const invalid of [
+      { ...input, name: " ".repeat(41) },
+      { ...input, ownerUserId: "spoof" },
+      { ...input, config: { ...input.config, hiddenColumns: ["department"] } },
+      {
+        ...input,
+        config: { ...input.config, hiddenColumns: ["lost-pct", "lost-pct"] },
+      },
+      {
+        ...input,
+        config: { ...input.config, sort: { key: "unknown", direction: "asc" } },
+      },
+      { ...input, config: { ...input.config, to: "2026-02-30" } },
+      { ...input, config: { ...input.config, from: "2026-10-15" } },
+      { ...input, config: { ...input.config, filterPayor: "other" } },
+      { ...input, config: { ...input.config, patientId: "private" } },
+    ])
+      expect(ConversionSavedViewInputSchema.safeParse(invalid).success).toBe(
+        false,
+      );
+    const saved = {
+      ...input,
+      id: "0c50c86f-541b-4081-b8cc-b8bd79ee7b55",
+      scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+      ownerUserId: "user-1",
+      version: 1,
+      updatedAt: "2026-10-14T00:00:00.000Z",
+    };
+    expect(ConversionSavedViewSchema.parse(saved)).toEqual(saved);
+    expect(
+      ConversionSavedViewSchema.safeParse({
+        ...saved,
+        ownerUserId: "operator@example.com",
+      }).success,
+    ).toBe(true);
+    expect(
+      ConversionSavedViewSchema.safeParse({ ...saved, version: 0 }).success,
+    ).toBe(false);
+  });
+
+  it("validates strict Conversion share mutation and state without exposing ACL in public views", () => {
+    const update = {
+      expectedVersion: 1,
+      sharedWithUserIds: ["user-1", "operator@example.com"],
+    };
+    expect(ConversionSavedViewShareUpdateSchema.parse(update)).toEqual(update);
+    expect(
+      ConversionSavedViewShareUpdateSchema.safeParse({
+        expectedVersion: Number.MAX_SAFE_INTEGER - 1,
+        sharedWithUserIds: [],
+      }).success,
+    ).toBe(true);
+    expect(
+      ConversionSavedViewShareUpdateSchema.safeParse({
+        ...update,
+        sharedWithUserIds: Array.from({ length: 20 }, (_, i) => `user-${i}`),
+      }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { ...update, expectedVersion: 0 },
+      { ...update, expectedVersion: -1 },
+      { ...update, expectedVersion: 1.5 },
+      { ...update, expectedVersion: Number.MAX_SAFE_INTEGER },
+      { ...update, expectedVersion: "1" },
+      { ...update, sharedWithUserIds: ["user-1", "user-1"] },
+      { ...update, sharedWithUserIds: [" user-1"] },
+      { ...update, sharedWithUserIds: ["user-1 "] },
+      { ...update, sharedWithUserIds: [""] },
+      { ...update, sharedWithUserIds: ["x".repeat(129)] },
+      {
+        ...update,
+        sharedWithUserIds: Array.from({ length: 21 }, (_, i) => `user-${i}`),
+      },
+      { ...update, ownerUserId: "spoof" },
+    ])
+      expect(
+        ConversionSavedViewShareUpdateSchema.safeParse(invalid).success,
+      ).toBe(false);
+    const state = {
+      id: "0c50c86f-541b-4081-b8cc-b8bd79ee7b55",
+      scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+      ownerUserId: "operator@example.com",
+      version: 1,
+      updatedAt: "2026-10-14T00:00:00.000Z",
+      sharedWithUserIds: ["user-1"],
+    };
+    expect(ConversionSavedViewShareStateSchema.parse(state)).toEqual(state);
+    for (const invalid of [
+      { ...state, name: "extra" },
+      { ...state, version: 0 },
+      { ...state, sharedWithUserIds: ["user-1", "user-1"] },
+      { ...state, sharedWithUserIds: ["user-1 "] },
+      {
+        ...state,
+        sharedWithUserIds: Array.from({ length: 21 }, (_, i) => `user-${i}`),
+      },
+      { ...state, updatedAt: "2026-10-14T00:00:00Z" },
+    ])
+      expect(
+        ConversionSavedViewShareStateSchema.safeParse(invalid).success,
+      ).toBe(false);
+    const saved = {
+      name: "My view",
+      config: {
+        tab: "admission",
+        hiddenColumns: [],
+        sort: { key: "department", direction: "asc" },
+        datePreset: "today",
+        from: "2026-10-14",
+        to: "2026-10-14",
+        filterPayor: "all",
+      },
+      id: state.id,
+      scope: state.scope,
+      ownerUserId: state.ownerUserId,
+      version: state.version,
+      updatedAt: state.updatedAt,
+    };
+    expect(ConversionSavedViewSchema.parse(saved)).toEqual(saved);
+    expect(
+      ConversionSavedViewSchema.safeParse({
+        ...saved,
+        sharedWithUserIds: ["user-1"],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts only bounded unique opaque exact-unit OPP service IDs", () => {
+    const approved = {
+      source: "configured",
+      serviceIds: ["service.alpha", "service:beta"],
+      version: 1,
+      approvedByUserId: "admin-1",
+      approvedAt: "2026-10-14T00:00:00.000Z",
+    };
+    expect(
+      OppServiceListValueSchema.parse({ source: "unset", version: 0 }),
+    ).toEqual({ source: "unset", version: 0 });
+    expect(
+      OppServiceListValueSchema.parse({ ...approved, serviceIds: [] })
+        .serviceIds,
+    ).toEqual([]);
+    expect(OppServiceListValueSchema.parse(approved)).toEqual(approved);
+    for (const value of [
+      { source: "unset", version: 0, serviceIds: [] },
+      { ...approved, version: 0 },
+      { ...approved, serviceIds: ["duplicate", "duplicate"] },
+      { ...approved, serviceIds: ["service#foreign"] },
+      { ...approved, serviceIds: ["service.alpha "] },
+      {
+        ...approved,
+        serviceIds: Array.from(
+          { length: 101 },
+          (_, index) => `opaque-${index}`,
+        ),
+      },
+      { ...approved, approvedByUserId: "" },
+      { ...approved, approvedAt: "not-an-instant" },
+    ])
+      expect(OppServiceListValueSchema.safeParse(value).success).toBe(false);
+  });
+
+  it("distinguishes unset PET from an approved per-unit PET capability", () => {
+    expect(
+      PetCapabilityValueSchema.parse({ source: "unset", version: 0 }),
+    ).toEqual({
+      source: "unset",
+      version: 0,
+    });
+    expect(
+      PetCapabilityValueSchema.safeParse({
+        source: "configured",
+        enabled: false,
+        version: 1,
+        approvedByUserId: "config.admin",
+        approvedAt: "2026-10-14T00:00:00.000Z",
+      }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { source: "unset", version: 0, enabled: false },
+      {
+        source: "configured",
+        enabled: true,
+        version: 0,
+        approvedByUserId: "admin",
+        approvedAt: "2026-10-14T00:00:00.000Z",
+      },
+      { source: "configured", enabled: true, version: 1 },
+    ])
+      expect(PetCapabilityValueSchema.safeParse(invalid).success).toBe(false);
+  });
+
+  it("validates default and approved per-unit service window values", () => {
+    expect(
+      ServiceWindowValueSchema.safeParse({
+        days: 7,
+        version: 0,
+        source: "default",
+      }).success,
+    ).toBe(true);
+    expect(
+      ServiceWindowValueSchema.safeParse({
+        days: 14,
+        version: 2,
+        source: "configured",
+        approvedByUserId: "admin-1",
+        approvedAt: "2026-10-14T00:00:00.000Z",
+      }).success,
+    ).toBe(true);
+    expect(
+      ServiceWindowValueSchema.safeParse({
+        days: 0,
+        version: 0,
+        source: "default",
+      }).success,
+    ).toBe(false);
+    expect(
+      ServiceWindowValueSchema.safeParse({
+        days: 14,
+        version: 2,
+        source: "configured",
+      }).success,
+    ).toBe(false);
+  });
+  it("validates PET audit lineage, identity, order and cursor", () => {
+    const row = {
+      previousVersion: 1,
+      version: 2,
+      enabled: false,
+      actorUserId: "admin-1",
+      approvedByUserId: "admin-1",
+      approvedAt: "2026-10-14T00:00:00.000Z",
+    };
+    const page = (
+      entries: unknown[],
+      nextBeforeVersion: number | null = null,
+    ) =>
+      PetCapabilityAuditPageSchema.safeParse({ entries, nextBeforeVersion })
+        .success;
+    expect(page([], null)).toBe(true);
+    expect(page([row], 2)).toBe(true);
+    for (const invalid of [
+      { ...row, enabled: "false" },
+      { ...row, previousVersion: 0 },
+      { ...row, approvedByUserId: "other" },
+      { ...row, approvedAt: "bad" },
+      { ...row, restoredFromVersion: 1 },
+    ])
+      expect(page([invalid])).toBe(false);
+    expect(page([row], 1)).toBe(false);
+    expect(page([row, { ...row, version: 3, previousVersion: 2 }])).toBe(false);
+    expect(
+      page([
+        { ...row, version: 3, previousVersion: 2 },
+        { ...row, version: 1, previousVersion: 0 },
+      ]),
+    ).toBe(false);
+    expect(
+      page(
+        Array.from({ length: 21 }, (_, i) => ({
+          ...row,
+          version: 22 - i,
+          previousVersion: 21 - i,
+        })),
+      ),
+    ).toBe(false);
+  });
+
+  it("validates bounded service-window audit pages and version lineage", () => {
+    const entry = {
+      previousVersion: 1,
+      version: 2,
+      days: 14,
+      actorUserId: "admin-1",
+      approvedByUserId: "admin-1",
+      approvedAt: "2026-10-14T00:00:00.000Z",
+    };
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [entry],
+        nextBeforeVersion: null,
+      }).success,
+    ).toBe(true);
+    const restored = {
+      ...entry,
+      previousVersion: 3,
+      version: 4,
+      restoredFromVersion: 1,
+    };
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [restored],
+        nextBeforeVersion: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [{ ...restored, restoredFromVersion: 3 }],
+        nextBeforeVersion: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [{ ...restored, restoredFromVersion: 0 }],
+        nextBeforeVersion: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [{ ...entry, approvedByUserId: "other-admin" }],
+        nextBeforeVersion: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [{ ...entry, days: 0 }],
+        nextBeforeVersion: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [{ ...entry, previousVersion: 0 }],
+        nextBeforeVersion: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [],
+        nextBeforeVersion: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [entry],
+        nextBeforeVersion: 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      ServiceWindowAuditPageSchema.safeParse({
+        entries: [entry, { ...entry, previousVersion: 2, version: 3 }],
+        nextBeforeVersion: null,
+      }).success,
+    ).toBe(false);
+  });
   const operationalSummaryQuery = () => ({
     orgId: "aster-india",
     clusterId: "south",

@@ -1,13 +1,19 @@
 import { useState } from "react";
-import { prettyDateRange } from "../../../shell/date.js";
 import type { ShellUrlState } from "../../../shell/types.js";
 import type {
   FeatureModalDefinition,
   FeatureViewMode,
 } from "../feature-state.js";
 import { SOURCE_PROVEN_TOOLTIP_TEXT } from "../../help-tooltips/source-proven-tooltips.js";
+// ponytail: synthetic sandbox data until real governed sources are wired.
 import {
-  EmptyState,
+  buildComplianceDemo,
+  buildTrendSeries,
+  formatCount,
+  formatPct,
+} from "../demo-data.js";
+import {
+  DemoTrendList,
   ExpandableUnavailableRow,
   MetricCardButton,
   ReadOnlyMetricCard,
@@ -46,7 +52,7 @@ export function ComplianceSurface({ state }: { state: ShellUrlState }) {
   >(null);
 
   const modal = modalKey ? COMPLIANCE_MODALS[modalKey] : null;
-  const windowText = prettyDateRange(state.from, state.to);
+  const demo = buildComplianceDemo(state);
 
   return (
     <section
@@ -61,51 +67,72 @@ export function ComplianceSurface({ state }: { state: ShellUrlState }) {
               description="HIS consult volume is not connected."
               helpText={SOURCE_PROVEN_TOOLTIP_TEXT.complianceOpdBilled}
               title="OPD Billed"
+              value={formatCount(demo.billed)}
             />
             <ReadOnlyMetricCard
               description="OCTA capture volume is not connected."
               helpText={SOURCE_PROVEN_TOOLTIP_TEXT.complianceOpdCaptured}
               title="OPD Captured"
               tone="teal"
+              value={formatCount(demo.captured)}
             />
             <ReadOnlyMetricCard
               description="Compliance is withheld until governed data is attached."
               title="Compliance Rate"
               tone="amber"
+              value={formatPct(demo.complianceRate)}
             />
             <ReadOnlyMetricCard
               description="Source split is unavailable in this worktree."
               helpText={SOURCE_PROVEN_TOOLTIP_TEXT.complianceCapturedSplit}
               title="EMR vs OCTA Captured"
               tone="teal"
+              value={`${formatPct(100 - demo.octaShare)} / ${formatPct(demo.octaShare)}`}
             />
             <MetricCardButton
               description="Open the source recon surface in a safe unavailable state."
               onClick={() => setModalKey("capnotbilled")}
               title="Capture, not billed"
               tone="red"
+              value={formatCount(demo.capNotBilled)}
             />
             <MetricCardButton
               description="Open the source recon surface in a safe unavailable state."
               onClick={() => setModalKey("billednotcap")}
               title="Billed, not captured"
+              value={formatCount(demo.billedNotCap)}
             />
           </div>
         ) : (
           <div className="surface-grid surface-grid--trend">
             {[
-              "OPD Billed",
-              "OPD Captured",
-              "Compliance Rate %",
-              "OCTA Share of Captured %",
-              "Capture, not billed",
-              "Billed, not captured",
-            ].map((title) => (
+              { title: "OPD Billed", base: demo.billed, pct: false },
+              { title: "OPD Captured", base: demo.captured, pct: false },
+              {
+                title: "Compliance Rate %",
+                base: demo.complianceRate,
+                pct: true,
+              },
+              {
+                title: "OCTA Share of Captured %",
+                base: demo.octaShare,
+                pct: true,
+              },
+              {
+                title: "Capture, not billed",
+                base: demo.capNotBilled,
+                pct: false,
+              },
+              {
+                title: "Billed, not captured",
+                base: demo.billedNotCap,
+                pct: false,
+              },
+            ].map(({ title, base, pct }) => (
               <article key={title} className="surface-trend-card">
                 <h4>{title}</h4>
-                <EmptyState
-                  description={`Trend data for ${windowText} is not connected in this worktree.`}
-                  title="Trendline"
+                <DemoTrendList
+                  points={buildTrendSeries(state, title, base, pct)}
                 />
               </article>
             ))}
@@ -133,6 +160,16 @@ export function ComplianceSurface({ state }: { state: ShellUrlState }) {
         ]}
         emptyMessage="Governed detail is not connected in this worktree."
       >
+        {demo.deptRows.map((row) => (
+          <tr key={row.department}>
+            <td>{row.department}</td>
+            <td>{formatCount(row.billed)}</td>
+            <td>{formatCount(row.captured)}</td>
+            <td>{formatPct(row.compliance)}</td>
+            <td>{row.octaSplit}</td>
+            <td>{formatPct(row.opdShare)}</td>
+          </tr>
+        ))}
         <ExpandableUnavailableRow
           buttonLabel="Department drill unavailable"
           colSpan={6}
@@ -158,7 +195,18 @@ export function ComplianceSurface({ state }: { state: ShellUrlState }) {
           "Compliance %",
         ]}
         emptyMessage="Coordinator, doctor, and department masters are not connected in this worktree."
-      />
+      >
+        {demo.coordinatorRows.map((row) => (
+          <tr key={row.coordinator}>
+            <td>{row.coordinator}</td>
+            <td>{row.department}</td>
+            <td>{row.doctor}</td>
+            <td>{formatCount(row.billed)}</td>
+            <td>{formatCount(row.captured)}</td>
+            <td>{formatPct(row.compliance)}</td>
+          </tr>
+        ))}
+      </TableShell>
 
       <SurfaceDialog modal={modal} onClose={() => setModalKey(null)} />
     </section>

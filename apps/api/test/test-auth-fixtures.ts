@@ -222,6 +222,7 @@ async function createUsers(): Promise<Map<string, UserCredential>> {
     "governance.operator",
     "same.scope.governance",
     "cross.unit",
+    "config.admin",
   ];
 
   for (const username of unlockedUsers) {
@@ -249,11 +250,13 @@ function createPrincipal(username: string): Principal {
     permissions:
       username === "no.dashboard"
         ? []
-        : username === "governance.operator"
-          ? ["dashboard.read", "report.read", "export.run", "action.send"]
-          : username === "same.scope.governance"
+        : username === "config.admin"
+          ? ["dashboard.read", "admin.write"]
+          : username === "governance.operator"
             ? ["dashboard.read", "report.read", "export.run", "action.send"]
-            : ["dashboard.read"],
+            : username === "same.scope.governance"
+              ? ["dashboard.read", "report.read", "export.run", "action.send"]
+              : ["dashboard.read"],
     scope: {
       authorizedUnits: [
         { orgId: "aster-india", clusterId: "south", unitId: "kochi" },
@@ -280,7 +283,7 @@ function createPrincipal(username: string): Principal {
         username === "same.scope.governance"
           ? ["email-owner"]
           : [],
-      admin: false,
+      admin: username === "config.admin",
     },
   };
 }

@@ -196,6 +196,13 @@ function createQueuedFetch(
           : input instanceof URL
             ? input.toString()
             : input.url;
+      if (url.startsWith("/api/v1/capabilities/pet/")) {
+        // Existing summary tests default to governance unset; PET-focused tests provide their own viewer fixture.
+        return createResponse({
+          scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+          enabled: false,
+        });
+      }
       calls.push({ url, init });
       const handler = handlers.shift();
 
@@ -221,10 +228,14 @@ function deferredResponse() {
   return { promise, resolve, reject };
 }
 
-function renderApp(runtime: AppRuntime, shellState = REFERENCE_SHELL_STATE) {
+function renderApp(
+  runtime: AppRuntime,
+  shellState = REFERENCE_SHELL_STATE,
+  authority = SHELL_AUTHORITY,
+) {
   return renderToStaticMarkup(
     <AppScreen
-      authority={SHELL_AUTHORITY}
+      authority={authority}
       historyState={DEFAULT_HISTORY_STATE}
       runtimeSnapshot={runtime.getSnapshot()}
       shellState={shellState}
@@ -1051,6 +1062,7 @@ describe("Aster secure operational summary app", () => {
       "/auth/session",
       "/auth/logout",
       "/auth/login",
+      "/api/v1/capabilities/pet/HITECH?orgId=aster-india&clusterId=south",
       expect.stringContaining("/api/units/HITECH/operational-summary"),
     ]);
     expect(urls.filter((url) => url === "/auth/login")).toHaveLength(1);
@@ -1222,7 +1234,7 @@ describe("Aster secure operational summary app", () => {
     },
   );
 
-  it("serializes repeated payor keys and case mix for the summary request without unsupported comparison or basis", async () => {
+  it("does not apply hidden case mix on Overview while serializing supported payor filters", async () => {
     const shellState: ShellUrlState = {
       ...REFERENCE_SHELL_STATE,
       comparison: "qoq",
@@ -1310,10 +1322,11 @@ describe("Aster secure operational summary app", () => {
     expect(html).toContain("14.5");
     expect(html).toContain("126");
     expect(html).toContain("984");
-    expect(html).toContain("5.2");
+    expect(html).not.toContain("5.2");
     expect(html).toContain("Generated");
     expect(html).toContain("Target");
-    expect(html).toContain("Not configured");
+    // ponytail: synthetic sandbox targets replace "Not configured".
+    expect(html).toContain("16.0%");
   });
 
   it("derives the overview masthead window from the live payload and renders unsupported controls as unavailable", () => {
@@ -1389,10 +1402,10 @@ describe("Aster secure operational summary app", () => {
     expect(html).toContain("Prescription Capture Compliance");
     expect(html).toContain("Detailed Compliance Report");
     expect(html).toContain(
-      "Authoritative department and doctor masters are unavailable in this worktree.",
+      "Sandbox department and doctor masters (synthetic demo data).",
     );
     expect(html).not.toContain("Operational Summary");
-    expect(html).toContain("Data unavailable");
+    expect(html).toContain("All departments");
     expect(html).not.toContain("Medicine");
     expect(html).toContain('aria-label="Doctor availability"');
   });
@@ -1467,6 +1480,7 @@ describe("Aster secure operational summary app", () => {
     expect(reportsHtml).toContain("Governed persistence unavailable");
     expect(reportsHtml).not.toContain("Operational Summary");
     expect(settingsHtml).toContain("Access control");
+    expect(settingsHtml).toContain("Loading approved window");
     expect(settingsHtml).toContain("Governed persistence unavailable");
     expect(settingsHtml).not.toContain("Apply &amp; re-run engine");
   });
@@ -1611,6 +1625,472 @@ describe("Aster secure operational summary app", () => {
     expect(html).not.toContain("14.5");
   });
 
+  it("renders PET only after an exact authorized viewer approval", async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === "/auth/session")
+        return createResponse({ principal: createPrincipal() });
+      if (url.includes("/capabilities/pet/"))
+        return createResponse({
+          scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+          enabled: true,
+        });
+      if (url.includes("/operational-summary"))
+        return createResponse(createSummaryResponse());
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    await runtime.reconcile(REFERENCE_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(calls.filter((url) => url.includes("/capabilities/pet/"))).toEqual([
+      "/api/v1/capabilities/pet/HITECH?orgId=aster-india&clusterId=south",
+    ]);
+    expect(renderApp(runtime)).toContain("OP to PET %");
+    const conversionState = {
+      ...REFERENCE_SHELL_STATE,
+      view: "conversion" as const,
+    };
+    await runtime.reconcile(conversionState);
+    await flushMicrotasks();
+    expect(renderApp(runtime, conversionState)).toContain(
+      "Conversion - PET-CT",
+    );
+  });
+
+  it.each([
+    [
+      "unset",
+      {
+        scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+        enabled: false,
+      },
+      200,
+    ],
+    [
+      "mismatched unit",
+      {
+        scope: { orgId: "aster-india", clusterId: "south", unitId: "KOCHI" },
+        enabled: true,
+      },
+      200,
+    ],
+    [
+      "invalid boolean",
+      {
+        scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+        enabled: "true",
+      },
+      200,
+    ],
+    ["provider failure", { error: "unavailable" }, 503],
+  ])("keeps PET hidden on %s viewer response", async (_, payload, status) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/auth/session")
+        return createResponse({ principal: createPrincipal() });
+      if (url.includes("/capabilities/pet/"))
+        return createResponse(payload, status);
+      if (url.includes("/operational-summary"))
+        return createResponse(createSummaryResponse());
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    await runtime.reconcile(REFERENCE_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime)).not.toContain("OP to PET %");
+  });
+
+  it("limits group and cluster PET to approved catalog tuples without exposing an aggregate metric", async () => {
+    const scope = {
+      ...createPrincipal().scope,
+      authorizedUnits: [
+        { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+        { orgId: "aster-india", clusterId: "north", unitId: "DELHI" },
+        { orgId: "wrong-org", clusterId: "south", unitId: "KOCHI" },
+      ],
+    };
+    const urls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url === "/auth/session")
+        return createResponse({ principal: createPrincipal({ scope }) });
+      if (url.includes("/capabilities/pet/")) {
+        const unitId = url.includes("/DELHI?") ? "DELHI" : "HITECH";
+        return createResponse({
+          scope: {
+            orgId: "aster-india",
+            clusterId: unitId === "DELHI" ? "north" : "south",
+            unitId,
+          },
+          enabled: unitId === "DELHI",
+        });
+      }
+      if (url.includes("/operational-summary"))
+        return createResponse(createSummaryResponse());
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    const group = {
+      ...REFERENCE_SHELL_STATE,
+      scopeLevel: "group" as const,
+      cluster: null,
+      unit: null,
+      view: "conversion" as const,
+    };
+    await runtime.reconcile(group);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(
+      urls.filter((url) => url.includes("/capabilities/pet/")).sort(),
+    ).toEqual([
+      "/api/v1/capabilities/pet/DELHI?orgId=aster-india&clusterId=north",
+      "/api/v1/capabilities/pet/HITECH?orgId=aster-india&clusterId=south",
+    ]);
+    expect(renderApp(runtime, group)).toContain("Conversion - PET-CT");
+    const south = {
+      ...group,
+      scopeLevel: "cluster" as const,
+      cluster: "south",
+    };
+    await runtime.reconcile(south);
+    await flushMicrotasks();
+    expect(renderApp(runtime, south)).not.toContain("Conversion - PET-CT");
+    const north = { ...south, cluster: "north" };
+    await runtime.reconcile(north);
+    await flushMicrotasks();
+    expect(renderApp(runtime, north)).toContain("Conversion - PET-CT");
+    expect(
+      renderApp(runtime, {
+        ...REFERENCE_SHELL_STATE,
+        scopeLevel: "group",
+        cluster: null,
+        unit: null,
+      }),
+    ).not.toContain("OP to PET %");
+  });
+
+  it("keeps PET approvals isolated for duplicate unit IDs in different clusters", async () => {
+    const northUnit = {
+      ...SHELL_AUTHORITY.clusters
+        .find((cluster) => cluster.id === "south")!
+        .units.find((unit) => unit.id === "HITECH")!,
+      clusterId: "north",
+    };
+    const authority = {
+      ...SHELL_AUTHORITY,
+      clusters: SHELL_AUTHORITY.clusters.map((cluster) =>
+        cluster.id === "north"
+          ? { ...cluster, units: [...cluster.units, northUnit] }
+          : cluster,
+      ),
+    };
+    const scope = {
+      ...createPrincipal().scope,
+      authorizedUnits: [
+        { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+        { orgId: "aster-india", clusterId: "north", unitId: "HITECH" },
+      ],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/auth/session")
+        return createResponse({ principal: createPrincipal({ scope }) });
+      if (url.includes("/capabilities/pet/HITECH?")) {
+        const north = url.includes("clusterId=north");
+        return createResponse({
+          scope: {
+            orgId: "aster-india",
+            clusterId: north ? "north" : "south",
+            unitId: "HITECH",
+          },
+          enabled: north,
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const runtime = createAppRuntime({ authority, fetch: fetchMock });
+    const group = {
+      ...REFERENCE_SHELL_STATE,
+      scopeLevel: "group" as const,
+      cluster: null,
+      unit: null,
+      view: "conversion" as const,
+    };
+    await runtime.reconcile(group);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime, group, authority)).toContain("<b>1 eligible</b>");
+    const south = {
+      ...group,
+      scopeLevel: "cluster" as const,
+      cluster: "south",
+    };
+    await runtime.reconcile(south);
+    await flushMicrotasks();
+    expect(renderApp(runtime, south, authority)).not.toContain(
+      "Conversion - PET-CT",
+    );
+    const north = { ...south, cluster: "north" };
+    await runtime.reconcile(north);
+    await flushMicrotasks();
+    expect(renderApp(runtime, north, authority)).toContain(
+      "Conversion - PET-CT",
+    );
+  });
+
+  it("drops old approvals immediately on scope switch, revocation, and sign-out", async () => {
+    const pending = deferredResponse();
+    let enabled = true;
+    const scope = {
+      ...createPrincipal().scope,
+      authorizedUnits: [
+        { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+        { orgId: "aster-india", clusterId: "south", unitId: "KOCHI" },
+      ],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/auth/session")
+        return createResponse({ principal: createPrincipal({ scope }) });
+      if (url === "/auth/logout") return new Response(null, { status: 204 });
+      if (url.includes("/capabilities/pet/KOCHI")) return pending.promise;
+      if (url.includes("/capabilities/pet/HITECH"))
+        return createResponse({
+          scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+          enabled,
+        });
+      if (url.includes("/operational-summary"))
+        return createResponse(createSummaryResponse());
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    await runtime.reconcile(REFERENCE_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime)).toContain("OP to PET %");
+    const kochi = { ...REFERENCE_SHELL_STATE, unit: "KOCHI" };
+    void runtime.reconcile(kochi);
+    expect(renderApp(runtime, kochi)).not.toContain("OP to PET %");
+    await runtime.reconcile(REFERENCE_SHELL_STATE);
+    await flushMicrotasks();
+    pending.resolve(
+      await createResponse({
+        scope: { orgId: "aster-india", clusterId: "south", unitId: "KOCHI" },
+        enabled: true,
+      }),
+    );
+    await flushMicrotasks();
+    expect(renderApp(runtime)).toContain("OP to PET %");
+    enabled = false;
+    await runtime.reconcile(REFERENCE_SHELL_STATE);
+    expect(renderApp(runtime)).not.toContain("OP to PET %");
+    await runtime.logout();
+    expect(renderApp(runtime)).not.toContain("OP to PET %");
+  });
+
+  it("refreshes after Settings and fails closed before a delayed viewer response", async () => {
+    let enabled = true;
+    const pending = deferredResponse();
+    const admin = createPrincipal({
+      permissions: ["dashboard.read", "admin.write"],
+      scope: { ...createPrincipal().scope, admin: true },
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/auth/session") return createResponse({ principal: admin });
+      if (url.includes("/capabilities/pet/"))
+        return enabled
+          ? createResponse({
+              scope: {
+                orgId: "aster-india",
+                clusterId: "south",
+                unitId: "HITECH",
+              },
+              enabled: true,
+            })
+          : pending.promise;
+      if (url.includes("/operational-summary"))
+        return createResponse(createSummaryResponse());
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    await runtime.reconcile(REFERENCE_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime)).toContain("OP to PET %");
+    const settings = { ...REFERENCE_SHELL_STATE, view: "settings" as const };
+    await runtime.reconcile(settings);
+    enabled = false;
+    const conversion = { ...settings, view: "conversion" as const };
+    void runtime.reconcile(conversion);
+    expect(renderApp(runtime, conversion)).not.toContain("Conversion - PET-CT");
+    pending.resolve(
+      await createResponse({
+        scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+        enabled: false,
+      }),
+    );
+    await flushMicrotasks();
+    expect(renderApp(runtime, conversion)).not.toContain("Conversion - PET-CT");
+  });
+
+  it.each(["pending", "503"] as const)(
+    "expires immediately on one group viewer 401 even when a sibling is %s",
+    async (sibling) => {
+      const delayed = deferredResponse();
+      const scope = {
+        ...createPrincipal().scope,
+        authorizedUnits: [
+          { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+          { orgId: "aster-india", clusterId: "south", unitId: "KOCHI" },
+        ],
+      };
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/auth/session")
+          return createResponse({ principal: createPrincipal({ scope }) });
+        if (url.includes("/capabilities/pet/HITECH?"))
+          return createResponse({ error: "unauthenticated" }, 401);
+        if (url.includes("/capabilities/pet/KOCHI?"))
+          return sibling === "503"
+            ? createResponse({ error: "unavailable" }, 503)
+            : delayed.promise;
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+      const runtime = createAppRuntime({
+        authority: SHELL_AUTHORITY,
+        fetch: fetchMock,
+      });
+      const group = {
+        ...REFERENCE_SHELL_STATE,
+        scopeLevel: "group" as const,
+        cluster: null,
+        unit: null,
+        view: "conversion" as const,
+      };
+      await runtime.reconcile(group);
+      await runtime.bootstrapSession();
+      await flushMicrotasks();
+      expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+      expect(runtime.getSnapshot().pet?.status).toBe("idle");
+      delayed.resolve(
+        await createResponse({
+          scope: { orgId: "aster-india", clusterId: "south", unitId: "KOCHI" },
+          enabled: true,
+        }),
+      );
+      await flushMicrotasks();
+      expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    },
+  );
+
+  it("expires the session on viewer 401 without retaining PET", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/auth/session")
+        return createResponse({ principal: createPrincipal() });
+      if (url.includes("/capabilities/pet/"))
+        return createResponse({ error: "unauthenticated" }, 401);
+      if (url.includes("/operational-summary"))
+        return createResponse(createSummaryResponse());
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    await runtime.reconcile(REFERENCE_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(runtime.getSnapshot().auth.status).toBe("unauthenticated");
+    expect(renderApp(runtime)).not.toContain("OP to PET %");
+  });
+
+  it("clears PET on principal session recheck before the new viewer response", async () => {
+    const delayed = deferredResponse();
+    let sessions = 0;
+    let viewers = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/auth/session")
+        return createResponse({
+          principal: createPrincipal({ userId: `viewer-${++sessions}` }),
+        });
+      if (url.includes("/capabilities/pet/"))
+        return ++viewers === 1
+          ? createResponse({
+              scope: {
+                orgId: "aster-india",
+                clusterId: "south",
+                unitId: "HITECH",
+              },
+              enabled: true,
+            })
+          : delayed.promise;
+      if (url.includes("/operational-summary"))
+        return createResponse(createSummaryResponse());
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    await runtime.reconcile(REFERENCE_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    expect(renderApp(runtime)).toContain("OP to PET %");
+    const recheck = runtime.bootstrapSession();
+    expect(runtime.getSnapshot().pet?.status).toBe("idle");
+    await recheck;
+    expect(renderApp(runtime)).not.toContain("OP to PET %");
+    delayed.resolve(
+      await createResponse({
+        scope: { orgId: "aster-india", clusterId: "south", unitId: "HITECH" },
+        enabled: false,
+      }),
+    );
+    await flushMicrotasks();
+    expect(renderApp(runtime)).not.toContain("OP to PET %");
+  });
+
+  it("hides PET metric even when a summary claims eligibility but governance has not approved the unit", async () => {
+    const { fetchMock } = createQueuedFetch([
+      () => createResponse({ principal: createPrincipal() }, 200),
+      () => createResponse(createSummaryResponse(), 200),
+    ]);
+    const runtime = createAppRuntime({
+      authority: SHELL_AUTHORITY,
+      fetch: fetchMock,
+    });
+    runtime.reconcile(REFERENCE_SHELL_STATE);
+    await runtime.bootstrapSession();
+    await flushMicrotasks();
+    const html = renderApp(runtime);
+    expect(runtime.getSnapshot().summary.status).toBe("success");
+    expect(html).toContain("Operational Summary");
+    expect(html).not.toContain("OP to PET %");
+  });
+
   it("renders safe quality copy without exposing raw server reasons", async () => {
     const maliciousReason =
       "admission_feed_missing MRN-445566 patient Jane Doe oncology";
@@ -1666,7 +2146,7 @@ describe("Aster secure operational summary app", () => {
     expect(html).toContain("Unavailable");
     expect(html).toContain("Source unavailable");
     expect(html).toContain("Partially available");
-    expect(html).toContain("PET is not eligible for this unit.");
+    expect(html).not.toContain("PET is not eligible for this unit.");
     expect(html).not.toContain("admission_feed_missing");
     expect(html).not.toContain(maliciousReason);
   });

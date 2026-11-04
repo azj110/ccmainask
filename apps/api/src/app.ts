@@ -1,8 +1,21 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import express from "express";
 import { z } from "zod";
 import {
   AuthCookieConfigSchema,
+  GovernanceIdSchema,
+  ConversionSavedViewInputSchema,
+  ConversionSavedViewSchema,
+  ConversionSavedViewShareUpdateSchema,
+  ConversionSavedViewShareStateSchema,
+  ConversionRecipientSavedViewListQuerySchema,
+  ConversionRecipientSavedViewPageSchema,
+  ServiceWindowValueSchema,
+  SERVICE_WINDOW_PROVISIONAL_MAX_DAYS,
+  PetCapabilityValueSchema,
+  OppServiceListValueSchema,
+  PetCapabilityAuditPageSchema,
+  ServiceWindowAuditPageSchema,
   OperationalSummaryQuerySchema,
   OperationalSummaryResponseSchema,
 } from "@aster/contracts";
@@ -24,7 +37,10 @@ import type {
   GovernanceResultCode,
   GovernanceService,
 } from "@aster/governance";
-import type { ReadinessCheck } from "@aster/runtime";
+import type {
+  DynamoGovernanceConfigRepository,
+  ReadinessCheck,
+} from "@aster/runtime";
 
 const EnvSchema = z.object({
   NODE_ENV: z
@@ -51,6 +67,46 @@ export type ApiDependencies = {
   operationalSummaryRepository?: OperationalSummaryRepository;
   governanceService?: GovernanceService;
   governanceRateLimiter?: GovernanceRateLimiter;
+  petCapabilityRepository?: Pick<
+    DynamoGovernanceConfigRepository,
+    "findPetCapabilityConfig"
+  > &
+    Partial<
+      Pick<
+        DynamoGovernanceConfigRepository,
+        "savePetCapabilityConfig" | "listPetCapabilityAudit"
+      >
+    >;
+  conversionSavedViewRepository?: Pick<
+    DynamoGovernanceConfigRepository,
+    | "createConversionSavedView"
+    | "findConversionSavedView"
+    | "findConversionSavedViewShares"
+    | "listConversionSavedViews"
+    | "updateConversionSavedView"
+  > &
+    Partial<
+      Pick<
+        DynamoGovernanceConfigRepository,
+        | "updateConversionSavedViewShares"
+        | "findConversionRecipientSavedView"
+        | "listConversionRecipientSavedViews"
+      >
+    >;
+  oppServiceListRepository?: Pick<
+    DynamoGovernanceConfigRepository,
+    "findOppServiceListConfig"
+  >;
+  serviceWindowRepository?: Pick<
+    DynamoGovernanceConfigRepository,
+    "findServiceWindowConfig"
+  > &
+    Partial<
+      Pick<
+        DynamoGovernanceConfigRepository,
+        "saveServiceWindowConfig" | "listServiceWindowAudit"
+      >
+    >;
   diagnostics?: {
     log(event: ApiDiagnosticEvent): void;
   };
@@ -68,7 +124,14 @@ export type ApiDependencies = {
 export type GovernanceRateLimiter = {
   consume(request: {
     principal: AuthenticatedSession["principal"];
-    route: "export.create" | "action_email.create";
+    route:
+      | "export.create"
+      | "action_email.create"
+      | "service_window.update"
+      | "pet_capability.update"
+      | "conversion_view.create"
+      | "conversion_view.update"
+      | "conversion_view.shares.update";
   }): Promise<boolean>;
 };
 
@@ -130,6 +193,14 @@ export function createApp(
   config: ApiConfig,
   dependencies: ApiDependencies = {},
 ) {
+  if (
+    (dependencies as ApiDependencies & { profile?: string }).profile ===
+    "nonclinical"
+  ) {
+    throw new Error(
+      "nonclinical dependencies require the isolated nonclinical app",
+    );
+  }
   if (config.env === "production" && !dependencies.auth) {
     throw new Error("auth dependencies are required in production");
   }
@@ -151,6 +222,62 @@ export function createApp(
   }
   if (config.env === "production" && !dependencies.governanceRateLimiter) {
     throw new Error("governance rate-limit boundary is required in production");
+  }
+  if (
+    config.env === "production" &&
+    (typeof dependencies.petCapabilityRepository?.findPetCapabilityConfig !==
+      "function" ||
+      typeof dependencies.petCapabilityRepository?.savePetCapabilityConfig !==
+        "function" ||
+      typeof dependencies.petCapabilityRepository?.listPetCapabilityAudit !==
+        "function")
+  ) {
+    throw new Error(
+      "PET capability repository dependency is required in production",
+    );
+  }
+  if (
+    config.env === "production" &&
+    (typeof dependencies.conversionSavedViewRepository
+      ?.createConversionSavedView !== "function" ||
+      typeof dependencies.conversionSavedViewRepository
+        ?.findConversionSavedView !== "function" ||
+      typeof dependencies.conversionSavedViewRepository
+        ?.findConversionSavedViewShares !== "function" ||
+      typeof dependencies.conversionSavedViewRepository
+        ?.listConversionSavedViews !== "function" ||
+      typeof dependencies.conversionSavedViewRepository
+        ?.updateConversionSavedView !== "function" ||
+      typeof dependencies.conversionSavedViewRepository
+        ?.updateConversionSavedViewShares !== "function" ||
+      typeof dependencies.conversionSavedViewRepository
+        ?.findConversionRecipientSavedView !== "function" ||
+      typeof dependencies.conversionSavedViewRepository
+        ?.listConversionRecipientSavedViews !== "function")
+  )
+    throw new Error(
+      "Conversion saved-view repository dependency is required in production",
+    );
+  if (
+    config.env === "production" &&
+    typeof dependencies.oppServiceListRepository?.findOppServiceListConfig !==
+      "function"
+  ) {
+    throw new Error(
+      "OPP service list repository dependency is required in production",
+    );
+  }
+  if (
+    config.env === "production" &&
+    (!dependencies.serviceWindowRepository ||
+      typeof dependencies.serviceWindowRepository.saveServiceWindowConfig !==
+        "function" ||
+      typeof dependencies.serviceWindowRepository.listServiceWindowAudit !==
+        "function")
+  ) {
+    throw new Error(
+      "service window repository dependencies are required in production",
+    );
   }
   if (
     config.env === "production" &&
@@ -205,6 +332,7 @@ export function createApp(
       config,
       dependencies.auth,
       dependencies.operationalSummaryRepository,
+      dependencies.petCapabilityRepository,
       diagnostics,
       nextRouteRequestId,
     );
@@ -219,6 +347,290 @@ export function createApp(
       config,
       dependencies.auth,
       dependencies.governanceService,
+      dependencies.governanceRateLimiter,
+      diagnostics,
+      nextRouteRequestId,
+    );
+  }
+
+  if (dependencies.auth && dependencies.conversionSavedViewRepository)
+    mountConversionSavedViewRoutes(
+      app,
+      config,
+      dependencies.auth,
+      dependencies.conversionSavedViewRepository,
+      dependencies.governanceRateLimiter,
+      diagnostics,
+      nextRouteRequestId,
+    );
+
+  if (dependencies.auth && dependencies.conversionSavedViewRepository)
+    mountConversionRecipientSavedViewRoutes(
+      app,
+      config,
+      dependencies.auth,
+      dependencies.conversionSavedViewRepository,
+      diagnostics,
+      nextRouteRequestId,
+    );
+
+  const petAuth = dependencies.auth;
+  const petRepository = dependencies.petCapabilityRepository;
+  if (petAuth && petRepository) {
+    const path = "/api/v1/settings/pet-capability/:unitId";
+    app.get(
+      path,
+      governanceRoute(
+        config,
+        `GET ${path}`,
+        diagnostics,
+        nextRouteRequestId,
+        async (request, response) => {
+          const session = await restoreSession(
+            readSessionCookie(request, petAuth),
+            petAuth,
+          );
+          if (!session) {
+            response.status(401).json({ error: "unauthenticated" });
+            return;
+          }
+          const scope = parseServiceWindowScope(request);
+          if (!scope) {
+            response.status(400).json({ error: "invalid_request" });
+            return;
+          }
+          if (!mayManageServiceWindow(session, scope, petAuth)) {
+            response.status(403).json({ error: "forbidden" });
+            return;
+          }
+          const value = PetCapabilityValueSchema.parse(
+            await petRepository.findPetCapabilityConfig({ scope }),
+          );
+          response.status(200).json({ scope, ...value });
+        },
+      ),
+    );
+    const historyPath = `${path}/history`;
+    app.get(
+      [historyPath, `${historyPath}/:beforeVersion`],
+      governanceRoute(
+        config,
+        `GET ${historyPath}`,
+        diagnostics,
+        nextRouteRequestId,
+        async (request, response) => {
+          const session = await restoreSession(
+            readSessionCookie(request, petAuth),
+            petAuth,
+          );
+          if (!session) {
+            response.status(401).json({ error: "unauthenticated" });
+            return;
+          }
+          const scope = parseServiceWindowScope(request);
+          if (!scope) {
+            response.status(400).json({ error: "invalid_request" });
+            return;
+          }
+          if (!mayManageServiceWindow(session, scope, petAuth)) {
+            response.status(403).json({ error: "forbidden" });
+            return;
+          }
+          const beforeText = request.params.beforeVersion;
+          if (
+            beforeText !== undefined &&
+            (typeof beforeText !== "string" ||
+              !/^[1-9][0-9]*$/.test(beforeText) ||
+              !Number.isSafeInteger(Number(beforeText)))
+          ) {
+            response.status(400).json({ error: "invalid_request" });
+            return;
+          }
+          if (!petRepository.listPetCapabilityAudit) {
+            response.status(503).json({ error: "service_unavailable" });
+            return;
+          }
+          const page = PetCapabilityAuditPageSchema.parse(
+            await petRepository.listPetCapabilityAudit({
+              scope,
+              ...(beforeText === undefined
+                ? {}
+                : { beforeVersion: Number(beforeText) }),
+            }),
+          );
+          response.status(200).json({ scope, ...page });
+        },
+      ),
+    );
+    const viewerPath = "/api/v1/capabilities/pet/:unitId";
+    app.get(
+      viewerPath,
+      governanceRoute(
+        config,
+        `GET ${viewerPath}`,
+        diagnostics,
+        nextRouteRequestId,
+        async (request, response) => {
+          const session = await restoreSession(
+            readSessionCookie(request, petAuth),
+            petAuth,
+          );
+          if (!session) {
+            response.status(401).json({ error: "unauthenticated" });
+            return;
+          }
+          const scope = parseServiceWindowScope(request);
+          if (!scope) {
+            response.status(400).json({ error: "invalid_request" });
+            return;
+          }
+          if (
+            !authorize(
+              session,
+              {
+                action: "dashboard.read",
+                ...scope,
+                patientDetail: false,
+                phiExport: false,
+                reportId: null,
+                exportId: null,
+                actionId: null,
+                admin: false,
+              },
+              petAuth,
+            ).allowed
+          ) {
+            response.status(403).json({ error: "forbidden" });
+            return;
+          }
+          const value = PetCapabilityValueSchema.parse(
+            await petRepository.findPetCapabilityConfig({ scope }),
+          );
+          response.status(200).json({
+            scope,
+            enabled: value.source === "configured" && value.enabled === true,
+          });
+        },
+      ),
+    );
+    app.put(
+      path,
+      governanceRoute(
+        config,
+        `PUT ${path}`,
+        diagnostics,
+        nextRouteRequestId,
+        async (request, response) => {
+          const session = await restoreSession(
+            readSessionCookie(request, petAuth),
+            petAuth,
+          );
+          if (!session) {
+            response.status(401).json({ error: "unauthenticated" });
+            return;
+          }
+          if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+            response.status(403).json({ error: "forbidden" });
+            return;
+          }
+          const scope = parseServiceWindowScope(request);
+          const body = PetCapabilityUpdateRequestSchema.safeParse(request.body);
+          if (!scope || !body.success) {
+            response.status(400).json({ error: "invalid_request" });
+            return;
+          }
+          if (!mayManageServiceWindow(session, scope, petAuth)) {
+            response.status(403).json({ error: "forbidden" });
+            return;
+          }
+          if (
+            !dependencies.governanceRateLimiter ||
+            !petRepository.savePetCapabilityConfig
+          ) {
+            response.status(503).json({ error: "service_unavailable" });
+            return;
+          }
+          if (
+            !(await dependencies.governanceRateLimiter.consume({
+              principal: session.principal,
+              route: "pet_capability.update",
+            }))
+          ) {
+            response.status(429).json({ error: "rate_limited" });
+            return;
+          }
+          const approvedAt = new Date().toISOString();
+          const result = await petRepository.savePetCapabilityConfig({
+            scope,
+            enabled: body.data.enabled,
+            expectedVersion: body.data.expectedVersion,
+            actorUserId: session.principal.userId,
+            approvedAt,
+          });
+          if (result.status === "conflict") {
+            response.status(409).json({ error: "version_conflict" });
+            return;
+          }
+          const value = PetCapabilityValueSchema.parse(result.value);
+          if (
+            value.source !== "configured" ||
+            value.enabled !== body.data.enabled ||
+            value.version !== body.data.expectedVersion + 1 ||
+            value.approvedByUserId !== session.principal.userId ||
+            value.approvedAt !== approvedAt
+          ) {
+            throw new Error("PET capability approval failed validation");
+          }
+          response.status(200).json({ scope, ...value });
+        },
+      ),
+    );
+  }
+
+  if (dependencies.auth && dependencies.oppServiceListRepository) {
+    const auth = dependencies.auth;
+    const repository = dependencies.oppServiceListRepository;
+    const path = "/api/v1/settings/opp-services/:unitId";
+    app.get(
+      path,
+      governanceRoute(
+        config,
+        `GET ${path}`,
+        diagnostics,
+        nextRouteRequestId,
+        async (request, response) => {
+          const session = await restoreSession(
+            readSessionCookie(request, auth),
+            auth,
+          );
+          if (!session) {
+            response.status(401).json({ error: "unauthenticated" });
+            return;
+          }
+          const scope = parseServiceWindowScope(request);
+          if (!scope) {
+            response.status(400).json({ error: "invalid_request" });
+            return;
+          }
+          if (!mayManageServiceWindow(session, scope, auth)) {
+            response.status(403).json({ error: "forbidden" });
+            return;
+          }
+          const value = OppServiceListValueSchema.parse(
+            await repository.findOppServiceListConfig({ scope }),
+          );
+          response.status(200).json({ scope, ...value });
+        },
+      ),
+    );
+  }
+
+  if (dependencies.auth && dependencies.serviceWindowRepository) {
+    mountServiceWindowRoutes(
+      app,
+      config,
+      dependencies.auth,
+      dependencies.serviceWindowRepository,
       dependencies.governanceRateLimiter,
       diagnostics,
       nextRouteRequestId,
@@ -577,11 +989,883 @@ function governanceRoute(
   };
 }
 
+function mountConversionRecipientSavedViewRoutes(
+  app: express.Express,
+  config: ApiConfig,
+  auth: AuthDependencies,
+  repository: NonNullable<ApiDependencies["conversionSavedViewRepository"]>,
+  diagnostics: DiagnosticLogger,
+  nextRouteRequestId: RouteRequestIdFactory,
+) {
+  const path = "/api/v1/conversion/shared-views/:unitId";
+  const itemPath = `${path}/:ownerUserId/:id`;
+  async function context(
+    request: express.Request,
+    response: express.Response,
+    list: boolean,
+  ) {
+    const session = await restoreSession(
+      readSessionCookie(request, auth),
+      auth,
+    );
+    if (!session) {
+      response.status(401).json({ error: "unauthenticated" });
+      return null;
+    }
+    if (
+      Object.keys(request.query).some(
+        (key) =>
+          !(
+            list ? ["orgId", "clusterId", "cursor"] : ["orgId", "clusterId"]
+          ).includes(key),
+      )
+    ) {
+      response.status(400).json({ error: "invalid_request" });
+      return null;
+    }
+    const parsed = ConversionRecipientSavedViewListQuerySchema.safeParse({
+      scope: {
+        orgId: request.query.orgId,
+        clusterId: request.query.clusterId,
+        unitId: request.params.unitId,
+      },
+      ...(list ? { cursor: request.query.cursor } : {}),
+    });
+    if (!parsed.success) {
+      response.status(400).json({ error: "invalid_request" });
+      return null;
+    }
+    const scope = parsed.data.scope;
+    if (
+      !authorize(
+        session,
+        {
+          action: "dashboard.read",
+          ...scope,
+          patientDetail: false,
+          phiExport: false,
+          reportId: null,
+          exportId: null,
+          actionId: null,
+          admin: false,
+        },
+        auth,
+      ).allowed
+    ) {
+      response.status(403).json({ error: "forbidden" });
+      return null;
+    }
+    return {
+      scope,
+      recipientUserId: session.principal.userId,
+      cursor: parsed.data.cursor,
+    };
+  }
+  app.get(
+    path,
+    governanceRoute(
+      config,
+      `GET ${path}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const ctx = await context(request, response, true);
+        if (!ctx) return;
+        if (!repository.listConversionRecipientSavedViews)
+          throw new Error("Conversion recipient reader missing");
+        const result = await repository.listConversionRecipientSavedViews(ctx);
+        const page = ConversionRecipientSavedViewPageSchema.parse({
+          scope: ctx.scope,
+          ...result,
+        });
+        if (page.views.some((view) => view.ownerUserId === ctx.recipientUserId))
+          throw new Error("Conversion recipient view failed validation");
+        response.status(200).json(page);
+      },
+    ),
+  );
+  app.get(
+    itemPath,
+    governanceRoute(
+      config,
+      `GET ${itemPath}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const ctx = await context(request, response, false);
+        if (!ctx) return;
+        const id = z.uuid().safeParse(request.params.id);
+        const owner = z
+          .string()
+          .min(1)
+          .max(128)
+          .refine((value) => value === value.trim())
+          .safeParse(request.params.ownerUserId);
+        if (!id.success || !owner.success) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        if (!repository.findConversionRecipientSavedView)
+          throw new Error("Conversion recipient reader missing");
+        const result = await repository.findConversionRecipientSavedView({
+          scope: ctx.scope,
+          recipientUserId: ctx.recipientUserId,
+          ownerUserId: owner.data,
+          id: id.data,
+        });
+        if (!result) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        const view = ConversionSavedViewSchema.parse(result);
+        if (
+          view.id !== id.data ||
+          view.ownerUserId !== owner.data ||
+          view.ownerUserId === ctx.recipientUserId ||
+          view.scope.orgId !== ctx.scope.orgId ||
+          view.scope.clusterId !== ctx.scope.clusterId ||
+          view.scope.unitId !== ctx.scope.unitId
+        )
+          throw new Error("Conversion recipient view failed validation");
+        response.status(200).json(view);
+      },
+    ),
+  );
+}
+
+const ConversionSavedViewUpdateSchema = ConversionSavedViewInputSchema.extend({
+  expectedVersion: z
+    .number()
+    .int()
+    .positive()
+    .max(Number.MAX_SAFE_INTEGER - 1),
+}).strict();
+const ConversionSavedViewPageSchema = z
+  .object({
+    views: z.array(ConversionSavedViewSchema).max(20),
+    nextCursor: z.uuid().nullable(),
+  })
+  .strict();
+
+function mountConversionSavedViewRoutes(
+  app: express.Express,
+  config: ApiConfig,
+  auth: AuthDependencies,
+  repository: NonNullable<ApiDependencies["conversionSavedViewRepository"]>,
+  rateLimiter: GovernanceRateLimiter | undefined,
+  diagnostics: DiagnosticLogger,
+  nextRouteRequestId: RouteRequestIdFactory,
+) {
+  const path = "/api/v1/conversion/saved-views/:unitId";
+  const itemPath = `${path}/:id`;
+  async function context(
+    request: express.Request,
+    response: express.Response,
+    list = false,
+  ) {
+    const session = await restoreSession(
+      readSessionCookie(request, auth),
+      auth,
+    );
+    if (!session) {
+      response.status(401).json({ error: "unauthenticated" });
+      return null;
+    }
+    const keys = Object.keys(request.query);
+    const allowed = list
+      ? ["orgId", "clusterId", "cursor"]
+      : ["orgId", "clusterId"];
+    if (keys.some((key) => !allowed.includes(key))) {
+      response.status(400).json({ error: "invalid_request" });
+      return null;
+    }
+    const parsed = z
+      .object({
+        orgId: GovernanceIdSchema,
+        clusterId: GovernanceIdSchema,
+        unitId: GovernanceIdSchema,
+        ...(list ? { cursor: z.uuid().optional() } : {}),
+      })
+      .strict()
+      .safeParse({ ...request.query, unitId: request.params.unitId });
+    if (!parsed.success) {
+      response.status(400).json({ error: "invalid_request" });
+      return null;
+    }
+    const { orgId, clusterId, unitId } = parsed.data;
+    const scope = { orgId, clusterId, unitId };
+    if (
+      !authorize(
+        session,
+        {
+          action: "dashboard.read",
+          ...scope,
+          patientDetail: false,
+          phiExport: false,
+          reportId: null,
+          exportId: null,
+          actionId: null,
+          admin: false,
+        },
+        auth,
+      ).allowed
+    ) {
+      response.status(403).json({ error: "forbidden" });
+      return null;
+    }
+    return {
+      session,
+      scope,
+      cursor:
+        list && typeof request.query.cursor === "string"
+          ? request.query.cursor
+          : undefined,
+    };
+  }
+  function checkedView(
+    value: unknown,
+    scope: { orgId: string; clusterId: string; unitId: string },
+    owner: string,
+    id?: string,
+  ) {
+    const view = ConversionSavedViewSchema.parse(value);
+    if (
+      view.scope.orgId !== scope.orgId ||
+      view.scope.clusterId !== scope.clusterId ||
+      view.scope.unitId !== scope.unitId ||
+      view.ownerUserId !== owner ||
+      (id !== undefined && view.id !== id)
+    )
+      throw new Error("Conversion view failed validation");
+    return view;
+  }
+  async function limited(
+    session: AuthenticatedSession,
+    route:
+      | "conversion_view.create"
+      | "conversion_view.update"
+      | "conversion_view.shares.update",
+    response: express.Response,
+  ) {
+    if (!rateLimiter) {
+      response.status(503).json({ error: "service_unavailable" });
+      return false;
+    }
+    if (!(await rateLimiter.consume({ principal: session.principal, route }))) {
+      response.status(429).json({ error: "rate_limited" });
+      return false;
+    }
+    return true;
+  }
+  app.get(
+    path,
+    governanceRoute(
+      config,
+      `GET ${path}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const ctx = await context(request, response, true);
+        if (!ctx) return;
+        const page = ConversionSavedViewPageSchema.parse(
+          await repository.listConversionSavedViews({
+            scope: ctx.scope,
+            ownerUserId: ctx.session.principal.userId,
+            ...(ctx.cursor ? { cursor: ctx.cursor } : {}),
+          }),
+        );
+        const views = page.views
+          .map((view) => ConversionSavedViewSchema.parse(view))
+          .map((view) =>
+            checkedView(view, ctx.scope, ctx.session.principal.userId),
+          );
+        response.status(200).json({ views, nextCursor: page.nextCursor });
+      },
+    ),
+  );
+  app.post(
+    path,
+    governanceRoute(
+      config,
+      `POST ${path}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const ctx = await context(request, response);
+        if (!ctx) return;
+        if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        const body = ConversionSavedViewInputSchema.safeParse(request.body);
+        if (!body.success) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        if (!(await limited(ctx.session, "conversion_view.create", response)))
+          return;
+        const view = ConversionSavedViewSchema.parse({
+          ...body.data,
+          id: randomUUID(),
+          scope: ctx.scope,
+          ownerUserId: ctx.session.principal.userId,
+          version: 1,
+          updatedAt: new Date().toISOString(),
+        });
+        const result = await repository.createConversionSavedView(view);
+        if ("status" in result)
+          throw new Error("Conversion view create failed");
+        const saved = checkedView(result, ctx.scope, view.ownerUserId, view.id);
+        if (
+          saved.version !== 1 ||
+          saved.name !== view.name ||
+          JSON.stringify(saved.config) !== JSON.stringify(view.config) ||
+          saved.updatedAt !== view.updatedAt
+        )
+          throw new Error("Conversion view create failed validation");
+        response.status(201).json(saved);
+      },
+    ),
+  );
+  app.get(
+    itemPath,
+    governanceRoute(
+      config,
+      `GET ${itemPath}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const ctx = await context(request, response);
+        if (!ctx) return;
+        const parsed = z.uuid().safeParse(request.params.id);
+        if (!parsed.success) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        const result = await repository.findConversionSavedView({
+          scope: ctx.scope,
+          ownerUserId: ctx.session.principal.userId,
+          id: parsed.data,
+        });
+        if (!result) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        const view = ConversionSavedViewSchema.parse(result);
+        if (view.ownerUserId !== ctx.session.principal.userId) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        response
+          .status(200)
+          .json(
+            checkedView(
+              view,
+              ctx.scope,
+              ctx.session.principal.userId,
+              parsed.data,
+            ),
+          );
+      },
+    ),
+  );
+  app.get(
+    `${itemPath}/shares`,
+    governanceRoute(
+      config,
+      `GET ${itemPath}/shares`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const ctx = await context(request, response);
+        if (!ctx) return;
+        const id = z.uuid().safeParse(request.params.id);
+        if (!id.success) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        const state = await repository.findConversionSavedViewShares({
+          scope: ctx.scope,
+          ownerUserId: ctx.session.principal.userId,
+          id: id.data,
+        });
+        if (!state) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        const checked = ConversionSavedViewShareStateSchema.parse(state);
+        if (checked.ownerUserId !== ctx.session.principal.userId) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        if (
+          checked.id !== id.data ||
+          checked.scope.orgId !== ctx.scope.orgId ||
+          checked.scope.clusterId !== ctx.scope.clusterId ||
+          checked.scope.unitId !== ctx.scope.unitId ||
+          checked.sharedWithUserIds.includes(checked.ownerUserId)
+        )
+          throw new Error("Conversion view shares failed validation");
+        response.status(200).json(checked);
+      },
+    ),
+  );
+  app.put(
+    `${itemPath}/shares`,
+    governanceRoute(
+      config,
+      `PUT ${itemPath}/shares`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const ctx = await context(request, response);
+        if (!ctx) return;
+        if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        const id = z.uuid().safeParse(request.params.id);
+        const body = ConversionSavedViewShareUpdateSchema.safeParse(
+          request.body,
+        );
+        if (
+          !id.success ||
+          !body.success ||
+          body.data.sharedWithUserIds.includes(ctx.session.principal.userId)
+        ) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        const prior = await repository.findConversionSavedView({
+          scope: ctx.scope,
+          ownerUserId: ctx.session.principal.userId,
+          id: id.data,
+        });
+        if (!prior) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        const current = ConversionSavedViewSchema.parse(prior);
+        if (current.ownerUserId !== ctx.session.principal.userId) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        checkedView(current, ctx.scope, ctx.session.principal.userId, id.data);
+        if (current.version !== body.data.expectedVersion) {
+          response.status(409).json({ error: "version_conflict" });
+          return;
+        }
+        const policyRequest: PolicyRequest = {
+          action: "dashboard.read",
+          ...ctx.scope,
+          patientDetail: false,
+          phiExport: false,
+          reportId: null,
+          exportId: null,
+          actionId: null,
+          admin: false,
+        };
+        for (const recipientUserId of body.data.sharedWithUserIds) {
+          const principal =
+            await auth.users.findPrincipalByUserId(recipientUserId);
+          if (
+            !principal ||
+            principal.userId !== recipientUserId ||
+            !decidePolicy(principal, policyRequest, auth.rolePolicy).allowed
+          ) {
+            response.status(400).json({ error: "invalid_request" });
+            return;
+          }
+        }
+        if (
+          !(await limited(
+            ctx.session,
+            "conversion_view.shares.update",
+            response,
+          ))
+        )
+          return;
+        if (!repository.updateConversionSavedViewShares)
+          throw new Error("Conversion view shares writer missing");
+        const updatedAt = new Date().toISOString();
+        const result = await repository.updateConversionSavedViewShares({
+          scope: ctx.scope,
+          ownerUserId: ctx.session.principal.userId,
+          id: id.data,
+          expectedVersion: body.data.expectedVersion,
+          sharedWithUserIds: body.data.sharedWithUserIds,
+          updatedAt,
+        });
+        if ("status" in result) {
+          response.status(result.status === "not_found" ? 404 : 409).json({
+            error:
+              result.status === "not_found" ? "not_found" : "version_conflict",
+          });
+          return;
+        }
+        const state = ConversionSavedViewShareStateSchema.parse(result);
+        if (
+          state.id !== id.data ||
+          state.ownerUserId !== ctx.session.principal.userId ||
+          state.scope.orgId !== ctx.scope.orgId ||
+          state.scope.clusterId !== ctx.scope.clusterId ||
+          state.scope.unitId !== ctx.scope.unitId ||
+          state.version !== body.data.expectedVersion + 1 ||
+          state.updatedAt !== updatedAt ||
+          JSON.stringify(state.sharedWithUserIds) !==
+            JSON.stringify(body.data.sharedWithUserIds)
+        )
+          throw new Error("Conversion view shares failed validation");
+        response.status(200).json(state);
+      },
+    ),
+  );
+  app.put(
+    itemPath,
+    governanceRoute(
+      config,
+      `PUT ${itemPath}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const ctx = await context(request, response);
+        if (!ctx) return;
+        if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        const id = z.uuid().safeParse(request.params.id);
+        const body = ConversionSavedViewUpdateSchema.safeParse(request.body);
+        if (!id.success || !body.success) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        const prior = await repository.findConversionSavedView({
+          scope: ctx.scope,
+          ownerUserId: ctx.session.principal.userId,
+          id: id.data,
+        });
+        if (!prior) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        const current = ConversionSavedViewSchema.parse(prior);
+        if (current.ownerUserId !== ctx.session.principal.userId) {
+          response.status(404).json({ error: "not_found" });
+          return;
+        }
+        checkedView(current, ctx.scope, ctx.session.principal.userId, id.data);
+        if (current.version !== body.data.expectedVersion) {
+          response.status(409).json({ error: "version_conflict" });
+          return;
+        }
+        if (!(await limited(ctx.session, "conversion_view.update", response)))
+          return;
+        const { expectedVersion, ...input } = body.data;
+        const view = {
+          ...current,
+          ...input,
+          version: expectedVersion + 1,
+          updatedAt: new Date().toISOString(),
+        };
+        const result = await repository.updateConversionSavedView({
+          view,
+          expectedVersion,
+        });
+        if ("status" in result) {
+          const latest = await repository.findConversionSavedView({
+            scope: ctx.scope,
+            ownerUserId: ctx.session.principal.userId,
+            id: id.data,
+          });
+          if (!latest) {
+            response.status(404).json({ error: "not_found" });
+            return;
+          }
+          const checked = ConversionSavedViewSchema.parse(latest);
+          if (checked.ownerUserId !== ctx.session.principal.userId) {
+            response.status(404).json({ error: "not_found" });
+            return;
+          }
+          checkedView(
+            checked,
+            ctx.scope,
+            ctx.session.principal.userId,
+            id.data,
+          );
+          if (checked.version !== expectedVersion) {
+            response.status(409).json({ error: "version_conflict" });
+            return;
+          }
+          throw new Error("Conversion view conditional update ambiguous");
+        }
+        const saved = checkedView(
+          result,
+          ctx.scope,
+          ctx.session.principal.userId,
+          id.data,
+        );
+        if (
+          saved.version !== view.version ||
+          saved.name !== view.name ||
+          JSON.stringify(saved.config) !== JSON.stringify(view.config) ||
+          saved.updatedAt !== view.updatedAt
+        )
+          throw new Error("Conversion view update failed validation");
+        response.status(200).json(saved);
+      },
+    ),
+  );
+}
+
+function mountServiceWindowRoutes(
+  app: express.Express,
+  config: ApiConfig,
+  auth: AuthDependencies,
+  repository: Pick<
+    DynamoGovernanceConfigRepository,
+    "findServiceWindowConfig"
+  > &
+    Partial<
+      Pick<
+        DynamoGovernanceConfigRepository,
+        "saveServiceWindowConfig" | "listServiceWindowAudit"
+      >
+    >,
+  rateLimiter: GovernanceRateLimiter | undefined,
+  diagnostics: DiagnosticLogger,
+  nextRouteRequestId: RouteRequestIdFactory,
+): void {
+  const path = "/api/v1/settings/service-window/:unitId";
+  app.get(
+    path,
+    governanceRoute(
+      config,
+      `GET ${path}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const session = await restoreSession(
+          readSessionCookie(request, auth),
+          auth,
+        );
+        if (!session) {
+          response.status(401).json({ error: "unauthenticated" });
+          return;
+        }
+        const scope = parseServiceWindowScope(request);
+        if (!scope) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        if (!mayManageServiceWindow(session, scope, auth)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        const value = ServiceWindowValueSchema.parse(
+          await repository.findServiceWindowConfig({ scope }),
+        );
+        response.status(200).json({ scope, ...value });
+      },
+    ),
+  );
+  const historyPath = `${path}/history`;
+  app.get(
+    [historyPath, `${historyPath}/:beforeVersion`],
+    governanceRoute(
+      config,
+      `GET ${historyPath}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const session = await restoreSession(
+          readSessionCookie(request, auth),
+          auth,
+        );
+        if (!session) {
+          response.status(401).json({ error: "unauthenticated" });
+          return;
+        }
+        const scope = parseServiceWindowScope(request);
+        if (!scope) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        if (!mayManageServiceWindow(session, scope, auth)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        const beforeText = request.params.beforeVersion;
+        if (
+          beforeText !== undefined &&
+          (typeof beforeText !== "string" ||
+            !/^[1-9][0-9]*$/.test(beforeText) ||
+            !Number.isSafeInteger(Number(beforeText)))
+        ) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        const beforeVersion =
+          beforeText === undefined ? undefined : Number(beforeText);
+        if (!repository.listServiceWindowAudit) {
+          response.status(503).json({ error: "service_unavailable" });
+          return;
+        }
+        const page = ServiceWindowAuditPageSchema.parse(
+          await repository.listServiceWindowAudit({
+            scope,
+            ...(beforeVersion === undefined ? {} : { beforeVersion }),
+          }),
+        );
+        response.status(200).json({ scope, ...page });
+      },
+    ),
+  );
+  app.put(
+    path,
+    governanceRoute(
+      config,
+      `PUT ${path}`,
+      diagnostics,
+      nextRouteRequestId,
+      async (request, response) => {
+        const session = await restoreSession(
+          readSessionCookie(request, auth),
+          auth,
+        );
+        if (!session) {
+          response.status(401).json({ error: "unauthenticated" });
+          return;
+        }
+        if (!hasGovernedMutationProtection(request, config.allowedOrigin)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        const scope = parseServiceWindowScope(request);
+        const body = ServiceWindowUpdateRequestSchema.safeParse(request.body);
+        if (!scope || !body.success) {
+          response.status(400).json({ error: "invalid_request" });
+          return;
+        }
+        if (!mayManageServiceWindow(session, scope, auth)) {
+          response.status(403).json({ error: "forbidden" });
+          return;
+        }
+        if (body.data.days > SERVICE_WINDOW_PROVISIONAL_MAX_DAYS) {
+          response
+            .status(400)
+            .json({ error: "service_window_out_of_provisional_bound" });
+          return;
+        }
+        if (!rateLimiter || !repository.saveServiceWindowConfig) {
+          response.status(503).json({ error: "service_unavailable" });
+          return;
+        }
+        if (
+          !(await rateLimiter.consume({
+            principal: session.principal,
+            route: "service_window.update",
+          }))
+        ) {
+          response.status(429).json({ error: "rate_limited" });
+          return;
+        }
+        const result = await repository.saveServiceWindowConfig({
+          scope,
+          days: body.data.days,
+          expectedVersion: body.data.expectedVersion,
+          ...(body.data.restoreFromVersion === undefined
+            ? {}
+            : { restoredFromVersion: body.data.restoreFromVersion }),
+          actorUserId: session.principal.userId,
+          approvedAt: new Date().toISOString(),
+        });
+        if (result.status === "conflict") {
+          response.status(409).json({ error: "version_conflict" });
+          return;
+        }
+        const value = ServiceWindowValueSchema.parse(result.value);
+        response.status(200).json({ scope, ...value });
+      },
+    ),
+  );
+}
+
+const PetCapabilityUpdateRequestSchema = z
+  .object({
+    enabled: z.boolean(),
+    expectedVersion: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER - 1),
+  })
+  .strict();
+
+const ServiceWindowUpdateRequestSchema = z
+  .object({
+    days: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    expectedVersion: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER - 1),
+    restoreFromVersion: z
+      .number()
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
+  })
+  .strict();
+
+function parseServiceWindowScope(request: express.Request) {
+  const keys = Object.keys(request.query);
+  if (
+    keys.length !== 2 ||
+    !keys.includes("orgId") ||
+    !keys.includes("clusterId")
+  ) {
+    return null;
+  }
+  const parsed = z
+    .object({
+      orgId: GovernanceIdSchema,
+      clusterId: GovernanceIdSchema,
+      unitId: GovernanceIdSchema,
+    })
+    .strict()
+    .safeParse({ ...request.query, unitId: request.params.unitId });
+  return parsed.success ? parsed.data : null;
+}
+
+function mayManageServiceWindow(
+  session: AuthenticatedSession,
+  scope: NonNullable<ReturnType<typeof parseServiceWindowScope>>,
+  auth: AuthDependencies,
+): boolean {
+  return authorize(
+    session,
+    {
+      action: "admin.write",
+      ...scope,
+      patientDetail: false,
+      phiExport: false,
+      reportId: null,
+      exportId: null,
+      actionId: null,
+      admin: true,
+    },
+    auth,
+  ).allowed;
+}
+
 function mountOperationalSummaryRoutes(
   app: express.Express,
   config: ApiConfig,
   auth: AuthDependencies,
   operationalSummaryRepository: OperationalSummaryRepository,
+  petCapabilityRepository: ApiDependencies["petCapabilityRepository"],
   diagnostics: DiagnosticLogger,
   nextRouteRequestId: RouteRequestIdFactory,
 ): void {
@@ -649,7 +1933,12 @@ function mountOperationalSummaryRoutes(
           },
         );
         const parsed = OperationalSummaryResponseSchema.safeParse(result);
-        if (!parsed.success) {
+        if (
+          !parsed.success ||
+          parsed.data.scope.orgId !== query.orgId ||
+          parsed.data.scope.clusterId !== query.clusterId ||
+          parsed.data.scope.unitId !== unitId
+        ) {
           diagnostics.log({
             event: "operational_summary_failed",
             routeId,
@@ -661,7 +1950,40 @@ function mountOperationalSummaryRoutes(
           return;
         }
 
-        response.status(200).json(parsed.data);
+        const petConfig = petCapabilityRepository
+          ? PetCapabilityValueSchema.parse(
+              await petCapabilityRepository.findPetCapabilityConfig({
+                scope: {
+                  orgId: query.orgId,
+                  clusterId: query.clusterId,
+                  unitId,
+                },
+              }),
+            )
+          : { source: "unset" as const };
+        const approved = petConfig.source === "configured" && petConfig.enabled;
+        response.status(200).json(
+          approved
+            ? parsed.data
+            : {
+                ...parsed.data,
+                capabilities: { pet: "not_eligible" },
+                metrics: parsed.data.metrics.map((metric) =>
+                  metric.metricId === "U15"
+                    ? {
+                        ...metric,
+                        value: null,
+                        numerator: null,
+                        denominator: null,
+                        quality: {
+                          status: "unavailable",
+                          reason: "pet_capability_unapproved",
+                        },
+                      }
+                    : metric,
+                ),
+              },
+        );
       } catch (error) {
         if (error instanceof UnsupportedOperationalSummaryFilterError) {
           response.status(422).json({ error: "unsupported_filter" });
