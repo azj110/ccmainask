@@ -1,0 +1,58 @@
+{
+  "advisory": "GHSA-g3hv-75wg-m249",
+  "expiresAt": "2026-11-11T18:07:58Z",
+  "lockSha256": "9957853b6bd156a08884eb3c2887f78b6bfbb5a245f0483c429894136d4a78ed",
+  "installed": {
+    "node_modules/aws-cdk-lib": "2.273.0",
+    "node_modules/aws-cdk-lib/node_modules/minimatch": "10.2.5"
+  },
+  "approval": "Owner approved a temporary exact-finding build-tool exception, subject to independent review before commit. No IAM, release or deployment approval.",
+  "rationale": "CDK build tooling only. Prior exact API ZIP contained neither CDK nor minimatch; independently require zero API workspace production findings on every run. Inspected CDK calls used optimizationLevel 1, not the triggering >=2; this is limited reachability evidence, not a safety guarantee.",
+  "removal": "Replace with a supported patched CDK bundle and remove this exception after review. Latest registry CDK 2.275.0 still bundles affected minimatch 10.2.6 on 2026-11-04. Never extend expiry automatically.",
+  "auditShapeNote": "During implementation npm refreshed its advisory to source 1244623, range >=7.0.0 <11.0.1, matching GitHub updated 2026-11-04T16:50:04Z. The initial stale response was rejected by the wrapper. This review candidate pins the fresh exact shape, including npm's major-change downgrade suggestion to CDK 2.239.0 (not a patched current release or a verified compatible substitute). Any subsequent finding-shape change blocks pending review.",
+  "vulnerabilities": {
+    "aws-cdk-lib": {
+      "name": "aws-cdk-lib",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": ["minimatch"],
+      "effects": [],
+      "range": ">=2.240.0",
+      "nodes": ["node_modules/aws-cdk-lib"],
+      "fixAvailable": {
+        "name": "aws-cdk-lib",
+        "version": "2.239.0",
+        "isSemVerMajor": true
+      }
+    },
+    "minimatch": {
+      "name": "minimatch",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1244623,
+          "name": "minimatch",
+          "dependency": "minimatch",
+          "title": "minimatch has potential denial of service via globparts amplification",
+          "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+          "severity": "moderate",
+          "cwe": ["CWE-405"],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.0.0 <11.0.1"
+        }
+      ],
+      "effects": ["aws-cdk-lib"],
+      "range": "7.0.0 - 11.0.0",
+      "nodes": ["node_modules/aws-cdk-lib/node_modules/minimatch"],
+      "fixAvailable": {
+        "name": "aws-cdk-lib",
+        "version": "2.239.0",
+        "isSemVerMajor": true
+      }
+    }
+  }
+}

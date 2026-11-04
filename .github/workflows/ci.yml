@@ -93,5 +93,5 @@ jobs:
       - name: Diff check
         run: npm run diff:check
 
-      - name: Full npm audit JSON
-        run: npm audit --json
+      - name: Full npm audit JSON (same bounded policy and runtime gate)
+        run: npm run audit:deps

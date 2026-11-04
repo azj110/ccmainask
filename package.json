@@ -27,7 +27,7 @@
     "test:e2e": "node node_modules/@playwright/test/cli.js test --config=playwright.config.mjs tests/e2e",
     "pretest:a11y": "npm run build",
     "test:a11y": "node node_modules/@playwright/test/cli.js test --config=playwright.config.mjs tests/e2e/shell.a11y.spec.ts",
-    "audit:deps": "npm audit --omit=dev",
+    "audit:deps": "node scripts/security/dependency-audit.mjs",
     "preflight:runtime": "node packages/runtime/dist/preflight.js",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "scan:history-secrets": "node scripts/security/history-secret-scan.mjs --json",
