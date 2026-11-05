@@ -110,7 +110,7 @@ export function createNonclinicalApp(
     governanceRateLimiter: limiter,
   } = dependencies;
   const app = express();
-  // Outside Lambda (tests, local) the default source fails fast so the synthetic fallback stays deterministic.
+  // Outside Lambda (tests, local) the default source fails fast without contacting the source.
   const summary: OperationalSummarySource =
     summarySource ??
     (process.env.AWS_LAMBDA_FUNCTION_NAME
@@ -431,7 +431,7 @@ export function createNonclinicalApp(
       try {
         live = await summary({ from: scope.from, to: scope.to });
       } catch {
-        live = undefined; // any Redshift failure degrades to synthetic fallback, never a 500
+        live = undefined; // any source failure is unavailable, never invented metrics
       }
       const metric = (
         metricId: string,
@@ -453,7 +453,9 @@ export function createNonclinicalApp(
           payorGroupIds: scope.payorGroupIds,
           caseMix: scope.caseMix,
         },
-        quality: { status: "current" as const },
+        quality: live
+          ? { status: "current" as const }
+          : { status: "unavailable" as const, reason: "SOURCE_BLOCKED" },
         value,
         numerator,
         denominator,
@@ -499,10 +501,10 @@ export function createNonclinicalApp(
               ),
             ]
           : [
-              metric("U1", 0.82, 164, 200),
-              metric("U2", 0.74, 148, 200),
-              metric("U3", 0.91, 182, 200),
-              metric("U15", 0.67, 134, 200),
+              metric("U1", null, null, null),
+              metric("U2", null, null, null),
+              metric("U3", null, null, null),
+              metric("U15", null, null, null),
             ],
         generatedAt: new Date().toISOString(),
         sourceStatus: live ? "live" : "unavailable",

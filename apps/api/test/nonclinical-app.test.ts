@@ -1,3 +1,8 @@
+import {
+  createRedshiftSummarySource,
+  type OperationalSummarySource,
+} from "../src/redshift.js";
+import { OperationalSummaryResponseSchema } from "@aster/contracts";
 import { describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp, type ApiConfig } from "../src/app.js";
@@ -51,7 +56,7 @@ const principal = (admin: boolean) => ({
     admin,
   },
 });
-async function setup() {
+async function setup(summarySource?: OperationalSummarySource) {
   let now = new Date("2026-10-15T00:00:00Z");
   const passwordHash = await hashPassword(fixturePassphrase);
   const records = new Map<
@@ -202,9 +207,10 @@ async function setup() {
   const app = createNonclinicalApp(
     validateNonclinicalApiEnv(env),
     dependencies,
-    async () => {
-      throw new Error("redshift unavailable in tests");
-    },
+    summarySource ??
+      (async () => {
+        throw new Error("redshift unavailable in tests");
+      }),
   );
   const login = async (username = "admin") => {
     const response = await request(app)
@@ -652,6 +658,81 @@ describe("isolated nonclinical API", () => {
       .set({ ...host, Cookie: second })
       .expect(401);
   });
+  it.each(["credentials", "query", "timeout", "live", "zero"])(
+    "preserves truthful summary for %s",
+    async (mode) => {
+      const source = createRedshiftSummarySource({
+        loadCredentials: async () => {
+          if (mode === "credentials")
+            throw new Error("private source credentials failure");
+          return {
+            host: "example.invalid",
+            port: 5439,
+            dbname: "test",
+            user: "test",
+            password: "test",
+          };
+        },
+        query: async () => {
+          if (mode === "query") throw new Error("private source query failure");
+          if (mode === "timeout") return new Promise(() => undefined);
+          return {
+            opd_billed: "100",
+            admissions: mode === "zero" ? "0" : "25",
+            advised: "10",
+            admitted_from_advised: "0",
+          };
+        },
+        timeoutMs: 20,
+      });
+      const { app, login } = await setup(source);
+      const cookie = await login("viewer");
+      const { body } = await request(app)
+        .get("/api/units/unit-1/operational-summary")
+        .query({
+          ...query,
+          period: "MTD",
+          from: "2026-10-01",
+          to: "2026-10-15",
+          caseMix: "All",
+        })
+        .set({ ...host, Cookie: cookie })
+        .expect(200);
+      expect(OperationalSummaryResponseSchema.safeParse(body).success).toBe(
+        true,
+      );
+      if (mode === "live" || mode === "zero") {
+        const admissions = mode === "zero" ? 0 : 25;
+        expect(body.sourceStatus).toBe("live");
+        expect(body.metrics.map((m: { value: number }) => m.value)).toEqual([
+          admissions / 100,
+          admissions,
+          100,
+          0,
+        ]);
+        expect(
+          body.metrics.map((m: { numerator: number }) => m.numerator),
+        ).toEqual([admissions, admissions, 100, 0]);
+        expect(
+          body.metrics.map(
+            (m: { denominator: number | null }) => m.denominator,
+          ),
+        ).toEqual([100, null, null, 10]);
+        for (const metric of body.metrics)
+          expect(metric.quality).toEqual({ status: "current" });
+      } else {
+        expect(body.sourceStatus).toBe("unavailable");
+        for (const metric of body.metrics)
+          expect(metric).toMatchObject({
+            value: null,
+            numerator: null,
+            denominator: null,
+            quality: { status: "unavailable", reason: "SOURCE_BLOCKED" },
+          });
+        expect(JSON.stringify(body)).not.toContain("private source");
+      }
+    },
+  );
   it("returns source unavailable only for authorized neutral summary, never clinical data", async () => {
     const { app, login } = await setup();
     const summary = "/api/units/unit-1/operational-summary";
@@ -678,8 +759,19 @@ describe("isolated nonclinical API", () => {
       .expect(200)
       .expect(({ body }) => {
         if (body.sourceStatus !== "unavailable" || body.metrics?.length !== 4)
-          throw new Error("synthetic summary shape");
+          throw new Error("unavailable summary shape");
       });
+    expect(
+      OperationalSummaryResponseSchema.safeParse(response.body).success,
+    ).toBe(true);
+    for (const metric of response.body.metrics) {
+      expect(metric).toMatchObject({
+        value: null,
+        numerator: null,
+        denominator: null,
+        quality: { status: "unavailable", reason: "SOURCE_BLOCKED" },
+      });
+    }
     expect(JSON.stringify(response.body)).not.toMatch(/patient|phi/i);
     for (const bad of [
       { ...summaryQuery, caseMix: ["Medical", "Medical"] },

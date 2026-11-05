@@ -88,23 +88,7 @@ export async function octaProfile(
     exportAndEmail: false,
     admin: false,
   };
-  if (!record) {
-    // Pre-OCTA admin accounts (e.g. shubham) keep full access.
-    const exists = await deps.db.get(
-      deps.tables.config,
-      USERS_PK,
-      userSk(principal.userId),
-    );
-    return !exists && principal.scope.admin
-      ? {
-          role: "admin",
-          unitKeys: ALL,
-          patientDetail: true,
-          exportAndEmail: true,
-          admin: true,
-        }
-      : none;
-  }
+  if (!record) return none;
   const u = record.user;
   if (u.disabled || (u.role === "admin" && !principal.scope.admin)) return none;
   const unitKeys = await userUnits(u);

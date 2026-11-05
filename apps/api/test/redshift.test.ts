@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import pg from "pg";
+import { describe, expect, it, vi } from "vitest";
 import { createRedshiftSummarySource } from "../src/redshift.js";
 
 const credentials = {
@@ -16,6 +17,39 @@ const row = {
 };
 
 describe("redshift summary source", () => {
+  it.each([null, "", " ", false])(
+    "rejects missing count %j rather than coercing to zero",
+    async (value) => {
+      const source = createRedshiftSummarySource({
+        loadCredentials: async () => credentials,
+        query: async () => ({ ...row, admissions: value }),
+      });
+      await expect(
+        source({ from: "2026-03-01", to: "2026-03-31" }),
+      ).rejects.toThrow(/missing admissions/);
+    },
+  );
+
+  it("requires certificate verification on the actual pg client", async () => {
+    const connect = vi
+      .spyOn(pg.Client.prototype, "connect")
+      .mockImplementation(function (this: pg.Client) {
+        expect(this.ssl).toEqual({ rejectUnauthorized: true });
+        return Promise.reject(new Error("certificate rejected"));
+      });
+    try {
+      const source = createRedshiftSummarySource({
+        loadCredentials: async () => credentials,
+      });
+      await expect(
+        source({ from: "2026-03-01", to: "2026-03-31" }),
+      ).rejects.toThrow("certificate rejected");
+      expect(connect).toHaveBeenCalledOnce();
+    } finally {
+      connect.mockRestore();
+    }
+  });
+
   it("returns numeric metrics and caches credentials across calls", async () => {
     let loads = 0;
     const source = createRedshiftSummarySource({

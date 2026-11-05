@@ -65,7 +65,7 @@ function checkedCredentials(value: unknown): RedshiftCredentials {
   };
 }
 
-/** Lazy Redshift-backed operational summary; creds from SSM (cached), 5s overall budget, callers treat any rejection as fallback. */
+/** Lazy Redshift-backed operational summary; creds from SSM (cached), bounded response wait, callers treat rejection as unavailable. */
 export function createRedshiftSummarySource(overrides?: {
   loadCredentials?: () => Promise<RedshiftCredentials>;
   query?: (
@@ -94,7 +94,7 @@ export function createRedshiftSummarySource(overrides?: {
         database: credentials.dbname,
         user: credentials.user,
         password: credentials.password,
-        ssl: { rejectUnauthorized: false }, // ponytail: pin the Redshift CA bundle if transport trust must be verified
+        ssl: { rejectUnauthorized: true },
         connectionTimeoutMillis: 8000,
         query_timeout: 8000,
       });
@@ -119,7 +119,13 @@ export function createRedshiftSummarySource(overrides?: {
       }
       const row = await query(credentials, range.from, range.to);
       const count = (key: string) => {
-        const value = Number(row[key]);
+        const raw = row[key];
+        if (
+          typeof raw !== "number" &&
+          (typeof raw !== "string" || raw.trim() === "")
+        )
+          throw new Error(`Redshift summary missing ${key}`);
+        const value = Number(raw);
         if (!Number.isFinite(value))
           throw new Error(`Redshift summary missing ${key}`);
         return value;

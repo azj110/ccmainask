@@ -184,6 +184,19 @@ beforeEach(async () => {
 });
 
 describe("octa platform", () => {
+  it.each([true, false])(
+    "requires an explicit OCTA record even when legacy admin=%s",
+    async (admin) => {
+      expect(await octaProfile(principal("unassigned", admin))).toEqual({
+        role: "none",
+        unitKeys: [],
+        patientDetail: false,
+        exportAndEmail: false,
+        admin: false,
+      });
+    },
+  );
+
   it("staff edit enforces settings ticks, versions and immediate disabled denial", async () => {
     const a = app();
     const initial = await request(a)
@@ -712,12 +725,12 @@ describe("octa platform", () => {
 
   it("role -> capability matrix", async () => {
     const p = (u: string, admin = false) => octaProfile(principal(u, admin));
-    expect(await p("shubham", true)).toMatchObject({
+    expect(await p("boss", true)).toMatchObject({
       role: "admin",
       admin: true,
       unitKeys: expect.arrayContaining(["hitech", "indore"]),
     });
-    expect((await p("shubham", true)).unitKeys).toHaveLength(11);
+    expect((await p("boss", true)).unitKeys).toHaveLength(11);
     expect(await p("stranger")).toMatchObject({
       role: "none",
       unitKeys: [],

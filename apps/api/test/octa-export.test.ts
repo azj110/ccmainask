@@ -105,6 +105,44 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("server source CSV HTTP export", () => {
+  it.each([false, true])(
+    "denies missing, malformed and disabled export assignments (admin=%s)",
+    async (admin) => {
+      principal.scope.admin = admin;
+      principal.roleId = admin ? "nonclinical-admin" : "nonclinical-viewer";
+      for (const user of [
+        undefined,
+        { role: "bogus" },
+        { role: "admin", displayName: "Synthetic admin", disabled: true },
+      ]) {
+        deps.db.get = async () =>
+          user === undefined ? undefined : { ...record, user };
+        await send().expect(403);
+      }
+      expect(source).not.toHaveBeenCalled();
+      expect(
+        events.every((event) => event.action === "octa.export.denied"),
+      ).toBe(true);
+    },
+  );
+
+  it("preserves explicit admin masked export but denies PHI and deleted assignment", async () => {
+    principal.scope.admin = true;
+    principal.roleId = "nonclinical-admin";
+    record.user = { role: "admin", displayName: "Synthetic admin" };
+    await send({ ...input, patientDetail: true } as typeof input).expect(403);
+    expect(source).not.toHaveBeenCalled();
+    const masked = await send().expect(200);
+    expect(masked.text).not.toContain("synthetic-id");
+    expect(masked.text).not.toContain("private free text");
+    source.mockImplementationOnce(async () => {
+      deps.db.get = async () => undefined;
+      return { rows: [row], status: "available" };
+    });
+    await send().expect(403);
+    expect(events.at(-1)?.action).toBe("octa.export.denied");
+  });
+
   it("captures one result, preserves duplicate rows, masks PHI and audits exact count before release", async () => {
     source.mockImplementation(async (filter, kind, phi) => {
       expect(filter.unitKeys).toEqual(["hitech"]);

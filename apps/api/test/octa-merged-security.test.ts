@@ -26,6 +26,7 @@ const originalDeps = { ...deps };
 const records = new Map<string, Item>();
 let writes: Item[];
 let patientDetail = false;
+let admin = false;
 let failAudit = "";
 const user = (value: Record<string, unknown>) =>
   records.set("OCTA#USERS|USER#test", {
@@ -51,11 +52,11 @@ function app() {
         principal: {
           userId: "test",
           displayName: "Test only",
-          roleId: "nonclinical-viewer",
+          roleId: admin ? "nonclinical-admin" : "nonclinical-viewer",
           permissions: ["dashboard.read"],
           scope: {
             authorizedUnits: [],
-            admin: false,
+            admin,
             patientDetail,
             phiExport: false,
           },
@@ -82,6 +83,7 @@ beforeEach(() => {
   records.clear();
   writes = [];
   patientDetail = false;
+  admin = false;
   failAudit = "";
   fake.aggregate.mockReset().mockResolvedValue([
     {
@@ -280,4 +282,84 @@ it("preserves unavailable drill and doctor semantics with synthetic missing sour
   expect(doctor.status).toBe(200);
   expect(doctor.body.status).toBe("source_unavailable");
   expect(doctor.body.units[0].metrics.D1.value).toBeNull();
+});
+
+it.each([false, true])(
+  "denies missing, malformed and disabled OCTA assignments across routes (admin=%s)",
+  async (isAdmin) => {
+    admin = isAdmin;
+    for (const state of ["missing", "malformed", "disabled"] as const) {
+      if (state === "missing") records.clear();
+      else
+        user(
+          state === "malformed"
+            ? { role: "bogus" }
+            : { role: "admin", disabled: true },
+        );
+      const me = await get("me").expect(200);
+      expect(me.body).toMatchObject({
+        profile: {
+          role: "none",
+          unitKeys: [],
+          admin: false,
+          patientDetail: false,
+          exportAndEmail: false,
+        },
+        pages: [],
+        units: [],
+        clusters: [],
+        landing: "no-access",
+      });
+      for (const path of [
+        "payload?unit=hitech",
+        "doctor?name=SYNTHETIC&unit=hitech",
+        "drill/pipeline?unit=hitech",
+        "configuration?unitKey=hitech&page=pipeline",
+        "settings/targets",
+        "users",
+        "reports",
+        "audit",
+        "recipients?unitKey=hitech",
+      ])
+        expect((await get(path)).status, `${state}: ${path}`).toBe(403);
+    }
+    expect(fake.aggregate).not.toHaveBeenCalled();
+    expect(fake.drill).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+  },
+);
+
+it("preserves explicitly assigned admin access without granting principal PHI", async () => {
+  admin = true;
+  user({ role: "admin" });
+  const me = await get("me").expect(200);
+  expect(me.body.profile).toMatchObject({
+    role: "admin",
+    admin: true,
+    patientDetail: true,
+    exportAndEmail: true,
+  });
+  expect(me.body.units).toHaveLength(11);
+  await get("settings/targets").expect(200);
+  await get("configuration?unitKey=hitech&page=pipeline").expect(200);
+  await get("payload?unit=hitech").expect(200);
+  const drill = await get("drill/pipeline?unit=hitech").expect(200);
+  expect(drill.body.rows[0]).toMatchObject({
+    name: null,
+    uhid: null,
+    reason: null,
+  });
+  expect(JSON.stringify(drill.body)).not.toContain("SYNTHETIC");
+});
+
+it("revokes an assigned admin before drill disclosure when its OCTA record disappears", async () => {
+  admin = true;
+  user({ role: "admin" });
+  fake.drill.mockImplementationOnce(async () => {
+    records.clear();
+    return [];
+  });
+  await get("drill/pipeline?unit=hitech").expect(403, {
+    error: "drill_scope_revoked",
+  });
 });
