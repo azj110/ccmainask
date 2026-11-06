@@ -17,6 +17,7 @@ import {
   isScheduledEvent,
   runScheduledWork,
 } from "../src/octa/platform/scheduler.js";
+import { readSheet } from "./xlsx-reader.js";
 import { seedTestUsers } from "../src/octa/platform/seed-test-users.js";
 import {
   dynamoDb,
@@ -435,17 +436,6 @@ describe("octa platform", () => {
       (await request(a).get("/api/octa/followups").set(as("ceo")).expect(200))
         .body.followups,
     ).toHaveLength(0);
-    await request(a)
-      .post("/api/octa/actions/export-audit")
-      .set(as("uu"))
-      .send({
-        kind: "excel",
-        filename: "x",
-        unitKey: "hitech",
-        page: "compliance",
-        rowCount: 1,
-      })
-      .expect(403);
   });
 
   it("lists scoped recipients and reads every report page", async () => {
@@ -820,17 +810,6 @@ describe("octa platform", () => {
       .send({})
       .expect(403);
     await request(a)
-      .post("/api/octa/actions/export-audit")
-      .set(as("uh"))
-      .send({
-        kind: "excel",
-        filename: "x",
-        page: "p",
-        unitKey: "indore",
-        rowCount: 1,
-      })
-      .expect(403);
-    await request(a)
       .post("/api/octa/reports")
       .set(as("uh"))
       .send({ name: "r", unitKey: "indore", definition: {} })
@@ -1096,10 +1075,13 @@ describe("octa platform", () => {
       ["uh@care.test"],
     ]);
     const att = sent[0]!.attachments![0]!;
-    expect(att.filename).toBe("slm-a.csv");
-    expect(att.content).toContain(
-      '"Unit: Hitech City"\r\n"uhid","name"\r\n"1","\'=cmd"',
-    );
+    expect(att.filename).toBe("slm-a.xlsx");
+    expect(readSheet(att.content as Buffer).rows).toEqual([
+      ["Unit: Hitech City"],
+      [],
+      ["uhid", "name"],
+      ["1", "'=cmd"],
+    ]);
     expect(
       mem.items(deps.tables.config).filter((i) => i.action === "email.send"),
     ).toHaveLength(2);
@@ -1159,7 +1141,7 @@ describe("octa platform", () => {
     ).toBe(502);
   });
 
-  it("export audit + append-only audit", async () => {
+  it("has no client-reported export audit route; audit stays append-only", async () => {
     await request(app())
       .post("/api/octa/actions/export-audit")
       .set(as("uh"))
@@ -1171,7 +1153,8 @@ describe("octa platform", () => {
         filters: { period: "mtd" },
         rowCount: 12,
       })
-      .expect(204);
+      .expect(404);
+    await audit({ actor: "x", action: "a", detail: {} });
     await audit({ actor: "x", action: "a", detail: {} });
     await audit({ actor: "x", action: "a", detail: {} });
     const rows = mem
@@ -1179,10 +1162,6 @@ describe("octa platform", () => {
       .filter((i) => i.pk === "OCTA#AUDIT#2026-11-02");
     expect(rows).toHaveLength(3);
     expect(new Set(rows.map((r) => r.sk)).size).toBe(3);
-    expect(rows.find((r) => r.action === "export")).toMatchObject({
-      actor: "uh",
-      detail: { rowCount: 12 },
-    });
   });
 
   it("follow-up: 2-day nudge to requester, 4-day SLM Head copied, idempotent", async () => {
@@ -1258,6 +1237,28 @@ describe("octa platform", () => {
     expect(body.id).toBeTruthy();
   });
 
+  it("refuses a schedule on a definition it could not run, but stores unscheduled ones", async () => {
+    const a = app();
+    const schedule = {
+      cadence: "daily",
+      hour: 8,
+      recipients: ["uh@care.test"],
+    };
+    for (const definition of [{}, { dataset: "nope" }, { cols: ["a"] }]) {
+      const r = await request(a)
+        .post("/api/octa/reports")
+        .set(as("uh"))
+        .send({ name: "r", unitKey: "hitech", definition, schedule })
+        .expect(400);
+      expect(r.body.error).toBe("invalid_report_definition");
+    }
+    await request(a)
+      .post("/api/octa/reports")
+      .set(as("uh"))
+      .send({ name: "r", unitKey: "hitech", definition: { cols: ["a"] } })
+      .expect(201);
+  });
+
   it("saved reports CRUD + daily/weekly due logic", async () => {
     const a = app();
     const daily = await request(a)
@@ -1267,7 +1268,7 @@ describe("octa platform", () => {
         name: "Daily",
         unitKey: "hitech",
         shared: true,
-        definition: { cols: ["a"] },
+        definition: { dataset: "pipeline" },
         schedule: { cadence: "daily", hour: 8, recipients: ["uh@care.test"] },
       })
       .expect(201);
@@ -1277,7 +1278,7 @@ describe("octa platform", () => {
       .send({
         name: "Weekly",
         unitKey: "hitech",
-        definition: {},
+        definition: { dataset: "pipeline" },
         schedule: {
           cadence: "weekly",
           weekday: 3,
@@ -1292,7 +1293,7 @@ describe("octa platform", () => {
       .send({
         name: "Bad",
         unitKey: "hitech",
-        definition: {},
+        definition: { dataset: "pipeline" },
         schedule: { cadence: "weekly", recipients: ["uh@care.test"] },
       })
       .expect(400);
@@ -1302,7 +1303,7 @@ describe("octa platform", () => {
       .send({
         name: "D",
         unitKey: "hitech",
-        definition: {},
+        definition: { dataset: "pipeline" },
         schedule: { cadence: "daily", recipients: ["d@care.test"] },
       })
       .expect(403);

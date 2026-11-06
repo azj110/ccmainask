@@ -1,0 +1,649 @@
+import express from "express";
+import request from "supertest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createNonclinicalLambdaHandler } from "../src/nonclinical-lambda.js";
+import { mountOctaPlatform } from "../src/octa/platform-routes.js";
+import { deps, type Item } from "../src/octa/platform/store.js";
+import type { OctaContext, OctaPrincipal } from "../src/octa/context.js";
+import { loadExport } from "../src/octa/data/drill.js";
+import { loadMetrics } from "../src/octa/data/engine.js";
+import { readSheet } from "./xlsx-reader.js";
+
+vi.mock("../src/octa/data/drill.js", () => ({
+  loadExport: vi.fn(),
+  EXPORT_MAX_ROWS: 10000,
+}));
+vi.mock("../src/octa/data/engine.js", async (original) => ({
+  ...(await original<typeof import("../src/octa/data/engine.js")>()),
+  loadMetrics: vi.fn(),
+}));
+const source = vi.mocked(loadExport);
+const metrics = vi.mocked(loadMetrics);
+const original = deps.db;
+
+const input = {
+  format: "xlsx",
+  kind: "pipeline",
+  unitKey: "hitech",
+  from: "2026-01-01",
+  to: "2026-01-31",
+};
+const row = {
+  date: "2026-01-02",
+  unit: "hitech",
+  department: "Synthetic Dept",
+  doctor: "=Synthetic doctor",
+  slm: "Synthetic SLM",
+  casemix: "MM",
+  name: "Synthetic Patient",
+  uhid: "SYN-0001",
+  reason: "Synthetic reason",
+  bucket: null,
+};
+let record: Item;
+let events: Item[];
+let principal: OctaPrincipal;
+function app() {
+  const a = express();
+  const ctx: OctaContext = {
+    session: async (req, res) =>
+      req.headers["x-user"]
+        ? { principal }
+        : (res.status(401).json({ error: "unauthenticated" }), null),
+    protectedMutation: (req) => req.headers["x-csrf"] === "yes",
+    guarded: (h) => async (req, res, next) => {
+      try {
+        await h(req, res, next);
+      } catch {
+        if (!res.headersSent)
+          res.status(503).json({ error: "service_unavailable" });
+      }
+    },
+  };
+  mountOctaPlatform(a, ctx);
+  return a;
+}
+const binary = (
+  res: NodeJS.ReadableStream,
+  done: (error: Error | null, body?: Buffer) => void,
+) => {
+  const chunks: Buffer[] = [];
+  res.on("data", (c: Buffer) => chunks.push(c));
+  res.on("end", () => done(null, Buffer.concat(chunks)));
+};
+const send = (body: Record<string, unknown> = input) =>
+  request(app())
+    .post("/api/octa/actions/export")
+    .set({ "x-user": "viewer", "x-csrf": "yes" })
+    .buffer(true)
+    .parse(binary as never)
+    .send(body);
+const actions = () => events.map((e) => e.action);
+const viewer = (user: Record<string, unknown>) => {
+  record.user = { displayName: "Synthetic viewer", ...user };
+};
+const errorBody = (body: unknown) => JSON.parse((body as Buffer).toString());
+
+beforeEach(() => {
+  events = [];
+  record = {
+    pk: "OCTA#USERS",
+    sk: "USER#viewer",
+    user: {
+      role: "unit-head",
+      displayName: "Synthetic viewer",
+      unitKeys: ["hitech"],
+    },
+  };
+  principal = {
+    userId: "viewer",
+    displayName: "Synthetic viewer",
+    roleId: "nonclinical-viewer",
+    permissions: ["dashboard.read"],
+    // Owner decision: runtime scope stays false; the OCTA role authorizes identity.
+    scope: {
+      admin: false,
+      authorizedUnits: [],
+      patientDetail: false,
+      phiExport: false,
+    },
+  };
+  deps.db = {
+    ...original,
+    get: async (_t, pk) => (pk === "OCTA#USERS" ? record : undefined),
+    transact: async (puts) => {
+      events.push(...puts.map((p) => p.item));
+      return true;
+    },
+  };
+  source.mockReset().mockImplementation(async () => ({
+    rows: [row],
+    status: "available",
+  }));
+  metrics.mockReset();
+});
+afterEach(() => {
+  deps.db = original;
+});
+
+describe("xlsx export", () => {
+  it("returns a real workbook with header rows, unmasked identity and neutralized cells", async () => {
+    const r = await send().expect(200);
+    expect(r.headers["content-type"]).toContain(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    expect(r.headers["content-disposition"]).toBe(
+      'attachment; filename="octa-pipeline-hitech-2026-01-01-2026-01-31.xlsx"',
+    );
+    expect(r.headers["x-export-row-count"]).toBe("1");
+    expect(r.headers["x-export-pagination"]).toBe("complete");
+    expect((r.body as Buffer).subarray(0, 2).toString()).toBe("PK");
+    const { rows } = readSheet(r.body as Buffer);
+    const text = rows.flat().join("|");
+    expect(text).toContain("Unit: Hitech City");
+    expect(text).toContain("Payor=All");
+    expect(text).toContain("Case mix=All");
+    const head = rows.findIndex((c) => c[0] === "UHID");
+    expect(rows[head]).toEqual(
+      expect.arrayContaining(["UHID", "Patient", "Doctor", "SLM"]),
+    );
+    expect(rows[head + 1]![0]).toBe("SYN-0001");
+    expect(rows[head + 1]).toContain("Synthetic Patient");
+    expect(rows[head + 1]).toContain("'=Synthetic doctor");
+    expect(source).toHaveBeenCalledWith(
+      expect.objectContaining({ unitKeys: ["hitech"] }),
+      "pipeline",
+      true,
+    );
+  });
+
+  it("states every applied filter inside the workbook", async () => {
+    source.mockResolvedValueOnce({
+      rows: [{ ...row, doctor: "Synthetic doctor" }],
+      status: "available",
+    });
+    const r = await send({
+      ...input,
+      casemix: "Surgical",
+      doctor: "Synthetic doctor",
+      department: "Synthetic Dept",
+      ageSubset: "stale",
+    }).expect(200);
+    const text = readSheet(r.body as Buffer)
+      .rows.flat()
+      .join("|");
+    expect(text).toContain("Case mix=Surgical");
+    expect(text).toContain("Doctor=Synthetic doctor");
+    expect(text).toContain("Department=Synthetic Dept");
+    expect(text).toContain("Age=stale");
+  });
+
+  it("marks pipeline as an as-on-today position, not the date window", async () => {
+    const r = await send().expect(200);
+    const text = readSheet(r.body as Buffer)
+      .rows.flat()
+      .join("|");
+    expect(text).toMatch(/As on \d{4}-\d{2}-\d{2}/);
+    const lost = await send({ ...input, kind: "lost" }).expect(200);
+    expect(
+      readSheet(lost.body as Buffer)
+        .rows.flat()
+        .join("|"),
+    ).toContain("Period: 2026-01-01 to 2026-01-31");
+  });
+
+  it("audits attempt then release before bytes, with counts but no patient values", async () => {
+    await send().expect(200);
+    expect(actions()).toEqual(["octa.export.attempt", "octa.export.release"]);
+    const release = events.at(-1)!;
+    expect(release.detail).toMatchObject({
+      format: "xlsx",
+      patientDetail: true,
+      rowCount: 1,
+      pagination: "complete",
+    });
+    const logged = JSON.stringify(events);
+    expect(logged).not.toContain("SYN-0001");
+    expect(logged).not.toContain("Synthetic Patient");
+  });
+
+  it("releases nothing when the release audit fails", async () => {
+    const transact = deps.db.transact;
+    deps.db.transact = async (puts) => {
+      if (puts.some((p) => p.item.action === "octa.export.release"))
+        throw new Error("audit down");
+      return transact(puts);
+    };
+    const r = await send();
+    expect(r.status).toBe(503);
+    expect(r.headers["content-disposition"]).toBeUndefined();
+  });
+
+  it("refuses client-supplied rows or counts", async () => {
+    await send({ ...input, rows: [row] }).expect(400);
+    await send({ ...input, rowCount: 5 }).expect(400);
+    expect(source).not.toHaveBeenCalled();
+  });
+
+  it("refuses an overflow instead of truncating", async () => {
+    source.mockResolvedValueOnce({
+      rows: Array.from({ length: 10001 }, () => row),
+      status: "available",
+    });
+    const r = await send();
+    expect(r.status).toBe(413);
+    expect(actions()).not.toContain("octa.export.release");
+  });
+
+  it("refuses rows outside the authorized unit", async () => {
+    source.mockResolvedValueOnce({
+      rows: [{ ...row, unit: "nampally" }],
+      status: "available",
+    });
+    expect((await send()).status).toBe(403);
+    expect(actions()).not.toContain("octa.export.release");
+  });
+
+  it("carries the partial-source reason in the file and a response header", async () => {
+    source.mockResolvedValueOnce({
+      rows: [row],
+      status: "partial",
+      reason: "Synthetic mapping gap",
+    } as never);
+    const r = await send().expect(200);
+    expect(r.headers["x-export-source-status"]).toBe("partial");
+    expect(r.headers["x-export-reason"]).toBe("Synthetic mapping gap");
+    expect(
+      readSheet(r.body as Buffer)
+        .rows.flat()
+        .join("|"),
+    ).toContain("Synthetic mapping gap");
+  });
+
+  const COLUMNS = [
+    "UHID",
+    "Patient",
+    "Date",
+    "Unit",
+    "Department",
+    "Doctor",
+    "SLM",
+    "Payor",
+    "Lead age",
+    "Estimate amount",
+    "Challenge or lost reason",
+    "Status",
+    "Last activity date",
+    "Remarks",
+    "Next follow-up date",
+  ];
+  const full = {
+    ...row,
+    doctor: "Synthetic Doctor",
+    payor: "Synthetic payor",
+    leadAge: 12,
+    estimate: 150000,
+    status: "Open",
+    lastActivity: new Date(2026, 0, 5),
+    remarks: "Synthetic remark",
+    nextFollowUp: new Date(2026, 0, 9),
+  };
+
+  it("emits exactly the 15 signed-off columns, in order, whitelisting source fields", async () => {
+    source.mockResolvedValueOnce({
+      rows: [{ ...full, secret: "must-not-appear" }],
+      status: "available",
+    });
+    const r = await send().expect(200);
+    const { rows } = readSheet(r.body as Buffer);
+    expect(rows.at(-2)).toEqual(COLUMNS);
+    expect(rows.at(-1)).toEqual([
+      "SYN-0001",
+      "Synthetic Patient",
+      "2026-01-02",
+      "hitech",
+      "Synthetic Dept",
+      "Synthetic Doctor",
+      "Synthetic SLM",
+      "Synthetic payor",
+      12,
+      150000,
+      "Synthetic reason",
+      "Open",
+      "2026-01-05",
+      "Synthetic remark",
+      "2026-01-09",
+    ]);
+    expect(rows.flat()).not.toContain("must-not-appear");
+  });
+
+  it("keeps all 15 columns when there are no rows or a field is absent", async () => {
+    source.mockResolvedValueOnce({ rows: [], status: "available" });
+    const empty = await send().expect(200);
+    expect(readSheet(empty.body as Buffer).rows.at(-1)).toEqual(COLUMNS);
+    const sparse = await send().expect(200);
+    expect(readSheet(sparse.body as Buffer).rows.at(-2)).toEqual(COLUMNS);
+  });
+
+  it("masks identity and free text, and refuses an unexpected value type", async () => {
+    source.mockResolvedValueOnce({ rows: [full], status: "available" });
+    const r = await send({ ...input, patientDetail: false }).expect(200);
+    const flat = readSheet(r.body as Buffer).rows.flat();
+    for (const secret of [
+      "SYN-0001",
+      "Synthetic Patient",
+      "Synthetic remark",
+      "Synthetic reason",
+    ])
+      expect(flat).not.toContain(secret);
+    expect(flat).toContain("Synthetic payor");
+    source.mockResolvedValueOnce({
+      rows: [{ ...full, remarks: { nested: true } }],
+      status: "available",
+    });
+    expect((await send()).status).toBe(503);
+  });
+
+  it("gives csv the same 15 columns, role gate and masking", async () => {
+    source.mockResolvedValue({ rows: [full], status: "available" });
+    const csv = await request(app())
+      .post("/api/octa/actions/export")
+      .set({ "x-user": "viewer", "x-csrf": "yes" })
+      .send({ ...input, format: "csv", patientDetail: true })
+      .expect(200);
+    const [header, line] = csv.text.replace(/^\uFEFF/, "").split("\r\n");
+    expect(header).toBe(COLUMNS.map((c) => `"${c}"`).join(","));
+    expect(line).toContain('"SYN-0001"');
+    expect(line).toContain('"2026-01-05"');
+    expect(line).toContain('"Synthetic remark"');
+    expect(events.at(-1)).toMatchObject({
+      action: "octa.export.release",
+      detail: { format: "csv", patientDetail: true, rowCount: 1 },
+    });
+    const masked = await request(app())
+      .post("/api/octa/actions/export")
+      .set({ "x-user": "viewer", "x-csrf": "yes" })
+      .send({ ...input, format: "csv" })
+      .expect(200);
+    expect(masked.text).not.toContain("Synthetic remark");
+    expect(masked.text).not.toContain("SYN-0001");
+  });
+
+  it("still denies a doctor patient detail in every format", async () => {
+    viewer({ role: "doctor", unitKeys: ["hitech"], doctorName: "Synthetic" });
+    for (const format of ["csv", "xlsx"])
+      await send({ ...input, format, patientDetail: true }).expect(403);
+    expect(source).not.toHaveBeenCalled();
+  });
+
+  it("honors an explicit masked request", async () => {
+    const r = await send({ ...input, patientDetail: false }).expect(200);
+    expect(source).toHaveBeenCalledWith(expect.anything(), "pipeline", false);
+    const flat = readSheet(r.body as Buffer).rows.flat();
+    expect(flat).not.toContain("SYN-0001");
+    expect(flat).not.toContain("Synthetic Patient");
+    expect(events.at(-1)!.detail).toMatchObject({ patientDetail: false });
+  });
+
+  it.each([
+    "admin",
+    "cxo",
+    "cluster-head",
+    "unit-head",
+    "ops-head",
+    "opd-manager",
+    "slm-head",
+    "finance",
+    "slm",
+    "coordinator",
+    "unit-user",
+  ])("lets %s download within unit scope", async (role) => {
+    principal.scope.admin = role === "admin";
+    viewer({
+      role,
+      ...(role === "cluster-head"
+        ? { clusterKey: "hyderabad" }
+        : { unitKeys: ["hitech"] }),
+    });
+    await send().expect(200);
+  });
+
+  it("denies doctors, other units, unticked pages, and missing csrf", async () => {
+    viewer({ role: "doctor", unitKeys: ["hitech"], doctorName: "Synthetic" });
+    await send().expect(403);
+    viewer({ role: "unit-head", unitKeys: ["nampally"] });
+    await send().expect(403);
+    viewer({ role: "unit-head", unitKeys: ["hitech"], pages: ["reports"] });
+    await send().expect(403);
+    viewer({ role: "unit-head", unitKeys: ["hitech"] });
+    await request(app())
+      .post("/api/octa/actions/export")
+      .set({ "x-user": "viewer" })
+      .send(input)
+      .expect(403);
+    expect(source).not.toHaveBeenCalled();
+    expect(actions().every((a) => a === "octa.export.denied")).toBe(true);
+  });
+
+  it("rechecks scope after the source read and after the release audit", async () => {
+    source.mockImplementationOnce(async () => {
+      viewer({ role: "unit-head", unitKeys: ["nampally"] });
+      return { rows: [row], status: "available" };
+    });
+    expect((await send()).status).toBe(403);
+    viewer({ role: "unit-head", unitKeys: ["hitech"] });
+    const transact = deps.db.transact;
+    deps.db.transact = async (puts) => {
+      const ok = await transact(puts);
+      if (puts.some((p) => p.item.action === "octa.export.release"))
+        viewer({ role: "unit-head", unitKeys: ["hitech"], disabled: true });
+      return ok;
+    };
+    const r = await send();
+    expect(r.status).toBe(403);
+    expect(r.headers["content-disposition"]).toBeUndefined();
+  });
+
+  it("supports a multi-unit export only within every unit's scope", async () => {
+    viewer({ role: "unit-head", unitKeys: ["hitech", "nampally"] });
+    source.mockResolvedValueOnce({
+      rows: [row, { ...row, unit: "nampally" }],
+      status: "available",
+    });
+    const { from, to, format, kind } = input;
+    const multi = {
+      from,
+      to,
+      format,
+      kind,
+      unitKeys: ["hitech", "nampally"],
+    };
+    const r = await send(multi).expect(200);
+    expect(r.headers["content-disposition"]).toContain("octa-pipeline-2-units");
+    expect(
+      readSheet(r.body as Buffer)
+        .rows.flat()
+        .join("|"),
+    ).toContain("Unit: Hitech City, Nampally");
+    viewer({ role: "unit-head", unitKeys: ["hitech"] });
+    await send(multi).expect(403);
+  });
+
+  it("round-trips binary bytes through the Lambda bridge as base64", async () => {
+    const invoke = createNonclinicalLambdaHandler(() => app(), {
+      allowedHost: "synthetic.test",
+    });
+    const response = await invoke({
+      version: "2.0",
+      rawPath: "/api/octa/actions/export",
+      rawQueryString: "",
+      headers: {
+        host: "synthetic.test",
+        "content-type": "application/json",
+        "x-user": "viewer",
+        "x-csrf": "yes",
+      },
+      body: JSON.stringify(input),
+      isBase64Encoded: false,
+      requestContext: { http: { method: "POST", sourceIp: "198.51.100.1" } },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.isBase64Encoded).toBe(true);
+    const { rows } = readSheet(Buffer.from(response.body!, "base64"));
+    expect(rows.flat()).toContain("SYN-0001");
+  });
+});
+
+describe("datasets", () => {
+  const doctors = [
+    {
+      department: "Synthetic Dept",
+      doctor: "Synthetic Doctor",
+      captured: 10,
+      advised: 5,
+      admitted: 2,
+      lost: 1,
+    },
+  ];
+  const result = (u12: unknown) => ({
+    generatedAt: "2026-01-31T00:00:00Z",
+    units: [
+      {
+        key: "hitech",
+        label: "Hitech City",
+        facts: {},
+        metrics: { U12: u12 },
+      },
+    ],
+  });
+
+  it("exports the conversion report from a server re-query", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "available", value: doctors }) as never,
+    );
+    const r = await send({ ...input, kind: "conversion" }).expect(200);
+    const { rows } = readSheet(r.body as Buffer);
+    const head = rows.findIndex((c) => c[0] === "Unit");
+    expect(rows[head]).toEqual([
+      "Unit",
+      "Department",
+      "Doctor",
+      "Captured",
+      "Advised",
+      "Advised %",
+      "Admitted",
+      "Conversion %",
+      "Lost",
+    ]);
+    expect(rows[head + 1]).toEqual([
+      "Hitech City",
+      "Synthetic Dept",
+      "Synthetic Doctor",
+      10,
+      5,
+      50,
+      2,
+      40,
+      1,
+    ]);
+    expect(metrics.mock.calls[0]![0].unitKeys).toEqual(["hitech"]);
+  });
+
+  it("explains an unavailable conversion source and releases nothing", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "source_unavailable", value: null }) as never,
+    );
+    const r = await send({ ...input, kind: "conversion" });
+    expect(r.status).toBe(503);
+    const body = errorBody(r.body);
+    expect(body.error).toBe("source_unavailable");
+    expect(body.reason).toBeTruthy();
+    expect(actions()).not.toContain("octa.export.release");
+  });
+
+  it.each(["flash", "mom", "opportunity"])(
+    "fails closed with an explanation while %s has no validated source",
+    async (kind) => {
+      metrics.mockResolvedValueOnce(
+        result({ status: "available", value: doctors }) as never,
+      );
+      const r = await send({ ...input, kind });
+      expect(r.status).toBe(503);
+      const body = errorBody(r.body);
+      expect(body.error).toBe("source_unavailable");
+      expect(body.reason).toMatch(/not yet available/i);
+    },
+  );
+
+  it.each(["recon", "neverCalled", "calls", "converted"])(
+    "passes %s popup lists to the source and reports its unavailable reason",
+    async (kind) => {
+      source.mockResolvedValueOnce({
+        rows: [],
+        status: "unavailable",
+        reason: "Synthetic source reason",
+      } as never);
+      const r = await send({ ...input, kind });
+      expect(r.status).toBe(503);
+      expect(errorBody(r.body).reason).toBe("Synthetic source reason");
+    },
+  );
+
+  it("narrows a custom report to the chosen columns", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "available", value: doctors }) as never,
+    );
+    const r = await send({
+      ...input,
+      kind: "custom",
+      customSource: "conversion",
+      columns: ["Doctor", "Admitted"],
+    }).expect(200);
+    const { rows } = readSheet(r.body as Buffer);
+    const head = rows.findIndex((c) => c[0] === "Doctor");
+    expect(rows[head]).toEqual(["Doctor", "Admitted"]);
+    expect(rows[head + 1]).toEqual(["Synthetic Doctor", 2]);
+  });
+
+  it("refuses unknown custom columns", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "available", value: doctors }) as never,
+    );
+    const r = await send({
+      ...input,
+      kind: "custom",
+      customSource: "conversion",
+      columns: ["Secret"],
+    });
+    expect(r.status).toBe(400);
+  });
+
+  it("offers PDF for a custom report, audited, with its header lines", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "available", value: doctors }) as never,
+    );
+    const r = await send({
+      ...input,
+      format: "pdf",
+      kind: "custom",
+      customSource: "conversion",
+    }).expect(200);
+    expect(r.headers["content-type"]).toContain("application/pdf");
+    expect(r.headers["content-disposition"]).toBe(
+      'attachment; filename="octa-custom-hitech-2026-01-01-2026-01-31.pdf"',
+    );
+    expect((r.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
+    expect(actions()).toEqual(["octa.export.attempt", "octa.export.release"]);
+    expect(events.at(-1)!.detail).toMatchObject({ format: "pdf", rowCount: 1 });
+  });
+
+  it("refuses PDF where the spec offers Excel only", async () => {
+    await send({ ...input, format: "pdf" }).expect(400);
+    expect(source).not.toHaveBeenCalled();
+  });
+
+  it("keeps csv to its original three kinds", async () => {
+    await send({ ...input, format: "csv", kind: "conversion" }).expect(400);
+    expect(metrics).not.toHaveBeenCalled();
+  });
+});

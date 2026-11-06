@@ -1,0 +1,353 @@
+import { loadExport, EXPORT_MAX_ROWS } from "../data/drill.js";
+import type { DrillFilter } from "../data/drill-filter.js";
+import { loadMetrics } from "../data/engine.js";
+import { buildPayload } from "../data/payload.js";
+import type { OctaProfile } from "../platform-routes.js";
+import { UNIT_BY_KEY } from "../units.js";
+import { deps, istDate } from "./store.js";
+import type { Cell } from "./xlsx.js";
+
+/** PRD/spec section H datasets. Every table is re-queried server-side under authorized scope. */
+export const DATASETS = {
+  pipeline: { label: "Pipeline UHID list", page: "pipeline", shape: "patient" },
+  olderOpen: { label: "Older open leads", page: "pipeline", shape: "patient" },
+  lost: { label: "Lost leads", page: "conversion", shape: "patient" },
+  recon: { label: "Reconciliation list", page: "compliance", shape: "patient" },
+  neverCalled: { label: "Never called", page: "slm", shape: "patient" },
+  calls: { label: "SLM calls", page: "slm", shape: "patient" },
+  converted: { label: "SLM converted", page: "slm", shape: "patient" },
+  conversion: {
+    label: "Conversion report",
+    page: "conversion",
+    shape: "doctor",
+  },
+  flash: { label: "Flash report", page: "reports", shape: "report" },
+  mom: { label: "Month-on-month", page: "reports", shape: "report" },
+  opportunity: {
+    label: "Opportunity report",
+    page: "conversion",
+    shape: "report",
+  },
+} as const;
+export type DatasetKey = keyof typeof DATASETS;
+export const DATASET_KEYS = Object.keys(DATASETS) as [
+  DatasetKey,
+  ...DatasetKey[],
+];
+export const CUSTOM_SOURCES = ["mom", "flash", "conversion"] as const;
+export const CUSTOM_REPORT = { label: "Custom report", page: "reports" };
+
+export type Table = {
+  columns: string[];
+  rows: Cell[][];
+  status: "available" | "partial";
+  reason?: string;
+};
+export class DatasetFailure extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    readonly reason?: string,
+  ) {
+    super(code);
+  }
+}
+const unavailable = (reason?: string) =>
+  new DatasetFailure("source_unavailable", 503, reason);
+
+/** The 15 fields signed off on 2026-10-16, with the labels from build/screens drill.ts. */
+export const PATIENT_FIELDS: [key: string, label: string][] = [
+  ["uhid", "UHID"],
+  ["name", "Patient"],
+  ["date", "Date"],
+  ["unit", "Unit"],
+  ["department", "Department"],
+  ["doctor", "Doctor"],
+  ["slm", "SLM"],
+  ["payor", "Payor"],
+  ["leadAge", "Lead age"],
+  ["estimate", "Estimate amount"],
+  ["reason", "Challenge or lost reason"],
+  ["status", "Status"],
+  ["lastActivity", "Last activity date"],
+  ["remarks", "Remarks"],
+  ["nextFollowUp", "Next follow-up date"],
+];
+const NON_PHI_REASONS = ["Aged out", "Hospital lost"];
+
+export type PatientRow = Record<string, unknown>;
+export type PatientRead = {
+  rows: PatientRow[];
+  status: "available" | "partial";
+  reason?: string;
+};
+
+/** Cached per request so a personalised multi-send reads the source only once. */
+export async function readPatientRows(
+  kind: DatasetKey,
+  filter: DrillFilter,
+  patientDetail: boolean,
+  check: () => void = () => undefined,
+): Promise<PatientRead> {
+  const result = await loadExport(filter, kind, patientDetail);
+  if (
+    !result ||
+    !Array.isArray(result.rows) ||
+    !["available", "partial"].includes(result.status)
+  )
+    throw unavailable(result?.reason);
+  if (result.rows.length > EXPORT_MAX_ROWS)
+    throw new DatasetFailure("export_limit_exceeded", 413);
+  const captured = new Set(
+    filter.unitKeys.map((key) =>
+      UNIT_BY_KEY.get(key)!.captured.trim().toLowerCase(),
+    ),
+  );
+  const rows = result.rows.map((raw) => {
+    check();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw unavailable();
+    const row = raw as PatientRow;
+    if (
+      typeof row.unit !== "string" ||
+      !captured.has(row.unit.trim().toLowerCase()) ||
+      (filter.doctor !== undefined && row.doctor !== filter.doctor) ||
+      (filter.department !== undefined && row.department !== filter.department)
+    )
+      throw new DatasetFailure("source_scope_denied", 403);
+    return row;
+  });
+  return {
+    rows,
+    status: result.status as PatientRead["status"],
+    ...(result.reason ? { reason: result.reason } : {}),
+  };
+}
+
+export const patientCell = (
+  key: string,
+  row: PatientRow,
+  patientDetail: boolean,
+) => {
+  let value = row[key];
+  if (value instanceof Date) {
+    // pg's DATE parser uses local midnight; UTC conversion shifts IST dates.
+    if (!Number.isFinite(value.getTime())) throw unavailable();
+    value = [
+      value.getFullYear(),
+      String(value.getMonth() + 1).padStart(2, "0"),
+      String(value.getDate()).padStart(2, "0"),
+    ].join("-");
+  }
+  if (!patientDetail && (key === "uhid" || key === "name" || key === "remarks"))
+    value = null;
+  if (
+    !patientDetail &&
+    key === "reason" &&
+    !NON_PHI_REASONS.includes(String(value))
+  )
+    value = null;
+  if (value != null && typeof value !== "string" && typeof value !== "number")
+    throw unavailable();
+  return value as Cell;
+};
+
+/** Always the 15 agreed columns. Rows carry only whitelisted fields; a field the source omits is blank. */
+export function patientTable(read: PatientRead, patientDetail: boolean): Table {
+  return {
+    columns: PATIENT_FIELDS.map(([, label]) => label),
+    rows: read.rows.map((row) =>
+      PATIENT_FIELDS.map(([key]) => patientCell(key, row, patientDetail)),
+    ),
+    status: read.status,
+    ...(read.reason ? { reason: read.reason } : {}),
+  };
+}
+
+const percent = (n: number, d: number) =>
+  d === 0 ? null : Math.round((n / d) * 10000) / 100;
+const DOCTOR_COLUMNS = [
+  "Unit",
+  "Department",
+  "Doctor",
+  "Captured",
+  "Advised",
+  "Advised %",
+  "Admitted",
+  "Conversion %",
+  "Lost",
+];
+
+async function doctorTable(filter: DrillFilter): Promise<Table> {
+  const result = await loadMetrics(filter).catch(() => {
+    throw unavailable("Conversion source unavailable");
+  });
+  const rows: Cell[][] = [];
+  for (const key of filter.unitKeys) {
+    const unit = result.units.find((u) => u.key === key);
+    const metric = unit?.metrics.U12;
+    if (!unit || metric?.status !== "available" || !Array.isArray(metric.value))
+      throw unavailable(
+        metric?.reason ??
+          "Department and doctor conversion is unavailable for this selection",
+      );
+    for (const raw of metric.value as Record<string, unknown>[]) {
+      const count = (name: string) => {
+        const value = raw[name];
+        if (typeof value !== "number" || !Number.isFinite(value))
+          throw unavailable();
+        return value;
+      };
+      const captured = count("captured"),
+        advised = count("advised"),
+        admitted = count("admitted");
+      rows.push([
+        unit.label,
+        String(raw.department ?? ""),
+        String(raw.doctor ?? ""),
+        captured,
+        advised,
+        percent(advised, captured),
+        admitted,
+        percent(admitted, advised),
+        count("lost"),
+      ]);
+    }
+  }
+  return { columns: DOCTOR_COLUMNS, rows, status: "available" };
+}
+
+/** Payload report grids are data-lane owned. Until they are populated these exports fail closed. */
+async function reportTable(
+  dataset: "flash" | "mom" | "opportunity",
+  filter: DrillFilter,
+  profile: OctaProfile,
+): Promise<Table> {
+  const gap = () =>
+    unavailable(
+      `${DATASETS[dataset].label} is not yet available from a validated source`,
+    );
+  let grid: { headers: unknown; rows: unknown };
+  try {
+    const payload = buildPayload(
+      await loadMetrics(filter, true),
+      filter,
+      profile,
+      "MoM",
+      istDate(deps.now()),
+    ) as unknown as {
+      reports?: Record<string, unknown>;
+      opp?: Record<string, unknown>;
+    };
+    grid =
+      dataset === "mom"
+        ? {
+            headers: payload.reports?.momHeaders,
+            rows: payload.reports?.momData,
+          }
+        : dataset === "flash"
+          ? {
+              headers: payload.reports?.flashHeaders,
+              rows: payload.reports?.flash,
+            }
+          : { headers: payload.opp?.leakHeaders, rows: payload.opp?.leak };
+  } catch {
+    throw gap();
+  }
+  const { headers, rows } = grid;
+  if (
+    !Array.isArray(headers) ||
+    !headers.length ||
+    !Array.isArray(rows) ||
+    !rows.length ||
+    headers.some((h) => typeof h !== "string") ||
+    rows.some(
+      (row) =>
+        !Array.isArray(row) ||
+        row.some(
+          (c) => c !== null && typeof c !== "string" && typeof c !== "number",
+        ),
+    )
+  )
+    throw gap();
+  return {
+    columns: headers as string[],
+    rows: rows as Cell[][],
+    status: "available",
+  };
+}
+
+export function selectColumns(table: Table, columns?: string[]): Table {
+  if (!columns?.length) return table;
+  const indexes = columns.map((name) => table.columns.indexOf(name));
+  if (indexes.some((i) => i < 0))
+    throw new DatasetFailure("invalid_columns", 400);
+  return {
+    ...table,
+    columns,
+    rows: table.rows.map((row) => indexes.map((i) => row[i])),
+  };
+}
+
+export type DatasetRequest = {
+  dataset: DatasetKey;
+  filter: DrillFilter;
+  patientDetail: boolean;
+  profile: OctaProfile;
+  columns?: string[];
+  check?: () => void;
+};
+
+export async function loadDatasetTable(r: DatasetRequest): Promise<Table> {
+  const shape = DATASETS[r.dataset].shape;
+  const table =
+    shape === "patient"
+      ? patientTable(
+          await readPatientRows(r.dataset, r.filter, r.patientDetail, r.check),
+          r.patientDetail,
+        )
+      : shape === "doctor"
+        ? await doctorTable(r.filter)
+        : await reportTable(
+            r.dataset as "flash" | "mom" | "opportunity",
+            r.filter,
+            r.profile,
+          );
+  if (table.rows.length > EXPORT_MAX_ROWS)
+    throw new DatasetFailure("export_limit_exceeded", 413);
+  return selectColumns(table, r.columns);
+}
+
+const AS_ON_TODAY: readonly string[] = ["pipeline", "olderOpen"];
+
+/** The workbook's internal header lines: title, unit, period, every applied filter, data status. */
+export function exportMeta(input: {
+  title: string;
+  dataset: string;
+  filter: DrillFilter;
+  status: Table["status"];
+  reason?: string | undefined;
+}): string[] {
+  const { filter: f } = input;
+  const today = istDate(deps.now());
+  const filters = [
+    `Payor=${f.payor}`,
+    `Case mix=${f.casemix}`,
+    `Base=${f.base}`,
+    ...(f.doctor !== undefined ? [`Doctor=${f.doctor}`] : []),
+    ...(f.department !== undefined ? [`Department=${f.department}`] : []),
+    ...(f.ageSubset !== undefined ? [`Age=${f.ageSubset}`] : []),
+  ];
+  return [
+    `Command Center: ${input.title}`,
+    `Unit: ${f.unitKeys.map((key) => UNIT_BY_KEY.get(key)!.label).join(", ")}`,
+    AS_ON_TODAY.includes(input.dataset)
+      ? `Period: As on ${today} (open position; the date filter does not apply)`
+      : `Period: ${f.from} to ${f.to}`,
+    `Filters: ${filters.join("; ")}`,
+    `Generated: ${today} IST`,
+    ...(input.status === "partial"
+      ? [`Data status: Partial. ${input.reason ?? ""}`.trim()]
+      : []),
+  ];
+}
