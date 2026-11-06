@@ -7,6 +7,7 @@ import {
 import { createDrillLoader } from "../src/octa/data/drill.js";
 import { buildPayload } from "../src/octa/data/payload.js";
 import { buildPagePayload } from "../src/octa/data/projection.js";
+import { leadRow, metricFixture } from "./fixtures/metric-sqlite.js";
 const filter: DataFilter = {
   from: "2026-10-01",
   to: "2026-10-31",
@@ -65,18 +66,24 @@ it.each([null, undefined, "", "bad", 0])(
   },
 );
 it("executes emitted age/status predicates on synthetic day 89/90/91, future and Lost rows", async () => {
-  let core = "";
-  await createMetricsLoader(async (sql) => {
-    if (sql.includes(" p AS")) core = sql;
-    return [];
-  })(filter);
-  expect(core).toContain(") older_open");
-  const older = core.match(
-    /older_open_leads AS \(SELECT l\.\* FROM care.opd_captured_ultimate l LEFT JOIN lead_doc ld ON \S+ WHERE (.*?)\),\n/s,
-  )![1];
-  const younger = core.match(
-    /p AS \(SELECT l\.\* FROM care.opd_captured_ultimate l LEFT JOIN lead_doc ld ON \S+ WHERE (.*?)\),\n/s,
-  )![1];
+  // The summary runs its emitted SQL over the same synthetic rows the drill predicates see below.
+  const f = metricFixture("2026-11-02");
+  f.insert("opd_captured_ultimate", [
+    leadRow("hitech", "Synthetic Doctor", "1", { date: "2026-08-05 23:59:59" }),
+    leadRow("hitech", "Synthetic Doctor", "2", { date: "2026-08-04 23:59:59" }),
+    leadRow("hitech", "Synthetic Doctor", "3", { date: "2026-08-03" }),
+    leadRow("hitech", "Synthetic Doctor", "4", { date: "2026-11-03" }),
+    leadRow("hitech", "Synthetic Doctor", "5", { date: "2026-08-04", lost: 1 }),
+    leadRow("hitech", "Synthetic Doctor", "6", { date: "2026-09-03", lost: 1 }),
+    leadRow("hitech", "Synthetic Doctor", "7", {
+      date: "2026-08-03",
+      converted: 1,
+    }),
+  ]);
+  const { facts } = (await createMetricsLoader(f.source)(filter)).units[0];
+  f.close();
+  expect(facts.pipeline).toBe(1);
+  expect(facts.olderOpen).toBe(2);
   const db = new DatabaseSync(":memory:");
   try {
     db.exec(
@@ -100,13 +107,10 @@ it("executes emitted age/status predicates on synthetic day 89/90/91, future and
         )
         .all()
         .map((r) => r.id);
-    for (const [kind, predicate, expected] of [
-      ["pipeline", younger, ["open89"]],
-      ["olderOpen", older, ["open90", "open91"]],
+    for (const [kind, expected] of [
+      ["pipeline", ["open89"]],
+      ["olderOpen", ["open90", "open91"]],
     ] as const) {
-      expect(ids(predicate.slice(predicate.indexOf("admission=1")))).toEqual(
-        expected,
-      );
       let drill = "";
       let params: unknown[] = [];
       const result = await createDrillLoader(async (sql, p) => {
@@ -135,12 +139,11 @@ it("executes emitted age/status predicates on synthetic day 89/90/91, future and
   }
 });
 
-it("fails closed for unsupported payor, empty/failed source and restricted rollup scope", async () => {
+it("fails closed for empty/failed source and restricted rollup scope", async () => {
   const load = createMetricsLoader(async () => [
     { pipeline: 1, older_open: 2 },
   ]);
   for (const result of [
-    await load({ ...filter, payor: "CTI" }),
     await load({ ...filter, unitKeys: ["copc"] }),
     await load({ ...filter, unitKeys: ["banjara"] }),
     await createMetricsLoader(async () => [])(filter),

@@ -1,6 +1,6 @@
 import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
-import { capturedImport } from "./cohort.js";
+import { capturedImport, LEAD_DOC_SELECT } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import type { AggregateSource } from "./engine.js";
 import {
@@ -214,6 +214,16 @@ async function readRows(
   const doctor = bind(filter.doctor ?? null);
   const mix = bind(filter.casemix);
   const open = kind === "pipeline" || kind === "olderOpen";
+  // The summary's page filter, so rows reconcile with the counts: Lost uses the 11-specialty filter,
+  // the pipeline also needs department_bi. A selected doctor bypasses it, as in the engine.
+  const literal = (text: string) => `'${text.replace(/'/g, "''")}'`;
+  const docUnits = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      return `SELECT LOWER(${literal(unit.captured)}) loc,LOWER(${literal(unit.doc)}) doc_unit`;
+    })
+    .join(" UNION ALL ");
+  const page = open ? "ld.pipeline_page=1" : "ld.k IS NOT NULL";
   const dates = open
     ? kind === "olderOpen"
       ? "c.cons_date::date <= current_date-90"
@@ -263,7 +273,10 @@ async function readRows(
       c.estimate AS estimate, ${status} AS status, c.last_activity_date AS last_activity,
       ${identified("c.note")} AS remarks, c.followupdate AS next_follow_up
       FROM care.opd_captured_ultimate c
+      JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))
+      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
+      AND (${doctor}::varchar IS NOT NULL OR ${page})
       AND ${capturedImport("c.")}
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))

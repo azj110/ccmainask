@@ -1,3 +1,4 @@
+import { statementGrid } from "./fixtures/metric-sqlite.js";
 import { describe, expect, it } from "vitest";
 import { buildPayload, poolMetrics } from "../src/octa/data/payload.js";
 import { buildPagePayload } from "../src/octa/data/projection.js";
@@ -13,23 +14,56 @@ const counts: Record<string, Record<string, number>> = {
   hitech: { billed: 1000, captured: 900, advised: 100, admitted: 80, lost: 5 },
   nampally: { billed: 10, captured: 5, advised: 10, admitted: 1, lost: 2 },
 };
-const source = async (sql: string, params: unknown[]) => {
-  const c = counts[params[3] === "hitech" ? "hitech" : "nampally"]!;
-  if (/department,doctor,.*COUNT\(uhid\)/s.test(sql))
+const leadTotals = (c: (typeof counts)[string]) => ({
+  billed: c.billed,
+  conversion_billed: c.billed,
+  captured: c.captured,
+  advised: c.advised,
+  admitted: c.admitted,
+  his_adm: c.admitted,
+  lost: c.lost,
+  aged_out: 0,
+  pipeline: c.advised,
+  older_open: 1,
+  pipeline_avg_age: 10,
+  pipeline_age_0_14: c.advised,
+  pipeline_age_15_30: 0,
+  pipeline_age_31_60: 0,
+  pipeline_age_61_90: 0,
+  pipeline_over_30: 0,
+  slms: 1,
+  stale: 0,
+  unpriced: 0,
+  pipeline_value_l: 1,
+  medical: 0,
+  surgical: 0,
+  revenue_l: 1,
+});
+const source = async (sql: string, params: unknown[]) =>
+  statementGrid(sql, params).unitKeys.flatMap((unit_key) =>
+    unitRows(sql, unit_key).map((row) => ({ unit_key, ...row })),
+  );
+const unitRows = (sql: string, key: string): Record<string, unknown>[] => {
+  const c = counts[key === "hitech" ? "hitech" : "nampally"]!;
+  if (sql.includes("scan AS"))
     return [
       {
+        ...leadTotals(c),
         department: "Cardiology",
         doctor: "Synthetic A",
         bi_department: "Cardiology",
         bi_doctor: "Synthetic A",
         captured: c.captured,
-        advised: c.advised,
-        admitted: c.admitted,
-        lost: c.lost,
+        matrix_advised: c.advised,
+        matrix_admitted: c.admitted,
+        matrix_lost: c.lost,
+      },
+      {
+        reason: "Move to Another Hospital",
+        lost_reason_rows: c.lost,
+        row_count: 0,
       },
     ];
-  if (sql.includes(" reason, COUNT(*) n"))
-    return [{ reason: "Move to Another Hospital", n: c.lost }];
   if (sql.includes("master_source_rows"))
     return [
       {
@@ -45,33 +79,7 @@ const source = async (sql: string, params: unknown[]) => {
         ),
       },
     ];
-  return [
-    {
-      billed: c.billed,
-      conversion_billed: c.billed,
-      captured: c.captured,
-      advised: c.advised,
-      admitted: c.admitted,
-      his_adm: c.admitted,
-      lost: c.lost,
-      aged_out: 0,
-      pipeline: c.advised,
-      older_open: 1,
-      pipeline_avg_age: 10,
-      pipeline_age_0_14: c.advised,
-      pipeline_age_15_30: 0,
-      pipeline_age_31_60: 0,
-      pipeline_age_61_90: 0,
-      pipeline_over_30: 0,
-      slms: 1,
-      stale: 0,
-      unpriced: 0,
-      pipeline_value_l: 1,
-      medical: 0,
-      surgical: 0,
-      revenue_l: 1,
-    },
-  ];
+  return [leadTotals(c)];
 };
 const filter: DataFilter = {
   from: "2026-03-01",

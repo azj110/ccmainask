@@ -765,6 +765,19 @@ export function buildPayload(
     meta: {
       schemaVersion: "v21.1",
       asOf: result.generatedAt,
+      leadSource: result.leadSource ?? null,
+      notes: [
+        ...((get("headlineConflicts") ?? 0) > 0
+          ? [
+              `${get("headlineConflicts")} rows rest on conflicting doctor mappings and are not counted as eligible admissions`,
+            ]
+          : []),
+        ...(filter.payor !== "All" && get("unknownPayorLeads") !== null
+          ? [
+              `Unknown payor: ${get("unknownPayorLeads")} leads (${get("unknownPayorAdvised") ?? 0} advised) have no payor on the lead or the visit and count as Non-CTI`,
+            ]
+          : []),
+      ],
       today,
       window,
       slmWindow: window,
@@ -839,8 +852,12 @@ export function buildPayload(
       },
       conversion: {
         cards: {
-          billed: get("conversionBilled"),
-          captured: get("captured"),
+          // Same page-filtered cohort as the advised count beside them. A selected doctor has
+          // no PBI page filter, so uses the unfiltered base, as C5 does.
+          billed: filter.doctor
+            ? get("conversionBilled")
+            : get("headlineBilled"),
+          captured: filter.doctor ? get("captured") : get("leadCaptured"),
           capPct: val(home, "U4"),
           advised: get("advised"),
           advPct: val(home, "U5"),

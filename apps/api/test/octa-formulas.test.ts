@@ -65,8 +65,9 @@ function fixture() {
       )
       .replace(/current_date-90/g, "date(current_date,'-90 days')")
       .replace(/((?:\w+\.)?(?:"[^"]+"|\$\d+|\w+))::date/g, "date($1)")
-      .replace(/date\(([^()]+)\)\+7/g, "date($1,'+7 days')")
+      .replace(/date\(([^()]+)\)\+(\d+)/g, "date($1,'+$2 days')")
       .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
+      .replace(/w\.t\+1/g, "date(w.t,'+1 days')")
       .replace(/(bounds\.t|a\.dt|v\.dt)\+7/g, "date($1,'+7 days')")
       .replace(/::(?:varchar|float|integer)/g, "")
       .replace(/\$(\d+)/g, (_, n) => {
@@ -128,8 +129,8 @@ it("emits no correlated EXISTS or TRY_CAST in any metrics statement", async () =
   const load = createMetricsLoader(f.source);
   for (const base of ["op", "advised"] as const)
     await load({ ...filter, base, doctor: "Doctor A" }, true);
-  // 4 current + 4 grouped, per base.
-  expect(new Set(f.statements).size).toBeGreaterThanOrEqual(7);
+  // Labels are shared; visits, leads, headline and service differ with the window list and base.
+  expect(new Set(f.statements).size).toBeGreaterThanOrEqual(5);
   for (const sql of f.statements) {
     expect(sql).not.toMatch(/\bEXISTS\b/i);
     expect(sql).not.toMatch(/\bTRY_CAST\b/i);
@@ -152,7 +153,7 @@ it("treats a non-numeric or overflowing captured UHID as unmatched instead of fa
     lead("A", "123456789012345678901234567890"),
   ]);
   const rows = await f.source(
-    `WITH input AS (SELECT 1 x), ${(await import("../src/octa/data/cohort.js")).headlineCtes(`SELECT a.* FROM care.admission_report a`)} SELECT registrationno,op_match FROM er_attribution ORDER BY registrationno`,
+    `WITH scope AS (SELECT 'hitech' unit_key,'hitech' loc,LOWER($5) adm,'hitech' doc_unit), ${(await import("../src/octa/data/cohort.js")).headlineCtes(`SELECT 'hitech' unit_key,'hitech' doc_unit,a.* FROM care.admission_report a`)} SELECT registrationno,op_match FROM er_attribution ORDER BY registrationno`,
     [
       null,
       null,
@@ -192,11 +193,12 @@ it("logs a failed core query by class and message, never values or parameters", 
     doctor: "Dr Secret Name",
   });
   expect(result.units[0].metrics.G1.status).toBe("unavailable");
-  expect(spy).toHaveBeenCalledTimes(1);
+  // One line per failed statement.
+  expect(spy).toHaveBeenCalledTimes(5);
   const line = String(spy.mock.calls[0][0]);
   expect(JSON.parse(line)).toMatchObject({
     event: "octa_metrics_source_failed",
-    kind: "core",
+    kind: "labels",
     errorClass: "DatabaseError",
     sqlState: "22P02",
   });
@@ -218,11 +220,15 @@ it("logs one line per failed grouped batch rather than one per replayed window",
     return [];
   };
   await createMetricsLoader(source)(filter, true);
-  // The empty current-window stub separately trips the incomplete-reasons check.
   const failed = spy.mock.calls
     .map(([line]) => JSON.parse(String(line)))
     .filter((line) => line.message === "period failed");
-  expect(failed.map((line) => line.kind)).toEqual(["core"]);
+  expect(failed.map((line) => line.kind).sort()).toEqual([
+    "headline",
+    "leads",
+    "service",
+    "visits",
+  ]);
 });
 
 const headlineFixture = () => {
@@ -266,30 +272,28 @@ it("keeps unmapped and blank-specialty rows, as the inverted PBI filter does", a
   expect(X4.value).toBe(75);
 });
 
-it("still refuses a genuinely conflicting mapping, which PBI could not import", async () => {
+it("counts a conflicting mapping and notes it instead of blocking the headline", async () => {
   const conflicted = headlineFixture();
   conflicted.insert("doc", [
     ["HITECH", "OP A", "A2", "Neurology", "Dr A", "Raw A2", "NEURO"],
   ]);
-  const visit = (await createMetricsLoader(conflicted.source)(filter)).units[0]
-    .metrics.G1;
-  expect(visit.value).toBeNull();
-  expect(visit.status).toBe("unavailable");
-  // A conflict on a captured row blocks only when it could change an ER admission's flag.
+  const visit = (await createMetricsLoader(conflicted.source)(filter)).units[0];
+  expect(visit.metrics.G1.status).toBe("available");
+  expect(visit.metrics.G1.note).toContain("conflicting care.doc mappings");
+  expect(visit.facts.headlineConflicts).toBeGreaterThan(0);
+  // A conflict on a captured row keeps that ER admission out of the numerator.
   const linked = headlineFixture();
   linked.insert("doc", [
     ["HITECH", "OP X", "Not In Doc", "Cardiology", "Dr X", "Raw X", "CARDIO"],
     ["HITECH", "OP Y", "Not In Doc", "Cardiology", "Dr Y", "Raw Y", "CARDIO"],
   ]);
-  expect(
-    (await createMetricsLoader(linked.source)(filter)).units[0].metrics.G1
-      .value,
-  ).toBeNull();
+  const held = (await createMetricsLoader(linked.source)(filter)).units[0];
+  expect(held.metrics.G1.status).toBe("available");
   linked.db.exec("DELETE FROM care.opd_captured_ultimate WHERE uhid='15'");
-  expect(
-    (await createMetricsLoader(linked.source)(filter)).units[0].metrics.G1
-      .value,
-  ).toBe(75);
+  const clean = (await createMetricsLoader(linked.source)(filter)).units[0];
+  expect(clean.metrics.G1.value).toBe(75);
+  expect(clean.metrics.G1.note).toBeUndefined();
+  expect(held.metrics.G1.numerator).toBe(clean.metrics.G1.numerator);
 });
 
 const nampally = {
@@ -423,13 +427,6 @@ it("does not report an unfiltered admission volume when the filter cannot be app
   });
   expect(unmapped.metrics.C2.reason).toContain("bi_doc labels");
   expect(unmapped.facts.hisAdm).toBeNull();
-  const conflicted = headlineFixture();
-  conflicted.insert("doc", [
-    ["HITECH", "OP A", "A2", "Neurology", "Dr A", "Raw A2", "NEURO"],
-  ]);
-  expect(
-    (await createMetricsLoader(conflicted.source)(filter)).units[0].metrics.U2,
-  ).toMatchObject({ value: null, status: "unavailable" });
 });
 
 const daysAgo = (n: number) =>
@@ -672,9 +669,11 @@ it("gives grouped history the same U12 mapping", async () => {
 });
 
 it.each([
-  ["reasons", "COUNT(*) n FROM c"],
-  ["matrix", "matrix_doc AS"],
+  ["leads", "matrix_doc AS"],
   ["service", "master_source_rows"],
+  ["headline", "headline_admissions"],
+  ["visits", "headline_op_rows"],
+  ["labels", "label_profile"],
 ])(
   "logs a failed %s query too, since first Redshift contact may reject any statement",
   async (kind, marker) => {

@@ -114,7 +114,7 @@ beforeEach(() => {
   db.function("octet_length", (value) =>
     value === null ? null : Buffer.byteLength(String(value)),
   );
-  db.exec(`ATTACH DATABASE ':memory:' AS care; CREATE TABLE care.opd_captured_ultimate
+  db.exec(`ATTACH DATABASE ':memory:' AS care; CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,department_bi,octa_dep,op_dep); CREATE TABLE care.opd_captured_ultimate
     (cons_date INTEGER, uhid TEXT, location TEXT, department TEXT, doctor TEXT, assigned TEXT, admissiontype TEXT, lead_lost_reason TEXT, admission INTEGER, "admission converted" INTEGER, "admission lost" INTEGER, rank_in_concat INTEGER, "captured by" TEXT, name TEXT, challenge TEXT, estimate REAL, estimate_payors TEXT, last_activity_date TEXT, note TEXT, followupdate TEXT)`);
   const insert = db.prepare(
     "INSERT INTO care.opd_captured_ultimate VALUES (?,?,?,?,?,'raw-assignee','MM',NULL,1,0,?,1,'valid',NULL,NULL,NULL,NULL,NULL,NULL,NULL)",

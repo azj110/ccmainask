@@ -61,14 +61,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
     "UPDATE care.opd_captured_ultimate SET location='other' WHERE uhid=?",
   ).run(String(idFor("wrong-unit")));
   admit.run(idFor("wrong-unit"), "EMERGENCY");
-  let sql = `WITH input AS (SELECT 1), ${headlineCtes("SELECT * FROM admissions")} SELECT registrationno,er_only,attribution_unknown,eligible FROM headline_admissions ORDER BY registrationno`;
-  const params: Record<string, string> = {
-    $4: "hitech",
-    $5: "Hitech facility",
-    $7: "HITECH",
-    $13: "copc",
-    $14: "COPC facility",
-  };
+  let sql = `WITH scope AS (SELECT 'hitech' unit_key,'hitech' loc,'hitech facility' adm,'hitech' doc_unit), ${headlineCtes("SELECT 'hitech' unit_key,'hitech' doc_unit,0 period_id,a.* FROM admissions a")} SELECT registrationno,er_only,attribution_unknown,eligible FROM headline_admissions ORDER BY registrationno`;
   sql = sql
     .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
     .replace(
@@ -78,8 +71,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
     .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
     .replace(/([\w.]+)::date/g, "date($1)")
     .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
-    .replace(/::varchar/g, "")
-    .replace(/\$\d+/g, (p) => `'${params[p]}'`);
+    .replace(/::varchar/g, "");
   const rows = db.prepare(sql).all();
   const byId = Object.fromEntries(
     rows.map((r) => [[...ids].find(([, n]) => n === r.registrationno)![0], r]),
@@ -237,8 +229,13 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
   expect(
     (await load({ headline_admitted: 20 })).units[0].metrics.X4.value,
   ).toBe(25);
+  // Owner decision: conflicting mappings are counted and noted, not a blocker.
+  const noted = (await load({ headline_unknown: 38, headline_admitted: 20 }))
+    .units[0];
+  expect(noted.metrics.G1).toMatchObject({ value: 25, status: "available" });
+  expect(noted.metrics.X4.note).toContain("38 rows");
+  expect(noted.facts.headlineConflicts).toBe(38);
   for (const override of [
-    { headline_unknown: 1 },
     { headline_op_rows: 0 },
     { headline_admission_rows: 0 },
     { headline_capture_rows: 0 },
@@ -276,7 +273,7 @@ it("exempts only the exact PBI reference tuple from the label-variant check", ()
   expect(unitLabelState(hitech, null, 1, 0)).toBe("unknown");
 });
 
-it("applies one headline formula per unit, keeps COPC semantics and both payor selections closed", async () => {
+it("applies one headline formula per unit, keeps COPC semantics and closes the unmapped drill payor", async () => {
   for (const unit of UNITS) {
     const result = await createMetricsLoader(async () => [
       {
@@ -303,8 +300,6 @@ it("applies one headline formula per unit, keeps COPC semantics and both payor s
         return [];
       };
       const scoped = { ...filter, unitKeys: [unit.key], payor };
-      const metrics = await createMetricsLoader(source)(scoped);
-      expect(metrics.units[0].metrics.G1.value).toBeNull();
       for (const kind of ["lost", "pipeline", "olderOpen"])
         expect(
           (await createDrillLoader(source)(scoped, kind, 1, 10, false)).status,

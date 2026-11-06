@@ -136,73 +136,16 @@ function hideCombinedOpdVolume(
   for (const unit of Object.values(payload.units))
     if (unit.ruleInput) unit.ruleInput.billed = null;
 }
-const LOAD_CONCURRENCY = 4;
 /**
- * Each group runs on its own connection and database budget, so eleven units do
- * not share one 12 s budget. A unit that fails is unavailable on its own; pooled
- * figures that need it then read unavailable too, never a partial sum.
- * ponytail: the engine's cross-unit G7/C10 only see their own group here; the
- * projection does not expose them. Replace with one grouped engine read when it has one.
+ * One connection and one grouped read for every unit. Each statement already covers them all, and
+ * parallel reads of the captured view would each cost a full evaluation on a 2-vCPU node.
  */
-export async function loadScopedMetrics(
+export function loadScopedMetrics(
   filter: DataFilter,
   includePeriods: boolean,
   load: typeof loadMetrics = loadMetrics,
 ): Promise<MetricsResult> {
-  const groups = loadGroups(filter.unitKeys);
-  if (groups.length === 1) return load(filter, includePeriods);
-  const results: (MetricsResult | null)[] = groups.map(() => null);
-  let next = 0;
-  await Promise.all(
-    Array.from(
-      { length: Math.min(LOAD_CONCURRENCY, groups.length) },
-      async () => {
-        while (next < groups.length) {
-          const index = next++;
-          try {
-            results[index] = await load(
-              { ...filter, unitKeys: groups[index]! },
-              includePeriods,
-            );
-          } catch {
-            results[index] = null;
-          }
-        }
-      },
-    ),
-  );
-  const loaded = results.filter((r): r is MetricsResult => r !== null);
-  if (!loaded.length) throw new Error("Source not available");
-  const units = (read: (r: MetricsResult) => MetricsUnit[] | undefined) => {
-    const found = new Map(
-      loaded.flatMap((r) => read(r) ?? []).map((u) => [u.key, u]),
-    );
-    return filter.unitKeys.map((key) => found.get(key) ?? unavailableUnit(key));
-  };
-  const periods = loaded.find((r) => r.periods)?.periods;
-  return {
-    generatedAt: loaded.map((r) => r.generatedAt).sort()[0]!,
-    units: units((r) => r.units),
-    ...(periods
-      ? {
-          periods: {
-            months: periods.months.map((month, i) => ({
-              ...month,
-              units: units((r) => r.periods?.months[i]?.units),
-            })),
-            previous: Object.fromEntries(
-              (["MoM", "QoQ", "YoY"] as const).map((key) => [
-                key,
-                {
-                  ...periods.previous[key],
-                  units: units((r) => r.periods?.previous[key]?.units),
-                },
-              ]),
-            ) as NonNullable<MetricsResult["periods"]>["previous"],
-          },
-        }
-      : {}),
-  };
+  return load(filter, includePeriods);
 }
 
 type EffectiveTarget = { approval?: string; value?: unknown } | undefined;

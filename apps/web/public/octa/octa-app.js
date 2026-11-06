@@ -5415,6 +5415,18 @@ function renderExceptionRows() {
   const tb = document.getElementById("exc-body");
   if (!tb) return;
   const st = excState();
+  // Alert recipients are staff IDs from the admin user list; other roles see no options.
+  if (!SETTINGS_STATE.usersRequested) {
+    SETTINGS_STATE.usersRequested = true;
+    window.OCTA?.request?.("/api/octa/users")
+      .then((body) => {
+        SETTINGS_STATE.users = (body.users || []).filter(
+          (u) => !u.disabled && u.role !== "doctor",
+        );
+        renderExceptionRows();
+      })
+      .catch(() => {});
+  }
   const users = SETTINGS_STATE.users;
   tb.innerHTML = EXC_KPIS.map((k) => {
     const s = st[k.key];
@@ -5441,10 +5453,12 @@ function renderExceptionRows() {
       users
         .map(
           (u) =>
-            "<option" +
-            (s.user === u.name ? " selected" : "") +
+            '<option value="' +
+            octaText(u.userId) +
+            '"' +
+            (s.userId === u.userId ? " selected" : "") +
             ">" +
-            u.name +
+            octaText(u.displayName) +
             "</option>",
         )
         .join("") +
@@ -5490,7 +5504,7 @@ async function saveExceptions() {
       const val = parseFloat(thr.value);
       if (!isNaN(val)) st[k.key].thr = val;
     }
-    if (usr) st[k.key].user = usr.value;
+    if (usr) st[k.key].userId = usr.value;
     if (on) st[k.key].on = on.checked;
   });
   await octaStore.setItem("octaExceptions", JSON.stringify(st));
@@ -9068,7 +9082,20 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   state.dept = "";
   state.slm = "";
   const stamp = document.getElementById("foot-stamp");
-  if (stamp) stamp.textContent = "As of " + P.meta.asOf;
+  if (stamp) {
+    const leads = P.meta.leadSource;
+    stamp.textContent = [
+      "As of " + P.meta.asOf,
+      leads && leads.kind === "materialized"
+        ? "Lead figures refreshed " +
+          (leads.refreshedAt || "at an unknown time") +
+          (leads.stale ? " (newer source data exists)" : "")
+        : "",
+      ...(P.meta.notes || []),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   const fromInput = document.getElementById("date-from"),
     toInput = document.getElementById("date-to");
   if (fromInput) fromInput.value = gstate.dateFrom;

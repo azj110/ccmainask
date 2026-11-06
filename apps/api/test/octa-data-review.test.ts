@@ -59,12 +59,13 @@ describe("review regressions", () => {
       sql.push(q);
       return [];
     })(filter, "pipeline", 1, 10, false);
-    const summary = sql.find((q) => q.includes(" p AS"))!;
+    const summary = sql.find((q) => q.includes("scan AS"))!;
     const drill = sql.at(-1)!;
-    for (const q of [summary, drill]) {
-      expect(q).toContain("cons_date::date > current_date-90");
-      expect(q).toContain("cons_date::date <= current_date");
-    }
+    expect(summary).toContain("cons_date::date > current_date-90");
+    expect(drill).toContain("cons_date::date > current_date-90");
+    expect(drill).toContain("cons_date::date <= current_date");
+    // Upper bound of the summary is the open range's end.
+    expect(summary).toMatch(/'open'::varchar,\$\d+::date,current_date/);
   });
   it("does not turn a missing billing-period feed into a zero service conversion", async () => {
     const result = await createMetricsLoader(async () => [

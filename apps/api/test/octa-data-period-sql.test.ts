@@ -6,6 +6,8 @@ import {
   type DataFilter,
   type MetricsUnit,
 } from "../src/octa/data/engine.js";
+// build/formulas' statements, frozen: the oracle for "results did not change".
+import { createMetricsLoader as createLegacyLoader } from "./fixtures/legacy-formulas/engine.js";
 
 // Execute the actual aggregate SQL over synthetic rows, adapting only Redshift
 // casts/date arithmetic to SQLite. This is cohort equivalence, NOT Redshift UAT.
@@ -191,8 +193,9 @@ function fixture() {
         )
         .replace(/current_date-90/g, "date(current_date,'-90 days')")
         .replace(/((?:\w+\.)?(?:"[^"]+"|\$\d+|\w+))::date/g, "date($1)")
-        .replace(/date\(([^()]+)\)\+7/g, "date($1,'+7 days')")
+        .replace(/date\(([^()]+)\)\+(\d+)/g, "date($1,'+$2 days')")
         .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
+        .replace(/w\.t\+1/g, "date(w.t,'+1 days')")
         .replace(/(bounds\.t|a\.dt|v\.dt)\+7/g, "date($1,'+7 days')")
         .replace(/::(?:varchar|float|integer)/g, "");
       const binds: (string | number | null)[] = [];
@@ -280,11 +283,11 @@ it.each([
       }
       expect(f.errors).toEqual([]);
       const priorCalls = f.count() - groupedCalls;
-      expect(groupedCalls * 17).toBe(priorCalls * 2);
+      expect(groupedCalls * 17).toBe(priorCalls);
       if (filter === base) {
         expect({ priorCalls, groupedCalls }).toEqual({
-          priorCalls: 68,
-          groupedCalls: 8,
+          priorCalls: 85,
+          groupedCalls: 5,
         });
         // Duplicate source leads remain counts; advice conversions are unique pairs.
         expect(grouped.units[0].facts.captured).toBe(8);
@@ -296,3 +299,81 @@ it.each([
     }
   },
 );
+
+// The new statements against build/formulas' on the same rows. U12 on the OP base is the one
+// intended difference. Float sums and the order of tied lost reasons are not part of the result.
+function comparable(units: MetricsUnit[]) {
+  return JSON.parse(
+    JSON.stringify(units, (key, value) => {
+      if (
+        [
+          "labNumerator",
+          "labDenominator",
+          "headlineConflicts",
+          "unknownPayorLeads",
+          "unknownPayorAdvised",
+        ].includes(key)
+      )
+        return undefined;
+      if (typeof value === "number") return Math.round(value * 1e6) / 1e6;
+      return value;
+    }),
+  ).map((unit: MetricsUnit) => {
+    for (const metric of Object.values(unit.metrics))
+      if (Array.isArray(metric.value))
+        metric.value = [...metric.value].sort((a, b) =>
+          JSON.stringify(a) < JSON.stringify(b) ? -1 : 1,
+        );
+    return unit;
+  });
+}
+it.each([
+  base,
+  { ...base, base: "op" as const },
+  { ...base, from: "2024-03-30", to: "2024-03-31", doctor: "Doctor A" },
+  { ...base, base: "op" as const, doctor: "Doctor A" },
+  {
+    ...base,
+    from: "2025-01-05",
+    to: "2025-01-15",
+    casemix: "Surgical" as const,
+  },
+  {
+    ...base,
+    unitKeys: ["banjara", "copc", "raipur"],
+    casemix: "Medical" as const,
+    doctor: "Doctor A",
+  },
+  { ...base, unitKeys: ["hitech", "banjara", "copc", "nampally", "raipur"] },
+  {
+    ...base,
+    base: "op" as const,
+    unitKeys: ["hitech", "banjara", "copc", "raipur"],
+  },
+  { ...base, unitKeys: ["banjara"] },
+  { ...base, unitKeys: ["copc"] },
+])("returns what build/formulas returned for %j", async (filter) => {
+  const f = fixture();
+  try {
+    const [current, legacy] = [
+      await createMetricsLoader(f.source)(filter, true),
+      await createLegacyLoader(f.source)(filter, true),
+    ];
+    const strip = (units: MetricsUnit[]) => {
+      const out = comparable(units);
+      if (filter.base === "op") for (const unit of out) delete unit.metrics.U12;
+      return out;
+    };
+    expect(strip(current.units)).toEqual(strip(legacy.units));
+    const windows = (result: typeof current) => [
+      ...result.periods!.months,
+      ...Object.values(result.periods!.previous),
+    ];
+    expect(windows(current).map((p) => strip(p.units))).toEqual(
+      windows(legacy).map((p) => strip(p.units)),
+    );
+    expect(f.errors).toEqual([]);
+  } finally {
+    f.close();
+  }
+});

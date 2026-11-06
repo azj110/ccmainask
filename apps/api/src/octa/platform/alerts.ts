@@ -1,6 +1,7 @@
 import type { DataFilter, MetricsUnit } from "../data/engine.js";
 import { CLUSTERS, UNITS, UNIT_BY_KEY } from "../units.js";
 import { normalizeConfiguration } from "./configuration.js";
+import { SlmUnmapped } from "./mail-config.js";
 import type { deliver as Deliver } from "./scheduler.js";
 import { deps, escapeHtml, istDate, type Item } from "./store.js";
 import {
@@ -35,7 +36,15 @@ const ALERTS: Record<
     metric: "U1",
   },
 };
-type Rule = { dir?: unknown; thr?: unknown; user?: unknown; on?: unknown };
+type Rule = {
+  dir?: unknown;
+  thr?: unknown;
+  /** Staff ID. Never a display name: a wrong match would mail the wrong person. */
+  userId?: unknown;
+  /** Rules saved before staff IDs: named in the failure, never matched. */
+  user?: unknown;
+  on?: unknown;
+};
 export const ALERTS_PK = "OCTA#ALERTS";
 
 export const alertFires = (
@@ -67,9 +76,7 @@ export async function runAlerts(
     ([key, rule]) =>
       Object.hasOwn(ALERTS, key) &&
       rule?.on === true &&
-      typeof rule.thr === "number" &&
-      typeof rule.user === "string" &&
-      rule.user,
+      typeof rule.thr === "number",
   );
   if (!rules.length) return result;
   const targets = await setting("targets");
@@ -154,17 +161,22 @@ export async function runAlerts(
         `alert#${today}`,
         "scheduler",
         async () => {
-          const matches = staff.filter(
-            (u) =>
-              !u.disabled &&
-              u.role !== "doctor" &&
-              u.displayName.trim().toLowerCase() ===
-                String(rule.user).trim().toLowerCase(),
+          const id = typeof rule.userId === "string" ? rule.userId : "";
+          const recipient = staff.find(
+            (u) => id && u.userId === id && !u.disabled && u.role !== "doctor",
           );
-          const email = matches.length === 1 ? matches[0]!.email : undefined;
-          if (!email) throw new Error("alert recipient unavailable");
+          const name =
+            recipient?.displayName ||
+            id ||
+            (typeof rule.user === "string" && rule.user) ||
+            `Recipient for ${definition.label}`;
+          const refuse = (reason: string) =>
+            new SlmUnmapped([{ name, reason }]);
+          if (!recipient) throw refuse("alert_recipient_not_found");
+          const email = recipient.email;
+          if (!email) throw refuse("alert_recipient_no_email");
           if (!(await authorizedRecipients(unit.key, [email])))
-            throw new Error("alert recipient unauthorized");
+            throw refuse("alert_recipient_unauthorized");
           const label = UNIT_BY_KEY.get(unit.key)!.label;
           const line = `${definition.label} at ${label} is ${(value as number).toFixed(1)}%, ${rule.dir === "above" ? "above" : "below"} the alert threshold of ${rule.thr}%, month to date as on ${today}.`;
           return {

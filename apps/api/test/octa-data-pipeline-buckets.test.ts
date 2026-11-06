@@ -1,9 +1,13 @@
-import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import {
   createMetricsLoader,
   type DataFilter,
 } from "../src/octa/data/engine.js";
+import {
+  leadRow,
+  metricFixture,
+  statementGrid,
+} from "./fixtures/metric-sqlite.js";
 import { buildPayload } from "../src/octa/data/payload.js";
 
 const filter: DataFilter = {
@@ -21,10 +25,11 @@ const profile = { unitKeys: filter.unitKeys, role: "admin" } as Parameters<
 const labels = ["0–14 days", "15–30 days", "31–60 days", "61–89 days"];
 
 it("propagates D-52 buckets and strictly over-30 count per unit, not the home-unit counts", async () => {
-  const result = await createMetricsLoader(async (_, params) => [
-    {
-      pipeline: params[3] === "hitech" ? 10 : 20,
-      pipeline_age_0_14: params[3] === "hitech" ? "1" : "11",
+  const result = await createMetricsLoader(async (sql, params) =>
+    statementGrid(sql, params).unitKeys.map((unit_key) => ({
+      unit_key,
+      pipeline: unit_key === "hitech" ? 10 : 20,
+      pipeline_age_0_14: unit_key === "hitech" ? "1" : "11",
       pipeline_age_15_30: "2",
       pipeline_age_31_60: "3",
       pipeline_age_61_90: "4",
@@ -32,8 +37,8 @@ it("propagates D-52 buckets and strictly over-30 count per unit, not the home-un
       stale: "9",
       unpriced: 0,
       pipeline_value_l: 2,
-    },
-  ])(filter);
+    })),
+  )(filter);
   const payload = buildPayload(result, filter, profile, "MoM", "2026-11-02");
   // Two units selected: the page reads pooled counts.
   const buckets = labels.map((label, i) => [label, i === 0 ? 12 : (i + 1) * 2]);
@@ -59,59 +64,46 @@ it("propagates D-52 buckets and strictly over-30 count per unit, not the home-un
 });
 
 it("uses calendar days for D-19 >=14 and D-52 boundaries; calls never reset age", async () => {
-  let core = "";
-  await createMetricsLoader(async (sql) => {
-    if (sql.includes(" p AS")) core = sql;
-    return [];
-  })({ ...filter, unitKeys: ["hitech"] });
-  const snapshot = core.split("p AS (")[1].split("price_doc AS")[0];
-  expect(snapshot).toContain("cons_date::date > current_date-90");
-  expect(snapshot).toContain("cons_date::date <= current_date");
-  expect(snapshot).toContain("doctor=$9");
-  expect(snapshot).not.toMatch(/\$[12]::date|last_activity|call_date/i);
-  expect(core).toContain("current_date-cons_date::date>=14) stale");
-  // Execute the emitted aggregate predicates on synthetic integer calendar ages.
+  // Execute the emitted aggregate on synthetic calendar ages from one fixed day.
   // This is NOT full Redshift execution or live numeric reconciliation.
-  const db = new DatabaseSync(":memory:");
+  const today = "2026-11-02";
+  const f = metricFixture(today);
+  const db = f.db;
+  const dated = (age: number) => {
+    const d = new Date(today);
+    d.setUTCDate(d.getUTCDate() - age);
+    return d.toISOString().slice(0, 10);
+  };
   try {
-    db.exec("CREATE TABLE p (age_days INTEGER)");
-    const insert = db.prepare("INSERT INTO p VALUES (?)");
-    for (const age of [
-      -1, 0, 1, 2, 7, 8, 13, 14, 15, 30, 31, 60, 61, 89, 90, 91,
-    ])
-      insert.run(age);
-    const counts: Record<string, number> = {};
-    for (const match of core.matchAll(
-      /\(SELECT COUNT\(\*\) FROM p WHERE (current_date-cons_date::date[^)]*)\) (pipeline_age_\w+|pipeline_over_30|stale)/g,
-    )) {
-      const predicate = match[1].replaceAll(
-        "current_date-cons_date::date",
-        "age_days",
-      );
-      counts[match[2]] = Number(
-        db
-          .prepare(
-            `SELECT COUNT(*) n FROM p WHERE age_days >= 0 AND age_days < 90 AND (${predicate})`,
-          )
-          .get()!.n,
-      );
-    }
-    expect(counts).toEqual({
-      pipeline_age_0_14: 7,
-      pipeline_age_15_30: 2,
-      pipeline_age_31_60: 2,
-      pipeline_age_61_90: 2,
-      pipeline_over_30: 4,
+    f.insert(
+      "opd_captured_ultimate",
+      [-1, 0, 1, 2, 7, 8, 13, 14, 15, 30, 31, 60, 61, 89, 90, 91].map((age) =>
+        leadRow("hitech", "Doctor A", String(age + 100), { date: dated(age) }),
+      ),
+    );
+    let core = "";
+    const { facts } = (
+      await createMetricsLoader(async (sql, params) => {
+        if (sql.includes("scan AS")) core = sql;
+        return f.source(sql, params);
+      })({ ...filter, unitKeys: ["hitech"] })
+    ).units[0];
+    expect(facts).toMatchObject({
+      pipeline: 13,
+      olderOpen: 2,
+      pipelineAge0To14: 7,
+      pipelineAge15To30: 2,
+      pipelineAge31To60: 2,
+      pipelineAge61To90: 2,
+      pipelineOver30: 4,
       stale: 7,
     });
+    expect(core).toContain("cons_date::date > current_date-90");
+    expect(core).toMatch(/c\.doctor=\$\d+/);
+    expect(core).not.toMatch(/last_activity|call_date/i);
     // Timestamp time-of-day must not admit calendar day 90 or a future date.
-    const lower = snapshot.match(
-      /cons_date::date > current_date-90 AND cons_date::date <= current_date/,
-    )![0];
-    const predicate = lower
-      .replaceAll("cons_date::date", "date(cons_date)")
-      .replaceAll("current_date-90", "date('2026-11-02', '-90 days')")
-      .replaceAll("current_date", "date('2026-11-02')");
+    const predicate =
+      "date(cons_date) > date('2026-11-02', '-90 days') AND date(cons_date) BETWEEN '1900-01-01' AND date('2026-11-02')";
     db.exec("CREATE TABLE dates (cons_date TEXT)");
     const dateInsert = db.prepare("INSERT INTO dates VALUES (?)");
     for (const date of [
@@ -155,7 +147,7 @@ it.each([null, undefined, "", "bad", "Infinity"])(
   },
 );
 
-it("retains real empty-cohort zeros and fails closed on source failure, unsupported payor and COPC masking", async () => {
+it("retains real empty-cohort zeros and fails closed on source failure and COPC masking", async () => {
   const zero = {
     pipeline: 0,
     pipeline_age_0_14: 0,
@@ -179,7 +171,6 @@ it("retains real empty-cohort zeros and fails closed on source failure, unsuppor
   expect(p.db.pipeline.stale).toEqual({ count: 0, pct: null, over1mo: 0 });
   expect(p.db.pipeline.avgAge).toBeNull();
   const unavailable = [
-    await load({ ...filter, payor: "CTI" }),
     await load({ ...filter, unitKeys: ["copc"] }),
     await load({ ...filter, unitKeys: ["banjara"] }),
     await createMetricsLoader(async () => {

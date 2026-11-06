@@ -15,12 +15,28 @@ Advances **G1/C1/U1/D2 (OP base) and X4** for Hitech; not metric completion or l
 
 Historical `D:/Arete/AWS python_jobs/audit/redshift_catalog.json`, **schema=care** metadata confirms the physical names/types, including `bi_doc`, `op_doc`, `octa_doc`, `op_dep`, `octa_dep`; it is not proof of current feed completeness. Other schemas contain same-named tables and must not be mixed into this mapping.
 
+## Owner decisions, 2026-11-06
+
+- **Conflicting care.doc mappings no longer block** G1/C1/U1/D2/C2/U2/X4 on the OP base. They are counted (`facts.headlineConflicts`, a metric `note`, `meta.notes`) and the pairs are logged as `octa_doc_mapping_conflicts` with labels only. An ER admission resting on one stays out of the numerator: Hitech March 2026 is 957/8555 with 38 such rows. The Power BI check decides if this is right.
+- **Page cards:** conversion cards read `headlineBilled` and `leadCaptured`, the page-filtered cohort; a selected doctor reads the unfiltered base, as C5 does. Compliance stays unfiltered.
+- **Drills reconcile with the counts:** lost, pipeline and olderOpen apply the same page filter through `care.doc`; a selected doctor bypasses it.
+- **Lead source:** lead reads use `care.mv_captured_leads` when the catalog shows it, falling back to the live view. The drill stays live. Create it with every column below, keeping `rank_in_concat`, because the statements are unchanged apart from the table name:
+
+```sql
+CREATE MATERIALIZED VIEW care.mv_captured_leads DISTKEY (uhid) SORTKEY (cons_date) AS
+SELECT location, rank_in_concat, cons_date, uhid, doctor, department, admissiontype, admission,
+       "admission converted", "admission lost", lead_lost_reason, admission_rev, assigned,
+       admission_payor, "captured by", petct, ctscan, mri, pharmacy, lab,
+       challenge, estimate, servicename
+FROM care.opd_captured_ultimate WHERE rank_in_concat = 1;
+```
+
 ## Conservative availability / remaining blockers
 
 - Only Hitech is enabled by this recovered source profile. Other units explicitly remain unavailable pending their source transformation/doctor/specialty profiles. COPC authorization and existing conversion rollup are unchanged.
-- Conflicting/null LOOKUPVALUE outputs are unknown, never arbitrary MAX. Unmapped contributing OP/admission doctors, uncertain ER attribution or malformed nonblank numeric captured UHIDs suppress the headline. A proven matching OP row wins over an additional unknown candidate.
+- Conflicting/null LOOKUPVALUE outputs are unknown, never arbitrary MAX, but count rather than block (owner decision above). Unmapped contributing OP/admission doctors, uncertain ER attribution or malformed nonblank numeric captured UHIDs suppress the headline. A proven matching OP row wins over an additional unknown candidate.
 - Empty OP/admission/lookback populations cannot prove a valid zero-feed day: headline is unavailable. Positive feed-presence counters plus complete attribution allow a genuine zero eligible numerator. This is **presence evidence, not a feed-completion watermark**. Partially loaded days cannot be detected without approved completion metadata; that remains a release blocker.
-- F2 remains blocked: Cash/TPA/Insurance is settled, but per-leg payor mapping is not. No Corporate mapping introduced. F3 and C9/U10 remain unchanged/provisional. Medical/Surgical cannot silently filter an OP/HIS denominator.
+- F2 is implemented; see Payor below. F3 and C9/U10 remain unchanged/provisional. Medical/Surgical cannot silently filter an OP/HIS denominator.
 - Existing lost/pipeline/olderOpen drills share the imported-lead eligibility predicate. No new headline/admission detail route was invented: matching OP headline drill transport is still absent and needs authorized server contract work. Existing unverified drills remain unavailable.
 - Required before acceptance: current source-profile validation, feed completion metadata, authorized Redshift aggregate execution (including query planner/performance), exact Hitech March 2026 PBI reconciliation, per-unit expansion and complete drill/consumer acceptance.
 
@@ -40,8 +56,8 @@ Power Query transformations. No Nampally definitions were borrowed. Runtime now
 checks the exact evidenced OP/captured/admission/doc tuple, not only the key.
 
 This table concerns **G1/C1/U1/D2 OP base and X4**, not availability of raw volume,
-advised-base conversion or existing pipeline/lost metrics. CTI remains unavailable
-for every unit, including Hitech. Existing authorization/COPC rules are unchanged.
+advised-base conversion or existing pipeline/lost metrics. CTI is implemented for every
+unit (see Payor below). Existing authorization/COPC rules are unchanged.
 
 | Unit key         | Headline profile                                        | Exact evidence / remaining blocker                                                                             |
 | ---------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -59,10 +75,17 @@ for every unit, including Hitech. Existing authorization/COPC rules are unchange
 
 ### Payor evidence recovered, not guessed
 
-Decision remains **Cash / TPA / Insurance = CTI; everything else = Non-CTI**.
-Corporate is not added. A field name alone does not prove which physical values
-represent these categories or how missing source values should be interpreted.
-No null-to-Cash, company-name substring, cross-unit or arbitrary join fallback added.
+**Superseded by owner decision (2026-11-06):** CTI = Corporate, Cash, TPA, Insurance; everything
+else is Non-CTI, including International Cash and ESI/CGHS Cash. A lead with no payor counts as
+Non-CTI and is shown as an unknown-payor count (`facts.unknownPayorLeads`, `meta.notes`).
+
+Physical values mapped: `CASH PATIENT`, `Corporate Cash`, `Corporate Credit`, `TPA Credit`,
+`INSURANCE` are CTI. Legs: visits `opvisit.comptype`; bills `master."company type"`; leads
+`admission_payor`, then the visit's `comptype` on the same UHID and date; admissions
+`companyname` through master's name-to-type pairs (2143 of 2145 Hitech and Nampally March 2026
+admissions match). `estimate_payors` is not used: blank on 602 of 636 Hitech open leads. A patient
+with two payors on one day counts in both groups for pharmacy/lab visit pairs (9109 vs 9044).
+The drill still refuses a payor filter. The table below is the evidence as recovered earlier.
 
 | Leg             | Physical metadata + PBIP lineage                                                                                                               | Why not yet a CTI filter                                                                    |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -110,9 +133,8 @@ column/definition findings are recorded here, not source records or embedded lis
 
 Regression acceptance: existing executable Hitech SQL boundary fixture remains
 mandatory; added exact-tuple rejection and all-eleven-unit availability checks.
-Both CTI/Non-CTI are tested across all eleven units and lost/pipeline/olderOpen
-drills, proving zero source calls. Grouped-period tests retain the eight-query
-bound. These are synthetic/offline proofs, not new-unit or numerical acceptance.
+The drill's payor refusal is tested across all eleven units for lost/pipeline/olderOpen.
+Grouped reads take five statements for all units and windows. These are synthetic/offline proofs, not new-unit or numerical acceptance.
 
 Verification on this isolated candidate: **44 tests / 6 files passed**, including
 executed Hitech SQLite boundaries and grouped-period equivalence/query-bound tests;

@@ -132,7 +132,7 @@ describe("D7 explicit pooled peer cohort", () => {
       value: null,
       reason: "Problem-doctor ranking formula is not approved",
     });
-    expect(calls.every((params) => params[8] === "self")).toBe(true);
+    expect(calls.filter((params) => params.includes("self")).length).toBe(4);
     expect(calls.length).toBeLessThanOrEqual(8);
   });
 });

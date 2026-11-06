@@ -1,6 +1,7 @@
 import { withRedshift } from "../../redshift-source.js";
 import { UNIT_BY_KEY, UNITS } from "../units.js";
-import { capturedImport } from "./cohort.js";
+import { capturedImport, payorIs } from "./cohort.js";
+import { withLeadSource } from "./lead-source.js";
 import type { AggregateSource, DataFilter } from "./engine.js";
 
 /**
@@ -85,7 +86,21 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
     })
     .join(" UNION ALL ");
   const mix = bind(filter.casemix);
-  const leads = `SELECT s.op,s.doc_unit,s.arpd_unit,c.* FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=LOWER(s.loc) WHERE ${capturedImport("c.")} AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))`;
+  // Same resolution as the engine: the lead's admission payor, then its visit's type.
+  const payor = filter.payor;
+  const visitPayor =
+    payor === "All"
+      ? ""
+      : `visit_payor AS (SELECT s.loc,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY s.loc,TRIM(o.registrationno::varchar),o.date),`;
+  const payorJoin =
+    payor === "All"
+      ? ""
+      : "LEFT JOIN visit_payor vp ON vp.loc=s.loc AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date";
+  const payorWhere =
+    payor === "All"
+      ? ""
+      : ` AND ${payorIs(payor, "COALESCE(c.admission_payor,vp.t)")}`;
+  const leads = `SELECT s.op,s.doc_unit,s.arpd_unit,c.* FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=LOWER(s.loc) ${payorJoin} WHERE ${capturedImport("c.")}${payorWhere} AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))`;
   // A doctor without one single mapped value goes to the unmapped row, keeping totals additive.
   const single = (column: string, alias: string) =>
     `CASE WHEN COUNT(${column})=COUNT(*) AND COUNT(DISTINCT LOWER(${column}))=1 THEN MIN(INITCAP(${column})) END ${alias}`;
@@ -96,7 +111,7 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
     ctes: `WITH scope AS (${scope}),
  lead_map AS (${mapping("octa_doc")}),
  visit_map AS (${mapping("op_doc")}),
- leads AS (${leads})`,
+ ${visitPayor}leads AS (${leads})`,
   };
 }
 const DEPARTMENT = "COALESCE(m.department,'(unmapped)')";
@@ -114,7 +129,7 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
   return {
     values,
     sql: `${ctes},
- b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(o.registrationno) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
+ b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(o.registrationno) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
  c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(l.uhid) captured,SUM(CASE WHEN l."captured by" IS NULL THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2)
  SELECT COALESCE(b.department,c.department) department,COALESCE(b.doctor,c.doctor) doctor,COALESCE(b.billed,0) billed,COALESCE(c.captured,0) captured,COALESCE(c.emr,0) emr,COALESCE(c.advised,0) advised,COALESCE(c.admitted,0) admitted,COALESCE(c.lost,0) lost FROM b FULL OUTER JOIN c ON b.department=c.department AND b.doctor=c.doctor ORDER BY 1,2`,
   };
@@ -172,10 +187,10 @@ function slmSql(filter: DataFilter) {
   const name = "COALESCE(NULLIF(TRIM(assigned),''),'(unassigned)')";
   return {
     values,
+    // One reference to leads: a second would evaluate the captured view again.
     sql: `${ctes},
- w AS (SELECT ${name} slm,COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN ${lostLead()} THEN 1 ELSE 0 END) lost FROM leads WHERE cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1),
- p AS (SELECT ${name} slm,COUNT(*) pipeline FROM leads WHERE ${OPEN} GROUP BY 1)
- SELECT COALESCE(w.slm,p.slm) slm,COALESCE(w.captured,0) captured,COALESCE(w.advised,0) advised,COALESCE(w.won,0) won,COALESCE(w.lost,0) lost,COALESCE(p.pipeline,0) pipeline FROM w FULL OUTER JOIN p ON w.slm=p.slm ORDER BY 1`,
+ l AS (SELECT *,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} THEN 1 ELSE 0 END is_open FROM leads)
+ SELECT ${name} slm,COUNT(CASE WHEN in_window=1 THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline FROM l WHERE in_window=1 OR is_open=1 GROUP BY 1 ORDER BY 1`,
   };
 }
 
@@ -365,11 +380,6 @@ export function createSectionLoader(source: AggregateSource) {
       reports: ["reportsFlash"],
       command: ["focus", "diagCompliance", "pipelineCaseMix"],
     };
-    if (filter.payor !== "All")
-      return blocked(
-        tables[section],
-        "CTI/Non-CTI payor source-column mapping is not validated",
-      );
     if (section !== "compliance" && section !== "command") {
       const gap = conversionGap(filter);
       if (gap) return blocked(tables[section], gap);
@@ -764,9 +774,5 @@ export const loadSection = (
   options: SectionOptions = {},
 ): Promise<SectionResult> =>
   withRedshift((query) =>
-    createSectionLoader((sql, values) => query(sql, values))(
-      section,
-      filter,
-      options,
-    ),
+    createSectionLoader(withLeadSource(query).query)(section, filter, options),
   );

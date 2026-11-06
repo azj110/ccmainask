@@ -47,7 +47,7 @@ const route = (sql: string): Rows => {
         captured: 40,
       },
     ];
-  if (sql.includes("FULL OUTER JOIN p"))
+  if (sql.includes("SUM(is_open)"))
     return [
       {
         slm: "Synthetic SLM",
@@ -58,7 +58,7 @@ const route = (sql: string): Rows => {
         pipeline: 4,
       },
     ];
-  if (sql.includes(") slm,") && !sql.includes("FULL OUTER JOIN p"))
+  if (sql.includes(") slm,") && !sql.includes("SUM(is_open)"))
     return [
       {
         slm: "Synthetic SLM",
@@ -87,7 +87,7 @@ const route = (sql: string): Rows => {
     ];
   if (sql.includes(" challenge,"))
     return [{ challenge: "Synthetic challenge", leads: 10 }];
-  if (sql.includes("FULL OUTER JOIN p"))
+  if (sql.includes("SUM(is_open)"))
     return [
       {
         slm: "Synthetic SLM",
@@ -357,7 +357,7 @@ describe("one failed query blanks only its own tables (item 8)", () => {
       pipelineChallenges: "Source not available",
     });
     const b = await loader(
-      (sql) => sql.includes(") slm,") && !sql.includes("FULL OUTER JOIN p"),
+      (sql) => sql.includes(") slm,") && !sql.includes("SUM(is_open)"),
     ).load("pipeline", filter);
     expect(Object.keys(b.unavailable).sort()).toEqual([
       "pipelineAssignments",
@@ -372,10 +372,14 @@ describe("one failed query blanks only its own tables (item 8)", () => {
     const sensitive = JSON.stringify(r);
     expect(sensitive).not.toContain("synthetic source failure");
   });
-  it("does not read the source for a blocked payor or a partial COPC cohort", async () => {
+  it("filters a payor at the source and does not read for a partial COPC cohort", async () => {
     const { source, load } = loader();
     const cti = await load("pipeline", { ...filter, payor: "CTI" });
-    expect(cti.status).toBe("source_unavailable");
+    expect(cti.status).not.toBe("source_unavailable");
+    expect(String(source.mock.calls[0]?.[0])).toContain(
+      "COALESCE(c.admission_payor,vp.t)",
+    );
+    source.mockClear();
     const banjara = { ...filter, unitKeys: ["banjara"] };
     expect(conversionGap(banjara)).toMatch(/COPC/);
     expect((await load("slm", banjara)).status).toBe("source_unavailable");

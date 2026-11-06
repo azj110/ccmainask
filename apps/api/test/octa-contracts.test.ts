@@ -288,11 +288,11 @@ describe("scheduled alerts", () => {
     compliance: {
       dir: "below",
       thr: 90,
-      user: "Synthetic Owner",
+      userId: "owner",
       on: true,
       ...over,
     },
-    stale: { dir: "above", thr: 1, user: "Synthetic Owner", on: true },
+    stale: { dir: "above", thr: 1, userId: "owner", on: true },
   });
   const seed = (value: unknown, approved = true) => {
     put({
@@ -421,9 +421,24 @@ describe("scheduled alerts", () => {
     );
     expect(mail).toEqual([]);
   });
-  it("counts an unknown recipient as a failure and sends nothing", async () => {
-    seed(rules({ user: "Nobody" }));
+  it("fails closed and names a recipient it cannot resolve, never matching a name", async () => {
+    seed(rules({ userId: "gone" }));
     const r = await runAlerts(now, () => true, deliver, reader(80));
+    expect(r.failures).toBe(10);
+    expect(mail).toEqual([]);
+    const missing = [...rows.values()].flatMap(
+      (row) =>
+        (row.detail as { missing?: unknown[] } | undefined)?.missing ?? [],
+    );
+    expect(missing).toContainEqual({
+      name: "gone",
+      reason: "alert_recipient_not_found",
+    });
+  });
+  it("does not resolve a rule saved with only a display name", async () => {
+    seed(rules({ userId: undefined, user: "Synthetic Owner" }));
+    const r = await runAlerts(now, () => true, deliver, reader(80));
+    expect(r.sent).toBe(0);
     expect(r.failures).toBe(10);
     expect(mail).toEqual([]);
   });

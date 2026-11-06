@@ -7,6 +7,7 @@ import {
 } from "../src/octa/data/engine.js";
 import * as payloadModule from "../src/octa/data/payload.js";
 import { buildPagePayload } from "../src/octa/data/projection.js";
+import { statementGrid } from "./fixtures/metric-sqlite.js";
 import type { OctaProfile } from "../src/octa/platform-routes.js";
 
 const filter: DataFilter = {
@@ -42,9 +43,12 @@ const project = async (
   units = filter.unitKeys,
 ) => {
   const selected = { ...filter, unitKeys: units };
-  const result = await createMetricsLoader(async (_sql, params) => [
-    source(String(params[3])),
-  ])(selected);
+  const result = await createMetricsLoader(async (sql, params) =>
+    statementGrid(sql, params).unitKeys.map((unit_key) => ({
+      unit_key,
+      ...source(unit_key),
+    })),
+  )(selected);
   return buildPagePayload(
     result,
     selected,

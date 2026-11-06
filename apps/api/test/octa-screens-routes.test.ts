@@ -280,15 +280,10 @@ describe("a failed load degrades instead of blocking the app (item 8)", () => {
     });
     await get("payload?detail=shell").expect(403);
   });
-  it("leaves one unit unavailable while the others load", async () => {
-    vi.mocked(loadMetrics).mockImplementation(async (f) => {
-      if (f.unitKeys.includes("nampally")) throw new Error("timeout");
-      return result(f.unitKeys);
-    });
+  it("degrades an all-unit read that fails outright", async () => {
+    vi.mocked(loadMetrics).mockRejectedValue(new Error("timeout"));
     const r = await get("payload?detail=core").expect(200);
-    expect(r.body.meta.sourceStatus).toBe("partial");
-    expect(r.body.units["Hitech City"].ruleInput?.billed).not.toBeUndefined();
-    // The pooled figure needs the failed unit, so it is unavailable, not partial.
+    expect(r.body.meta.sourceStatus).toBe("source_unavailable");
     expect(r.body.db.compliance.billed).toBeNull();
   });
   it("answers a failed section with an explicit state and no throw", async () => {
@@ -411,33 +406,15 @@ describe("all-unit load (item 9)", () => {
       ["hitech"],
     ]);
   });
-  it("gives each group its own read, at most four at a time, in the selected order", async () => {
-    let active = 0;
-    let peak = 0;
-    const load = vi.fn(async (f: DataFilter) => {
-      peak = Math.max(peak, ++active);
-      await new Promise((resolve) => setTimeout(resolve, 2));
-      active--;
-      return result(f.unitKeys);
-    });
-    const keys = [
-      "hitech",
-      "banjara",
-      "copc",
-      "nampally",
-      "malakpet",
-      "musheerabad",
-      "raipur",
-      "indore",
-    ];
+  it("reads every selected unit in one call, on one connection", async () => {
+    const load = vi.fn(async (f: DataFilter) => result(f.unitKeys));
+    const keys = ["hitech", "banjara", "copc", "nampally", "malakpet"];
     const r = await loadScopedMetrics(
       { ...filter, unitKeys: keys },
       false,
       load as never,
     );
-    expect(load).toHaveBeenCalledTimes(7);
-    expect(peak).toBeLessThanOrEqual(4);
-    expect(peak).toBeGreaterThan(1);
+    expect(load).toHaveBeenCalledOnce();
     expect(r.units.map((u) => u.key)).toEqual(keys);
   });
   it("makes one call for one group", async () => {
@@ -452,45 +429,6 @@ describe("all-unit load (item 9)", () => {
       expect.objectContaining({ unitKeys: ["banjara", "copc"] }),
       true,
     );
-  });
-  it("merges history per period and fails only when no group loaded", async () => {
-    const months = (keys: string[]) =>
-      Array.from({ length: 13 }, (_, i) => ({
-        from: `m${i}`,
-        to: `m${i}`,
-        units: keys.map((k) => unit(k, i)),
-      }));
-    const load = vi.fn(async (f: DataFilter) => ({
-      ...result(f.unitKeys),
-      periods: {
-        months: months(f.unitKeys),
-        previous: {
-          MoM: { from: "a", to: "a", units: f.unitKeys.map((k) => unit(k)) },
-          QoQ: { from: "b", to: "b", units: f.unitKeys.map((k) => unit(k)) },
-          YoY: { from: "c", to: "c", units: f.unitKeys.map((k) => unit(k)) },
-        },
-      },
-    }));
-    const r = await loadScopedMetrics(
-      { ...filter, unitKeys: ["hitech", "nampally"] },
-      true,
-      load as never,
-    );
-    expect(r.periods!.months).toHaveLength(13);
-    expect(r.periods!.months[3]!.units.map((u) => u.key)).toEqual([
-      "hitech",
-      "nampally",
-    ]);
-    expect(r.periods!.previous.YoY.units).toHaveLength(2);
-    await expect(
-      loadScopedMetrics(
-        { ...filter, unitKeys: ["hitech", "nampally"] },
-        false,
-        (async () => {
-          throw new Error("down");
-        }) as never,
-      ),
-    ).rejects.toThrow("Source not available");
   });
   it("asks only for current figures on the core read", async () => {
     await get("payload?detail=core").expect(200);

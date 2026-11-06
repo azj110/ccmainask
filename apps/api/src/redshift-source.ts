@@ -16,6 +16,11 @@ export function withRedshift<T>(
     ) => Promise<Record<string, unknown>[]>,
   ) => Promise<T>,
   load = loadRedshiftCredentials,
+  /**
+   * reserveMs keeps that much of the budget back: a statement that runs out rejects on its own,
+   * and the run can still return what it has instead of the whole request failing at the deadline.
+   */
+  options: { reserveMs?: number } = {},
 ): Promise<T> {
   const controller = new AbortController();
   return withRequestWork(
@@ -58,21 +63,39 @@ export function withRedshift<T>(
         ).connection?.stream?.destroy();
         void close();
       };
-      const fail = () => controller.abort();
+      // After a statement outlives its share, pg would queue the next one behind it on this
+      // connection until the server cancels it. Drop the transport and refuse further statements.
+      let abandoned = false;
+      const fail = () => {
+        if (!abandoned) controller.abort();
+      };
       client.on?.("error", fail);
       signal.addEventListener("abort", destroy, { once: true });
+      const reserve = options.reserveMs ?? 0;
       try {
         await requestWait(() => client.connect());
         return await run(async (text, values) => {
-          const query = { text, values, query_timeout: checkRequest() };
-          return (await requestWait(() => client.query(query))).rows;
+          const left = checkRequest() - reserve;
+          const started = Date.now();
+          if (abandoned || left <= 0)
+            throw new Error("Metric budget exhausted");
+          const query = { text, values, query_timeout: left };
+          try {
+            return (await requestWait(() => client.query(query))).rows;
+          } catch (error) {
+            if (reserve && Date.now() - started >= left) {
+              abandoned = true;
+              destroy();
+            }
+            throw error;
+          }
         });
       } catch (error) {
         destroy();
         throw error;
       } finally {
         try {
-          await requestWait(close);
+          if (!abandoned) await requestWait(close);
         } finally {
           destroy();
           signal.removeEventListener("abort", destroy);

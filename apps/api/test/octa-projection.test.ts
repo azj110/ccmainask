@@ -96,6 +96,9 @@ beforeEach(() => {
       pipeline: 3,
       lost: 1,
       his_adm: 2,
+      matrix_advised: 4,
+      matrix_admitted: 2,
+      matrix_lost: 1,
       uhid: "SYNTHETIC-PHI",
       name: "SYNTHETIC-PHI",
     },
@@ -239,9 +242,9 @@ it("keeps doctor identity binding and page revocation", async () => {
   user(["doctor"], "doctor");
   expect((await get()).status).toBe(200);
   expect(
-    source.aggregate.mock.calls.every(([, params]) =>
-      params.includes("SYNTHETIC DOCTOR"),
-    ),
+    source.aggregate.mock.calls
+      .filter(([sql]) => !sql.includes("label_profile"))
+      .every(([, params]) => params.includes("SYNTHETIC DOCTOR")),
   ).toBe(true);
   expect((await get("doctor?name=OTHER")).status).toBe(403);
   user(["pipeline"], "doctor");
