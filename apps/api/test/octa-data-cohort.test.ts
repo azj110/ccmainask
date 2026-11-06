@@ -16,6 +16,11 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
           String(replacement),
         ),
   );
+  db.function("regexp_instr", (value, pattern) =>
+    value === null
+      ? null
+      : String(value).search(new RegExp(String(pattern))) + 1,
+  );
   db.exec(`ATTACH DATABASE ':memory:' AS care;
     CREATE TABLE care.doc(unit,octa_doc,op_doc,octa_dep,op_dep,bi_doc);
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",uhid,doctor,department,cons_date);
@@ -43,7 +48,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
     ["specialty", "A", "Neuro", "2026-02-01"],
     ["unknown", "Missing", "Cardio", "2026-02-01"],
   ]) {
-    lead.run(idFor(id), doctor, specialty, date);
+    lead.run(String(idFor(id)), doctor, specialty, date);
     admit.run(idFor(id), "eMeRgEnCy transfer");
   }
   admit.run(idFor("ordinary"), "OP");
@@ -51,10 +56,10 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   admit.run(idFor("opp"), "OPP");
   admit.run(idFor("no-capture"), "EMERGENCY");
   // Cross-unit matches and filtered imports cannot turn ER into OP-IP.
-  lead.run(idFor("wrong-unit"), "A", "Cardio", "2026-02-01");
+  lead.run(String(idFor("wrong-unit")), "A", "Cardio", "2026-02-01");
   db.prepare(
     "UPDATE care.opd_captured_ultimate SET location='other' WHERE uhid=?",
-  ).run(idFor("wrong-unit"));
+  ).run(String(idFor("wrong-unit")));
   admit.run(idFor("wrong-unit"), "EMERGENCY");
   let sql = `WITH input AS (SELECT 1), ${headlineCtes("SELECT * FROM admissions")} SELECT registrationno,er_only,attribution_unknown,eligible FROM headline_admissions ORDER BY registrationno`;
   const params: Record<string, string> = {
@@ -65,12 +70,12 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
     $14: "COPC facility",
   };
   sql = sql
-    .replace(/TRY_CAST\((.*?) AS BIGINT\)/g, "CAST($1 AS INTEGER)")
     .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
     .replace(
       /date\(MIN\(admissiondate\)\)-45/g,
       "date(MIN(admissiondate),'-45 days')",
     )
+    .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
     .replace(/([\w.]+)::date/g, "date($1)")
     .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
     .replace(/::varchar/g, "")
@@ -98,7 +103,12 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
       attribution_unknown: 0,
       eligible: 0,
     });
-  expect(byId.unknown).toMatchObject({ attribution_unknown: 1, eligible: 0 });
+  // No proven OP row and no conflict: the DAX flag says ER, with nothing left to be unknown about.
+  expect(byId.unknown).toMatchObject({
+    er_only: 1,
+    attribution_unknown: 0,
+    eligible: 0,
+  });
   for (const id of ["dialysis", "opp"]) expect(byId[id].eligible).toBe(0);
   // Power Query trims/cleans admission doctor; two replacements preserve its exact space rule.
   db.prepare("UPDATE admissions SET doctorname=? WHERE registrationno=?").run(
@@ -137,7 +147,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   // Numeric PBI UHID type permits leading zero text in the physical view.
   db.prepare("UPDATE care.opd_captured_ultimate SET uhid=? WHERE uhid=?").run(
     "000" + idFor("day45"),
-    idFor("day45"),
+    String(idFor("day45")),
   );
   expect(
     db
@@ -190,6 +200,9 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
               headline_admission_rows: 50,
               headline_capture_rows: 10,
               headline_unknown: 0,
+              headline_label_mapped: 20,
+              headline_label_excluded: 5,
+              headline_label_variant: 0,
               ...overrides,
             },
           ]
@@ -211,13 +224,15 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
       headline_admission_rows: 50,
       headline_capture_rows: 10,
       headline_unknown: 0,
+      headline_label_mapped: 20,
+      headline_label_excluded: 5,
+      headline_label_variant: 0,
     },
   ])({ ...filter, unitKeys: ["nampally"] });
   expect(other.units[0].metrics.G1).toMatchObject({
-    value: null,
-    status: "unavailable",
+    value: 25,
+    status: "available",
   });
-  expect(other.units[0].metrics.G1.reason).toContain("Hitech only");
   expect(unit.metrics.X4.value).toBe(0);
   expect(
     (await load({ headline_admitted: 20 })).units[0].metrics.X4.value,
@@ -243,20 +258,25 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
   ).toBe(80);
 });
 
-import { hasHeadlineProfile } from "../src/octa/data/cohort.js";
+import { isPbiReferenceUnit, unitLabelState } from "../src/octa/data/cohort.js";
 import { UNITS } from "../src/octa/units.js";
 import { createDrillLoader } from "../src/octa/data/drill.js";
 
-it("requires the exact evidenced source tuple, not a familiar unit label", () => {
-  expect(UNITS.filter(hasHeadlineProfile).map((u) => u.key)).toEqual([
+it("exempts only the exact PBI reference tuple from the label-variant check", () => {
+  expect(UNITS.filter(isPbiReferenceUnit).map((u) => u.key)).toEqual([
     "hitech",
   ]);
   const hitech = UNITS.find((u) => u.key === "hitech")!;
   for (const field of ["opvisit", "captured", "admission", "doc"] as const)
-    expect(hasHeadlineProfile({ ...hitech, [field]: "NAMPALLY" })).toBe(false);
+    expect(unitLabelState({ ...hitech, [field]: "NAMPALLY" }, 5, 1, 1)).toBe(
+      "unmapped",
+    );
+  expect(unitLabelState(hitech, 5, 1, 1)).toBe("mapped");
+  expect(unitLabelState(hitech, 5, 0, 0)).toBe("unmapped");
+  expect(unitLabelState(hitech, null, 1, 0)).toBe("unknown");
 });
 
-it("keeps every unproven unit and both payor selections closed", async () => {
+it("applies one headline formula per unit, keeps COPC semantics and both payor selections closed", async () => {
   for (const unit of UNITS) {
     const result = await createMetricsLoader(async () => [
       {
@@ -266,11 +286,15 @@ it("keeps every unproven unit and both payor selections closed", async () => {
         headline_admission_rows: 50,
         headline_capture_rows: 10,
         headline_unknown: 0,
+        headline_label_mapped: 20,
+        headline_label_excluded: 5,
+        headline_label_variant: 0,
       },
     ])({ ...filter, unitKeys: [unit.key] });
+    // Banjara needs COPC in the selection; COPC itself is rolled into Banjara.
     for (const id of ["G1", "C1", "U1", "D2", "X4"])
       expect(result.units[0].metrics[id].value).toBe(
-        unit.key === "hitech" ? 25 : null,
+        unit.key === "banjara" || unit.key === "copc" ? null : 25,
       );
     for (const payor of ["CTI", "Non-CTI"] as const) {
       let queries = 0;

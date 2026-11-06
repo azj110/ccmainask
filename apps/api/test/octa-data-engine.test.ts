@@ -149,7 +149,8 @@ describe("OCTA metric engine", () => {
     ).units[0];
     expect(zero.metrics.G1).toMatchObject({ value: null, status: "no-data" });
     expect(zero.metrics.C6.status).toBe("partial");
-    expect(zero.facts.pipelineValueL).toBeNull();
+    expect(zero.facts.pipelineValueL).toBe(7);
+    expect(zero.facts.unpriced).toBe(2);
     const missing = (await createMetricsLoader(async () => [{}])(filter))
       .units[0];
     expect(missing.metrics.G1.value).toBeNull();
@@ -212,6 +213,8 @@ describe("OCTA metric engine", () => {
             {
               department: "Cardiology",
               doctor: "Doctor A",
+              bi_department: "Cardiology",
+              bi_doctor: "Doctor A",
               captured: 80,
               advised: 40,
               admitted: 30,

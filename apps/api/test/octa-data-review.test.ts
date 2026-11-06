@@ -24,6 +24,8 @@ const aggregate = {
   billed: 100,
   conversion_billed: 100,
   captured: 80,
+  lead_captured: 80,
+  headline_billed: 100,
   advised: 40,
   admitted: 30,
   his_adm: 35,

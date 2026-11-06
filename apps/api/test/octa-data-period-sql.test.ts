@@ -22,8 +22,20 @@ function fixture() {
           String(replacement),
         ),
   );
+  db.function("regexp_instr", (value, pattern) =>
+    value === null
+      ? null
+      : String(value).search(new RegExp(String(pattern))) + 1,
+  );
+  db.function("initcap", (value) =>
+    value === null
+      ? null
+      : String(value)
+          .toLowerCase()
+          .replace(/(^|[^a-z0-9])([a-z])/g, (_, a, b) => a + b.toUpperCase()),
+  );
   db.exec(`ATTACH DATABASE ':memory:' AS care;
-    CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,octa_dep,op_dep);
+    CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,octa_dep,op_dep,department_bi);
     CREATE TABLE care.arpd(unit,odep,arpd);
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab);
     CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname);
@@ -47,7 +59,17 @@ function fixture() {
     ],
   ]) {
     insert("doc", [
-      [doc, "OP Doctor", "Doctor A", "cardiology", "Cardiology", "CARDIOLOGY"],
+      [
+        doc,
+        "OP Doctor",
+        "Doctor A",
+        "cardiology",
+        "Cardiology",
+        "CARDIOLOGY",
+        "Dr A",
+      ],
+      // A unit proves its label vocabulary with at least one exact excluded specialty.
+      [doc, "OP Dental", "Dental Doctor", "dental", "Dental", "DENTAL", "Dr D"],
     ]);
     const dates = [
       "2023-02-28",
@@ -156,13 +178,13 @@ function fixture() {
     calls++;
     try {
       sql = sql
-        .replace(/TRY_CAST\((.*?) AS BIGINT\)/g, "CAST($1 AS INTEGER)")
         .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
         .replace(
           /date\(MIN\(admissiondate\)\)-45/g,
           "date(MIN(admissiondate),'-45 days')",
         )
         .replace(/w\.f-45/g, "date(w.f,'-45 days')")
+        .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
         .replace(
           /current_date-cons_date::date/g,
           "julianday(current_date)-julianday(cons_date)",

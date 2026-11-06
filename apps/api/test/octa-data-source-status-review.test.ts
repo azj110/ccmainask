@@ -60,6 +60,8 @@ it("honours source Lost/60-day expiration without recomputing loss from age", as
       ["badEntry", 1, 0, 1, "Duplicate lead", "2026-10-30"],
     ])
       insert.run(...row);
+    // The specialty page filter is covered in octa-formulas.test.ts; every row here passes it.
+    db.exec("ALTER TABLE c ADD COLUMN lead_page INTEGER DEFAULT 1");
     const ids = (predicate: string) =>
       db
         .prepare(`SELECT id FROM c WHERE ${predicate} ORDER BY id`)
