@@ -112,7 +112,7 @@ it("Back closes a dialog first, then restores every filter and view at each dept
   ]);
 });
 
-it("authenticated top-nav clears drill history, but denied navigation does not", async () => {
+it("authenticated top-nav keeps Back history, and denied navigation changes nothing", async () => {
   const { run, context } = boot();
   const notice = {
     textContent: "",
@@ -140,13 +140,13 @@ it("authenticated top-nav clears drill history, but denied navigation does not",
   expect(run("[state.view,NAV_STACK.length]")).toEqual(["compliance", 2]);
   expect(notice.textContent).toBe("This page is not authorized");
   run("navTo('command')");
-  expect(run("[state.view,NAV_STACK.length]")).toEqual(["command", 0]);
+  expect(run("[state.view,NAV_STACK.length]")).toEqual(["command", 3]);
   await run("goBack()");
-  expect(run("state.view")).toBe("command");
+  expect(run("state.view")).toBe("compliance");
   run("go('conversion')");
-  expect(run("[state.view,NAV_STACK.length]")).toEqual(["conversion", 1]);
+  expect(run("[state.view,NAV_STACK.length]")).toEqual(["conversion", 3]);
   await run("goBack()");
-  expect(run("state.view")).toBe("command");
+  expect(run("state.view")).toBe("compliance");
 });
 
 it("authenticated follow-up posts the visible view after top-nav and Back", async () => {
@@ -246,7 +246,7 @@ it("authenticated follow-up posts the visible view after top-nav and Back", asyn
   await run("goBack()");
   await send();
   run("navTo('settings')");
-  expect(run("[state.view,NAV_STACK.length]")).toEqual(["conversion", 0]);
+  expect(run("[state.view,NAV_STACK.length]")).toEqual(["conversion", 1]);
   await send();
   await run("drillUnit('Unit A')");
   await send();

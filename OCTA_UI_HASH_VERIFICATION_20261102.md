@@ -68,3 +68,9 @@ Both fail with ENOENT for the absent Windows attachment `C:\Users\shubh\AppData\
 At this exact base, source-open age 90 and older remain omitted from both pipeline snapshot and drill by `cons_date::date > current_date-90`; they are not automatically Lost. The source-status characterization test passes because it explicitly records that known omission, not because the population is accepted. The separate approved 90+ open-bucket worker owns its correction; this commit neither implements nor verifies that subsequent candidate. Re-run integration verification after merging that work.
 
 No new unrelated rule regression was found in the reviewed change. Database CURRENT_DATE vs route IST date alignment, live source numeric reconciliation and real browser/transport acceptance are not established by these synthetic checks.
+
+## Reviewed render pin update — 2026-11-06 (`build/v21-truth`)
+
+`apps/api/test/octa-app-lint-regression.test.ts` render pin moved from `3e9711be60853f845b357285a4150c1d9d78ff9a01f60a8b87589ac8af2d1835` to `8167576373bb628118742b0b27c2cea09c7f6042c44ef7d0a32b5f93bffa18df`. The chart, rules, CSS and body pins are unchanged.
+
+The eight pinned outputs were compared against `eac297e` on the same fixture. The two command outputs are identical. The only differences are the league column label gaining `(as on today)` in the group and cluster outputs, and the Pipeline view gaining the `Pipeline as on 2 Nov 2026 · since inception` line (D-47, D-49). Synthetic fixture and a local Chrome run only; no live source evidence.
