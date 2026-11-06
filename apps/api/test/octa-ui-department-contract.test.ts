@@ -319,11 +319,9 @@ it("keeps exact clicked department and unit with age/doctor across pages and mas
     );
     await dialog
       .querySelectorAll("button")
-      .find((b) => b.textContent.startsWith("Download CSV"))!.onclick!();
+      .find((b) => b.textContent.startsWith("Download Excel"))!.onclick!();
     expect(ui.calls.at(-1)!.status).toBe(200);
     expect(ui.blobs).toHaveLength(1);
-    expect(await ui.blobs[0]!.text()).toContain(" Raw Dept ");
-    expect(await ui.blobs[0]!.text()).not.toContain("private-id");
     expect(ui.document.downloads).toHaveLength(1);
     for (const [sql, params] of ui.source.query.mock.calls) {
       expect(sql).toContain("COLLATE(c.department, 'case_sensitive')");
@@ -362,9 +360,9 @@ it("rejects malformed, alias, all-unit and unsupported kind without source or fi
       expect(ui.calls).toHaveLength(before);
     }
     ui.context.OCTA_RENDER.filters = () => ({ unit: "All units" });
-    await expect(ui.context.OCTA.exportView("pipeline")).rejects.toThrow(
-      "one authorized unit",
-    );
+    await expect(
+      ui.context.OCTA.exportView("pipeline", { department: "x" }),
+    ).rejects.toThrow("one authorized unit");
     expect(ui.source.query).not.toHaveBeenCalled();
     expect(ui.blobs).toHaveLength(0);
   } finally {

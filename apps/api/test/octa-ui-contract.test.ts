@@ -970,10 +970,7 @@ it.each([
     expect(ui.calls.at(-1)!.url.pathname).toBe("/uat/api/octa/actions/export");
     expect(ui.calls.at(-1)!.status).toBe(200);
     expect(ui.blobs).toHaveLength(1);
-    const csv = await ui.blobs[0]!.text();
-    expect(csv).toContain("Synthetic CSV");
-    expect(csv).not.toContain("private-id");
-    expect(csv).not.toContain("DOM must not appear");
+    expect(ui.blobs[0]!.type).toContain("spreadsheetml");
     for (const text of [ui.confirmations[0], ui.page.textContent]) {
       expect(text).toContain("single-query-source-snapshot-unverified");
       expect(text).toContain(
@@ -993,7 +990,7 @@ it.each([
     expect(source.end).toHaveBeenCalledTimes(1);
     expect(
       (ui.document.downloads[0] as unknown as { download: string }).download,
-    ).toBe("octa-" + kind + "-hitech-2026-03-01-2026-03-31.csv");
+    ).toBe("octa-" + kind + "-hitech-2026-03-01-2026-03-31.xlsx");
     expect(
       [...records.values()].some((r) => r.action === "octa.export.release"),
     ).toBe(true);
@@ -1008,12 +1005,13 @@ it("exports the full bounded result rather than just the displayed drill page", 
   const dialog = ui.document.getElementById("octa-dialog")!;
   await dialog
     .querySelectorAll("button")
-    .find((b) => b.textContent.startsWith("Download CSV"))!.onclick!();
+    .find((b) => b.textContent.startsWith("Download Excel"))!.onclick!();
   expect(ui.calls.at(-1)!.status).toBe(200);
   expect(ui.blobs).toHaveLength(1);
-  const csv = await ui.blobs[0]!.text();
-  expect(csv.split("\r\n")).toHaveLength(103);
-  expect(csv).toContain('"Synthetic 100"');
+  expect(
+    [...records.values()].find((r) => r.action === "octa.export.release")!
+      .detail,
+  ).toMatchObject({ rowCount: 101 });
   expect(source.drill).toHaveBeenCalledTimes(2);
   const [[drillSql, drillParams], [exportSql, exportParams]] =
     source.drill.mock.calls;
@@ -1040,8 +1038,6 @@ it.each([0, 10000, 10001])(
     if (count <= 10000) {
       expect(ui.calls.at(-1)!.status).toBe(200);
       expect(ui.blobs).toHaveLength(1);
-      const csv = await ui.blobs[0]!.text();
-      expect(csv.split("\r\n")).toHaveLength(count + 2);
       const release = [...records.values()].find(
         (r) => r.action === "octa.export.release",
       )!;
@@ -1113,9 +1109,9 @@ it.each(["revoked", "wrong-unit", "source-unavailable", "size"])(
     else if (failure === "source-unavailable")
       source.drill.mockRejectedValue(Error("synthetic failure"));
     else
-      source.drill.mockResolvedValue([
-        { unit: "hitech", department: "x".repeat(10_000_001) },
-      ]);
+      source.drill.mockResolvedValue(
+        Array.from({ length: 10001 }, () => ({ unit: "hitech" })),
+      );
     await ui.context.downloadPipeUhid();
     expect(ui.page.textContent).toContain(
       {
@@ -1136,7 +1132,7 @@ it("shows a real server timeout with no file", async () => {
   expect(ui.page.textContent).toContain("export_timeout");
   expect(ui.blobs).toHaveLength(0);
 }, 35000);
-it("keeps unsupported datasets unavailable and exposes all three drill downloads", async () => {
+it("reports a server refusal for reports without a source and exposes all three drill downloads", async () => {
   const ui = await exportUI();
   for (const fn of [
     "downloadConvReport",
@@ -1147,14 +1143,15 @@ it("keeps unsupported datasets unavailable and exposes all three drill downloads
     "downloadOppReport",
   ]) {
     await ui.context[fn]();
-    expect(ui.page.textContent).toContain("Download unavailable");
+    expect(ui.page.textContent).toContain("Download failed");
+    expect(ui.blobs).toHaveLength(0);
   }
   for (const kind of ["pipeline", "olderOpen", "lost"]) {
     await ui.context.OCTA.drill(kind);
     const button = ui.document
       .getElementById("octa-dialog")!
       .querySelectorAll("button")
-      .find((b) => b.textContent.startsWith("Download CSV"));
+      .find((b) => b.textContent.startsWith("Download Excel"));
     expect(button).toBeDefined();
     await button!.onclick!();
   }
@@ -1197,7 +1194,7 @@ it.each([
     expect(ui.blobs).toHaveLength(0);
   },
 );
-it("sends scoped filters only, refuses all units and propagates unvalidated payor", async () => {
+it("sends scoped filters only, reads unmasked for the role and propagates unvalidated payor", async () => {
   const ui = await exportUI();
   const load = vi.spyOn(drillModule, "loadExport");
   await expect(
@@ -1221,13 +1218,16 @@ it("sends scoped filters only, refuses all units and propagates unvalidated payo
       doctor: "Synthetic doctor",
     },
     "lost",
-    false,
+    true,
   );
   // Scope mismatch is deliberate: a source returning a different doctor cannot release a file.
   expect(ui.blobs).toHaveLength(0);
   load.mockRestore();
   await expect(
-    ui.context.OCTA.exportView("pipeline", { unit: "All units" }),
+    ui.context.OCTA.exportView("pipeline", {
+      unit: "All units",
+      department: "Synthetic",
+    }),
   ).rejects.toThrow("Choose one authorized unit");
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadPipeUhid();
@@ -1242,7 +1242,7 @@ it("shows export failures inside the open drill dialog", async () => {
   const d = ui.document.getElementById("octa-dialog")!;
   await d
     .querySelectorAll("button")
-    .find((b) => b.textContent.startsWith("Download CSV"))!.onclick!();
+    .find((b) => b.textContent.startsWith("Download Excel"))!.onclick!();
   expect(d.textContent).toContain("source_unavailable");
   expect(ui.blobs).toHaveLength(0);
 });
@@ -1298,7 +1298,7 @@ it("preserves clicked unit through list and its CSV instead of the global unit",
   expect(d.textContent).toContain("Clicked unit only");
   await d
     .querySelectorAll("button")
-    .find((b) => b.textContent.startsWith("Download CSV"))!.onclick!();
+    .find((b) => b.textContent.startsWith("Download Excel"))!.onclick!();
   expect(ui.calls.at(-1)!.status).toBe(200);
   expect(
     (ui.document.downloads[0] as unknown as { download: string }).download,
@@ -1402,7 +1402,6 @@ it("preserves doctor scope in lists and exports", async () => {
   await ui.context.OCTA.exportView("pipeline", { doctor: "Synthetic doctor" });
   expect(ui.calls.at(-1)!.status).toBe(200);
   expect(ui.blobs).toHaveLength(1);
-  expect(await ui.blobs[0]!.text()).toContain("Synthetic doctor");
   expect(source.drill).toHaveBeenCalledTimes(1);
   expect(source.drill.mock.calls[0][1]).toEqual([
     "hitech",

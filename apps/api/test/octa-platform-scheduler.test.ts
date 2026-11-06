@@ -30,7 +30,9 @@ beforeEach(() => {
   sends = 0;
   reportRenderer.render = defaultRenderer;
   deps.now = () => now;
-  deps.sendMail = async () => {
+  deps.sendMail = async (m) => {
+    // Failure notices carry no report data; these count report deliveries.
+    if (m.subject.startsWith("Scheduled report")) return;
     sends++;
   };
   deps.db = {
@@ -87,7 +89,9 @@ it("default renderer fails closed rather than inventing a ready report", async (
 
 it("failed delivery preserves success markers, records uncertainty, and never retries that occurrence", async () => {
   reportRenderer.render = async () => ({ html: "approved" });
-  deps.sendMail = async () => {
+  deps.sendMail = async (m) => {
+    // Failure notices carry no report data; these count report deliveries.
+    if (m.subject.startsWith("Scheduled report")) return;
     sends++;
     throw new Error("transport may have accepted");
   };
@@ -255,7 +259,9 @@ it.each([2, 4])(
         createdAt: new Date(now.getTime() - days * 86400000).toISOString(),
       },
     });
-    deps.sendMail = async () => {
+    deps.sendMail = async (m) => {
+      // Failure notices carry no report data; these count report deliveries.
+      if (m.subject.startsWith("Scheduled report")) return;
       sends++;
       throw new Error("uncertain");
     };
@@ -327,7 +333,9 @@ it("attempt audit failure prevents rendering and delivery", async () => {
 });
 it("delivery finalization conflict records uncertainty without retrying", async () => {
   reportRenderer.render = async () => ({ html: "approved" });
-  deps.sendMail = async () => {
+  deps.sendMail = async (m) => {
+    // Failure notices carry no report data; these count report deliveries.
+    if (m.subject.startsWith("Scheduled report")) return;
     sends++;
     const item = rows.get(key(REPORTS_PK, "REPORT#report-1"))!;
     item.version = Number(item.version) + 1;

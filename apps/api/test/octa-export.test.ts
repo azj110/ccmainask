@@ -126,12 +126,15 @@ describe("server source CSV HTTP export", () => {
     },
   );
 
-  it("preserves explicit admin masked export but denies PHI and deleted assignment", async () => {
+  it("lets an assigned admin choose masked or unmasked, and denies a deleted assignment", async () => {
     principal.scope.admin = true;
     principal.roleId = "nonclinical-admin";
     record.user = { role: "admin", displayName: "Synthetic admin" };
-    await send({ ...input, patientDetail: true } as typeof input).expect(403);
-    expect(source).not.toHaveBeenCalled();
+    const unmasked = await send({
+      ...input,
+      patientDetail: true,
+    } as typeof input).expect(200);
+    expect(unmasked.text).toContain("synthetic-id");
     const masked = await send().expect(200);
     expect(masked.text).not.toContain("synthetic-id");
     expect(masked.text).not.toContain("private free text");
@@ -166,11 +169,10 @@ describe("server source CSV HTTP export", () => {
       detail: { rowCount: 503, pagination: "complete" },
     });
   });
-  it("requires BOTH PHI permissions and neutralizes formulas, quotes and newlines", async () => {
-    await send({ ...input, patientDetail: true } as typeof input).expect(403);
-    principal.scope.patientDetail = true;
-    await send({ ...input, patientDetail: true } as typeof input).expect(403);
-    principal.scope.phiExport = true;
+  it("lets the role profile decide patient detail, and neutralizes formulas, quotes and newlines", async () => {
+    // The nonclinical principal cannot carry these flags, so they must not matter.
+    expect(principal.scope.patientDetail).toBe(false);
+    expect(principal.scope.phiExport).toBe(false);
     source.mockResolvedValue({
       rows: [{ ...row, name: "\t=1+1", slm: 'a,"b\n' }],
 
@@ -189,7 +191,7 @@ describe("server source CSV HTTP export", () => {
     for (const extra of [
       { rows: [row] },
       { rowCount: 1 },
-      { format: "xlsx" },
+      { format: "docx" },
       { from: "2026-02-30" },
     ])
       await send({ ...input, ...extra }).expect(400);
@@ -481,13 +483,15 @@ it("does not fetch later pages when a source settles after timeout", async () =>
   expect(events.some((e) => e.action === "octa.export.release")).toBe(false);
 });
 
-it("rechecks PHI revocation after release-audit persistence", async () => {
-  principal.scope.patientDetail = principal.scope.phiExport = true;
+it("rechecks role revocation after release-audit persistence", async () => {
   const transact = deps.db.transact;
   deps.db.transact = async (puts) => {
     const ok = await transact(puts);
     if (puts.some((p) => p.item.action === "octa.export.release"))
-      principal.scope.phiExport = false;
+      record = {
+        ...record,
+        user: { ...(record.user as object), disabled: true },
+      };
     return ok;
   };
   const r = await send({
