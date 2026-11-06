@@ -269,7 +269,7 @@ const coreSql = (historical = false) => `${CTES},
  (SELECT COUNT(uhid) FROM c) captured,
  (SELECT COALESCE(SUM(admission),0) FROM c) advised,
  (SELECT COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) FROM c) admitted,
- (SELECT COUNT(registrationno) FROM care.admission_report a ${ADMISSION_SCOPE} AND admissiondate::date BETWEEN $1::date AND $2::date AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS')) his_adm,
+ (SELECT COUNT(registrationno) FROM headline_admissions WHERE eligible=1) his_adm,
  (SELECT COALESCE(SUM(admission_rev::float),0)/1e5 FROM c WHERE "admission converted"=1) revenue_l,
  (SELECT COUNT(*) FROM c WHERE ${LOST}) lost,
  (SELECT COUNT(*) FROM c WHERE ${LOST} AND lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days')) aged_out,
@@ -340,7 +340,7 @@ function periodSql(kind: QueryKind, count: number): string {
     return `${ctes},
  ${headlineCtes(`SELECT w.period_id,a.* FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t ${ADMISSION_SCOPE}`)},
  hop AS (SELECT period_id,COUNT(*) headline_op_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown FROM headline_visits GROUP BY period_id),
- hip AS (SELECT period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown FROM headline_admissions GROUP BY period_id),
+ hip AS (SELECT period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN eligible=1 THEN registrationno END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown FROM headline_admissions GROUP BY period_id),
  hcap AS (SELECT w.period_id,COUNT(*) headline_capture_rows FROM (SELECT period_id,MIN(admissiondate)::date f,MAX(admissiondate)::date t FROM admission_scope GROUP BY period_id) w JOIN er_captured e ON e.cons_date::date BETWEEN w.f-45 AND w.t GROUP BY w.period_id),
  ca AS (SELECT period_id,COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,
  COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,
@@ -349,10 +349,9 @@ function periodSql(kind: QueryKind, count: number): string {
  SUM(CASE WHEN ${LOST} AND lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 1 ELSE 0 END) aged_out,
  COALESCE(SUM(CASE WHEN admission=1 AND admissiontype IN ('Surgery','DC') THEN "admission converted" ELSE 0 END),0) surgical,
  COALESCE(SUM(CASE WHEN admission=1 AND admissiontype='MM' THEN "admission converted" ELSE 0 END),0) medical FROM c GROUP BY period_id),
- oa AS (SELECT period_id,COUNT(CASE WHEN LOWER(TRIM(unitname))=LOWER($11) THEN registrationno END) billed,COUNT(registrationno) conversion_billed FROM o GROUP BY period_id),
- ha AS (SELECT w.period_id,COUNT(registrationno) his_adm FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t ${ADMISSION_SCOPE} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') GROUP BY w.period_id)
+ oa AS (SELECT period_id,COUNT(CASE WHEN LOWER(TRIM(unitname))=LOWER($11) THEN registrationno END) billed,COUNT(registrationno) conversion_billed FROM o GROUP BY period_id)
  SELECT w.period_id,COALESCE(op_unknown,0)+COALESCE(admission_unknown,0) headline_unknown,${[...HEADLINE_FIELDS.filter((k) => k !== "headline_unknown"), "billed", "conversion_billed", "captured", "advised", "admitted", "his_adm", "revenue_l", "lost", "aged_out", "surgical", "medical"].map((k) => `COALESCE(${k},0) ${k}`).join(",")}
- FROM windows w CROSS JOIN label_profile LEFT JOIN ca ON ca.period_id=w.period_id LEFT JOIN oa ON oa.period_id=w.period_id LEFT JOIN ha ON ha.period_id=w.period_id LEFT JOIN hop ON hop.period_id=w.period_id LEFT JOIN hip ON hip.period_id=w.period_id LEFT JOIN hcap ON hcap.period_id=w.period_id ORDER BY w.period_id`;
+ FROM windows w CROSS JOIN label_profile LEFT JOIN ca ON ca.period_id=w.period_id LEFT JOIN oa ON oa.period_id=w.period_id LEFT JOIN hop ON hop.period_id=w.period_id LEFT JOIN hip ON hip.period_id=w.period_id LEFT JOIN hcap ON hcap.period_id=w.period_id ORDER BY w.period_id`;
   // Deduplicate patient/date pairs BEFORE joining bills, so duplicate invoices
   // cannot multiply converted visits/advice. Billing-row metrics stay row counts.
   return `${ctes},
@@ -572,7 +571,6 @@ export function createMetricsLoader(source: AggregateSource) {
           ? unavailable("Source aggregate unavailable", "unavailable")
           : available(facts[k]);
       set(["C3", "U3", "D1"], fact("billed"));
-      set(["C2", "U2"], fact("hisAdm"));
       set(["C4", "U4"], rate(facts.captured, facts.conversionBilled));
       set(
         ["C5", "U5"],
@@ -586,6 +584,20 @@ export function createMetricsLoader(source: AggregateSource) {
         number(row, "headline_label_mapped"),
         number(row, "headline_label_excluded"),
         number(row, "headline_label_variant"),
+      );
+      // C2/U2 are the PBI card: same page filters as the G1 numerator, so they reconcile with it.
+      const volumeBlocker =
+        labels === "unmapped"
+          ? UNIT_LABEL_BLOCKER
+          : (number(row, "headline_unknown") ?? 0) > 0
+            ? HEADLINE_MAPPING_BLOCKER
+            : null;
+      if (volumeBlocker) facts.hisAdm = null;
+      set(
+        ["C2", "U2"],
+        volumeBlocker
+          ? unavailable(volumeBlocker, "unavailable")
+          : fact("hisAdm"),
       );
       const headlineReady =
         labels === "mapped" &&

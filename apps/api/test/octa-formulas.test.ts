@@ -389,3 +389,43 @@ it("keeps COPC rolled into Banjara and requires COPC in the selection", async ()
   const alone = await load({ ...filter, unitKeys: ["banjara"] });
   expect(alone.units[0].metrics.G1.status).toBe("rolled-up");
 });
+
+it("applies the PBI page filters to admission volume, reconciling with the headline numerator", async () => {
+  const f = headlineFixture();
+  f.insert("admission_report", [
+    [FACILITY, "2026-03-10", "DIALYSIS", 17, "OP A", "CARDIO"],
+    [FACILITY, "2026-03-10", "OPP", 18, "OP A", "CARDIO"],
+  ]);
+  const load = createMetricsLoader(f.source);
+  const { metrics, facts } = (await load(filter)).units[0];
+  // 11, 13, 14. Not Dental 12, ER 15 and 16, DIALYSIS 17 or OPP 18.
+  expect(metrics.C2.value).toBe(3);
+  expect(metrics.U2.value).toBe(3);
+  expect(facts.hisAdm).toBe(metrics.G1.numerator);
+  // Grouped history uses the same cohort.
+  const history = await load(filter, true);
+  const march = history.periods!.months.at(-1)!;
+  expect(march.units[0].metrics.C2.value).toBe(3);
+});
+
+it("does not report an unfiltered admission volume when the filter cannot be applied", async () => {
+  const unmapped = (
+    await createMetricsLoader(unitFixture(["Cardiology"]).source)({
+      ...filter,
+      unitKeys: ["nampally"],
+    })
+  ).units[0];
+  expect(unmapped.metrics.C2).toMatchObject({
+    value: null,
+    status: "unavailable",
+  });
+  expect(unmapped.metrics.C2.reason).toContain("bi_doc labels");
+  expect(unmapped.facts.hisAdm).toBeNull();
+  const conflicted = headlineFixture();
+  conflicted.insert("doc", [
+    ["HITECH", "OP A", "A2", "Neurology", "Dr A", "Raw A2", "NEURO"],
+  ]);
+  expect(
+    (await createMetricsLoader(conflicted.source)(filter)).units[0].metrics.U2,
+  ).toMatchObject({ value: null, status: "unavailable" });
+});
