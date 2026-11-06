@@ -74,3 +74,25 @@ No new unrelated rule regression was found in the reviewed change. Database CURR
 `apps/api/test/octa-app-lint-regression.test.ts` render pin moved from `3e9711be60853f845b357285a4150c1d9d78ff9a01f60a8b87589ac8af2d1835` to `8167576373bb628118742b0b27c2cea09c7f6042c44ef7d0a32b5f93bffa18df`. The chart, rules, CSS and body pins are unchanged.
 
 The eight pinned outputs were compared against `eac297e` on the same fixture. The two command outputs are identical. The only differences are the league column label gaining `(as on today)` in the group and cluster outputs, and the Pipeline view gaining the `Pipeline as on 2 Nov 2026 · since inception` line (D-47, D-49). Synthetic fixture and a local Chrome run only; no live source evidence.
+
+## Reviewed pin update — 2026-11-06 (`build/interactions`)
+
+All four owned pins moved in `apps/api/test/octa-ui-static.test.ts` and `octa-app-lint-regression.test.ts`. Chart is unchanged.
+
+| Asset / output  | Prior pin                                                          | New pin                                                            |
+| --------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `octa-rules.js` | `33829d8cc60f905eb1cfcf29f12782b44d38b86133ebc4e8ca1bdeb0a0715416` | `c01359c6775d65bcdfec3030f259080cfe890cbc9e989d7f3314ccc1fff09176` |
+| `octa.css`      | `3ae65e3001b8d2c0a0239e079ec2e12ac951f1ae06f975727a4e1908bd2d6c4b` | `e68abc44be18c4d4905ca965aeed98bceb5218d2809be1d94e26c47079fa91e5` |
+| `body.html`     | `2895e1b32e3307221e008ff26a7b5d0f78f6e679161c2faa8aa8c3ac1014add1` | `ae84a07d0f94f77c1d2acfa7c987cbdf9a23d900d5bd75e6b6b9a47707b6766e` |
+| Render output   | `8167576373bb628118742b0b27c2cea09c7f6042c44ef7d0a32b5f93bffa18df` | `08655874f4f03ebb851decb741caf8dd420773012ffb0edb1b19449878c48ab1` |
+
+Why each moved:
+
+- **Rules:** approved-only evaluation now covers all rule families and the group rules G-01 and G-04. A family reads only Admin-approved thresholds, stays `NEUTRAL` while any is missing, and raises data quality on a null input. The non-approved code path keeps its family definitions; its one change is that a missing `TREND_EPS` means no trend. `fromDashboardDB` no longer carries the fixed `1–4 Jul 2026` window. `octa-rule-lint-regression.test.ts` family pins did not change.
+- **CSS:** added `.kgrid-4`, phone stacking and the A4 landscape print block. No colour changed.
+- **Body and `v21.html`:** the fixed July labels and date input values are now `Loading…` and blank, so a failed boot no longer shows sample dates.
+- **Render output:** Command Center gained its PRD sections, routes, illustrative targets and U13; Pipeline's Work now button calls `octaWorkNow`. Status colour without an approved target stays neutral.
+
+Evidence: synthetic fixture, VM renderer tests and a local Chrome run against fixture HTTP only. No live source, deployment or mail.
+
+`scripts/octa-mock/core-safety-check.cjs`, `browser-check.cjs` and `quoted-name-check.cjs` also fail on the `build/screens` tip, so they were stale before this branch and were not used as evidence here. Their expectations (unformatted source strings, payload request counts) need refreshing by their owner.

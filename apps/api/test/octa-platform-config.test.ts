@@ -861,10 +861,13 @@ it("Admin PUT reload changes approved-only rules and colours without enabling ot
     evaluate({ billed: 100, captured: 80 }, next.config.engine).states
       .compliance.band,
   ).toBe("WARN");
+  // Every family is evaluated, but only an approved target lets one speak.
+  const states = evaluate(
+    { billed: 100, captured: 80 },
+    next.config.engine,
+  ).states;
   expect(
-    Object.keys(
-      evaluate({ billed: 100, captured: 80 }, next.config.engine).states,
-    ),
+    Object.keys(states).filter((key) => states[key].band !== "NEUTRAL"),
   ).toEqual(["compliance"]);
   await rendered.context.OCTA_RENDER(next, { render: false });
   expect(runInContext("kpiStatusOf(80,90,'up').key", rendered.context)).toBe(

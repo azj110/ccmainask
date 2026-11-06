@@ -81,6 +81,13 @@ describe("Command Center sections (PRD D.1)", () => {
     expect(group.units[0].score).toBeNull();
   });
 
+  it("invents no zero average for an empty doctor directory", () => {
+    const { run, node } = bootApp();
+    run("renderCommand()");
+    expect(run("adviseGapData().orgAvg")).toBeNull();
+    expect(node("insight-grid").innerHTML).not.toContain(">0%<");
+  });
+
   it("offers Pipeline, SLM and Reports routes to leadership", () => {
     const { run, node } = bootApp();
     run("renderCommand()");

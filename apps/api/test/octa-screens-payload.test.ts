@@ -15,11 +15,13 @@ const counts: Record<string, Record<string, number>> = {
 };
 const source = async (sql: string, params: unknown[]) => {
   const c = counts[params[3] === "hitech" ? "hitech" : "nampally"]!;
-  if (sql.includes("department,doctor,COUNT(uhid)"))
+  if (/department,doctor,.*COUNT\(uhid\)/s.test(sql))
     return [
       {
         department: "Cardiology",
         doctor: "Synthetic A",
+        bi_department: "Cardiology",
+        bi_doctor: "Synthetic A",
         captured: c.captured,
         advised: c.advised,
         admitted: c.admitted,

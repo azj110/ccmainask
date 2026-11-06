@@ -206,6 +206,17 @@ describe("approved-only rule evaluation across all families", () => {
     }
   });
 
+  it("does not state empty stale pockets when that feed is absent", () => {
+    const { fired } = rulesEngine().evaluate(data, {
+      approvedOnly: true,
+      ...allTargets,
+    });
+    const stale = fired.find((f: Rule) => f.family === "stale");
+    expect(stale.headline).toBe("60% of pipeline is stale");
+    expect(stale.headline + stale.detail).not.toMatch(/pocket|₹|—/);
+    expect(stale.detail).toContain("120 of 200");
+  });
+
   it("gives no trend or escalation without an approved trend tolerance", () => {
     const withoutEps = rulesEngine().evaluate(data, {
       approvedOnly: true,

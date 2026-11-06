@@ -229,44 +229,46 @@ describe("Work now, follow-up, Send leads, Select All", () => {
     expect(req).not.toHaveBeenCalled();
   });
 
-  it("names a missing recipient and sends nothing", async () => {
-    const req = vi.fn(async () => ({
-      recipients: [{ displayName: "Asha", email: "asha@test.example" }],
-    }));
-    const { run, node } = bootApp(stale, { request: req });
+  it("asks the composer action, by department, for one email per SLM", async () => {
+    const composeAction = vi.fn(async () => {});
+    const req = vi.fn();
+    const { run } = bootApp(stale, { composeAction, request: req });
     await run(
       "octaWorkNow(); workNowFilter(''); workNowSelectAll(); workNowPrepare()",
     );
-    expect(node("m-body").innerHTML).toMatch(/Missing recipient.*Ravi/s);
-    expect(req.mock.calls.flat().join()).not.toContain("/actions/email");
+    expect(composeAction).toHaveBeenCalledTimes(1);
+    const [action, options] = composeAction.mock.calls[0] as unknown as [
+      string,
+      { kind: string; scope: unknown; departments: string[] },
+    ];
+    expect(action).toBe("workNow");
+    expect(options.kind).toBe("pipeline");
+    expect(options.scope).toEqual({ ageSubset: "stale" });
+    expect(options.departments).toEqual([
+      "Cardiology",
+      "Neurology",
+      "Orthopaedics",
+    ]);
+    expect(req).not.toHaveBeenCalled();
   });
 
-  it("sends one personalised email per SLM with only that SLM's items", async () => {
-    const req = vi.fn(async (path: string) =>
-      path.includes("recipients")
-        ? {
-            recipients: [
-              { displayName: "Asha", email: "asha@test.example" },
-              { displayName: "Ravi", email: "ravi@test.example" },
-            ],
-          }
-        : { results: [{ status: "sent" }, { status: "sent" }] },
-    );
-    const { run } = bootApp(stale, { request: req });
+  it("narrows to one department when only one is ticked", async () => {
+    const composeAction = vi.fn(async () => {});
+    const { run } = bootApp(stale, { composeAction });
     await run(
-      "octaWorkNow(); workNowFilter(''); workNowSelectAll(); workNowPrepare()",
+      "octaWorkNow(); workNowFilter('rav'); workNowSelectAll(); workNowPrepare()",
     );
-    await run("workNowSend()");
-    const call = req.mock.calls.find(([path]) =>
-      String(path).includes("/actions/email"),
-    ) as unknown as [string, { body: string }];
-    const { messages } = JSON.parse(call[1].body);
-    expect(messages).toHaveLength(2);
-    expect(messages[0].to).toEqual(["asha@test.example"]);
-    expect(messages[0].body).toContain("Dr A");
-    expect(messages[0].body).not.toContain("Dr C");
-    expect(messages[1].to).toEqual(["ravi@test.example"]);
-    expect(messages[1].body).not.toContain("Dr A");
+    const options = (composeAction.mock.calls[0] as unknown as unknown[])[1];
+    expect(options).toMatchObject({
+      scope: { ageSubset: "stale", department: "Orthopaedics" },
+    });
+  });
+
+  it("sends nothing and opens nothing with nobody ticked", async () => {
+    const composeAction = vi.fn(async () => {});
+    const { run } = bootApp(stale, { composeAction });
+    await run("octaWorkNow(); workNowPrepare()");
+    expect(composeAction).not.toHaveBeenCalled();
   });
 
   it("Send leads uses the composer action when the runtime provides it", () => {
@@ -300,17 +302,15 @@ describe("Work now, follow-up, Send leads, Select All", () => {
     expect(node("m-body").innerHTML).toMatch(/Operations Head.*nothing sent/is);
   });
 
-  it("Ask for follow-up addresses the patient's own SLM", async () => {
-    const compose = vi.fn();
-    const req = vi.fn(async () => ({
-      recipients: [{ displayName: "Asha", email: "asha@test.example" }],
-    }));
-    const { run } = bootApp(undefined, { compose, request: req });
-    await run("askFollowUp('Asha','Dr A')");
-    expect(compose).toHaveBeenCalled();
-    const args = compose.mock.calls[0]!;
-    expect(args[0]).toBe("asha@test.example");
-    expect(args[3]).toBe(true);
+  it("Ask for follow-up is routed by department, never by a name", async () => {
+    const composeAction = vi.fn(async () => {});
+    const { run, payload } = bootApp(undefined, { composeAction });
+    expect(payload).toBeDefined();
+    await run("askFollowUp('Cardiology','Dr A')");
+    expect(composeAction).toHaveBeenCalledWith("followup", {
+      kind: "pipeline",
+      scope: { department: "Cardiology", doctor: "Dr A" },
+    });
   });
 });
 
@@ -456,6 +456,7 @@ describe("Settings", () => {
       "Clusters",
       "PET and OPP capability",
       "ARPD",
+      "SLM routing",
       "Recipient groups",
       "Email templates",
       "Change log",
@@ -467,6 +468,55 @@ describe("Settings", () => {
       expect(
         run("settingsThresholdRows({}).map((t) => t[0]).join()"),
       ).toContain(key);
+  });
+
+  it("saves SLM routing per unit and refuses a bad line", async () => {
+    const { store, stored } = settings();
+    const { run } = bootApp(undefined, {
+      store,
+      canAccessSettings: () => true,
+    });
+    await run(
+      "saveSlmRoutingLines('test-unit','CARDIOLOGY = slm@test.example')",
+    );
+    expect(stored.slmRouting).toEqual({
+      "test-unit": { CARDIOLOGY: "slm@test.example" },
+    });
+    await expect(
+      run("saveSlmRoutingLines('test-unit','CARDIOLOGY = nobody')"),
+    ).rejects.toThrow(/Department = email/);
+  });
+
+  it("names unmapped departments", () => {
+    const { run } = bootApp((p) => {
+      p.db.conversion.depts = [["CARDIOLOGY"], ["NEURO"]];
+      p.db.compliance.depts = [["NEURO", 1, 1]];
+    });
+    expect(
+      run("unmappedDepartments({CARDIOLOGY:'a@test.example'}).join()"),
+    ).toBe("NEURO");
+  });
+
+  it("refuses to overwrite clusters or capability it has not loaded", async () => {
+    const { store } = settings();
+    const { run } = bootApp(undefined, {
+      store,
+      canAccessSettings: () => true,
+    });
+    await expect(run("saveClusters()")).rejects.toThrow(/not loaded/);
+    await expect(run("saveCapabilities()")).rejects.toThrow(/not loaded/);
+    expect(store.setItem).not.toHaveBeenCalled();
+  });
+
+  it("marks an unconfigured email template as the draft default", async () => {
+    const { store } = settings();
+    const { run, node } = bootApp(undefined, {
+      store,
+      canAccessSettings: () => true,
+    });
+    node("tpl-action").value = "followup";
+    await run("showEmailTemplate()");
+    expect(node("templates-status").textContent).toMatch(/draft/i);
   });
 
   it("saves ARPD as numbers per unit", async () => {

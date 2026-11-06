@@ -5563,6 +5563,24 @@ tbody tr.drill-row td:first-child {
   .kgrid-4 {
     grid-template-columns: 1fr;
   }
+  .insight-grid,
+  .insight-grid.insight-stack {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ins-card {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ins-hd {
+    flex-wrap: wrap;
+  }
+  .ins-body {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .league-tabs,
+  .svc-tabs {
+    flex-wrap: wrap;
+  }
   .tbl-wrap {
     overflow-x: auto;
     max-width: 100%;

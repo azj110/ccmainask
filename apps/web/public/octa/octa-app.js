@@ -1342,7 +1342,7 @@ function adviseGapData() {
   }));
   const totAdv = list.reduce((a, d) => a + d.adv, 0),
     totCap = list.reduce((a, d) => a + d.cap, 0);
-  const orgAvg = totCap ? +octaFixed((totAdv / totCap) * 100, 1) : 0;
+  const orgAvg = totCap ? +octaFixed((totAdv / totCap) * 100, 1) : null;
   const best = rows.slice().sort((a, b) => b.pct - a.pct)[0];
   const worst = rows
     .slice()
@@ -1404,8 +1404,8 @@ function buildInsightCharts() {
     '<div class="bic-div"></div>' +
     '<div class="bic-lbl">Organisation average</div>' +
     '<div class="bic-avg">' +
-    ag.orgAvg +
-    "%</div>" +
+    octaPctText(ag.orgAvg) +
+    "</div>" +
     "</div></div>" +
     '<div class="ins-action"><button class="take-action" onclick="goAdvisedDeptTable()">↳ Details — dept &amp; doctor advices</button></div>' +
     "</div>";
@@ -1463,8 +1463,8 @@ function buildInsightCharts() {
 
 /* Approved thresholds for a unit. A pooled view needs the same approved value in
    every unit, otherwise that key is unset and its family stays neutral. */
-function approvedRuleConfig(unitName) {
-  const listed = P.scope.units.filter((u) => u.name === unitName);
+function approvedRuleConfig(unitName, scoped) {
+  const listed = scoped ?? P.scope.units.filter((u) => u.name === unitName);
   const units = listed.length ? listed : P.scope.units;
   const read = (u) =>
     P.config.effective?.[u.unitId]?.["command-center"]?.targets || {};
@@ -3652,42 +3652,15 @@ function sendLeads(kind) {
       ". The full list follows the on-screen filters.",
   );
 }
-let RECIPIENT_CACHE = {};
-async function unitRecipients() {
-  const unitKey = activeUnitDefinition()?.unitId;
-  if (!unitKey) throw new Error("Choose one unit to address this message");
-  RECIPIENT_CACHE[unitKey] ??= (
-    await window.OCTA.request(
-      "/api/octa/recipients?unitKey=" + encodeURIComponent(unitKey),
-    )
-  ).recipients;
-  return RECIPIENT_CACHE[unitKey];
+/* Composer addressed to that patient's own SLM: the server routes the department
+   through the Settings mapping, names anything unmapped and sends nothing. */
+function askFollowUp(department, doctor) {
+  return window.OCTA.composeAction("followup", {
+    kind: "pipeline",
+    scope: { department, ...(doctor ? { doctor } : {}) },
+  });
 }
-const emailFor = (recipients, name) =>
-  recipients.find(
-    (r) => r.displayName?.toLowerCase() === String(name).toLowerCase(),
-  )?.email ?? null;
-/* Composer addressed to that patient's own SLM. Runtime patient rows call this too. */
-async function askFollowUp(slm, about) {
-  const email = emailFor(await unitRecipients(), slm);
-  if (!email) {
-    octaModal(
-      "Ask for follow-up",
-      ACTIVE_UNIT,
-      '<div class="note">Missing recipient: ' +
-        octaText(slm) +
-        " has no email on file; nothing sent.</div>",
-    );
-    return;
-  }
-  return window.OCTA.compose(
-    email,
-    "Follow-up requested — " + ACTIVE_UNIT,
-    "Please follow up on " + about + ".",
-    true,
-  );
-}
-let WORK_NOW = { selected: new Set(), filter: "", drafts: [] };
+let WORK_NOW = { selected: new Set(), filter: "" };
 function workNowGroups() {
   const groups = new Map();
   (DB.pipeline.staleHot || []).forEach(
@@ -3737,9 +3710,9 @@ function renderWorkNow() {
                     " leads · avg " +
                     fmtIN(r.age) +
                     ' d <span class="q-link" onclick="askFollowUp(\'' +
-                    octaText(octaArg(g.slm)) +
+                    octaText(octaArg(r.dept)) +
                     "','" +
-                    octaText(octaArg(r.doctor + " · " + r.dept)) +
+                    octaText(octaArg(r.doctor)) +
                     "')\">Ask for follow-up</span>",
                 )
                 .join("<br>") +
@@ -3754,7 +3727,7 @@ function renderWorkNow() {
   );
 }
 function octaWorkNow() {
-  WORK_NOW = { selected: new Set(), filter: "", drafts: [] };
+  WORK_NOW = { selected: new Set(), filter: "" };
   renderWorkNow();
 }
 function workNowFilter(value) {
@@ -3773,73 +3746,25 @@ function workNowSelectAll() {
   workNowShowing().forEach((g) => WORK_NOW.selected.add(g.slm));
   renderWorkNow();
 }
-async function workNowPrepare() {
-  const chosen = workNowGroups().filter((g) => WORK_NOW.selected.has(g.slm));
-  if (!chosen.length) return;
-  const recipients = await unitRecipients();
-  const missing = chosen.filter((g) => !emailFor(recipients, g.slm));
-  if (missing.length) {
-    octaModal(
-      "Work now",
-      ACTIVE_UNIT,
-      '<div class="note">Missing recipient: ' +
-        octaText(missing.map((g) => g.slm).join(", ")) +
-        ". Nothing sent.</div>",
-    );
-    return;
-  }
-  WORK_NOW.drafts = chosen.map((g) => ({
-    unitKey: activeUnitDefinition().unitId,
-    page: "pipeline",
-    to: [emailFor(recipients, g.slm)],
-    cc: [],
-    bcc: [],
-    subject: "Stale leads to work — " + ACTIVE_UNIT,
-    body:
-      g.slm +
-      ", these stale leads are yours to chase:\n" +
-      g.rows
-        .map(
-          (r) =>
-            r.doctor +
-            " · " +
-            r.dept +
-            ": " +
-            fmtIN(r.stale) +
-            " leads, average age " +
-            fmtIN(r.age) +
-            " days",
-        )
-        .join("\n"),
-  }));
-  octaModal(
-    "Work now — review",
-    WORK_NOW.drafts.length +
-      " personalised emails · nothing sends until you press send",
-    WORK_NOW.drafts
-      .map(
-        (d) =>
-          '<div class="q-item"><div class="q-body"><div class="q-t">' +
-          octaText(d.to[0]) +
-          '</div><div class="q-d" style="white-space:pre-wrap">' +
-          octaText(d.body) +
-          "</div></div></div>",
-      )
-      .join("") +
-      '<button class="btn-primary" onclick="workNowSend()">Send</button> <span id="work-now-status" role="status"></span>',
-  );
-}
-async function workNowSend() {
-  const status = document.getElementById("work-now-status");
-  const r = await window.OCTA.request("/api/octa/actions/email", {
-    method: "POST",
-    body: JSON.stringify({ messages: WORK_NOW.drafts }),
+/* One personalised email per SLM comes from the composer action, which holds each
+   SLM's own rows, the Excel attachment and the missing-recipient check. */
+function workNowPrepare() {
+  const departments = [
+    ...new Set(
+      workNowGroups()
+        .filter((g) => WORK_NOW.selected.has(g.slm))
+        .flatMap((g) => g.rows.map((r) => r.dept)),
+    ),
+  ];
+  if (!departments.length) return;
+  return window.OCTA.composeAction("workNow", {
+    kind: "pipeline",
+    scope: {
+      ageSubset: "stale",
+      ...(departments.length === 1 ? { department: departments[0] } : {}),
+    },
+    departments,
   });
-  const sent = r.results?.every((x) => x.status === "sent");
-  if (status)
-    status.textContent = sent
-      ? "Sent"
-      : "Send status could not be confirmed. Do not resend automatically.";
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeModal();
@@ -5692,9 +5617,16 @@ const OCTA_PAGE_TICKS = [
 ];
 const EMAIL_TEMPLATE_ACTIONS = [
   ["sendLeads", "Send leads"],
+  ["followup", "Ask for follow-up"],
+  ["nudge", "Follow-up reminder"],
   ["workNow", "Work now"],
-  ["followUp", "Ask for follow-up"],
-  ["alert", "Alert SLM"],
+  ["alertDepartment", "Alert department SLM"],
+  ["alertCoordinator", "Alert coordinator SLM"],
+  ["rowEmail", "Email from a row"],
+  ["lostList", "Lost list"],
+  ["reconList", "Reconciliation list"],
+  ["hco", "Email HCO"],
+  ["metricOwner", "Email metric owner"],
 ];
 function addUserForm() {
   return (
@@ -5794,10 +5726,23 @@ function settingsExtraSections() {
       )
       .join("") +
     '</select></label><textarea id="arpd-lines" rows="4" style="width:100%;margin-top:8px" placeholder="Department = amount in rupees"></textarea><button class="btn" style="margin-top:10px" type="button" onclick="saveArpdFromForm()">Save ARPD</button> <span id="arpd-status" role="status"></span>' +
+    '<div class="sec-title"><h2>SLM routing</h2><div class="rule"></div><span class="note">department to SLM email, per unit · exact source department names · an unmapped department is named and nothing sends</span></div>' +
+    '<label class="sf">Unit<select id="routing-unit" onchange="showSlmRouting()">' +
+    P.scope.units
+      .map(
+        (u) =>
+          '<option value="' +
+          octaText(u.unitId) +
+          '">' +
+          octaText(u.name) +
+          "</option>",
+      )
+      .join("") +
+    '</select></label><textarea id="routing-lines" rows="5" style="width:100%;margin-top:8px" placeholder="Department = slm@example.com"></textarea><button class="btn" style="margin-top:10px" type="button" onclick="saveSlmRoutingFromForm()">Save SLM routing</button> <span id="routing-status" role="status"></span><div id="routing-unmapped" class="note"></div>' +
     '<div class="sec-title"><h2>Recipient groups</h2><div class="rule"></div><span class="note">not configured blocks the email and names who is missing</span></div>' +
     '<textarea id="recipient-lines" rows="4" style="width:100%" placeholder="Group name: a@example.com, b@example.com"></textarea><button class="btn" style="margin-top:10px" type="button" onclick="saveRecipientsFromForm()">Save recipient groups</button> <span id="recipients-status" role="status"></span>' +
-    '<div class="sec-title"><h2>Email templates</h2><div class="rule"></div><span class="note">sender reads [User Name] via Command Center · not configured uses the default</span></div>' +
-    '<label class="sf">Action<select id="tpl-action">' +
+    '<div class="sec-title"><h2>Email templates</h2><div class="rule"></div><span class="note">sender reads [User Name] via Command Center · not configured uses the default, which is draft wording pending owner review</span></div>' +
+    '<label class="sf">Action<select id="tpl-action" onchange="showEmailTemplate()">' +
     EMAIL_TEMPLATE_ACTIONS.map(
       ([key, label]) => '<option value="' + key + '">' + label + "</option>",
     ).join("") +
@@ -5811,6 +5756,7 @@ const settingNote = (id, text) => {
   if (el) el.textContent = text;
 };
 async function saveClusters() {
+  requireLoaded("clusters");
   const value = {};
   P.scope.units.forEach((u) => {
     const chosen = document.getElementById("cl-" + u.unitId)?.value;
@@ -5820,6 +5766,7 @@ async function saveClusters() {
   settingNote("clusters-status", "Saved");
 }
 async function saveCapabilities() {
+  requireLoaded("capabilities");
   const value = {};
   P.scope.units.forEach((u) => {
     value[u.unitId] = {
@@ -5873,6 +5820,114 @@ async function saveRecipientLines(text) {
       groups[line.slice(0, at).trim()] = addresses;
     });
   await window.OCTA.store.setItem("recipientGroups", groups);
+}
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function parseSlmRouting(text) {
+  const rows = {};
+  String(text)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .forEach((line) => {
+      const at = line.lastIndexOf("=");
+      const email = line.slice(at + 1).trim();
+      if (at < 1 || !EMAIL_PATTERN.test(email))
+        throw new Error("SLM routing line needs Department = email: " + line);
+      rows[line.slice(0, at).trim()] = email;
+    });
+  return rows;
+}
+async function saveSlmRoutingLines(unitId, text) {
+  const rows = parseSlmRouting(text);
+  const stored = (await window.OCTA.store.getItem("slmRouting")) || {};
+  await window.OCTA.store.setItem("slmRouting", { ...stored, [unitId]: rows });
+}
+/* Departments on the current pages with no SLM: these would block a send. */
+function unmappedDepartments(rows) {
+  const known = [
+    ...(DB.conversion?.depts || []).map((d) => d[0]),
+    ...(DB.compliance?.depts || []).map((d) => d[0]),
+  ];
+  return [...new Set(known)].filter((d) => d && !Object.hasOwn(rows, d));
+}
+async function showSlmRouting() {
+  const unit = document.getElementById("routing-unit")?.value;
+  const lines = document.getElementById("routing-lines");
+  if (!unit || !lines) return;
+  const stored = (await window.OCTA.store.getItem("slmRouting")) || {};
+  const rows = stored[unit] || {};
+  lines.value = Object.entries(rows)
+    .map(([department, email]) => department + " = " + email)
+    .join("\n");
+  const missing = unmappedDepartments(rows);
+  settingNote(
+    "routing-unmapped",
+    missing.length ? "Unmapped: " + missing.join(", ") : "",
+  );
+}
+function saveSlmRoutingFromForm() {
+  return reportSettingSave("routing-status", async () => {
+    await saveSlmRoutingLines(
+      document.getElementById("routing-unit").value,
+      document.getElementById("routing-lines").value,
+    );
+    await showSlmRouting();
+  });
+}
+async function showEmailTemplate() {
+  const action = document.getElementById("tpl-action")?.value;
+  if (!action) return;
+  const stored = (await window.OCTA.store.getItem("emailTemplates")) || {};
+  const template = stored[action];
+  document.getElementById("tpl-subject").value = template?.subject ?? "";
+  document.getElementById("tpl-body").value = template?.body ?? "";
+  settingNote(
+    "templates-status",
+    template ? "Saved template" : "Using the default — draft wording",
+  );
+}
+const SETTINGS_LOADED = new Set();
+/* Editors open on stored values, so a save can never wipe what it did not show. */
+async function loadSettingsEditors() {
+  const load = async (key, status, fill) => {
+    try {
+      fill((await window.OCTA.store.getItem(key)) || {});
+      SETTINGS_LOADED.add(key);
+    } catch (e) {
+      settingNote(status, e.message);
+    }
+  };
+  await load("clusters", "clusters-status", (value) => {
+    P.scope.units.forEach((u) => {
+      const el = document.getElementById("cl-" + u.unitId);
+      if (el) el.value = value[u.unitId] ?? "";
+    });
+  });
+  await load("capabilities", "capabilities-status", (value) => {
+    P.scope.units.forEach((u) => {
+      const row = value[u.unitId] || {};
+      const pet = document.getElementById("cap-pet-" + u.unitId);
+      const linac = document.getElementById("cap-linac-" + u.unitId);
+      const opp = document.getElementById("cap-opp-" + u.unitId);
+      if (pet) pet.checked = row.pet === true;
+      if (linac) linac.checked = row.linac === true;
+      if (opp) opp.value = (row.oppServiceIds || []).join("\n");
+    });
+  });
+  await load("recipientGroups", "recipients-status", (value) => {
+    const el = document.getElementById("recipient-lines");
+    if (el)
+      el.value = Object.entries(value)
+        .map(([name, list]) => name + ": " + list.join(", "))
+        .join("\n");
+  });
+  await load("slmRouting", "routing-status", () => {});
+  await showSlmRouting().catch(() => {});
+  await showEmailTemplate().catch(() => {});
+}
+function requireLoaded(key) {
+  if (!SETTINGS_LOADED.has(key))
+    throw new Error("Current settings not loaded; reload before saving");
 }
 async function reportSettingSave(id, action) {
   try {
@@ -6081,6 +6136,7 @@ function renderSettings() {
   if (window.OCTA?.canAccessSettings?.()) {
     document.getElementById("service-window-scope").value = serviceWindowScope;
     loadServiceWindows();
+    void loadSettingsEditors();
   }
   const thr = document.getElementById("thr-body");
   thr.innerHTML = thresholds
@@ -8564,14 +8620,14 @@ function illustrativeTarget(key) {
   if (key === "opip") return BASIS === "adv" ? 80 : null;
   return ILLUSTRATIVE_TARGETS[key] ?? null;
 }
-function cardTargetFromSettings(key) {
+function cardTargetFromSettings(key, units) {
   const name =
     key === "advrate"
       ? "ADVISED_TARGET"
       : key === "opip" && BASIS === "adv"
         ? "ADVISED_TO_IP_TARGET"
         : null;
-  const value = name ? approvedRuleConfig(ACTIVE_UNIT)[name] : null;
+  const value = name ? approvedRuleConfig(ACTIVE_UNIT, units)[name] : null;
   return Number.isFinite(value) ? value * 100 : null;
 }
 function activeKpis(
@@ -8609,7 +8665,9 @@ function activeKpis(
           ? { ...k, ...k.adv, targetApproved: k.adv.targetApproved === true }
           : k;
       const saved =
-        merged.targetApproved === true ? null : cardTargetFromSettings(k.key);
+        merged.targetApproved === true
+          ? null
+          : cardTargetFromSettings(k.key, units);
       const resolved =
         saved == null
           ? merged
@@ -9160,7 +9218,6 @@ Object.assign(window, {
   workNowToggle,
   workNowSelectAll,
   workNowPrepare,
-  workNowSend,
   askFollowUp,
   openDoctor,
   toggleConvDept,
@@ -9173,6 +9230,9 @@ Object.assign(window, {
   saveArpdFromForm,
   saveRecipientsFromForm,
   saveTemplateFromForm,
+  saveSlmRoutingFromForm,
+  showSlmRouting,
+  showEmailTemplate,
   addUserFromForm,
   loadChangeLog,
   octaTestAlert,

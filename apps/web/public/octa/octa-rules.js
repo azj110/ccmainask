@@ -1475,6 +1475,20 @@
         ? { state: { band: "NEUTRAL", missing: [...read] } }
         : unavailable();
     r.atRiskL = Number.isFinite(r.atRiskL) ? r.atRiskL : 0;
+    // Pockets are a separate feed: without them the stale copy would state "0 pockets".
+    if (f.id === "stale" && !m.pockets.length) {
+      r.headline = fmtPct(m.staleShare) + " of pipeline is stale";
+      r.detail =
+        fmtIN(m.staleN) +
+        " of " +
+        fmtIN(d.pipelineOpenN) +
+        " open leads are aged " +
+        cfg.T_STALE +
+        " days or more" +
+        (m.over1moN == null
+          ? "."
+          : ", " + fmtIN(m.over1moN) + " over 30 days.");
+    }
     return {
       state: { band: r.band, trend: r.trend, data: r.data, missing: [] },
       rule: r,
