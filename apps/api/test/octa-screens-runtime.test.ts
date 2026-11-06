@@ -319,6 +319,163 @@ describe("role landing (item 1)", () => {
   });
 });
 
+describe("load order and degraded boot (items 8, 9)", () => {
+  const leader = {
+    role: "cxo",
+    pages: ["command-center", "compliance", "reports", "settings"],
+    landing: "command-center",
+    tabRow: false,
+  };
+  it("paints the core read, then replaces it with full history", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full")
+          ? {
+              body: payload({
+                meta: {
+                  schemaVersion: "v21.1",
+                  sourceStatus: "partial",
+                  detail: "full",
+                },
+              }),
+            }
+          : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.rendered.map((r) => r.detail)).toEqual(["core", "full"]),
+    );
+    const payloads = ui.calls.filter((c) => c.includes("/payload?"));
+    expect(payloads[0]).toContain("detail=core");
+    expect(payloads[1]).toContain("detail=full");
+    expect(payloads).toHaveLength(2);
+  });
+  it("keeps the painted page when history fails", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full") ? { status: 504, body: {} } : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.textContent).toMatch(/Trend history/),
+    );
+    expect(ui.rendered).toHaveLength(1);
+  });
+  it("does not swap good figures for a full read that lost the source", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full")
+          ? {
+              body: payload({
+                meta: {
+                  schemaVersion: "v21.1",
+                  sourceStatus: "source_unavailable",
+                  detail: "full",
+                },
+              }),
+            }
+          : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("detail=full"))).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ui.rendered).toHaveLength(1);
+  });
+  it("still boots, including Settings, when the payload request fails outright", async () => {
+    const ui = await boot({
+      role: "admin",
+      pages: ["command-center", "settings"],
+      landing: "settings",
+      tabRow: true,
+      fetch: (path) =>
+        path.includes("detail=core")
+          ? { status: 504, body: {} }
+          : path.includes("detail=shell")
+            ? {
+                body: payload({
+                  meta: {
+                    schemaVersion: "v21.1",
+                    sourceStatus: "source_unavailable",
+                    detail: "shell",
+                  },
+                }),
+              }
+            : undefined,
+    });
+    expect(ui.rendered[0]).toMatchObject({ view: "settings", detail: "shell" });
+    expect(ui.page.children[0]!.textContent).toBe("");
+    expect(ui.go.mock.calls.map((c) => c[0])).toContain("settings");
+  });
+  it("shows the plain failure only when even the shell cannot load", async () => {
+    const ui = await boot({
+      ...leader,
+      expectRender: false,
+      fetch: (path) =>
+        path.includes("/payload?") ? { status: 504, body: {} } : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.textContent).toContain("504"),
+    );
+    expect(ui.calls.filter((c) => c.includes("/payload?"))).toHaveLength(2);
+    expect(ui.rendered).toHaveLength(0);
+  });
+  it.each([401, 403])("does not degrade past a %i", async (status) => {
+    const ui = await boot({
+      ...leader,
+      expectRender: false,
+      fetch: (path) =>
+        path.includes("/payload?") ? { status, body: {} } : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("detail=core"))).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ui.calls.filter((c) => c.includes("/payload?"))).toHaveLength(1);
+    expect(ui.rendered).toHaveLength(0);
+  });
+  it("loads a page's tables on arrival, once, and re-renders it", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full") ? { status: 504, body: {} } : undefined,
+    });
+    const go = ui.context.go as (v: string) => void;
+    go("compliance");
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({
+        view: "compliance",
+        depts: [["Synthetic", 1, 1]],
+      }),
+    );
+    const section = ui.calls.filter((c) => c.includes("/section/compliance?"));
+    expect(section).toHaveLength(1);
+    go("compliance");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(
+      ui.calls.filter((c) => c.includes("/section/compliance?")),
+    ).toHaveLength(1);
+  });
+  it("marks a failed section and keeps the page", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("/section/")
+          ? { status: 503, body: {} }
+          : path.includes("detail=full")
+            ? { status: 504, body: {} }
+            : undefined,
+    });
+    const go = ui.context.go as (v: string) => void;
+    go("compliance");
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({ view: "compliance" }),
+    );
+    expect(ui.go.mock.calls.map((c) => c[0])).toContain("compliance");
+  });
+});
+
 describe("modal drills (item 6)", () => {
   const start = () =>
     boot({

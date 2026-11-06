@@ -321,16 +321,44 @@
       .querySelectorAll(".view")
       .forEach((v) => (v.style.visibility = "hidden"));
     try {
+      const q = filterQuery(filters);
+      q.set("detail", "core");
       const p = validate(
-        await request(api + "/payload?" + filterQuery(filters), {
+        await request(api + "/payload?" + q, {
           signal: controller.signal,
         }),
       );
       if (id !== generation) throw new DOMException("Superseded", "AbortError");
       payload = p;
-      show("");
+      pendingFull.set(p, filters);
+      show(
+        p.meta.sourceStatus === "source_unavailable"
+          ? "Source not available. Figures below are not confirmed zero counts."
+          : "",
+      );
       return p;
     } catch (e) {
+      if (e.name !== "AbortError" && e.status !== 401 && e.status !== 403) {
+        // One failing load must not take Settings and navigation with it.
+        try {
+          const q = filterQuery(filters);
+          q.set("detail", "shell");
+          const p = validate(
+            await request(api + "/payload?" + q, {
+              signal: controller.signal,
+            }),
+          );
+          if (id !== generation)
+            throw new DOMException("Superseded", "AbortError");
+          payload = p;
+          show(
+            "Source not available. Figures below are not confirmed zero counts.",
+          );
+          return p;
+        } catch (fallback) {
+          if (fallback.name === "AbortError") throw fallback;
+        }
+      }
       if (e.name !== "AbortError") {
         document.querySelectorAll(".view").forEach((v) => v.replaceChildren());
         fail(e);
@@ -545,6 +573,7 @@
         if (filters.doctor) q.set("doctor", filters.doctor);
         if (filters.department !== undefined)
           q.set("department", filters.department);
+        if (filters.reasonGroup) q.set("reasonGroup", filters.reasonGroup);
         q.set("page", String(pageNo));
         q.set("pageSize", "100");
         const r = await request(
@@ -573,7 +602,6 @@
         table(body, r.columns, r.rows);
         pageNo++;
         next.hidden = !r.hasMore;
-        if (filters.reasonGroup) q.set("reasonGroup", filters.reasonGroup);
         element("p", r.rows.length + " rows loaded", body);
       } catch (e) {
         element("p", e.message, body);
@@ -644,34 +672,6 @@
       if (!Array.isArray(r.units)) throw new Error("Doctor data unavailable");
       if (r.status === "source_unavailable")
         element("p", "Doctor data source unavailable", v);
-      for (const unit of r.units) {
-        element("h3", unit.name, v);
-        for (const [id, metric] of Object.entries(unit.metrics || {})) {
-          const card = element("div", null, v, { className: "ucard neutral" });
-          element("div", id, card, { className: "u-lbl" });
-          if (id === "D4") {
-            element(
-              "div",
-              "Pipeline (0–89 days): " +
-                (metric.value?.volume ?? "Not available"),
-              card,
-            );
-            element("div", "90+ days source-open", card, {
-              className: "u-lbl",
-            });
-            element(
-              "div",
-              metric.value?.olderOpen == null
-                ? "Not available"
-                : String(metric.value.olderOpen),
-              card,
-              { className: "u-val" },
-            );
-            element("p", "Excluded from under-90 pipeline; not Lost", card);
-            // Other roles select a doctor by name, which the drill API does not accept.
-            if (me.profile.role === "doctor")
-              element("button", "View older open leads →", card, {
-                type: "button",
       const NA = "Source not available";
       const percent = (m) =>
         m?.value == null ? NA : Number(m.value).toFixed(1) + "%";
@@ -684,18 +684,69 @@
         if (note) element("div", note, c, { className: "u-sub" });
         return c;
       };
-                onclick: () =>
-                  drill("olderOpen", { unit: unit.name }).catch(fail),
-              });
-          } else
-            element(
-              "div",
-              metric.value == null ? "Not available" : String(metric.value),
-              card,
-              { className: "u-val" },
-            );
-          if (metric.reason) element("p", metric.reason, card);
-        }
+      for (const unit of r.units) {
+        element("h3", unit.name, v);
+        const m = unit.metrics || {};
+        const grid = element("div", null, v, { className: "grid g-kpi" });
+        card(grid, "OP consults", count(m.D1), m.D1?.reason);
+        card(grid, "Advised", percent(m.D3), m.D3?.reason);
+        card(
+          grid,
+          r.base === "op" ? "OP to IP" : "Advised to IP",
+          percent(m.D2),
+          m.D2?.reason,
+        );
+        // PET hides where the hospital does not offer it (PRD Doctor page).
+        if (m.D9)
+          card(
+            grid,
+            r.base === "op" ? "OP to PET" : "Advised to PET",
+            percent(m.D9),
+            m.D9.reason,
+          );
+        card(
+          grid,
+          r.base === "op" ? "OP to CT" : "Advised to CT",
+          percent(m.D10),
+          m.D10?.reason,
+        );
+        card(
+          grid,
+          r.base === "op" ? "OP to MRI" : "Advised to MRI",
+          percent(m.D11),
+          m.D11?.reason,
+        );
+        card(
+          grid,
+          r.base === "op" ? "OP to Pharmacy" : "Advised to Pharmacy",
+          percent(m.D8),
+          m.D8?.reason,
+        );
+        card(grid, "Lost leads", count(m.D6), m.D6?.reason);
+        const pipelineCard = card(
+          grid,
+          "Open pipeline, as on today",
+          m.D4?.value?.volume == null ? NA : String(m.D4.value.volume),
+          m.D4?.reason,
+        );
+        element(
+          "div",
+          "90+ days source-open: " +
+            (m.D4?.value?.olderOpen == null
+              ? NA
+              : String(m.D4.value.olderOpen)),
+          pipelineCard,
+          { className: "u-sub" },
+        );
+        element("p", "Excluded from under-90 pipeline; not Lost", pipelineCard);
+        // Other roles select a doctor by name, which the drill API does not accept.
+        if (me.profile.role === "doctor")
+          element("button", "View older open leads →", pipelineCard, {
+            type: "button",
+            onclick: () => drill("olderOpen", { unit: unit.name }).catch(fail),
+          });
+        card(grid, "Procedure Mix", NA, m.D5?.reason);
+        card(grid, "How You Compare", NA, m.D7?.reason);
       }
     } catch (e) {
       v.replaceChildren();
@@ -1091,11 +1142,21 @@
     );
     window.openStaleDrill = (unit) =>
       drill("pipeline", { unit, ageSubset: "stale" }).catch(fail);
+    // Every modal key resolves: a patient list where the server has one, and a
+    // plain unavailable message where the source is not validated. A key never
+    // silently opens a broader list.
+    const MODAL_SOURCE_GAPS = {
+      leadsource: "Lead source",
+      oppleak: "OPP leakage",
+    };
     window.openModal = (key) => {
       const kind = {
         reconcile: "recon",
+        capnotbilled: "recon",
+        billednotcap: "recon",
         leadlost: "lost",
         slmcalls: "calls",
+        notattempted: "calls",
         slmconv: "converted",
         pipefull: "pipeline",
       }[key];
@@ -1148,13 +1209,6 @@
     window.downloadPipeUhid = (scope = {}) =>
       exportView("pipeline", scope).catch(fail);
     window.downloadOlderOpen = (scope = {}) =>
-    // Every modal key resolves: a patient list where the server has one, and a
-    // plain unavailable message where the source is not validated. A key never
-    // silently opens a broader list.
-    const MODAL_SOURCE_GAPS = {
-      leadsource: "Lead source",
-      oppleak: "OPP leakage",
-    };
       exportView("olderOpen", scope).catch(fail);
     window.downloadLostList = (scope = {}) =>
       exportView("lost", scope).catch(fail);
@@ -1206,9 +1260,12 @@
       if (landing === "doctor") await doctor();
       document.querySelectorAll(".nav-btn").forEach((b) => {
         const v =
+          b.dataset.view ||
           b.dataset.v ||
           b.getAttribute("onclick")?.match(/['"]([^'"]+)['"]/)?.[1];
-        b.hidden = !permitted(v);
+        // Leadership has no tab row and reaches pages by drilling (PRD); Reports
+        // has no drill route yet, so it stays on the row until the UI adds one.
+        b.hidden = !permitted(v) || (me.tabRow === false && v !== "reports");
       });
       const brand = document.querySelector(".mh-brand span");
       if (brand) brand.textContent = payload.scope.homeUnit;
@@ -1380,7 +1437,6 @@
     name.required = true;
     const email = field("Email", record.email, "email");
     const roleLabel = element("label", "Role ", form);
-          b.dataset.view ||
     const role = element("select", null, roleLabel);
     const roles = [
       "admin",
@@ -1502,6 +1558,7 @@
     dialog.showModal();
   }
   document.addEventListener("octa:rendered", () => {
+    if (payload && pendingFull.has(payload)) void loadFullPayload(payload);
     const root = document.getElementById("view-reports");
     if (
       root &&

@@ -386,6 +386,7 @@ class MiniDocument {
   }
 }
 async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
+  let inflight = 0;
   const { app, cookie } = await server(role, pages, unitKeys);
   const document = new MiniDocument();
   const page = document.createElement("main");
@@ -451,6 +452,7 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
         credentials?: string;
       } = {},
     ) => {
+      inflight++;
       const url = new URL(path, "https://example.test");
       expect(url.pathname.startsWith("/uat/")).toBe(true);
       const pathName = url.pathname.slice(4) + url.search;
@@ -470,6 +472,7 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
       });
       const response = await (mutation ? req.send(options.body) : req);
       calls.push({ url, status: response.status, body: response.body });
+      inflight--;
       return {
         ok: response.status < 400,
         status: response.status,
@@ -517,6 +520,14 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
           .querySelectorAll("button")
           .some((b) => b.textContent === "Sign out"),
       ).toBe(true);
+    },
+    { timeout: 3000, interval: 10 },
+  );
+  // Trend history and page tables load after first paint; let them finish.
+  await vi.waitFor(
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(inflight).toBe(0);
     },
     { timeout: 3000, interval: 10 },
   );
@@ -680,10 +691,45 @@ it("does not evaluate default target rules or rank unavailable metrics", async (
   expect(html).toContain("Not available");
 });
 
+it.each([
+  ["cxo", "view-group", "Group Vitals"],
+  ["cluster-head", "view-cluster", "Performance Matrix"],
+])(
+  "%s lands on its own Command Center in the real renderer",
+  async (role, view, heading) => {
+    const { document, context } = await boot(role);
+    expect(document.getElementById(view)!.innerHTML).toContain(heading);
+    expect(runInContext("state.view", context)).toBe(view.slice(5));
+  },
+);
+
+it.each([
+  ["slm", "Output Metrics"],
+  ["reports", "Flash Report"],
+  ["advised", "Service-Level Advisory"],
+  ["compliance", "Coordinator Compliance Report"],
+  ["pipeline", "SLM-wise pipeline"],
+])("opens %s in the real renderer with its page tables", async (page, text) => {
+  const { document, context, calls } = await boot("admin");
+  context.go(page);
+  await vi.waitFor(() =>
+    expect(calls.some((c) => c.url.pathname.endsWith("/section/" + page))).toBe(
+      true,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(document.getElementById("view-" + page)!.innerHTML).toContain(text),
+  );
+});
+
 it("basis toggle actually fetches the newly selected server basis", async () => {
   const { context, calls } = await boot("admin");
   await context.setBasis("op");
-  const payloads = calls.filter((c) => c.url.pathname.endsWith("/payload"));
+  const payloads = calls.filter(
+    (c) =>
+      c.url.pathname.endsWith("/payload") &&
+      c.url.searchParams.get("detail") === "core",
+  );
   expect(payloads).toHaveLength(2);
   expect(payloads[0]!.url.searchParams.get("base")).toBe("advised");
   expect(payloads[1]!.url.searchParams.get("base")).toBe("op");
@@ -698,7 +744,8 @@ it("renders the authorized pipeline-only HTTP payload without disclosing other d
   expect(me.pages).toEqual(["pipeline"]);
   expect(me.landing).toBe("pipeline");
   const p = calls.find((c) => c.url.pathname.endsWith("/payload"))!.body;
-  expect(context.OCTA_PAYLOAD).toEqual(p);
+  expect(context.OCTA_PAYLOAD.scope).toEqual(p.scope);
+  expect(context.OCTA_PAYLOAD.db.pipeline.vol).toBe(3);
   expect(p.db.pipeline.vol).toBe(3);
   expect(p.meta.metrics).toEqual({});
   expect(p.units).toEqual({
@@ -771,7 +818,11 @@ it("preserves all-unit group scope when switching basis", async () => {
     "banjara",
   ]);
   await context.setBasis("op");
-  const payloads = calls.filter((c) => c.url.pathname.endsWith("/payload"));
+  const payloads = calls.filter(
+    (c) =>
+      c.url.pathname.endsWith("/payload") &&
+      c.url.searchParams.get("detail") === "core",
+  );
   expect(payloads).toHaveLength(2);
   expect(payloads[1]!.url.searchParams.has("unit")).toBe(false);
   expect(payloads[0]!.body.scope.units.length).toBeGreaterThan(1);
@@ -1300,17 +1351,29 @@ it.each([
 it("does not broaden named subset modals or lost selections", async () => {
   const ui = await exportUI();
   const before = ui.calls.length;
-  for (const key of [
-    "capnotbilled",
-    "billednotcap",
-    "movehosp",
-    "leadsource",
-    "oppleak",
-    "unknown",
-  ]) {
+  // Recon is not validated: the list says so and reads no source rows.
+  for (const key of ["capnotbilled", "billednotcap"]) {
     await ui.context.openModal(key);
-    expect(ui.page.textContent).toMatch(/pending backend support/);
+    const d = ui.document.getElementById("octa-dialog")!;
+    expect(d.textContent).toContain("not validated");
+    expect(d.textContent).not.toContain("rows loaded");
+    expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/recon");
   }
+  // No list exists for these: an explicit state, and no request at all.
+  const requests = ui.calls.length;
+  for (const key of ["leadsource", "oppleak", "unknown"]) {
+    await ui.context.openModal(key);
+    expect(ui.document.getElementById("octa-dialog")!.textContent).toContain(
+      "Source not available",
+    );
+  }
+  expect(ui.calls).toHaveLength(requests);
+  // A named lost subset requests only that subset, never the whole list.
+  await ui.context.openModal("movehosp");
+  expect(ui.calls.at(-1)!.url.searchParams.get("reasonGroup")).toBe(
+    "Move to Another Hospital",
+  );
+  const exported = ui.calls.length;
   runInContext("LOST_FILTERS.dept='Synthetic department'", ui.context);
   await expect(ui.context.OCTA.exportView("lost")).rejects.toThrow(
     "pending backend support",
@@ -1322,7 +1385,8 @@ it("does not broaden named subset modals or lost selections", async () => {
   await expect(ui.context.OCTA.exportView("lost")).rejects.toThrow(
     "pending backend support",
   );
-  expect(ui.calls).toHaveLength(before);
+  expect(ui.calls).toHaveLength(exported);
+  expect(exported).toBeGreaterThan(before);
 });
 it("preserves doctor scope in lists and exports", async () => {
   const ui = await exportUI();
