@@ -123,6 +123,7 @@ type Options = {
   tabRow: boolean;
   fetch?: (path: string) => { status?: number; body: unknown } | undefined;
   expectRender?: boolean;
+  slowSection?: Promise<void>;
 };
 async function boot({
   role,
@@ -131,6 +132,7 @@ async function boot({
   tabRow,
   fetch: custom,
   expectRender = true,
+  slowSection,
 }: Options) {
   const dom = makeDom([
     "command",
@@ -183,6 +185,7 @@ async function boot({
         profile: { role, patientDetail: true, exportAndEmail: true },
       });
     if (path.includes("/payload?")) return respond(200, payload());
+    if (path.includes("/section/")) await slowSection;
     if (path.includes("/section/"))
       return respond(200, {
         section: "x",
@@ -456,6 +459,63 @@ describe("load order and degraded boot (items 8, 9)", () => {
     expect(
       ui.calls.filter((c) => c.includes("/section/compliance?")),
     ).toHaveLength(1);
+  });
+  it("sends no empty period and no hidden case mix on a page's table read", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full") ? { status: 504, body: {} } : undefined,
+    });
+    (ui.context.OCTA_RENDER as { filters: () => object }).filters = () => ({
+      unit: "Hitech City",
+      basis: "adv",
+      period: "",
+      casemix: "Surgical",
+    });
+    (ui.context.go as (v: string) => void)("compliance");
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("/section/compliance?"))).toBe(
+        true,
+      ),
+    );
+    const read = ui.calls.find((c) => c.includes("/section/compliance?"))!;
+    expect(read).not.toContain("period=");
+    expect(read).toContain("casemix=All");
+  });
+  it("keeps a table that arrives after the fuller payload replaced the painted one", async () => {
+    let releaseSection = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseSection = resolve;
+    });
+    const ui = await boot({
+      role: "unit-user",
+      pages: ["compliance"],
+      landing: "compliance",
+      tabRow: true,
+      slowSection: held,
+      fetch: (path) =>
+        path.includes("detail=full")
+          ? {
+              body: payload({
+                meta: {
+                  schemaVersion: "v21.1",
+                  sourceStatus: "partial",
+                  detail: "full",
+                },
+              }),
+            }
+          : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.rendered.some((r) => r.detail === "full")).toBe(true),
+    );
+    releaseSection();
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({
+        detail: "full",
+        depts: [["Synthetic", 1, 1]],
+      }),
+    );
   });
   it("marks a failed section and keeps the page", async () => {
     const ui = await boot({

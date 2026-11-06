@@ -179,8 +179,9 @@
     if (!["adv", "advised", "op"].includes(basis))
       throw new Error("Invalid basis");
     q.set("base", basis === "op" ? "op" : "advised");
+    // A custom date range leaves period empty; the server rejects an empty value.
     for (const k of ["from", "to", "payor", "casemix", "period"])
-      if (filters[k] != null) q.set(k, String(filters[k]));
+      if (filters[k] != null && filters[k] !== "") q.set(k, String(filters[k]));
     return q;
   }
   function validate(p) {
@@ -271,7 +272,14 @@
     const id = generation;
     let result;
     try {
-      const q = filterQuery(window.OCTA_RENDER.filters());
+      const selected = window.OCTA_RENDER.filters();
+      const q = filterQuery({
+        ...selected,
+        // Hidden filters are never applied (PRD): same rule as the page refetch.
+        casemix: ["conversion", "advised", "pipeline", "slm"].includes(view)
+          ? selected.casemix
+          : "All",
+      });
       result = await request(api + "/section/" + view + "?" + q);
       validate({ ...p, sectionCheck: result });
     } catch (e) {
@@ -282,11 +290,13 @@
         unavailable: { ["section:" + view]: "Source not available" },
       };
     }
-    if (id !== generation || payload !== p) return;
+    // The fuller payload may have replaced p while this read was in flight; it
+    // shares this table map, so apply to whichever payload is current.
+    if (id !== generation || sections.get(payload) !== loaded) return;
     loaded.set(view, result);
-    applySection(p, result);
+    applySection(payload, result);
     if (activeView() === view)
-      await window.OCTA_RENDER(p, { view }).catch(fail);
+      await window.OCTA_RENDER(payload, { view }).catch(fail);
   }
   async function loadFullPayload(p) {
     const filters = pendingFull.get(p);

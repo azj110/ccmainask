@@ -98,8 +98,7 @@ const route = (sql: string): Rows => {
         pipeline: 4,
       },
     ];
-  if (sql.includes(" procedure,"))
-    return [{ procedure: "Synthetic", leads: 3 }];
+  if (sql.includes(" service,")) return [{ service: "Synthetic", leads: 3 }];
   if (sql.includes(" opip,"))
     return [
       {
@@ -229,6 +228,13 @@ describe("pipeline", () => {
     expect(p.staleHot).toEqual([
       ["Synthetic SLM", "Synthetic A", "Cardiology", 3, 1.5, 25],
     ]);
+  });
+  it("leaves unpriced stale leads out of the sum, as NULL, never as zero", async () => {
+    const { source, load } = loader();
+    await load("pipeline", filter);
+    const sql = source.mock.calls[0]![0];
+    expect(sql).toMatch(/>=14 THEN ar\.price END\)/);
+    expect(sql).not.toMatch(/THEN ar\.price ELSE 0/);
   });
   it("keeps an unpriced row's value unknown rather than zero", async () => {
     const { load } = loader();

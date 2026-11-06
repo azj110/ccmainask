@@ -129,7 +129,7 @@ function pipelineSql(filter: DataFilter) {
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ar AS (SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY 1,2)
- SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) leads,SUM(ar.price)/1e5 value_l,AVG((current_date-l.cons_date::date)::float) avg_age,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN 1 ELSE 0 END) stale,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN ar.price ELSE 0 END)/1e5 stale_value_l,AVG(CASE WHEN current_date-l.cons_date::date>=14 THEN (current_date-l.cons_date::date)::float END) stale_avg_age FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) leads,SUM(ar.price)/1e5 value_l,AVG((current_date-l.cons_date::date)::float) avg_age,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN 1 ELSE 0 END) stale,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN ar.price END)/1e5 stale_value_l,AVG(CASE WHEN current_date-l.cons_date::date>=14 THEN (current_date-l.cons_date::date)::float END) stale_avg_age FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -194,7 +194,7 @@ function procedureSql(filter: DataFilter) {
     t = bind(filter.to);
   return {
     values,
-    sql: `${ctes} SELECT TRIM(servicename) procedure,COUNT(*) leads FROM leads WHERE admission=1 AND NULLIF(TRIM(servicename),'') IS NOT NULL AND cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 5`,
+    sql: `${ctes} SELECT TRIM(servicename) service,COUNT(*) leads FROM leads WHERE admission=1 AND NULLIF(TRIM(servicename),'') IS NOT NULL AND cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 5`,
   };
 }
 
@@ -405,7 +405,7 @@ export function createSectionLoader(source: AggregateSource) {
       } else unavailable.advisedDetail = FAILED;
       if (procedures && rows) {
         (detail.opip as Record<string, unknown>).topProc = procedures.map(
-          (r) => [text(r, "procedure"), "Advised leads", num(r, "leads")],
+          (r) => [text(r, "service"), "Advised leads", num(r, "leads")],
         );
         available.push("advisedProcedures");
       } else unavailable.advisedProcedures = FAILED;
