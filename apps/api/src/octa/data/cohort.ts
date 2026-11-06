@@ -41,14 +41,17 @@ const admissionDoctor = (field: string) =>
 const NUMERIC_UHID = "'^[0-9]{1,18}$'";
 const numericUhid = (field: string) =>
   `CASE WHEN REGEXP_INSTR(TRIM(${field}::varchar),${NUMERIC_UHID})>0 THEN CAST(TRIM(${field}::varchar) AS BIGINT) END`;
+// PBI's page filter is Not(doc[department_bi] In ...), which keeps a blank specialty and the
+// blank dimension row of an unmapped doctor (regular relationship: opvisit/admission -> doc.op_doc).
 const eligible = (field: string) =>
-  `${field} IS NOT NULL AND ${field} NOT IN (${excluded})`;
+  `(${field} IS NULL OR ${field} NOT IN (${excluded}))`;
 
 export function headlineCtes(admissions: string): string {
-  // Duplicate identical mappings are harmless; conflicting/null mappings stay unknown.
-  // Do not choose MAX arbitrarily to conceal a nonunique LOOKUPVALUE.
+  // Duplicate identical mappings are harmless; no mapping or an all-null value is a blank, as in PBI.
+  // Conflicts could not refresh in PBI (one-side key / LOOKUPVALUE error), so they stay a blocker:
+  // do not choose MAX arbitrarily to conceal a nonunique LOOKUPVALUE.
   const mapping = (key: string, value: string) =>
-    `SELECT LOWER(${key}) k,CASE WHEN COUNT(${value})=COUNT(*) AND COUNT(DISTINCT LOWER(${value}))=1 THEN MIN(LOWER(${value})) END v FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY LOWER(${key})`;
+    `SELECT LOWER(${key}) k,CASE WHEN COUNT(${value})=COUNT(*) AND COUNT(DISTINCT LOWER(${value}))=1 THEN MIN(LOWER(${value})) END v,CASE WHEN COUNT(DISTINCT LOWER(${value}))>1 OR (COUNT(${value})>0 AND COUNT(${value})<COUNT(*)) THEN 1 ELSE 0 END conflict FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY LOWER(${key})`;
   // Redshift rejects many correlated forms (CASE WHEN EXISTS, OR EXISTS), so attribution is
   // aggregated once per distinct admission key and LEFT JOINed back. Row counts are preserved:
   // er_match has one row per key, and a NULL registrationno stays unmatched.
@@ -57,18 +60,18 @@ export function headlineCtes(admissions: string): string {
  er_doctor AS (${mapping("octa_doc", "op_doc")}),
  er_specialty AS (${mapping("octa_dep", "REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE')")}),
  admission_scope AS (${admissions}),
- er_captured AS (SELECT e.uhid,${numericUhid("e.uhid")} uhid_num,CASE WHEN NULLIF(TRIM(e.uhid::varchar),'') IS NOT NULL AND REGEXP_INSTR(TRIM(e.uhid::varchar),${NUMERIC_UHID})=0 THEN 1 ELSE 0 END invalid_uhid,e.cons_date,e.location,d.v doc_,s.v dept_ FROM care.opd_captured_ultimate e LEFT JOIN er_doctor d ON d.k=LOWER(e.doctor) LEFT JOIN er_specialty s ON s.k=LOWER(e.department) WHERE LOWER(TRIM(e.location)) IN (LOWER($4),LOWER($13)) AND ${capturedImport("e.")} AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
- headline_visits AS (SELECT o.*,s.v headline_specialty,CASE WHEN ${eligible("s.v")} THEN 1 ELSE 0 END eligible FROM o LEFT JOIN headline_specialty s ON s.k=${opDoctor("o.doctorname")}),
+ er_captured AS (SELECT e.uhid,${numericUhid("e.uhid")} uhid_num,e.cons_date,e.location,d.v doc_,s.v dept_,COALESCE(d.conflict,0)+COALESCE(s.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e LEFT JOIN er_doctor d ON d.k=LOWER(e.doctor) LEFT JOIN er_specialty s ON s.k=LOWER(e.department) WHERE LOWER(TRIM(e.location)) IN (LOWER($4),LOWER($13)) AND ${capturedImport("e.")} AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
+ headline_visits AS (SELECT o.*,s.v headline_specialty,COALESCE(s.conflict,0) specialty_conflict,CASE WHEN ${eligible("s.v")} THEN 1 ELSE 0 END eligible FROM o LEFT JOIN headline_specialty s ON s.k=${opDoctor("o.doctorname")}),
  admission_keys AS (SELECT a.*,a.admissiondate::date a_date,LOWER(TRIM(a.facility)) a_facility,COALESCE(${admissionDoctor("a.doctorname")},'') a_doctor,COALESCE(LOWER(a.speciality),'') a_speciality FROM admission_scope a),
  er_match AS (SELECT a.registrationno r,a.a_date ad,a.a_facility fac,a.a_doctor doc_key,a.a_speciality spec_key,
- MAX(CASE WHEN e.doc_=a.a_doctor AND e.dept_=a.a_speciality THEN 1 ELSE 0 END) op_match,
- MAX(CASE WHEN e.doc_ IS NULL OR e.dept_ IS NULL THEN 1 ELSE 0 END) unknown_match
+ MAX(CASE WHEN COALESCE(e.doc_,'')=a.a_doctor AND COALESCE(e.dept_,'')=a.a_speciality THEN 1 ELSE 0 END) op_match,
+ MAX(CASE WHEN e.lookup_conflict>0 THEN 1 ELSE 0 END) unknown_match
  FROM (SELECT DISTINCT registrationno,a_date,a_facility,a_doctor,a_speciality FROM admission_keys) a JOIN er_captured e ON ${matching} GROUP BY a.registrationno,a.a_date,a.a_facility,a.a_doctor,a.a_speciality),
- er_attribution AS (SELECT a.*,s.v headline_specialty,COALESCE(m.op_match,0) op_match,COALESCE(m.unknown_match,0) unknown_match
+ er_attribution AS (SELECT a.*,s.v headline_specialty,COALESCE(s.conflict,0) specialty_conflict,COALESCE(m.op_match,0) op_match,COALESCE(m.unknown_match,0) unknown_match
  FROM admission_keys a LEFT JOIN er_match m ON m.r=a.registrationno AND m.ad=a.a_date AND m.fac=a.a_facility AND m.doc_key=a.a_doctor AND m.spec_key=a.a_speciality LEFT JOIN headline_specialty s ON s.k=a.a_doctor),
  classified_admissions AS (SELECT a.*,
- CASE WHEN UPPER(COALESCE(admission_from,'')) LIKE '%EMERGENCY%' AND op_match=0 AND unknown_match=0 AND speciality IS NOT NULL AND registrationno IS NOT NULL THEN 1 ELSE 0 END er_only,
- CASE WHEN UPPER(COALESCE(admission_from,'')) LIKE '%EMERGENCY%' AND op_match=0 AND (unknown_match=1 OR speciality IS NULL OR registrationno IS NULL) THEN 1 ELSE 0 END attribution_unknown
+ CASE WHEN UPPER(COALESCE(admission_from,'')) LIKE '%EMERGENCY%' AND op_match=0 AND unknown_match=0 THEN 1 ELSE 0 END er_only,
+ CASE WHEN UPPER(COALESCE(admission_from,'')) LIKE '%EMERGENCY%' AND op_match=0 AND unknown_match=1 THEN 1 ELSE 0 END attribution_unknown
  FROM er_attribution a),
  headline_admissions AS (SELECT a.*,CASE WHEN ${eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND er_only=0 AND attribution_unknown=0 THEN 1 ELSE 0 END eligible FROM classified_admissions a)`;
 }

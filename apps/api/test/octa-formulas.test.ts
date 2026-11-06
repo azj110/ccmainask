@@ -222,3 +222,70 @@ it("logs one line per failed grouped batch rather than one per replayed window",
   expect(spy).toHaveBeenCalledTimes(1);
   expect(JSON.parse(String(spy.mock.calls[0][0])).kind).toBe("core");
 });
+
+const headlineFixture = () => {
+  const f = fixture();
+  f.insert("doc", [
+    ["HITECH", "OP A", "A", "Cardiology", "Dr A", "Raw A", "CARDIO"],
+    ["HITECH", "OP D", "D", "Dental", "Dr D", "Raw D", "DENTAL"],
+    ["HITECH", "OP N", "N", null, null, "Raw N", "NULLDEPT"],
+  ]);
+  f.insert("opvisit", [
+    [OP, "2026-03-10", "1", "OP A"],
+    [OP, "2026-03-10", "2", "OP A"],
+    [OP, "2026-03-10", "3", "OP D"],
+    [OP, "2026-03-10", "4", "OP N"],
+    [OP, "2026-03-10", "5", "Not In Doc"],
+  ]);
+  f.insert("admission_report", [
+    [FACILITY, "2026-03-10", "OP", 11, "OP A", "CARDIO"],
+    [FACILITY, "2026-03-10", "OP", 12, "OP D", "DENTAL"],
+    [FACILITY, "2026-03-10", "OP", 13, "Not In Doc", "CARDIO"],
+    [FACILITY, "2026-03-10", "EMERGENCY", 14, "OP A", "CARDIO"],
+    [FACILITY, "2026-03-10", "EMERGENCY", 15, "OP A", "CARDIO"],
+    [FACILITY, "2026-03-10", "EMERGENCY", 16, "OP A", null],
+  ]);
+  f.insert("opd_captured_ultimate", [
+    lead("A", "14"),
+    lead("Not In Doc", "15"),
+    lead("A", "12AB"),
+  ]);
+  return f;
+};
+
+it("keeps unmapped and blank-specialty rows, as the inverted PBI filter does", async () => {
+  const f = headlineFixture();
+  const { G1, X4 } = (await createMetricsLoader(f.source)(filter)).units[0]
+    .metrics;
+  // Billed: 1,2 (Cardiology) + 4 (blank bi_doc) + 5 (not in doc); 3 is Dental.
+  // Admitted: 11, 13 (not in doc) and 14 (ER with a matching OP row). 12 is Dental;
+  // 15 and 16 are "ER" per the DAX flag: an unmapped candidate simply does not match.
+  expect(G1).toMatchObject({ numerator: 3, denominator: 4, value: 75 });
+  expect(X4.value).toBe(75);
+});
+
+it("still refuses a genuinely conflicting mapping, which PBI could not import", async () => {
+  const conflicted = headlineFixture();
+  conflicted.insert("doc", [
+    ["HITECH", "OP A", "A2", "Neurology", "Dr A", "Raw A2", "NEURO"],
+  ]);
+  const visit = (await createMetricsLoader(conflicted.source)(filter)).units[0]
+    .metrics.G1;
+  expect(visit.value).toBeNull();
+  expect(visit.status).toBe("unavailable");
+  // A conflict on a captured row blocks only when it could change an ER admission's flag.
+  const linked = headlineFixture();
+  linked.insert("doc", [
+    ["HITECH", "OP X", "Not In Doc", "Cardiology", "Dr X", "Raw X", "CARDIO"],
+    ["HITECH", "OP Y", "Not In Doc", "Cardiology", "Dr Y", "Raw Y", "CARDIO"],
+  ]);
+  expect(
+    (await createMetricsLoader(linked.source)(filter)).units[0].metrics.G1
+      .value,
+  ).toBeNull();
+  linked.db.exec("DELETE FROM care.opd_captured_ultimate WHERE uhid='15'");
+  expect(
+    (await createMetricsLoader(linked.source)(filter)).units[0].metrics.G1
+      .value,
+  ).toBe(75);
+});

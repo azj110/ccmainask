@@ -103,7 +103,12 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
       attribution_unknown: 0,
       eligible: 0,
     });
-  expect(byId.unknown).toMatchObject({ attribution_unknown: 1, eligible: 0 });
+  // No proven OP row and no conflict: the DAX flag says ER, with nothing left to be unknown about.
+  expect(byId.unknown).toMatchObject({
+    er_only: 1,
+    attribution_unknown: 0,
+    eligible: 0,
+  });
   for (const id of ["dialysis", "opp"]) expect(byId[id].eligible).toBe(0);
   // Power Query trims/cleans admission doctor; two replacements preserve its exact space rule.
   db.prepare("UPDATE admissions SET doctorname=? WHERE registrationno=?").run(
