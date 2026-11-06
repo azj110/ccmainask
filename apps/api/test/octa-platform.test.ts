@@ -435,17 +435,6 @@ describe("octa platform", () => {
       (await request(a).get("/api/octa/followups").set(as("ceo")).expect(200))
         .body.followups,
     ).toHaveLength(0);
-    await request(a)
-      .post("/api/octa/actions/export-audit")
-      .set(as("uu"))
-      .send({
-        kind: "excel",
-        filename: "x",
-        unitKey: "hitech",
-        page: "compliance",
-        rowCount: 1,
-      })
-      .expect(403);
   });
 
   it("lists scoped recipients and reads every report page", async () => {
@@ -820,17 +809,6 @@ describe("octa platform", () => {
       .send({})
       .expect(403);
     await request(a)
-      .post("/api/octa/actions/export-audit")
-      .set(as("uh"))
-      .send({
-        kind: "excel",
-        filename: "x",
-        page: "p",
-        unitKey: "indore",
-        rowCount: 1,
-      })
-      .expect(403);
-    await request(a)
       .post("/api/octa/reports")
       .set(as("uh"))
       .send({ name: "r", unitKey: "indore", definition: {} })
@@ -1159,7 +1137,7 @@ describe("octa platform", () => {
     ).toBe(502);
   });
 
-  it("export audit + append-only audit", async () => {
+  it("has no client-reported export audit route; audit stays append-only", async () => {
     await request(app())
       .post("/api/octa/actions/export-audit")
       .set(as("uh"))
@@ -1171,7 +1149,8 @@ describe("octa platform", () => {
         filters: { period: "mtd" },
         rowCount: 12,
       })
-      .expect(204);
+      .expect(404);
+    await audit({ actor: "x", action: "a", detail: {} });
     await audit({ actor: "x", action: "a", detail: {} });
     await audit({ actor: "x", action: "a", detail: {} });
     const rows = mem
@@ -1179,10 +1158,6 @@ describe("octa platform", () => {
       .filter((i) => i.pk === "OCTA#AUDIT#2026-11-02");
     expect(rows).toHaveLength(3);
     expect(new Set(rows.map((r) => r.sk)).size).toBe(3);
-    expect(rows.find((r) => r.action === "export")).toMatchObject({
-      actor: "uh",
-      detail: { rowCount: 12 },
-    });
   });
 
   it("follow-up: 2-day nudge to requester, 4-day SLM Head copied, idempotent", async () => {

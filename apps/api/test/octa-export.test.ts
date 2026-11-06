@@ -189,7 +189,7 @@ describe("server source CSV HTTP export", () => {
     for (const extra of [
       { rows: [row] },
       { rowCount: 1 },
-      { format: "xlsx" },
+      { format: "docx" },
       { from: "2026-02-30" },
     ])
       await send({ ...input, ...extra }).expect(400);

@@ -275,16 +275,6 @@ const emailSchema = z.union([
   z.object({ messages: z.array(messageSchema).min(1).max(50) }).strict(),
   messageSchema,
 ]);
-const exportAuditSchema = z
-  .object({
-    kind: z.enum(["excel", "pdf", "csv"]),
-    filename: z.string().max(200),
-    page: z.string().max(64),
-    unitKey: z.string().max(64).optional(),
-    filters: z.record(z.string().max(64), json).default({}),
-    rowCount: z.number().int().nonnegative().max(1_000_000),
-  })
-  .strict();
 const followupSchema = messageSchema
   .extend({
     requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
@@ -980,24 +970,6 @@ export function mountOctaPlatform(
           results,
           ...(unavailable ? { error: "email_transport_unavailable" } : {}),
         });
-    }),
-  );
-  app.post(
-    "/api/octa/actions/export-audit",
-    body,
-    ctx.guarded(async (req, res) => {
-      const w = await who(req, res, { mutation: true, export: true });
-      if (!w) return;
-      const input = parse(exportAuditSchema, req.body, res);
-      if (!input) return;
-      if (
-        !input.unitKey ||
-        !w.profile.unitKeys.includes(input.unitKey) ||
-        !navigation(w.profile, w.profile.pages).pages.includes(input.page)
-      )
-        return forbid(res);
-      await audit({ actor: w.userId, action: "export", detail: input });
-      res.status(204).send();
     }),
   );
   app.get(
