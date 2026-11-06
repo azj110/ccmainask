@@ -1167,7 +1167,7 @@
         break;
       }
     }
-    const series = f.series ? f.series(d) : null;
+    const series = f.series && cfg.TREND_EPS != null ? f.series(d) : null;
     const trend = trendOf(series, f.higherIsBetter, cfg.TREND_EPS);
     const ctx = Object.assign(
       { label: f.label },
@@ -1208,52 +1208,338 @@
     };
   }
 
-  /* ---------------- evaluate (§5,§7) ---------------- */
-  function evaluate(data, overrides, prevStates) {
-    // Production target-only evaluation must never inherit illustrative defaults.
-    if (overrides?.approvedOnly === true) {
-      const target = overrides.COMPLIANCE_TARGET;
-      const valid =
-        typeof target === "number" &&
-        Number.isFinite(target) &&
-        target >= 0 &&
-        target <= 1;
-      const value =
-        Number.isFinite(data.billed) &&
-        data.billed > 0 &&
-        Number.isFinite(data.captured) &&
-        data.captured >= 0 &&
-        data.captured <= data.billed
-          ? data.captured / data.billed
-          : null;
-      const available = valid && value !== null;
-      const below = available && value < target;
-      const rule = {
+  /* ---------------- approved-only evaluation ----------------
+     Production path. A family speaks only when every threshold its bands read
+     was approved by an Admin save; otherwise it stays NEUTRAL and names what is
+     missing. A null input suppresses the rule and raises a data-quality line.
+     D-19 fixes the stale age and D-30 the five queue items: decisions, not targets. */
+  const DECIDED = { T_STALE: 14, PRIORITY_MAX_ITEMS: 5, MIN_DENOMINATOR: 1 };
+  const SVC_PREFIX = "SVC_TARGET_";
+  const APPROVED_TARGET_KEYS = [
+    "COMPLIANCE_TARGET",
+    "COMPLIANCE_RED",
+    "COMPLIANCE_EXCELLENT",
+    "ADVISED_NORM_LOW",
+    "ADVISED_NORM_HIGH",
+    "CONVM_RED",
+    "CONVM_OK",
+    "CONVM_EXCELLENT",
+    "ATTRIB_RED",
+    "ATTRIB_OK",
+    "ATTRIB_EXCELLENT",
+    "OPIP_BAND_LOW",
+    "OPIP_BAND_HIGH",
+    "STALE_RED",
+    "STALE_WARN",
+    "STALE_EXCELLENT",
+    "EST_RED",
+    "EST_WARN",
+    "EST_EXCELLENT",
+    "TAG_RED",
+    "TAG_WARN",
+    "TAG_EXCELLENT",
+    "NA_RED",
+    "NA_WARN",
+    "NA_EXCELLENT",
+    "COACH_RED",
+    "COACH_WARN",
+    "COACH_EVEN",
+    "LOSTC_RED",
+    "LOSTC_WARN",
+    "ORG_WARN",
+    "ORG_EXCELLENT",
+    "LEAK_RED_L",
+    "MISSED_RED_N",
+    "ESTIMATE_SLA_H",
+    "TAGGING_SLA_H",
+    "ESCALATION_AGE",
+    "ER_ORIGIN_DOMINANCE",
+    "AVG_REALISATION_L",
+    "TREND_EPS",
+    "SVC_TARGET_OPP",
+    "SVC_TARGET_PET",
+    "SVC_TARGET_CT",
+    "SVC_TARGET_MRI",
+    "SVC_TARGET_PHARM",
+  ];
+  const isCount = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const isPositive = (v) => isCount(v) && v > 0;
+  const hasRows = (v) => Array.isArray(v) && v.length > 0;
+  const APPROVED_INPUTS = {
+    advisory: (d) => isCount(d.advisedN) && isPositive(d.captured),
+    conversion: (d) =>
+      isPositive(d.advisedN) &&
+      Number.isFinite(d.convPct) &&
+      Number.isFinite(d.rawAdvIPLast),
+    attribution: (d) => isCount(d.trackedAdmits) && isPositive(d.hisAdmits),
+    opipBand: (d) =>
+      Number.isFinite(d.opipWithER) ||
+      (isCount(d.hisAdmits) && isPositive(d.billed)),
+    stale: (d) => isCount(d.staleN) && isPositive(d.pipelineOpenN),
+    estimates: (d) => isCount(d.estimateYes) && isPositive(d.pipelineOpenN),
+    tagging: (d) => hasRows(d.challenges) && isPositive(d.pipelineOpenN),
+    neverCalled: (d) => isCount(d.neverAttN) && isPositive(d.neverAttTotal),
+    recon: (d) =>
+      isCount(d.reconCapNotBilled.n) &&
+      isCount(d.reconCapNotBilled.valueL) &&
+      isCount(d.reconBilledNotCap.n),
+    coaching: (d) => hasRows(d.slmReport) && d.slmReport.length >= 2,
+    lostConc: (d) => isPositive(d.lost.n) && hasRows(d.lost.byDeptSample),
+    effort: (d) =>
+      Number.isFinite(d.inorganicShare) && isPositive(d.neverAttTotal),
+  };
+  const UNUSABLE_TEXT = /NaN|undefined|Infinity|\bnull\b|\{\w+\}/;
+
+  function approvedConfig(overrides) {
+    const cfg = Object.assign({}, DECIDED),
+      svc = {};
+    for (const [key, value] of Object.entries(overrides || {})) {
+      if (key === "SVC_TARGETS" && value && typeof value === "object") {
+        for (const [name, v] of Object.entries(value))
+          if (isCount(v)) svc[name] = v;
+      } else if (isCount(value)) {
+        if (key.startsWith(SVC_PREFIX)) svc[key.slice(SVC_PREFIX.length)] = value;
+        else cfg[key] = value;
+      }
+    }
+    cfg.SVC_TARGETS = svc;
+    return cfg;
+  }
+  /* Every threshold a family's bands read, found by running them against a recorder. */
+  function requiredTargets(family) {
+    const seen = new Set();
+    const probe = new Proxy(
+      {},
+      {
+        get(_, key) {
+          if (key === "SVC_TARGETS")
+            return new Proxy(
+              {},
+              {
+                get(__, name) {
+                  seen.add(SVC_PREFIX + String(name));
+                  return 0;
+                },
+              },
+            );
+          if (typeof key === "string") seen.add(key);
+          return 0;
+        },
+      },
+    );
+    const blank = { reconCapNotBilled: {}, reconBilledNotCap: {} };
+    family.bands(probe).forEach((band) => band.test(NaN, blank));
+    return [...seen];
+  }
+  const finiteOnly = (series) =>
+    Array.isArray(series) ? series.filter(Number.isFinite) : [];
+  function approvedData(data) {
+    const d = Object.assign({}, data);
+    d.rawAdvIPLast = Array.isArray(d.advIPSeries) ? d.advIPSeries.at(-1) : null;
+    d.challenges = Array.isArray(d.challenges) ? d.challenges : [];
+    d.pockets = Array.isArray(d.pockets) ? d.pockets : [];
+    d.deptConv = Array.isArray(d.deptConv) ? d.deptConv : [];
+    d.slmReport = Array.isArray(d.slmReport) ? d.slmReport : [];
+    d.overCaptureRows = Array.isArray(d.overCaptureRows)
+      ? d.overCaptureRows
+      : [];
+    const labels = Array.isArray(d.complianceLabels) ? d.complianceLabels : [];
+    d.complianceLabels = (
+      Array.isArray(d.complianceSeries) ? d.complianceSeries : []
+    )
+      .map((v, i) => (Number.isFinite(v) ? labels[i] : null))
+      .filter((v) => v !== null);
+    d.complianceSeries = finiteOnly(d.complianceSeries);
+    d.advIPSeries = finiteOnly(d.advIPSeries);
+    d.neverAttSeriesPct = finiteOnly(d.neverAttSeriesPct);
+    d.lost = Object.assign({ byDeptSample: [] }, d.lost);
+    d.lost.byDeptSample = d.lost.byDeptSample || [];
+    d.reconCapNotBilled = Object.assign({}, d.reconCapNotBilled);
+    d.reconBilledNotCap = Object.assign({}, d.reconBilledNotCap);
+    return d;
+  }
+  function approvedCompliance(d, cfg, overrides) {
+    const target = overrides?.COMPLIANCE_TARGET;
+    const valid =
+      typeof target === "number" &&
+      Number.isFinite(target) &&
+      target >= 0 &&
+      target <= 1;
+    const value =
+      Number.isFinite(d.billed) &&
+      d.billed > 0 &&
+      Number.isFinite(d.captured) &&
+      d.captured >= 0 &&
+      d.captured <= d.billed
+        ? d.captured / d.billed
+        : null;
+    if (!valid || value === null)
+      return {
+        state: {
+          band: "UNAVAILABLE",
+          data: value === null ? "MISSING" : "OK",
+          missing: valid ? [] : ["COMPLIANCE_TARGET"],
+        },
+        value,
+        rule: null,
+      };
+    const below = value < target;
+    const critical = below && isCount(cfg.COMPLIANCE_RED) && value < cfg.COMPLIANCE_RED;
+    const trend =
+      cfg.TREND_EPS != null
+        ? trendOf(
+            d.complianceSeries.map((x) => x / 100),
+            true,
+            cfg.TREND_EPS,
+          )
+        : "NO_HISTORY";
+    const severity = !below
+      ? "OK"
+      : critical || trend === "WORSENING"
+        ? "RED"
+        : "AMBER";
+    const band = !below ? "OK" : critical ? "CRITICAL" : "WARN";
+    return {
+      state: { band, trend, data: "OK", missing: [] },
+      value,
+      rule: {
         family: "compliance",
-        severity: below ? "AMBER" : "OK",
+        ruleId: "R-LDG-01/R-CMP-01",
+        band,
+        trend,
+        severity,
+        queue: true,
         headline:
           "Capture compliance " +
           fmtPct(value) +
           " vs approved target " +
           fmtPct(target),
+        // Priced in compliance points, never rupees (PRD insight engine).
+        detail: below
+          ? fmtIN(d.billed - d.captured) +
+            " of " +
+            fmtIN(d.billed) +
+            " OPD consultations not captured; " +
+            (Math.round((target - value) * 1000) / 10).toFixed(1) +
+            "% short of target."
+          : "",
+        actions: [
+          { label: "Compliance view →", kind: "view", target: "compliance" },
+        ],
+      },
+    };
+  }
+  function approvedFamily(f, d, m, cfg) {
+    const required = requiredTargets(f);
+    const has = (key) =>
+      key.startsWith(SVC_PREFIX)
+        ? isCount(cfg.SVC_TARGETS[key.slice(SVC_PREFIX.length)])
+        : isCount(cfg[key]);
+    const missing = required.filter((key) => !has(key));
+    if (missing.length) return { state: { band: "NEUTRAL", missing } };
+    const unavailable = () => ({
+      state: { band: "MISSING", data: "MISSING", missing: [] },
+      rule: {
+        family: f.id,
+        ruleId: f.ruleId,
+        band: "MISSING",
+        severity: "DQ",
+        surface: f.surface,
+        headline: f.label + ": Not available — insight suppressed until the source is available.",
         detail: "",
         actions: [],
-      };
-      return {
-        config: overrides,
-        metrics: { compliancePct: value },
-        states: {
-          compliance: {
-            band: available ? (below ? "WARN" : "OK") : "UNAVAILABLE",
-          },
-        },
-        fired: available ? [rule] : [],
-        priorities: below ? [rule] : [],
-        confirmations: [],
-        suppressed: [],
-        version: "approved-targets",
-      };
+      },
+    });
+    const check = APPROVED_INPUTS[f.id];
+    if (check && !check(d)) return unavailable();
+    const read = new Set();
+    const tracked = new Proxy(cfg, {
+      get(target, key) {
+        if (typeof key === "string" && !(key in target)) read.add(key);
+        return target[key];
+      },
+    });
+    let r;
+    try {
+      r = resolveFamily(f, d, m, tracked);
+    } catch {
+      return unavailable();
     }
+    if (r.band === "MISSING" || r.band === "SMALL_N") return unavailable();
+    if (UNUSABLE_TEXT.test(r.headline + " " + r.detail))
+      return read.size
+        ? { state: { band: "NEUTRAL", missing: [...read] } }
+        : unavailable();
+    r.atRiskL = Number.isFinite(r.atRiskL) ? r.atRiskL : 0;
+    return {
+      state: { band: r.band, trend: r.trend, data: r.data, missing: [] },
+      rule: r,
+    };
+  }
+  function evaluateApproved(data, overrides) {
+    const cfg = approvedConfig(overrides);
+    const d = approvedData(data);
+    const m = computeMetrics(d, cfg);
+    if (d.advIPSeries.length < 2) m.advIPStable = false;
+    const compliance = approvedCompliance(d, cfg, overrides);
+    m.compliancePct = compliance.value;
+    const states = { compliance: compliance.state };
+    const fired = compliance.rule ? [compliance.rule] : [];
+    for (const f of FAMILIES) {
+      if (f.id === "compliance") continue;
+      const out = approvedFamily(f, d, m, cfg);
+      states[f.id] = out.state;
+      if (out.rule) fired.push(out.rule);
+    }
+    COMBOS.forEach((x) => {
+      if (!x.when(states, m, d)) return;
+      const headline = x.h(states, m, d);
+      if (UNUSABLE_TEXT.test(headline)) return;
+      fired.push({
+        ruleId: x.id,
+        family: "combo",
+        severity: x.sev,
+        surface: x.surface,
+        headline,
+        detail: "",
+        actions: [],
+        band: "COMBO",
+      });
+    });
+    const byFamily = {};
+    fired
+      .filter((f) => ["RED", "AMBER"].includes(f.severity) && f.queue)
+      .forEach((f) => {
+        f.score = +(
+          SEV_W[f.severity] *
+          Math.log10((f.atRiskL || 0) * 100000 + 1) *
+          TREND_F[f.trend || "FLAT"]
+        ).toFixed(2);
+        byFamily[f.family] = f;
+      });
+    // Severity first: compliance carries no rupee risk, so scores alone would bury it.
+    const priorities = Object.values(byFamily)
+      .sort(
+        (a, b) =>
+          SEV_W[b.severity] - SEV_W[a.severity] || b.score - a.score,
+      )
+      .slice(0, cfg.PRIORITY_MAX_ITEMS);
+    return {
+      config: overrides,
+      metrics: m,
+      states,
+      fired,
+      priorities,
+      confirmations: [],
+      suppressed: [],
+      version: "approved-targets",
+    };
+  }
+
+  /* ---------------- evaluate (§5,§7) ---------------- */
+  function evaluate(data, overrides, prevStates) {
+    // Production evaluation must never inherit illustrative defaults.
+    if (overrides?.approvedOnly === true) return evaluateApproved(data, overrides);
     const cfg = Object.assign({}, DEFAULT_CONFIG, overrides || {});
     const m = computeMetrics(data, cfg);
     const states = {},
@@ -1485,7 +1771,7 @@
       (r) => r[6] === "Never Attempted",
     );
     return {
-      window: "1–4 Jul 2026",
+      window: DB.meta?.window?.label ?? null,
       billed: c.billed,
       captured: c.captured,
       advisedN: c.advised,
@@ -1757,49 +2043,115 @@
   ];
 
   function evaluateGroup(units, overrides) {
-    // Approval of one target does not approve group heuristics or composite scores.
+    // Approval of targets never approves the composite score (U13 stays undecided)
+    // or the group heuristics that have no approved threshold.
     if (
       overrides?.approvedOnly === true ||
       units.some((u) => u.cfg?.approvedOnly === true)
     ) {
-      const cfg = {
-        approvedOnly: true,
-        COMPLIANCE_TARGET:
-          overrides?.approvedOnly === true ? overrides.COMPLIANCE_TARGET : null,
-      };
+      const cfg =
+        overrides?.approvedOnly === true
+          ? Object.assign({}, overrides)
+          : { approvedOnly: true, COMPLIANCE_TARGET: null };
       const U = units.map((u) => {
-        const target =
+        // A unit's own approved set wins; an explicit null never inherits a sibling.
+        const unitCfg =
           u.cfg?.approvedOnly === true
-            ? u.cfg.COMPLIANCE_TARGET
-            : u.cfg?.COMPLIANCE_TARGET === null
-              ? null
-              : cfg.COMPLIANCE_TARGET;
-        const out = evaluate(u.data, {
-          approvedOnly: true,
-          COMPLIANCE_TARGET: target,
-        });
+            ? u.cfg
+            : Object.assign(
+                {},
+                cfg,
+                u.cfg?.COMPLIANCE_TARGET === null
+                  ? { COMPLIANCE_TARGET: null }
+                  : {},
+              );
+        const out = evaluate(u.data, unitCfg);
         return {
           name: u.name,
           live: !!u.live,
           data: u.data,
+          cfg: unitCfg,
           out,
           metrics: out.metrics,
           states: out.states,
           score: null,
-          redN: 0,
-          amberN: out.priorities.length,
+          redN: out.priorities.filter((p) => p.severity === "RED").length,
+          amberN: out.priorities.filter((p) => p.severity === "AMBER").length,
         };
       });
-      const priorities = U.flatMap((u) =>
-        u.out.priorities.map((p) =>
-          Object.assign({ unit: u.name, live: u.live }, p),
-        ),
+      const groupFired = [];
+      const everyUnit = (key) =>
+        U.length > 0 && U.every((u) => isCount(u.cfg[key]));
+      // Each unit is compared with its own approved target, so heterogeneous
+      // targets never pool; the headline names a floor only when they agree.
+      const floors = new Set(U.map((u) => u.cfg.COMPLIANCE_TARGET));
+      if (everyUnit("COMPLIANCE_TARGET")) {
+        const below = U.filter(
+          (u) =>
+            u.metrics.compliancePct !== null &&
+            u.metrics.compliancePct < u.cfg.COMPLIANCE_TARGET,
+        );
+        if (below.length >= 3)
+          groupFired.push({
+            ruleId: "G-01",
+            family: "group-G-01",
+            unit: "GROUP",
+            severity: "RED",
+            headline:
+              below.length +
+              " of " +
+              U.length +
+              " units below their approved capture target" +
+              (floors.size === 1
+                ? " of " + fmtPct(U[0].cfg.COMPLIANCE_TARGET)
+                : "") +
+              " — run capture as a group programme",
+            detail:
+              "Below target: " +
+              below.map((u) => u.name).join(", ") +
+              ". " +
+              fmtIN(
+                below.reduce((a, u) => a + (u.data.billed - u.data.captured), 0),
+              ) +
+              " OPD consultations not captured this window.",
+            actions: [],
+          });
+      }
+      if (everyUnit("ADVISED_NORM_LOW")) {
+        const low = U.filter(
+          (u) =>
+            Number.isFinite(u.metrics.advisedPct) &&
+            u.metrics.advisedPct < u.cfg.ADVISED_NORM_LOW,
+        );
+        if (low.length > U.length / 2)
+          groupFired.push({
+            ruleId: "G-04",
+            family: "group-G-04",
+            unit: "GROUP",
+            severity: "AMBER",
+            headline:
+              "Advised % below the approved norm at " +
+              low.length +
+              " of " +
+              U.length +
+              " units",
+            detail: "Below norm: " + low.map((u) => u.name).join(", ") + ".",
+            actions: [],
+          });
+      }
+      const unitItems = U.flatMap((u) =>
+        u.out.priorities
+          .slice(0, 2)
+          .map((p) => Object.assign({ unit: u.name, live: u.live }, p)),
       );
+      const priorities = [...groupFired, ...unitItems]
+        .sort((a, b) => SEV_W[b.severity] - SEV_W[a.severity])
+        .slice(0, DECIDED.PRIORITY_MAX_ITEMS);
       return {
         config: cfg,
         units: U,
         aggregates: {},
-        groupFired: [],
+        groupFired,
         priorities,
         version: "approved-targets",
       };
@@ -1902,6 +2254,7 @@
     evaluateGroup,
     healthScore,
     computeMetrics,
+    APPROVED_TARGET_KEYS,
     fromDashboardDB,
     FAMILIES,
     COMBOS,

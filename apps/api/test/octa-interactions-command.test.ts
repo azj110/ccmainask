@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { approve, bootApp } from "./octa-interactions-harness.js";
+
+describe("Command Center sections (PRD D.1)", () => {
+  it("emits every section in PRD order", () => {
+    const { run, node } = bootApp();
+    run("renderCommand()");
+    const html = node("view-command").innerHTML as string;
+    const at = [
+      'class="kgrid"',
+      'id="pri-queue"',
+      'id="cmd-insights"',
+      'id="cmd-diag"',
+      'id="cmd-compliance-visual"',
+      'id="insight-grid"',
+      'id="cmd-focus"',
+      'class="cmd-mom-wrap"',
+    ].map((mark) => {
+      const position = html.indexOf(mark);
+      expect(position, mark).toBeGreaterThan(-1);
+      return position;
+    });
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  });
+
+  it("stays neutral and says so with no approved targets", () => {
+    const { run, node } = bootApp();
+    run("renderCommand()");
+    expect(
+      String(node("pri-queue").innerHTML) +
+        String(node("pri-queue").textContent),
+    ).toMatch(/no approved targets/i);
+    expect(node("view-command").innerHTML).not.toContain("sev-red");
+    expect(node("view-command").innerHTML).not.toContain("sev-amber");
+  });
+
+  it("drives the queue and insights from approved targets only", () => {
+    const { run, node } = bootApp((p) =>
+      approve(p, {
+        COMPLIANCE_TARGET: 0.95,
+        STALE_RED: 0.3,
+        STALE_WARN: 0.2,
+        STALE_EXCELLENT: 0.05,
+      }),
+    );
+    run("renderCommand()");
+    const queue = node("pri-queue").innerHTML as string;
+    expect(queue).toMatch(/Capture compliance/);
+    expect(queue).toMatch(/sev-red|sev-amber/);
+    expect(queue).toMatch(/stale/i);
+    expect(queue).toContain("go(&#39;compliance&#39;)");
+    const insights = node("cmd-insights").innerHTML as string;
+    // No approved advised norm in this payload, so that family does not speak.
+    expect(queue + insights).not.toMatch(/advisory marking/i);
+  });
+
+  it("lists every rule family's state in the diagnostic panel", () => {
+    const { run, node } = bootApp((p) =>
+      approve(p, { COMPLIANCE_TARGET: 0.95 }),
+    );
+    run("renderCommand()");
+    const diag = node("cmd-diag").innerHTML as string;
+    expect(diag).toContain("Prescription capture compliance");
+    expect(diag).toMatch(/Target not configured/);
+  });
+
+  it("group view evaluates per-unit approved targets", () => {
+    const { run } = bootApp((p) => approve(p, { COMPLIANCE_TARGET: 0.95 }));
+    const group = run("GROUP_CACHE=null; getGroup()");
+    expect(group.version).toBe("approved-targets");
+    expect(group.priorities.length).toBe(1);
+    expect(group.priorities[0].family).toBe("compliance");
+    expect(group.units[0].score).toBeNull();
+  });
+
+  it("group view stays unavailable with no approval", () => {
+    const { run } = bootApp();
+    const group = run("GROUP_CACHE=null; getGroup()");
+    expect(group.priorities.length).toBe(0);
+    expect(group.units[0].score).toBeNull();
+  });
+
+  it("offers Pipeline, SLM and Reports routes to leadership", () => {
+    const { run, node } = bootApp();
+    run("renderCommand()");
+    const html = node("view-command").innerHTML as string;
+    for (const view of ["pipeline", "slm", "reports"])
+      expect(html).toContain(`go(&#39;${view}&#39;)`);
+  });
+});

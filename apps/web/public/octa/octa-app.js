@@ -680,10 +680,48 @@ function renderCommand() {
   <div class="sec-title" style="margin-top:16px"><h2><span class="unit-scope-name">${ACTIVE_UNIT}</span> — unit vitals</h2><div class="rule"></div><span class="mtd-tag" title="Unless a different date range is selected, all figures are Month-to-Date">MTD by default</span></div>
   <div class="kgrid" style="grid-template-columns:repeat(4,1fr)">${cards}${olderOpenCard(P.units[ACTIVE_UNIT]?.ruleInput?.olderOpenN)}${configurationReferences(P.scope.units.filter((u) => u.name === ACTIVE_UNIT))}</div>
 
-  <div class="cmd-mom-wrap" style="margin-top:22px">${cmdMomTabs()}<div id="cmd-mom-body">${cmdMomBody()}</div></div>
+  <div class="cmd-routes" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px">${commandRoutes()}</div>
+
+  <div class="sec-title" style="margin-top:22px"><h2>Priorities</h2><div class="rule"></div><span class="note">live \u00B7 clears itself as the number moves</span></div>
+  <div class="card" id="pri-queue"></div>
+
+  <div class="sec-title" style="margin-top:22px"><h2>Insights</h2><div class="rule"></div></div>
+  <div id="cmd-insights"></div>
+
+  <div class="sec-title" style="margin-top:22px"><h2>Diagnostics</h2><div class="rule"></div><span class="note">rule families evaluated against approved targets only</span></div>
+  <div id="cmd-diag"></div>
+
+  <div class="sec-title" style="margin-top:22px"><h2>Compliance</h2><div class="rule"></div></div>
+  <div id="cmd-compliance-visual">${diagPanel("compliance")}</div>
+
+  <div class="sec-title" style="margin-top:22px"><h2>Capacity gap</h2><div class="rule"></div><span class="note">priced against the approved capture target only</span></div>
+  <div class="insight-grid" id="insight-grid"></div>
 
   <div class="sec-title" style="margin-top:22px"><h2>Top 3 specialties to focus on</h2><div class="rule"></div><span class="note">\u25B8 ranked by unit impact \u00B7 open a specialty for its two biggest doctors</span></div>
-  ${focusSection()}`;
+  <div id="cmd-focus">${focusSection()}</div>
+
+  <div class="cmd-mom-wrap" style="margin-top:22px">${cmdMomTabs()}<div id="cmd-mom-body">${cmdMomBody()}</div></div>`;
+  buildPriorities();
+  buildDiagnostics();
+  buildInsightCharts();
+}
+/* Leadership has no tab row (PRD): these are its routes to the core pages. */
+function commandRoutes() {
+  return [
+    ["pipeline", "Pipeline"],
+    ["slm", "SLM Performance"],
+    ["reports", "Reports"],
+  ]
+    .filter(([view]) => window.OCTA?.permitted?.(view) !== false)
+    .map(
+      ([view, label]) =>
+        '<button type="button" class="mx-action" onclick="' +
+        octaAction("go('" + view + "')") +
+        '">' +
+        label +
+        " \u2192</button>",
+    )
+    .join("");
 }
 
 /* ===== INSIGHT CHARTS (chart-forward, minimal text) ===== */
@@ -1269,7 +1307,7 @@ function buildInsightCharts() {
   // 3. Pipeline — split into surgical & medical lead cards, each with its own send action
   const pipeCard =
     '<div class="ins-card"><div class="ins-hd"><div class="ins-title">Pipeline Health</div>' +
-    '<div class="ins-hd-right"><span class="ins-tag warn">Watch</span>' +
+    '<div class="ins-hd-right"><span class="ins-tag">As on today</span>' +
     ownerTag("pipeline") +
     "</div></div>" +
     '<div class="ins-sub">Pipeline as on ' +
@@ -1289,7 +1327,7 @@ function buildInsightCharts() {
   const data = ag.worst
     .map((w) => w.pct)
     .concat([ag.orgAvg, ag.best ? ag.best.pct : null]);
-  const cols = ag.worst.map(() => "#C0503F").concat(["#C9853A", "#3F8E70"]);
+  const cols = ag.worst.map(() => "#31509E").concat(["#5D5A4E", "#5D5A4E"]);
   makeChart("ins-advgap", {
     type: "bar",
     data: {
@@ -1318,11 +1356,126 @@ function buildInsightCharts() {
   });
 }
 
+/* Approved thresholds for a unit. A pooled view needs the same approved value in
+   every unit, otherwise that key is unset and its family stays neutral. */
+function approvedRuleConfig(unitName) {
+  const listed = P.scope.units.filter((u) => u.name === unitName);
+  const units = listed.length ? listed : P.scope.units;
+  const read = (u) =>
+    P.config.effective?.[u.unitId]?.["command-center"]?.targets || {};
+  const cfg = { approvedOnly: true };
+  const keys = new Set(units.flatMap((u) => Object.keys(read(u))));
+  keys.forEach((key) => {
+    const values = units.map((u) => read(u)[key]);
+    if (
+      values.every(
+        (v) =>
+          v?.approval === "approved" &&
+          Number.isFinite(v.value) &&
+          v.value === values[0].value,
+      )
+    )
+      cfg[key] = values[0].value;
+  });
+  return cfg;
+}
+function unitRuleData(unitName) {
+  const unit = P.units[unitName];
+  const input = unit?.ruleInput || {};
+  const card = unit?.cmdKpis?.find((k) => k.key === "compliance");
+  return Number.isFinite(card?.denominator) && Number.isFinite(card?.numerator)
+    ? { ...input, billed: card.denominator, captured: card.numerator }
+    : input;
+}
+function unitRuleResult(unitName) {
+  if (typeof OCTARules === "undefined") return null;
+  return OCTARules.evaluate(unitRuleData(unitName), approvedRuleConfig(unitName));
+}
+function ruleActionLinks(rule) {
+  return (rule.actions || [])
+    .map((a) => {
+      const handler = octaAction(
+        (a.kind === "view" ? "go" : "openModal") + "('" + a.target + "')",
+      );
+      return handler
+        ? '<span class="q-link" onclick="' +
+            handler +
+            '">' +
+            octaText(a.label) +
+            "</span>"
+        : "";
+    })
+    .filter(Boolean)
+    .join(" &nbsp; ");
+}
+const RULE_ROW_SEV = { RED: "bad", AMBER: "warn", GOOD: "good", OK: "good" };
+function ruleInsightRows(res) {
+  const queued = new Set(res.priorities);
+  return res.fired
+    .filter((r) => !queued.has(r))
+    .map(
+      (r) =>
+        '<div class="cmd-ins-row ' +
+        (RULE_ROW_SEV[r.severity] || "neutral") +
+        '"><div class="cmd-ins-k">' +
+        octaText(r.severity === "DQ" ? "Data" : r.family) +
+        '</div><div class="cmd-ins-t">' +
+        octaText(r.headline) +
+        (r.detail ? "<small>" + octaText(r.detail) + "</small>" : "") +
+        '</div><div class="cmd-ins-go">' +
+        ruleActionLinks(r) +
+        "</div></div>",
+    )
+    .join("");
+}
+function ruleBandLabel(state) {
+  if (!state || ["NEUTRAL", "UNAVAILABLE"].includes(state.band))
+    return state?.data === "MISSING" && !state.missing?.length
+      ? "Not available"
+      : "Target not configured";
+  return state.band === "MISSING" ? "Not available" : state.band;
+}
+function ruleDiagnostics(res) {
+  if (typeof OCTARules === "undefined") return "";
+  return (
+    '<div class="tbl-wrap"><table><thead><tr><th style="text-align:left">Rule family</th><th>State</th><th>Trend</th><th style="text-align:left">Needs</th></tr></thead><tbody>' +
+    OCTARules.FAMILIES.map((f) => {
+      const state = res?.states?.[f.id];
+      return (
+        '<tr><td style="text-align:left">' +
+        octaText(f.label) +
+        "</td><td>" +
+        octaText(ruleBandLabel(state)) +
+        "</td><td>" +
+        octaText(
+          !state?.trend || state.trend === "NO_HISTORY" ? "—" : state.trend,
+        ) +
+        '</td><td style="text-align:left">' +
+        octaText((state?.missing || []).join(", ") || "—") +
+        "</td></tr>"
+      );
+    }).join("") +
+    "</tbody></table></div>"
+  );
+}
+function buildDiagnostics() {
+  const el = document.getElementById("cmd-diag");
+  if (!el) return;
+  el.innerHTML =
+    ruleDiagnostics(
+      P.config.targetApproved === true ? unitRuleResult(ACTIVE_UNIT) : null,
+    ) + (Object.keys(DIAG_DATA || {}).length ? diagPanel("opip") : "");
+}
 function buildPriorities() {
   const el = document.getElementById("pri-queue");
   if (!el) return;
+  const insights = document.getElementById("cmd-insights");
+  // Without approval the engine is never invoked: nothing to evaluate against.
   if (P.config.targetApproved !== true) {
     el.textContent = "Priorities unavailable — no approved targets";
+    if (insights)
+      insights.innerHTML =
+        '<div class="note">Insights unavailable — no approved targets</div>';
     return;
   }
   if (typeof OCTARules === "undefined") {
@@ -1330,56 +1483,39 @@ function buildPriorities() {
       '<div class="q-d">Rule engine unavailable in this viewer.</div>';
     return;
   }
-  const unitId = P.scope.units.find((u) => u.name === ACTIVE_UNIT)?.unitId;
-  const target =
-    P.config.effective?.[unitId]?.["command-center"]?.targets.COMPLIANCE_TARGET;
-  const card = P.units[ACTIVE_UNIT].cmdKpis?.find(
-    (k) => k.key === "compliance",
-  );
-  const res = OCTARules.evaluate(
-    { billed: card?.denominator, captured: card?.numerator },
-    {
-      approvedOnly: true,
-      COMPLIANCE_TARGET: target?.approval === "approved" ? target.value : null,
-    },
-  );
-  let out = "";
-  res.priorities.forEach(function (p, i) {
+  const res = unitRuleResult(ACTIVE_UNIT);
+  let out = res.priorities.length
+    ? ""
+    : '<div class="q-d">Nothing is breaching an approved target.</div>';
+  res.priorities.forEach((p, i) => {
     const sev = p.severity === "RED" ? "sev-red" : "sev-amber";
-    let links = "";
-    p.actions.forEach(function (a, j) {
-      const fn =
-        a.kind === "view"
-          ? "go('" + a.target + "')"
-          : "openModal('" + a.target + "')";
-      links +=
-        (j ? " &nbsp; " : "") +
-        '<span class="q-link" onclick="' +
-        octaAction(fn) +
-        '">' +
-        octaText(a.label) +
-        "</span>";
-    });
     out +=
       '<div class="q-item ' +
       sev +
       '"><div class="q-num">' +
       (i + 1) +
       '</div><div class="q-body"><div class="q-t">' +
-      p.headline +
+      octaText(p.headline) +
       '</div><div class="q-d">' +
-      p.detail +
+      octaText(p.detail) +
       "</div>" +
-      links +
+      ruleActionLinks(p) +
       "</div></div>";
   });
   out +=
-    '<div style="margin-top:12px;padding-top:10px;border-top:1px dotted var(--hairline);font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:var(--slate2)">OCTA Rule Engine v' +
-    res.version +
+    '<div style="margin-top:12px;padding-top:10px;border-top:1px dotted var(--hairline);font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:var(--slate2)">OCTA Rule Engine · ' +
+    octaText(res.version) +
     " · " +
     res.fired.length +
     " rules fired</div>";
   el.innerHTML = out;
+  if (insights) {
+    const rows =
+      ruleInsightRows(res) +
+      (Object.keys(DIAG_DATA || {}).length ? cmdInsightRows() : "");
+    insights.innerHTML =
+      rows || '<div class="note">No further insight on the current data.</div>';
+  }
 }
 
 /* ---------------- COMPLIANCE ---------------- */
@@ -4113,20 +4249,32 @@ let ACTIVE_CLUSTER = P.scope.homeCluster || ""; // which cluster the Cluster-Hea
 let GROUP_CACHE = null;
 function getGroup() {
   if (!GROUP_CACHE) {
-    // Never the rule engine's default thresholds: approved targets only.
+    const units = buildGroup();
+    const inputs = units.map((u) => ({
+      name: u.name,
+      data: unitRuleData(u.name),
+      cfg: approvedRuleConfig(u.name),
+    }));
+    // Never the rule engine's default thresholds: only units holding approved targets.
+    const evaluated =
+      typeof OCTARules !== "undefined" &&
+      inputs.some((u) => Object.keys(u.cfg).length > 1)
+        ? OCTARules.evaluateGroup(inputs, { approvedOnly: true })
+        : null;
     GROUP_CACHE = {
-      units: buildGroup().map((u) => ({
+      units: units.map((u, i) => ({
         ...u,
         score: null,
         metrics: {
           compliancePct: matrixActual(u, "compliance"),
           advisedPct: matrixActual(u, "advised"),
         },
+        states: evaluated?.units?.[i]?.states ?? {},
       })),
       aggregates: {},
-      priorities: [],
-      groupFired: [],
-      version: "unavailable",
+      priorities: evaluated?.priorities ?? [],
+      groupFired: evaluated?.groupFired ?? [],
+      version: evaluated?.version ?? "unavailable",
     };
   }
   return GROUP_CACHE;
