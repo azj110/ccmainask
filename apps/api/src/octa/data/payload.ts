@@ -268,22 +268,25 @@ export function buildPayload(
     );
   const empty = () => ({ metrics: {}, facts: {} }) as Result["units"][number];
   const scorecard = (keys: string[]) => {
-    const aggregate = (rows: Result["units"]) => {
-      const selected = select(rows, keys);
-      return selected.length === 1 ? selected[0] : poolMetrics(selected);
+    const aggregate = (rows: Result["units"], eligible = keys) => {
+      if (!eligible.length) return empty();
+      const selected = select(rows, eligible);
+      return selected.length === 1 ? selected[0]! : poolMetrics(selected);
     };
     const current = aggregate(result.units);
     const monthly =
-      result.periods?.months.map((p) => aggregate(p.units)) ??
-      Array.from(
-        { length: 13 },
-        () => ({ metrics: {} }) as Result["units"][number],
-      );
+      result.periods?.months.map((p) => p.units) ??
+      Array.from({ length: 13 }, () => [] as Result["units"]);
     const previous =
       period === "off"
         ? undefined
         : result.periods?.previous[period as "MoM" | "QoQ" | "YoY"];
-    const prior = previous ? aggregate(previous.units) : undefined;
+    // A capability-gated service pools eligible units only, so a unit without
+    // the service cannot dilute the denominator (addendum OQ1).
+    const eligible = (card: Card) =>
+      card.capability
+        ? keys.filter((key) => capable(key, card.capability!))
+        : keys;
     const kpiSeries = Object.fromEntries(
       SCORECARDS.map((card) => [
         card.key,
@@ -306,13 +309,26 @@ export function buildPayload(
         previousValue: previous
           ? cardValue(aggregate(previous.units, eligible(card)), card)
           : null,
-      targetApproved: key === "compliance" && approvedTarget(keys) !== null,
-      statusBands: bandsFor(keys),
-      nav: `goService('${key}')`,
-      status: current.metrics[id]?.status ?? "source_unavailable",
-      numerator: current.metrics[id]?.numerator ?? null,
-      denominator: current.metrics[id]?.denominator ?? null,
-    }));
+        comparisonLabel: previous ? `${previous.from} – ${previous.to}` : null,
+        target:
+          card.key === "compliance" && approvedTarget(keys) !== null
+            ? approvedTarget(keys)! * 100
+            : null,
+        targetApproved:
+          card.key === "compliance" && approvedTarget(keys) !== null,
+        statusBands: bandsFor(keys),
+        nav: `goService('${card.key}')`,
+        status:
+          metric?.status ??
+          (value !== null ? "available" : "source_unavailable"),
+        reason:
+          value === null
+            ? (card.blocked ?? metric?.reason ?? NOT_AVAILABLE)
+            : null,
+        numerator: metric?.numerator ?? null,
+        denominator: metric?.denominator ?? null,
+      };
+    });
     const matrix = Object.fromEntries(
       SCORECARDS.map((card) => {
         const value = cmdKpis.find((c) => c.key === card.key)!.currentValue;
@@ -411,6 +427,12 @@ export function buildPayload(
     opipNoER: unavailableSeries(),
   };
   const ageBuckets = pipelineAgeBuckets(f);
+  const moveHospital = Array.isArray(home.metrics.U11?.value)
+    ? ((home.metrics.U11.value as { reason: string; count: number }[]).find(
+        (r) => r.reason === "Move to Another Hospital",
+      )?.count ?? 0)
+    : null;
+  const pipelineSnapshot = get("pipeline");
   const clusters = CLUSTERS.map((c) => ({
     name: c.label,
     units: result.units
@@ -422,38 +444,27 @@ export function buildPayload(
     reason:
       "Dataset not implemented or source mapping not validated; empty arrays are not confirmed zero counts",
   };
+  // Sections a page loads lazily (see sections.ts) are not listed: "not loaded
+  // yet" and "not available" differ, and listing slm/reports here blocks the page.
   const missingSections = [
     ...(!result.periods ? ["trends", "cmdMom"] : []),
-    ...(home.metrics.U12?.status !== "available" ? ["departmentTables"] : []),
-    "coordinators",
-    "emrOctaSplit",
-  const moveHospital = Array.isArray(home.metrics.U11?.value)
-    ? ((home.metrics.U11.value as { reason: string; count: number }[]).find(
-        (r) => r.reason === "Move to Another Hospital",
-      )?.count ?? 0)
-    : null;
-  const pipelineSnapshot = get("pipeline");
     "reconciliation",
     ...(ageBuckets.some(([, count]) => count === null)
       ? ["pipelineAgeBuckets"]
       : []),
-    "pipelineAssignments",
-    "pipelineEstimates",
-    "pipelineChallenges",
-    "slm",
+    "slmCallCoverage",
+    "slmConverted",
     "focus",
     "diag",
-    ...(home.metrics.U12?.status !== "available" ? ["advised"] : []),
     "opp",
     "linac",
     "deptEcon",
     "metricOwners",
     "metricInsights",
-    "reports",
+    "reportsMom",
     "config",
     "settings",
     "targets",
-    "serviceCapabilities",
     "contacts",
   ];
   const normalizedMetrics = Object.fromEntries(
@@ -580,8 +591,9 @@ export function buildPayload(
     scope: {
       homeUnit: home.label,
       homeCluster:
-        CLUSTERS.find((c) => c.key === UNIT_BY_KEY.get(home.key)?.cluster)
-          ?.label ?? null,
+        CLUSTERS.find(
+          (c) => c.key === UNIT_BY_KEY.get(filter.unitKeys[0]!)?.cluster,
+        )?.label ?? null,
       clusters,
       units: result.units.map((u) => ({
         name: u.label,
@@ -603,7 +615,11 @@ export function buildPayload(
         rate: val(home, "U4"),
         depts: [],
         coordinators: [],
-        coordTotal: { billed: null, captured: null, rate: null },
+        coordTotal: {
+          billed: get("conversionBilled"),
+          captured: get("captured"),
+          rate: val(home, "U4"),
+        },
         emrOctaSplit: { octa: null, emr: null },
         deptDoctors: {},
         trend: {
@@ -701,14 +717,21 @@ export function buildPayload(
           // Pipeline is an as-on-today snapshot; a share of a dated advised
           // cohort would mix windows, so no percentage is derived.
           pipePct: null,
-          pipeVal: null,
+          pipeVal: get("pipelineValueL"),
         },
         monthly: {
           labels: monthLabels,
-          rxCapture: unavailableSeries(),
-          advIP: unavailableSeries(),
+          rxCapture: homeScorecard.kpiSeries.compliance!,
+          advIP:
+            filter.base === "advised"
+              ? homeScorecard.kpiSeries.opip!
+              : unavailableSeries(),
           opipER: unavailableSeries(),
-          opipNoER: unavailableSeries(),
+          // U1 on OP base excludes ER-only admissions (PBI page filter).
+          opipNoER:
+            filter.base === "op"
+              ? homeScorecard.kpiSeries.opip!
+              : unavailableSeries(),
         },
         callCoverage: {
           labels: monthLabels,
@@ -756,7 +779,6 @@ export function buildPayload(
           homeScorecard.kpiSeries.ct,
         ],
       ],
-      CT: [["CT conversion", scorecard([home.key]).kpiSeries.ct]],
     },
     focus: {
       compliance: {

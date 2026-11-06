@@ -26,6 +26,11 @@ const date = z
   .refine(
     (s) =>
       Number.isFinite(Date.parse(s)) &&
+import {
+  loadSection,
+  SECTION_PAGES,
+  type SectionPage,
+} from "./data/sections.js";
       new Date(s).toISOString().slice(0, 10) === s,
   );
 const fields = {
@@ -69,9 +74,13 @@ const kinds = new Set([
 
 /** All source reads are session scoped and audit-gated; query values never grant access. */
 export function mountOctaData(app: express.Express, ctx: OctaContext): void {
-  for (const mode of ["payload", "doctor", "drill"] as const) {
+  for (const mode of ["payload", "doctor", "drill", "section"] as const) {
     const path =
-      mode === "drill" ? "/api/octa/drill/:kind" : `/api/octa/${mode}`;
+      mode === "drill"
+        ? "/api/octa/drill/:kind"
+        : mode === "section"
+          ? "/api/octa/section/:section"
+          : `/api/octa/${mode}`;
     app.get(
       path,
       ctx.guarded(async (req, res) => {
@@ -166,7 +175,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             ? "doctor"
             : mode === "drill"
               ? drillPage[kind]!
-              : undefined;
+              : mode === "section"
+                ? section
+                : undefined;
         if (!pages.length || (requiredPage && !pages.includes(requiredPage))) {
           res.status(403).json({ error: "page_scope_denied" });
           return;
@@ -243,6 +254,15 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           await requestWait(() =>
             audit({
               actor: session.principal.userId,
+        const detailLevel = "detail" in q ? q.detail : "full";
+        const section = String(req.params.section ?? "");
+        if (
+          mode === "section" &&
+          !SECTION_PAGES.includes(section as SectionPage)
+        ) {
+          res.status(400).json({ error: "invalid_section" });
+          return;
+        }
               action: "octa.drill.result",
               detail: {
                 ...detail,
@@ -282,6 +302,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             loadMetrics(filter, mode === "payload"),
           );
         } catch {
+        // Page tables are unit-wide; a doctor's scope is his own patients only.
+        if (mode === "section" && profile.role === "doctor") {
+          res.status(403).json({ error: "page_scope_denied" });
+          return;
+        }
           res.status(503).json({ error: "source_unavailable" });
           return;
         }
@@ -343,3 +368,26 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
     );
   }
 }
+        if (mode === "section") {
+          let body;
+          try {
+            body = await requestWait(() =>
+              loadSection(section as SectionPage, {
+                ...filter,
+                unitKeys: sourceUnits,
+              }),
+            );
+          } catch {
+            res.json({
+              schemaVersion: "v21.1",
+              section,
+              status: "source_unavailable",
+              patch: {},
+              available: [],
+              unavailable: { [section]: "Source not available" },
+            });
+            return;
+          }
+          res.json(body);
+          return;
+        }

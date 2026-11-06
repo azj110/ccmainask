@@ -38,6 +38,9 @@ const PAGE_NUMBERS: Record<string, string[]> = {
     "db.compliance.billed",
     "db.compliance.captured",
     "db.compliance.rate",
+    ...["billed", "captured", "rate"].map(
+      (k) => `db.compliance.coordTotal.${k}`,
+    ),
   ],
   conversion: [
     ...[
@@ -69,9 +72,6 @@ const PAGE_NUMBERS: Record<string, string[]> = {
     "db.pipeline.estimate.no",
     ...["vol", "valLacs", "avgAge"].map((k) => `db.pipeline.slmTotal.${k}`),
   ],
-  advised: ["captured", "advised", "fulfilled"].map(
-    (k) => `advised.detail.opip.funnel.${k}`,
-  ),
   slm: [
     ...[
       "captured",
@@ -86,6 +86,9 @@ const PAGE_NUMBERS: Record<string, string[]> = {
       "pipeVal",
     ].map((k) => `db.slm.cards.${k}`),
   ],
+  advised: ["captured", "advised", "fulfilled"].map(
+    (k) => `advised.detail.opip.funnel.${k}`,
+  ),
 };
 
 function copyNumber(from: object, to: object, path: string): boolean {
@@ -155,6 +158,8 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     today,
   );
   shell.config = full.config;
+  // Capability labels only, governed by configuration; cards hide on these.
+  shell.scope.units = full.scope.units;
   shell.meta.metrics = {};
   shell.focus = {} as typeof shell.focus;
   let available = false;
@@ -172,8 +177,6 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
   }
   for (const [name, unit] of Object.entries(shell.units)) {
     const source = full.units[name]!;
-  // Capability labels only, governed by configuration; cards hide on these.
-  shell.scope.units = full.scope.units;
     unit.metrics = {};
     if (pages.includes("command-center")) {
       // Command Center reads these inputs without detail-page access; its
@@ -235,6 +238,8 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       card.targetApproved = original.targetApproved === true;
       card.target = card.targetApproved ? original.target : null;
       card.statusBands = original.statusBands;
+      card.reason =
+        typeof original.reason === "string" ? original.reason : null;
       card.status = ["available", "no-data", "partial", "rolled-up"].includes(
         original.status,
       )
@@ -252,8 +257,6 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
         "denominator",
       ])
         available = copyNumber(original, card, key) || available;
-      card.reason =
-        typeof original.reason === "string" ? original.reason : null;
       card.series = (source.kpiSeries[card.key] ?? []).map((n) =>
         typeof n === "number" && Number.isFinite(n) ? n : null,
       );
@@ -320,12 +323,12 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     shell.db.compliance.trend.capture = series(
       full.db.compliance.trend.capture,
     );
-  if (pages.includes("conversion")) {
-    for (const key of ["advIP", "opipER", "opipNoER"] as const)
-      shell.db.conversion.trend[key] = series(full.db.conversion.trend[key]);
   if (pages.includes("slm"))
     for (const key of ["rxCapture", "advIP", "opipER", "opipNoER"] as const)
       shell.db.slm.monthly[key] = series(full.db.slm.monthly[key]);
+  if (pages.includes("conversion")) {
+    for (const key of ["advIP", "opipER", "opipNoER"] as const)
+      shell.db.conversion.trend[key] = series(full.db.conversion.trend[key]);
   }
   if (pages.includes("advised")) {
     shell.advised.detail.opip.deptDoc = rows(
@@ -334,13 +337,18 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       2,
     );
     shell.advised.detail.opip.trend = series(full.advised.detail.opip.trend);
+    // Generated from the scorecards: labels, statuses and numeric series only.
+    shell.advised.services = full.advised.services.map((service) => ({
+      ...service,
+      series: series(service.series),
+    }));
     if (full.advised.detail.opip.status === "available") {
       shell.advised.detail.opip.status = "available";
     }
   }
-  shell.meta.sourceStatus = available ? "partial" : "source_unavailable";
-  return shell;
-}
   // Reports has no core figures: its tables load on demand, so read the source state.
   if (pages.includes("reports"))
     available = available || full.meta.sourceStatus === "partial";
+  shell.meta.sourceStatus = available ? "partial" : "source_unavailable";
+  return shell;
+}

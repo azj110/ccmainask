@@ -222,6 +222,96 @@
         throw new Error("Payload scope mismatch");
     return p;
   }
+  // Trend history arrives after first paint so a slow read never holds the page.
+  const pendingFull = new WeakMap();
+  const sections = new WeakMap();
+  const SECTION_VIEWS = [
+    "compliance",
+    "conversion",
+    "advised",
+    "pipeline",
+    "slm",
+    "reports",
+  ];
+  function merge(target, patch) {
+    for (const [key, value] of Object.entries(patch)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        target[key] &&
+        typeof target[key] === "object" &&
+        !Array.isArray(target[key])
+      )
+        merge(target[key], value);
+      else target[key] = value;
+    }
+  }
+  function applySection(target, result) {
+    target.meta.unavailable = target.meta.unavailable || {};
+    for (const key of result.available || [])
+      delete target.meta.unavailable[key];
+    for (const [key, reason] of Object.entries(result.unavailable || {}))
+      target.meta.unavailable[key] = { status: "source_unavailable", reason };
+    merge(target, result.patch || {});
+  }
+  // One page's tables, on demand. A failure marks only that page's section.
+  async function loadViewSection(view) {
+    const p = payload;
+    if (!p || !SECTION_VIEWS.includes(view) || !permitted(view)) return;
+    if (
+      p.meta.detail === "shell" ||
+      p.meta.sourceStatus === "source_unavailable"
+    )
+      return;
+    const loaded = sections.get(p) || new Map();
+    sections.set(p, loaded);
+    if (loaded.has(view)) return;
+    loaded.set(view, null);
+    const id = generation;
+    let result;
+    try {
+      const q = filterQuery(window.OCTA_RENDER.filters());
+      result = await request(api + "/section/" + view + "?" + q);
+      validate({ ...p, sectionCheck: result });
+    } catch (e) {
+      if (e.status === 401) return;
+      result = {
+        patch: {},
+        available: [],
+        unavailable: { ["section:" + view]: "Source not available" },
+      };
+    }
+    if (id !== generation || payload !== p) return;
+    loaded.set(view, result);
+    applySection(p, result);
+    if (activeView() === view)
+      await window.OCTA_RENDER(p, { view }).catch(fail);
+  }
+  async function loadFullPayload(p) {
+    const filters = pendingFull.get(p);
+    if (!filters || p.meta.sourceStatus === "source_unavailable") return;
+    pendingFull.delete(p);
+    const id = generation;
+    try {
+      const q = filterQuery(filters);
+      q.set("detail", "full");
+      const full = validate(await request(api + "/payload?" + q));
+      if (id !== generation || payload !== p) return;
+      if (full.meta.sourceStatus === "source_unavailable") return;
+      // Tables already loaded for this selection stay valid for the fuller payload.
+      const loaded = sections.get(p);
+      if (loaded) {
+        sections.set(full, loaded);
+        for (const result of loaded.values())
+          if (result) applySection(full, result);
+      }
+      payload = full;
+      await window.OCTA_RENDER(full, { view: activeView() });
+    } catch (e) {
+      if (e.status !== 401) show("Trend history: source not available.");
+    }
+  }
   async function refetch(filters = {}) {
     const id = ++generation;
     controller?.abort();
@@ -960,9 +1050,10 @@
         return;
       }
       current = view;
-      return view === "doctor"
-        ? doctor(options?.name, options)
-        : original(view, options);
+      if (view === "doctor") return doctor(options?.name, options);
+      const result = original(view, options);
+      void loadViewSection(view);
+      return result;
     };
     window.navTo = (v) => {
       if (!permitted(v)) return window.go(v, { noPush: true });
