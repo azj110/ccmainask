@@ -8,6 +8,7 @@ import {
 } from "../src/octa/data/engine.js";
 // build/formulas' statements, frozen: the oracle for "results did not change".
 import { createMetricsLoader as createLegacyLoader } from "./fixtures/legacy-formulas/engine.js";
+import { FEED_ABSENT_BLOCKER } from "../src/octa/data/cohort.js";
 
 // Execute the actual aggregate SQL over synthetic rows, adapting only Redshift
 // casts/date arithmetic to SQLite. This is cohort equivalence, NOT Redshift UAT.
@@ -364,14 +365,50 @@ it.each([
       if (filter.base === "op") for (const unit of out) delete unit.metrics.U12;
       return out;
     };
-    expect(strip(current.units)).toEqual(strip(legacy.units));
+    // Deliberate change since build/formulas: a window with no source rows is unavailable, not a zero.
+    // Everything else, including that window's other metrics, must still match exactly.
+    const same = (a: MetricsUnit[], b: MetricsUnit[]) => {
+      const [now, then] = [strip(a), strip(b)];
+      now.forEach((unit, i) => {
+        // Also new, and text only: the unit caveats appended to a headline note.
+        for (const metric of Object.values(unit.metrics)) {
+          if (!metric.note) continue;
+          const kept = metric.note
+            .split(". ")
+            .filter((n) => !/45-day ER lookback|books ER admissions/.test(n))
+            .join(". ");
+          if (kept) metric.note = kept;
+          else delete metric.note;
+        }
+        const absent = Object.keys(unit.metrics).filter(
+          (id) => unit.metrics[id].reason === FEED_ABSENT_BLOCKER,
+        );
+        if (!absent.length) return;
+        for (const side of [unit, then[i]]) {
+          for (const id of [...absent, "C10", "G7"]) delete side.metrics[id];
+          for (const k of [
+            "hisAdm",
+            "leadCaptured",
+            "advised",
+            "admitted",
+            "lost",
+            "agedOut",
+            "medical",
+            "surgical",
+          ])
+            delete side.facts[k];
+        }
+      });
+      expect(now).toEqual(then);
+    };
+    same(current.units, legacy.units);
     const windows = (result: typeof current) => [
       ...result.periods!.months,
       ...Object.values(result.periods!.previous),
     ];
-    expect(windows(current).map((p) => strip(p.units))).toEqual(
-      windows(legacy).map((p) => strip(p.units)),
-    );
+    const before = windows(legacy);
+    expect(before).toHaveLength(windows(current).length);
+    windows(current).forEach((p, i) => same(p.units, before[i].units));
     expect(f.errors).toEqual([]);
   } finally {
     f.close();

@@ -308,3 +308,212 @@ it("applies one headline formula per unit, keeps COPC semantics and closes the u
     }
   }
 });
+
+import {
+  FEED_ABSENT_BLOCKER,
+  headlineCaveats,
+  LABEL_PROFILE,
+  RETAINED_LABELS,
+  VISIT_ELIGIBLE,
+} from "../src/octa/data/cohort.js";
+
+function labelDb(rows: [string, string | null][]) {
+  const db = new DatabaseSync(":memory:");
+  db.function("regexp_instr", (value, pattern) =>
+    value === null
+      ? null
+      : String(value).search(new RegExp(String(pattern))) + 1,
+  );
+  db.exec(`ATTACH DATABASE ':memory:' AS care;
+    CREATE TABLE care.doc(unit,bi_doc);`);
+  const insert = db.prepare("INSERT INTO care.doc VALUES (?,?)");
+  for (const [unit, label] of rows) insert.run(unit, label);
+  return db;
+}
+const profile = (rows: [string, string | null][]) => {
+  const db = labelDb(rows);
+  const result = db
+    .prepare(`WITH ${LABEL_PROFILE} SELECT * FROM label_profile`)
+    .all()[0];
+  db.close();
+  return result;
+};
+
+it("accepts the oncology labels the mapping sheet keeps, and still flags an unreviewed look-alike", () => {
+  for (const label of RETAINED_LABELS)
+    expect(
+      profile([
+        ["Raipur", "Anaesthesiology"],
+        ["Raipur", label],
+      ]),
+    ).toMatchObject({
+      headline_label_mapped: 2,
+      headline_label_excluded: 1,
+      headline_label_variant: 0,
+    });
+  expect(
+    profile([
+      ["Bhubaneswar", "Anaesthesiology"],
+      ["Bhubaneswar", "Medical Oncology"],
+      ["Bhubaneswar", "Haematology"],
+    ]),
+  ).toMatchObject({ headline_label_excluded: 1, headline_label_variant: 1 });
+  for (const label of ["Anaesthesia", "Oncology", "Diabetes"])
+    expect(
+      profile([
+        ["Raipur", "Dental"],
+        ["Raipur", label],
+      ]).headline_label_variant,
+    ).toBe(1);
+  // Surgical Oncology stays out of the variant check, as at Hitech.
+  expect(
+    profile([
+      ["Raipur", "Dental"],
+      ["Raipur", "Surgical Oncology"],
+    ]).headline_label_variant,
+  ).toBe(0);
+});
+
+it("excludes the sheet's Endocrinology alias and keeps Medical Oncology in the cohort", () => {
+  const db = new DatabaseSync(":memory:");
+  const eligible = (label: string | null) =>
+    db
+      .prepare(
+        `SELECT CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END e FROM (SELECT ? v) hs`,
+      )
+      .get(label)!.e;
+  expect(eligible("diabetology")).toBe(0);
+  expect(eligible("endocrinology")).toBe(0);
+  expect(eligible("medical oncology")).toBe(1);
+  expect(eligible("haemato oncology")).toBe(1);
+  expect(eligible("surgical oncology")).toBe(1);
+  expect(eligible(null)).toBe(1);
+  db.close();
+  expect(
+    profile([
+      ["Bhubaneswar", "Diabetology"],
+      ["Bhubaneswar", "Cardiology"],
+    ]),
+  ).toMatchObject({ headline_label_excluded: 1, headline_label_variant: 0 });
+});
+
+it("enables a unit once its only variant is resolved, and blocks a remaining one", async () => {
+  const load = (variant: number) =>
+    createMetricsLoader(async () => [
+      {
+        headline_billed: 80,
+        headline_admitted: 20,
+        headline_op_rows: 100,
+        headline_admission_rows: 50,
+        headline_capture_rows: 10,
+        headline_unknown: 0,
+        headline_label_mapped: 20,
+        headline_label_excluded: 5,
+        headline_label_variant: variant,
+      },
+    ])({
+      ...filter,
+      from: "2026-09-01",
+      to: "2026-09-30",
+      unitKeys: ["bhubaneswar"],
+    });
+  expect((await load(0)).units[0].metrics.G1).toMatchObject({
+    value: 25,
+    status: "available",
+  });
+  expect((await load(1)).units[0].metrics.G1).toMatchObject({
+    value: null,
+    status: "unavailable",
+  });
+});
+
+it("reports an absent feed as absent, not as a zero, and keeps the pipeline snapshot", async () => {
+  const empty = {
+    billed: 0,
+    conversion_billed: 0,
+    his_adm: 0,
+    headline_billed: 0,
+    headline_admitted: 0,
+    headline_op_rows: 0,
+    headline_admission_rows: 0,
+    headline_capture_rows: 0,
+    captured: 0,
+    headline_unknown: 0,
+    headline_label_mapped: 20,
+    headline_label_excluded: 5,
+    headline_label_variant: 0,
+    lost: 0,
+    advised: 0,
+    lead_captured: 0,
+    pipeline: 7,
+  };
+  const load = (scope: Partial<DataFilter>) =>
+    createMetricsLoader(async () => [empty])({
+      ...filter,
+      unitKeys: ["raipur"],
+      ...scope,
+    });
+  const { metrics, facts } = (await load({})).units[0];
+  for (const id of ["G1", "C1", "U1", "D2", "C2", "U2", "X4", "C7", "U8", "D6"])
+    expect(metrics[id]).toMatchObject({
+      value: null,
+      status: "unavailable",
+      reason: FEED_ABSENT_BLOCKER,
+    });
+  expect(facts.hisAdm).toBeNull();
+  expect(facts.lost).toBeNull();
+  expect(metrics.C6.reason).not.toBe(FEED_ABSENT_BLOCKER);
+  // A label that does not map gives way: the feed is what is missing in this window.
+  const blocked = createMetricsLoader(async () => [
+    { ...empty, headline_label_variant: 1 },
+  ]);
+  expect(
+    (await blocked({ ...filter, unitKeys: ["bhubaneswar"] })).units[0].metrics
+      .G1.reason,
+  ).toBe(FEED_ABSENT_BLOCKER);
+  // A selected doctor without rows is a real zero.
+  expect((await load({ doctor: "Dr A" })).units[0].metrics.C2.reason).not.toBe(
+    FEED_ABSENT_BLOCKER,
+  );
+  // One empty leg is not an absent feed: reason stays the mapping and coverage one.
+  const partial = await createMetricsLoader(async () => [
+    { ...empty, headline_op_rows: 5 },
+  ])({ ...filter, unitKeys: ["raipur"] });
+  expect(partial.units[0].metrics.G1.reason).not.toBe(FEED_ABSENT_BLOCKER);
+});
+
+it("notes a partial ER lookback and Nampally's ER booking without blocking the number", async () => {
+  expect(headlineCaveats("hitech", "2026-03-01")).toEqual([]);
+  expect(headlineCaveats("musheerabad", "2026-09-01")).toEqual([]);
+  expect(headlineCaveats("raipur", "2026-11-01")).toEqual([]);
+  expect(headlineCaveats("raipur", "2026-09-01")).toEqual([
+    expect.stringContaining("2026-08-21"),
+  ]);
+  expect(headlineCaveats("nampally", "2026-03-01")).toEqual([
+    expect.stringContaining("Emergency And Acute Care"),
+  ]);
+  const row = {
+    headline_billed: 80,
+    headline_admitted: 20,
+    headline_op_rows: 100,
+    headline_admission_rows: 50,
+    headline_capture_rows: 10,
+    headline_unknown: 3,
+    headline_label_mapped: 20,
+    headline_label_excluded: 5,
+    headline_label_variant: 0,
+  };
+  const { metrics } = (
+    await createMetricsLoader(async () => [row])({
+      ...filter,
+      from: "2026-09-01",
+      to: "2026-09-30",
+      unitKeys: ["raipur"],
+    })
+  ).units[0];
+  expect(metrics.G1).toMatchObject({ value: 25, status: "available" });
+  for (const id of ["G1", "X4"]) {
+    expect(metrics[id].note).toContain("3 rows");
+    expect(metrics[id].note).toContain("45-day ER lookback");
+  }
+});
