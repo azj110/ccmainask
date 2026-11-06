@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
+import { assertDynamoExpressions } from "./dynamo-expression-check.js";
 import {
   NONCLINICAL_SCOPE,
   NONCLINICAL_TABLES,
@@ -88,6 +89,7 @@ function setup(
     resolve: (input: Record<string, unknown>) => unknown,
   ): AwsCommandClient => ({
     async send(command: AwsCommand) {
+      assertDynamoExpressions(command.input);
       sent.push({ target, input: command.input });
       if (
         options.denied &&

@@ -166,7 +166,16 @@ export function createNonclinicalApp(
           () => Promise.resolve(handler(request, response, next)),
           controller.signal,
         );
-      } catch {
+      } catch (error) {
+        // Name and message only: never the request, its body, cookies or the error's own fields.
+        console.error(
+          JSON.stringify({
+            event: "nonclinical_request_failed",
+            name: error instanceof Error ? error.name : "unknown",
+            message:
+              error instanceof Error ? error.message.slice(0, 500) : "unknown",
+          }),
+        );
         if (!response.headersSent && !response.destroyed)
           response.status(503).json({ error: "service_unavailable" });
       } finally {

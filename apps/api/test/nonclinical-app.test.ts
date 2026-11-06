@@ -3,7 +3,7 @@ import {
   type OperationalSummarySource,
 } from "../src/redshift.js";
 import { OperationalSummaryResponseSchema } from "@aster/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { createApp, type ApiConfig } from "../src/app.js";
 import {
@@ -321,6 +321,47 @@ const mutation = {
   "x-aster-csrf": "governed-mutation",
 };
 describe("isolated nonclinical API", () => {
+  it("logs only the error name and message when a guarded route fails", async () => {
+    const { dependencies } = await setup();
+    dependencies.auth.users.recordLoginFailure = async () => {
+      throw Object.assign(new Error("unused value :zero"), {
+        name: "ValidationException",
+        $metadata: { requestId: "secret-field" },
+      });
+    };
+    const app = createNonclinicalApp(
+      validateNonclinicalApiEnv(env),
+      dependencies,
+    );
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await request(app)
+        .post("/auth/login")
+        .set({ ...host, Origin: env.ALLOWED_ORIGIN })
+        .send({ username: "logged-username", password: "logged-password" })
+        .expect(503);
+      expect(log.mock.calls).toEqual([
+        [
+          JSON.stringify({
+            event: "nonclinical_request_failed",
+            name: "ValidationException",
+            message: "unused value :zero",
+          }),
+        ],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+  it("answers 401 for an unknown username and a wrong password", async () => {
+    const { app } = await setup();
+    for (const username of ["no-such-user", "admin"])
+      await request(app)
+        .post("/auth/login")
+        .set({ ...host, Origin: env.ALLOWED_ORIGIN })
+        .send({ username, password: "wrong-password" })
+        .expect(401);
+  });
   it("limits each username independently of socket peers and forged forwarding", async () => {
     const { dependencies, loginLookups } = await setup();
     const calls: string[] = [];

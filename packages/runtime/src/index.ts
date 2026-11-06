@@ -578,19 +578,14 @@ export class DynamoUserRepository implements UserRepository {
     const lockedUntilIso = new Date(
       failedAt.getTime() + policy.lockoutSeconds * 1000,
     ).toISOString();
-    const base = {
-      TableName: this.input.tableName,
-      Key: key,
-      ExpressionAttributeValues: {
-        ":username": canonicalUsername,
-        ":now": nowIso,
-        ":cutoff": cutoffIso,
-        ":one": 1,
-        ":zero": 0,
-        ":preLockCount": policy.maxFailures - 1,
-        ":lockedUntil": lockedUntilIso,
-      },
+    // DynamoDB rejects any request carrying a value its expressions do not use.
+    const base = { TableName: this.input.tableName, Key: key };
+    const counted = {
+      ":username": canonicalUsername,
+      ":cutoff": cutoffIso,
+      ":one": 1,
     };
+    const preLock = { ...counted, ":preLockCount": policy.maxFailures - 1 };
 
     if (
       await this.tryUpdate({
@@ -599,6 +594,7 @@ export class DynamoUserRepository implements UserRepository {
           "attribute_not_exists(pk) OR firstFailedAt < :cutoff",
         UpdateExpression:
           "SET username = :username, firstFailedAt = :now, failureCount = :one REMOVE lockedUntil",
+        ExpressionAttributeValues: { ...counted, ":now": nowIso },
       })
     ) {
       return;
@@ -609,6 +605,10 @@ export class DynamoUserRepository implements UserRepository {
         "firstFailedAt >= :cutoff AND failureCount >= :preLockCount",
       UpdateExpression:
         "SET username = :username, failureCount = failureCount + :one, lockedUntil = :lockedUntil",
+      ExpressionAttributeValues: {
+        ...preLock,
+        ":lockedUntil": lockedUntilIso,
+      },
     };
     if (await this.tryUpdate(lockUpdate)) {
       return;
@@ -620,6 +620,7 @@ export class DynamoUserRepository implements UserRepository {
           "firstFailedAt >= :cutoff AND failureCount < :preLockCount",
         UpdateExpression:
           "SET username = :username, failureCount = failureCount + :one",
+        ExpressionAttributeValues: preLock,
       });
     } catch (error) {
       if (!isConditionalFailure(error) || !(await this.tryUpdate(lockUpdate))) {

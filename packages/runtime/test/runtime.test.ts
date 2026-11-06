@@ -18,6 +18,75 @@ import type {
   GovernanceJobRecord,
 } from "@aster/governance";
 import type { Principal, SessionRecord } from "@aster/contracts";
+import { assertDynamoExpressions } from "./dynamo-expression-check.js";
+
+describe("DynamoDB expression validation", () => {
+  it("rejects the request shapes the real service rejects", () => {
+    const update = {
+      UpdateExpression: "SET a = :a",
+      ExpressionAttributeValues: { ":a": 1 },
+    };
+    expect(() => assertDynamoExpressions(update)).not.toThrow();
+    for (const bad of [
+      {
+        ...update,
+        ExpressionAttributeValues: { ":a": 1, ":zero": 0 },
+      },
+      { ...update, ExpressionAttributeValues: {} },
+      { UpdateExpression: "SET a = :a" },
+      {
+        ...update,
+        ExpressionAttributeNames: { "#unused": "unused" },
+      },
+      {
+        TransactItems: [
+          {
+            Update: {
+              ...update,
+              ExpressionAttributeValues: { ":a": 1, ":b": 2 },
+            },
+          },
+        ],
+      },
+    ])
+      expect(() => assertDynamoExpressions(bad)).toThrow(/Expression|empty/);
+  });
+
+  // Each step fails its condition so the next is sent, covering every recordLoginFailure update.
+  it("sends only used values on every login failure update path", async () => {
+    const client = new RecordingClient([
+      conditionalFailure(),
+      conditionalFailure(),
+      conditionalFailure(),
+      {},
+    ]);
+    await new DynamoUserRepository({
+      client,
+      tableName: "auth-table",
+    }).recordLoginFailure(
+      "no-such-user",
+      new Date("2026-08-27T00:00:00.000Z"),
+      {
+        maxFailures: 5,
+        windowSeconds: 300,
+        lockoutSeconds: 900,
+        persistence: "repository_required_for_production",
+      },
+      "a".repeat(64),
+    );
+    expect(client.inputs).toHaveLength(4);
+    expect(
+      client.inputs.map((input) =>
+        Object.keys(input.ExpressionAttributeValues as object).sort(),
+      ),
+    ).toEqual([
+      [":cutoff", ":now", ":one", ":username"],
+      [":cutoff", ":lockedUntil", ":one", ":preLockCount", ":username"],
+      [":cutoff", ":one", ":preLockCount", ":username"],
+      [":cutoff", ":lockedUntil", ":one", ":preLockCount", ":username"],
+    ]);
+  });
+});
 
 describe("production runtime env", () => {
   it("requires exact production identifiers and rejects placeholders", () => {
@@ -3173,6 +3242,7 @@ class RecordingClient implements AwsCommandClient {
     command: AwsCommand,
     options?: { abortSignal?: AbortSignal },
   ): Promise<unknown> {
+    assertDynamoExpressions(command.input);
     this.inputs.push(command.input);
     this.options.push(options);
     const response = this.responses.shift();

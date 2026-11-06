@@ -6,6 +6,7 @@ import {
 } from "../src/nonclinical-activation.js";
 import { plainDynamoCommands, type AwsCommandClient } from "../src/index.js";
 import { REST_NONCLINICAL_TABLES } from "../src/nonclinical-runtime.js";
+import { assertDynamoExpressions } from "./dynamo-expression-check.js";
 
 const start = Date.UTC(2026, 9, 17);
 vi.mock("@aster/auth", async (importActual) => {
@@ -20,6 +21,7 @@ function setup() {
   const client: AwsCommandClient = {
     async send(command) {
       const input = command.input;
+      assertDynamoExpressions(input);
       if (
         input.TransactItems &&
         (input.TransactItems as Array<Record<string, unknown>>)[0]?.Put
