@@ -760,7 +760,8 @@ export function createMetricsLoader(source: AggregateSource) {
             reasons.map((r) => ({ reason: r.reason, count: number(r, "n") })),
           ),
         );
-      } catch {
+      } catch (error) {
+        if (!historical) logSourceFailure("reasons", error);
         set(
           ["G9", "U11"],
           unavailable("Lost-reason aggregate query failed", "unavailable"),
@@ -860,7 +861,8 @@ export function createMetricsLoader(source: AggregateSource) {
               })),
             ),
           );
-        } catch {
+        } catch (error) {
+          if (!historical) logSourceFailure("matrix", error);
           set(
             ["G8", "C11", "U12"],
             unavailable("Matrix aggregate query failed", "unavailable"),
@@ -925,7 +927,8 @@ export function createMetricsLoader(source: AggregateSource) {
               facts.labPct =
                 typeof result.value === "number" ? result.value : null;
           }
-        } catch {
+        } catch (error) {
+          if (!historical) logSourceFailure("service", error);
           set(
             serviceIds,
             unavailable("Service aggregate query failed", "unavailable"),

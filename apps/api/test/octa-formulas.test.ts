@@ -78,7 +78,6 @@ function fixture() {
   return { db, insert, source, statements };
 }
 
-const today = new Date().toISOString().slice(0, 10);
 const LOCATION = "hitech";
 const FACILITY = "CARE Hospital Hi-Tech City";
 const OP = "HITECH CITY";
@@ -668,3 +667,22 @@ it("gives grouped history the same U12 mapping", async () => {
   const march = history.periods!.months.at(-1)!.units[0];
   expect(march.metrics.U12).toEqual(history.units[0].metrics.U12);
 });
+
+it.each([
+  ["reasons", "COUNT(*) n FROM c"],
+  ["matrix", "matrix_doc AS"],
+  ["service", "master_source_rows"],
+])(
+  "logs a failed %s query too, since first Redshift contact may reject any statement",
+  async (kind, marker) => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const source: AggregateSource = async (sql) => {
+      if (sql.includes(marker)) throw new Error("not supported");
+      return [];
+    };
+    await createMetricsLoader(source)({ ...filter, base: "advised" });
+    expect(
+      spy.mock.calls.map(([line]) => JSON.parse(String(line)).kind),
+    ).toEqual([kind]);
+  },
+);
