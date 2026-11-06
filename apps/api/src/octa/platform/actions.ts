@@ -347,6 +347,8 @@ const GROUPED_BY_SLM: readonly ComposeAction[] = ["followup", "workNow"];
 const fill = (text: string, tokens: Record<string, string>) =>
   text.replace(/\{(\w+)\}/g, (whole, name: string) => tokens[name] ?? whole);
 
+const countLine = (n: number) =>
+  `${n} ${n === 1 ? "record" : "records"}. Full list attached as Excel.`;
 const summaryOf = (rows: Record<string, unknown>[]) => {
   const counts = new Map<string, number>();
   for (const row of rows) {
@@ -354,7 +356,7 @@ const summaryOf = (rows: Record<string, unknown>[]) => {
     counts.set(department, (counts.get(department) ?? 0) + 1);
   }
   return [
-    `${rows.length} ${rows.length === 1 ? "record" : "records"}. Full list attached as Excel.`,
+    countLine(rows.length),
     ...[...counts.entries()].map(([name, n]) => `${name}: ${n}`),
   ].join("\n");
 };
@@ -507,10 +509,12 @@ export async function composeDraft(
   const unit = UNIT_BY_KEY.get(input.unitKey)!.label;
   const narrowedRows = read && selection ? narrow(read, selection).rows : [];
   const draftFor = (recipient: string, rows: Record<string, unknown>[]) => {
-    const summary = selection ? summaryOf(rows) : "";
+    // Aggregate datasets have a table but no patient rows to group.
+    const count = read ? rows.length : (rowCount ?? 0);
+    const summary = !selection ? "" : read ? summaryOf(rows) : countLine(count);
     const tokens = {
       unit,
-      count: String(selection ? rows.length : ""),
+      count: selection ? String(count) : "",
       segment: selection?.filters.casemix ?? "",
       sender: who.displayName,
       summary,

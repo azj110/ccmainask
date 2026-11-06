@@ -12,6 +12,34 @@ vi.mock("../src/octa/data/drill.js", () => ({
   loadExport: vi.fn(),
   EXPORT_MAX_ROWS: 10000,
 }));
+vi.mock("../src/octa/data/engine.js", async (original) => ({
+  ...(await original<typeof import("../src/octa/data/engine.js")>()),
+  loadMetrics: vi.fn(async () => ({
+    generatedAt: "2026-01-31T00:00:00Z",
+    units: [
+      {
+        key: "hitech",
+        label: "Hitech City",
+        facts: {},
+        metrics: {
+          U12: {
+            status: "available",
+            value: [
+              {
+                department: "Synthetic Dept",
+                doctor: "Synthetic Doctor",
+                captured: 10,
+                advised: 5,
+                admitted: 2,
+                lost: 1,
+              },
+            ],
+          },
+        },
+      },
+    ],
+  })),
+}));
 const source = vi.mocked(loadExport);
 
 const row = (
@@ -273,6 +301,19 @@ describe("POST /actions/compose", () => {
     expect(r.body.missing).toEqual([]);
     expect(r.body.blocked).toBe(false);
     expect(r.body.draft.selection.kind).toBe("lost");
+  });
+
+  it("counts an aggregate dataset's rows in the draft", async () => {
+    const r = await compose({
+      action: "rowEmail",
+      page: "conversion",
+      recipients: ["Synthetic SLM A"],
+      selection: { kind: "conversion", filters: window },
+    }).expect(200);
+    expect(r.body.attachment).toEqual({ format: "xlsx", rowCount: 1 });
+    expect(r.body.messages[0].rowCount).toBe(1);
+    expect(r.body.messages[0].send.body).toContain("1 record.");
+    expect(r.body.messages[0].send.body).not.toContain("0 records");
   });
 
   it("addresses Ask for follow-up to that patient's own SLM", async () => {
