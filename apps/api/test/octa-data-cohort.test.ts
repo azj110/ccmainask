@@ -16,6 +16,11 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
           String(replacement),
         ),
   );
+  db.function("regexp_instr", (value, pattern) =>
+    value === null
+      ? null
+      : String(value).search(new RegExp(String(pattern))) + 1,
+  );
   db.exec(`ATTACH DATABASE ':memory:' AS care;
     CREATE TABLE care.doc(unit,octa_doc,op_doc,octa_dep,op_dep,bi_doc);
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",uhid,doctor,department,cons_date);
@@ -43,7 +48,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
     ["specialty", "A", "Neuro", "2026-02-01"],
     ["unknown", "Missing", "Cardio", "2026-02-01"],
   ]) {
-    lead.run(idFor(id), doctor, specialty, date);
+    lead.run(String(idFor(id)), doctor, specialty, date);
     admit.run(idFor(id), "eMeRgEnCy transfer");
   }
   admit.run(idFor("ordinary"), "OP");
@@ -51,10 +56,10 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   admit.run(idFor("opp"), "OPP");
   admit.run(idFor("no-capture"), "EMERGENCY");
   // Cross-unit matches and filtered imports cannot turn ER into OP-IP.
-  lead.run(idFor("wrong-unit"), "A", "Cardio", "2026-02-01");
+  lead.run(String(idFor("wrong-unit")), "A", "Cardio", "2026-02-01");
   db.prepare(
     "UPDATE care.opd_captured_ultimate SET location='other' WHERE uhid=?",
-  ).run(idFor("wrong-unit"));
+  ).run(String(idFor("wrong-unit")));
   admit.run(idFor("wrong-unit"), "EMERGENCY");
   let sql = `WITH input AS (SELECT 1), ${headlineCtes("SELECT * FROM admissions")} SELECT registrationno,er_only,attribution_unknown,eligible FROM headline_admissions ORDER BY registrationno`;
   const params: Record<string, string> = {
@@ -65,12 +70,12 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
     $14: "COPC facility",
   };
   sql = sql
-    .replace(/TRY_CAST\((.*?) AS BIGINT\)/g, "CAST($1 AS INTEGER)")
     .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
     .replace(
       /date\(MIN\(admissiondate\)\)-45/g,
       "date(MIN(admissiondate),'-45 days')",
     )
+    .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
     .replace(/([\w.]+)::date/g, "date($1)")
     .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
     .replace(/::varchar/g, "")
@@ -137,7 +142,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   // Numeric PBI UHID type permits leading zero text in the physical view.
   db.prepare("UPDATE care.opd_captured_ultimate SET uhid=? WHERE uhid=?").run(
     "000" + idFor("day45"),
-    idFor("day45"),
+    String(idFor("day45")),
   );
   expect(
     db

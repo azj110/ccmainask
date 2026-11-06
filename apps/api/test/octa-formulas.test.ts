@@ -1,0 +1,224 @@
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createMetricsLoader,
+  type AggregateSource,
+  type DataFilter,
+} from "../src/octa/data/engine.js";
+
+// Runs the emitted SQL over synthetic rows, adapting only Redshift casts and date arithmetic.
+// This proves cohort logic, NOT that Redshift accepts the statements.
+type Row = (string | number | null)[];
+function fixture() {
+  const db = new DatabaseSync(":memory:");
+  db.function("regexp_replace", (value, pattern, replacement) =>
+    value === null
+      ? null
+      : String(value).replace(
+          new RegExp(
+            String(pattern).replace("[[:cntrl:]]", "[\\x00-\\x1f\\x7f]"),
+            "g",
+          ),
+          String(replacement),
+        ),
+  );
+  db.function("regexp_instr", (value, pattern) =>
+    value === null
+      ? null
+      : String(value).search(new RegExp(String(pattern))) + 1,
+  );
+  db.function("initcap", (value) =>
+    value === null
+      ? null
+      : String(value)
+          .toLowerCase()
+          .replace(/(^|[^a-z0-9])([a-z])/g, (_, a, b) => a + b.toUpperCase()),
+  );
+  db.exec(`ATTACH DATABASE ':memory:' AS care;
+    CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,department_bi,octa_dep,op_dep);
+    CREATE TABLE care.arpd(unit,odep,arpd);
+    CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab);
+    CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname);
+    CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality);
+    CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name");`);
+  const insert = (table: string, rows: Row[]) => {
+    for (const row of rows)
+      db.prepare(
+        `INSERT INTO care.${table} VALUES (${row.map(() => "?").join(",")})`,
+      ).run(...row);
+  };
+  const statements: string[] = [];
+  const source: AggregateSource = async (text, params) => {
+    statements.push(text);
+    const binds: (string | number | null)[] = [];
+    const sql = text
+      .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
+      .replace(
+        /date\(MIN\(admissiondate\)\)-45/g,
+        "date(MIN(admissiondate),'-45 days')",
+      )
+      .replace(/w\.f-45/g, "date(w.f,'-45 days')")
+      .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
+      .replace(
+        /current_date-cons_date::date/g,
+        "julianday(current_date)-julianday(cons_date)",
+      )
+      .replace(/current_date-90/g, "date(current_date,'-90 days')")
+      .replace(/((?:\w+\.)?(?:"[^"]+"|\$\d+|\w+))::date/g, "date($1)")
+      .replace(/date\(([^()]+)\)\+7/g, "date($1,'+7 days')")
+      .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
+      .replace(/(bounds\.t|a\.dt|v\.dt)\+7/g, "date($1,'+7 days')")
+      .replace(/::(?:varchar|float|integer)/g, "")
+      .replace(/\$(\d+)/g, (_, n) => {
+        binds.push(params[Number(n) - 1] as string | number | null);
+        return "?";
+      });
+    return db.prepare(sql).all(...binds);
+  };
+  return { db, insert, source, statements };
+}
+
+const today = new Date().toISOString().slice(0, 10);
+const LOCATION = "hitech";
+const FACILITY = "CARE Hospital Hi-Tech City";
+const OP = "HITECH CITY";
+const filter: DataFilter = {
+  from: "2026-03-01",
+  to: "2026-03-31",
+  unitKeys: ["hitech"],
+  base: "op",
+  payor: "All",
+  casemix: "All",
+};
+const lead = (
+  doctor: string,
+  uhid: string,
+  over: {
+    date?: string;
+    converted?: number;
+    lost?: number;
+    advised?: number;
+    reason?: string | null;
+  } = {},
+): Row => [
+  LOCATION,
+  1,
+  "normal",
+  doctor,
+  "MM",
+  over.date ?? "2026-03-10",
+  uhid,
+  over.advised ?? 1,
+  over.converted ?? 0,
+  over.lost ?? 0,
+  over.reason ?? null,
+  0,
+  "SLM",
+  "Raw " + doctor,
+  0,
+  0,
+  0,
+  0,
+  0,
+];
+
+afterEach(() => vi.restoreAllMocks());
+
+it("emits no correlated EXISTS or TRY_CAST in any metrics statement", async () => {
+  const f = fixture();
+  const load = createMetricsLoader(f.source);
+  for (const base of ["op", "advised"] as const)
+    await load({ ...filter, base, doctor: "Doctor A" }, true);
+  // 4 current + 4 grouped, per base.
+  expect(new Set(f.statements).size).toBeGreaterThanOrEqual(7);
+  for (const sql of f.statements) {
+    expect(sql).not.toMatch(/\bEXISTS\b/i);
+    expect(sql).not.toMatch(/\bTRY_CAST\b/i);
+  }
+});
+
+it("treats a non-numeric or overflowing captured UHID as unmatched instead of failing", async () => {
+  const f = fixture();
+  f.insert("doc", [
+    ["HITECH", "OP A", "A", "Cardiology", "Dr A", "Raw A", "CARDIO"],
+  ]);
+  f.insert("opvisit", [[OP, "2026-03-10", "1", "OP A"]]);
+  f.insert("admission_report", [
+    [FACILITY, "2026-03-10", "EMERGENCY", 7, "OP A", "CARDIO"],
+    [FACILITY, "2026-03-10", "EMERGENCY", 8, "OP A", "CARDIO"],
+  ]);
+  f.insert("opd_captured_ultimate", [
+    lead("A", "0007"),
+    lead("A", "12AB"),
+    lead("A", "123456789012345678901234567890"),
+  ]);
+  const rows = await f.source(
+    `WITH input AS (SELECT 1 x), ${(await import("../src/octa/data/cohort.js")).headlineCtes(`SELECT a.* FROM care.admission_report a`)} SELECT registrationno,op_match FROM er_attribution ORDER BY registrationno`,
+    [
+      null,
+      null,
+      null,
+      LOCATION,
+      FACILITY,
+      null,
+      "HITECH",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ],
+  );
+  // Leading zeros still match the numeric PBI key; bad text never does.
+  expect(rows).toEqual([
+    { registrationno: 7, op_match: 1 },
+    { registrationno: 8, op_match: 0 },
+  ]);
+});
+
+it("logs a failed core query by class and message, never values or parameters", async () => {
+  const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  class DatabaseError extends Error {
+    code = "22P02";
+  }
+  const source: AggregateSource = async (_, params) => {
+    throw new DatabaseError(
+      `invalid input syntax for integer: "SECRETUHID" at 9988776 ${params.length > 99 ? "" : "'SECRETVALUE'"}`,
+    );
+  };
+  const result = await createMetricsLoader(source)({
+    ...filter,
+    doctor: "Dr Secret Name",
+  });
+  expect(result.units[0].metrics.G1.status).toBe("unavailable");
+  expect(spy).toHaveBeenCalledTimes(1);
+  const line = String(spy.mock.calls[0][0]);
+  expect(JSON.parse(line)).toMatchObject({
+    event: "octa_metrics_source_failed",
+    kind: "core",
+    errorClass: "DatabaseError",
+    sqlState: "22P02",
+  });
+  expect(line).toContain("invalid input syntax");
+  for (const secret of [
+    "SECRETUHID",
+    "SECRETVALUE",
+    "9988776",
+    "Dr Secret Name",
+    "SELECT",
+  ])
+    expect(line).not.toContain(secret);
+});
+
+it("logs one line per failed grouped batch rather than one per replayed window", async () => {
+  const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const source: AggregateSource = async (sql) => {
+    if (sql.includes("period_id")) throw new Error("period failed");
+    return [];
+  };
+  await createMetricsLoader(source)(filter, true);
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(spy.mock.calls[0][0])).kind).toBe("core");
+});

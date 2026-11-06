@@ -22,6 +22,11 @@ function fixture() {
           String(replacement),
         ),
   );
+  db.function("regexp_instr", (value, pattern) =>
+    value === null
+      ? null
+      : String(value).search(new RegExp(String(pattern))) + 1,
+  );
   db.exec(`ATTACH DATABASE ':memory:' AS care;
     CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,octa_dep,op_dep);
     CREATE TABLE care.arpd(unit,odep,arpd);
@@ -156,13 +161,13 @@ function fixture() {
     calls++;
     try {
       sql = sql
-        .replace(/TRY_CAST\((.*?) AS BIGINT\)/g, "CAST($1 AS INTEGER)")
         .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
         .replace(
           /date\(MIN\(admissiondate\)\)-45/g,
           "date(MIN(admissiondate),'-45 days')",
         )
         .replace(/w\.f-45/g, "date(w.f,'-45 days')")
+        .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
         .replace(
           /current_date-cons_date::date/g,
           "julianday(current_date)-julianday(cons_date)",

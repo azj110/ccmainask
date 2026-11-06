@@ -224,15 +224,19 @@ const BAD_LOST =
   "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
 const LOST = `admission=1 AND "admission converted"=0 AND "admission lost"=1 AND COALESCE(lead_lost_reason,'') NOT IN (${BAD_LOST})`;
 const CAPTURED = `LOWER(TRIM(location)) IN (LOWER($4),LOWER($13)) AND ${capturedImport()} AND ($9::varchar IS NULL OR doctor=$9) AND ($10::varchar='All' OR ($10='Medical' AND admissiontype='MM') OR ($10='Surgical' AND admissiontype IN ('Surgery','DC')))`;
-const INPUT_CTES = `WITH input AS (SELECT $1::date f,$2::date t,$3::varchar ov,$4::varchar loc,$5::varchar adm,$6::varchar mst,$7::varchar doc,$8::varchar arpd,$9::varchar doctor,$10::varchar mix,$11::varchar own,$12::varchar copc_op,$13::varchar copc_loc,$14::varchar copc_adm,$15::varchar copc_mst), dd AS (SELECT REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc, MAX(octa_doc) octa_doc FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1)`;
+const INPUT_CTES = `WITH input AS (SELECT $1::date f,$2::date t,$3::varchar ov,$4::varchar loc,$5::varchar adm,$6::varchar mst,$7::varchar doc,$8::varchar arpd,$9::varchar doctor,$10::varchar mix,$11::varchar own,$12::varchar copc_op,$13::varchar copc_loc,$14::varchar copc_adm,$15::varchar copc_mst), dd AS (SELECT REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc, MAX(octa_doc) octa_doc FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1), selected_doc AS (SELECT op_doc FROM dd WHERE octa_doc=$9::varchar)`;
+// Doctor scope as LEFT JOIN + IS NOT NULL: Redshift rejects correlated OR EXISTS. dd has one row per op_doc.
+const doctorJoin = (field: string) =>
+  `LEFT JOIN selected_doc sd ON sd.op_doc=REGEXP_REPLACE(TRIM(${field}),' +',' ')`;
+const DOCTOR_SCOPE = "($9::varchar IS NULL OR sd.op_doc IS NOT NULL)";
 const CTES = `${INPUT_CTES},
  c AS (SELECT * FROM care.opd_captured_ultimate WHERE ${CAPTURED} AND cons_date::date BETWEEN $1::date AND $2::date),
- o AS (SELECT o.* FROM care.opvisit o WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND date::date BETWEEN $1::date AND $2::date AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(o.doctorname),' +',' ') AND dd.octa_doc=$9)))`;
+ o AS (SELECT o.* FROM care.opvisit o ${doctorJoin("o.doctorname")} WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND date::date BETWEEN $1::date AND $2::date AND ${DOCTOR_SCOPE})`;
 
 // Aggregates only; no report-date predicate. PRD v1.1 / D-19: calendar age >=14, unaffected by SLM calls.
 // Owner 2026-11-02: operational pipeline <90 days; older source-open stays Open separately.
 // Never derive Lost from this cutoff: source status controls Lost, including 60-day expirations.
-const ADMISSION_SCOPE = `LOWER(TRIM(facility)) IN (LOWER($5),LOWER($14)) AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(a.doctorname),' +',' ') AND dd.octa_doc=$9))`;
+const ADMISSION_SCOPE = `${doctorJoin("a.doctorname")} WHERE LOWER(TRIM(facility)) IN (LOWER($5),LOWER($14)) AND ${DOCTOR_SCOPE}`;
 const HEADLINE_FIELDS = [
   "headline_billed",
   "headline_admitted",
@@ -243,7 +247,7 @@ const HEADLINE_FIELDS = [
   "headline_unknown",
 ];
 const coreSql = (historical = false) => `${CTES},
- ${headlineCtes(`SELECT a.* FROM care.admission_report a WHERE ${ADMISSION_SCOPE} AND admissiondate::date BETWEEN $1::date AND $2::date`)},
+ ${headlineCtes(`SELECT a.* FROM care.admission_report a ${ADMISSION_SCOPE} AND admissiondate::date BETWEEN $1::date AND $2::date`)},
  older_open_leads AS (SELECT * FROM care.opd_captured_ultimate WHERE ${CAPTURED} AND ${historical ? "FALSE" : 'admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date <= current_date-90'}),
  p AS (SELECT * FROM care.opd_captured_ultimate WHERE ${CAPTURED} AND ${historical ? "FALSE" : 'admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-90 AND cons_date::date <= current_date'}),
  price_doc AS (SELECT octa_doc, MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1),
@@ -261,7 +265,7 @@ const coreSql = (historical = false) => `${CTES},
  (SELECT COUNT(uhid) FROM c) captured,
  (SELECT COALESCE(SUM(admission),0) FROM c) advised,
  (SELECT COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) FROM c) admitted,
- (SELECT COUNT(registrationno) FROM care.admission_report a WHERE LOWER(TRIM(facility)) IN (LOWER($5),LOWER($14)) AND admissiondate::date BETWEEN $1::date AND $2::date AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(a.doctorname),' +',' ') AND dd.octa_doc=$9))) his_adm,
+ (SELECT COUNT(registrationno) FROM care.admission_report a ${ADMISSION_SCOPE} AND admissiondate::date BETWEEN $1::date AND $2::date AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS')) his_adm,
  (SELECT COALESCE(SUM(admission_rev::float),0)/1e5 FROM c WHERE "admission converted"=1) revenue_l,
  (SELECT COUNT(*) FROM c WHERE ${LOST}) lost,
  (SELECT COUNT(*) FROM c WHERE ${LOST} AND lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days')) aged_out,
@@ -296,11 +300,11 @@ function serviceSql(): string {
   return (
     `${CTES}, b AS (SELECT * FROM care.master WHERE LOWER(TRIM("facility name")) IN (LOWER($6),LOWER($15)) AND "invoice date"::date BETWEEN $1::date AND $2::date+7), v AS (SELECT DISTINCT TRIM(registrationno::varchar) r,date::date dt FROM o) SELECT (SELECT COUNT(*) FROM b WHERE "invoice date"::date <= $2::date) master_source_rows, ` +
     SERVICES.flatMap(([name, flag, predicate]) => [
-      `(SELECT COUNT(*) FROM b WHERE ${predicate} AND "invoice date"::date <= $2::date AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(b."advising doctor"),' +',' ') AND dd.octa_doc=$9))) ${name}_rows`,
+      `(SELECT COUNT(*) FROM b ${doctorJoin('b."advising doctor"')} WHERE ${predicate} AND "invoice date"::date <= $2::date AND ${DOCTOR_SCOPE}) ${name}_rows`,
       `(SELECT COUNT(*) FROM (SELECT DISTINCT TRIM(uhid::varchar) r,cons_date::date dt FROM c WHERE "${flag}"=1) a) ${name}_advised`,
-      `(SELECT COUNT(*) FROM (SELECT DISTINCT TRIM(uhid::varchar) r,cons_date::date dt FROM c WHERE "${flag}"=1) a WHERE EXISTS (SELECT 1 FROM b WHERE ${predicate} AND TRIM(b."registration no"::varchar)=a.r AND b."invoice date"::date BETWEEN a.dt AND a.dt+7)) ${name}_converted`,
+      `(SELECT COUNT(*) FROM (SELECT DISTINCT a.r,a.dt FROM (SELECT DISTINCT TRIM(uhid::varchar) r,cons_date::date dt FROM c WHERE "${flag}"=1) a JOIN b ON ${predicate} AND TRIM(b."registration no"::varchar)=a.r AND b."invoice date"::date BETWEEN a.dt AND a.dt+7) m) ${name}_converted`,
       `(SELECT COUNT(*) FROM v) ${name}_visits`,
-      `(SELECT COUNT(*) FROM v WHERE EXISTS (SELECT 1 FROM b WHERE ${predicate} AND TRIM(b."registration no"::varchar)=v.r AND b."invoice date"::date BETWEEN v.dt AND v.dt+7)) ${name}_billed`,
+      `(SELECT COUNT(*) FROM (SELECT DISTINCT v.r,v.dt FROM v JOIN b ON ${predicate} AND TRIM(b."registration no"::varchar)=v.r AND b."invoice date"::date BETWEEN v.dt AND v.dt+7) m) ${name}_billed`,
     ]).join(",\n")
   );
 }
@@ -323,14 +327,14 @@ function periodSql(kind: QueryKind, count: number): string {
   const ctes = `${INPUT_CTES},
  windows AS (${windows}), bounds AS (SELECT MIN(f) f,MAX(t) t FROM windows),
  c AS (SELECT w.period_id,c.* FROM care.opd_captured_ultimate c JOIN windows w ON c.cons_date::date BETWEEN w.f AND w.t WHERE ${CAPTURED}),
- o AS (SELECT w.period_id,o.* FROM care.opvisit o JOIN windows w ON o.date::date BETWEEN w.f AND w.t WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(o.doctorname),' +',' ') AND dd.octa_doc=$9)))`;
+ o AS (SELECT w.period_id,o.* FROM care.opvisit o JOIN windows w ON o.date::date BETWEEN w.f AND w.t ${doctorJoin("o.doctorname")} WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND ${DOCTOR_SCOPE})`;
   if (kind === "reasons")
     return `${ctes} SELECT period_id,CASE WHEN lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(lead_lost_reason,'(blank)') END reason,COUNT(*) n FROM c WHERE ${LOST} GROUP BY 1,2 ORDER BY period_id,n DESC`;
   if (kind === "matrix")
     return `${ctes} SELECT period_id,department,doctor,COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c GROUP BY period_id,department,doctor ORDER BY period_id,department,doctor`;
   if (kind === "core")
     return `${ctes},
- ${headlineCtes(`SELECT w.period_id,a.* FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t WHERE ${ADMISSION_SCOPE}`)},
+ ${headlineCtes(`SELECT w.period_id,a.* FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t ${ADMISSION_SCOPE}`)},
  hop AS (SELECT period_id,COUNT(*) headline_op_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN registrationno IS NOT NULL AND headline_specialty IS NULL THEN 1 ELSE 0 END) op_unknown FROM headline_visits GROUP BY period_id),
  hip AS (SELECT period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (headline_specialty IS NULL OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown FROM headline_admissions GROUP BY period_id),
  hcap AS (SELECT w.period_id,COUNT(*) headline_capture_rows,SUM(e.invalid_uhid) capture_unknown FROM (SELECT period_id,MIN(admissiondate)::date f,MAX(admissiondate)::date t FROM admission_scope GROUP BY period_id) w JOIN er_captured e ON e.cons_date::date BETWEEN w.f-45 AND w.t GROUP BY w.period_id),
@@ -342,7 +346,7 @@ function periodSql(kind: QueryKind, count: number): string {
  COALESCE(SUM(CASE WHEN admission=1 AND admissiontype IN ('Surgery','DC') THEN "admission converted" ELSE 0 END),0) surgical,
  COALESCE(SUM(CASE WHEN admission=1 AND admissiontype='MM' THEN "admission converted" ELSE 0 END),0) medical FROM c GROUP BY period_id),
  oa AS (SELECT period_id,COUNT(CASE WHEN LOWER(TRIM(unitname))=LOWER($11) THEN registrationno END) billed,COUNT(registrationno) conversion_billed FROM o GROUP BY period_id),
- ha AS (SELECT w.period_id,COUNT(registrationno) his_adm FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t WHERE LOWER(TRIM(facility)) IN (LOWER($5),LOWER($14)) AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(a.doctorname),' +',' ') AND dd.octa_doc=$9)) GROUP BY w.period_id)
+ ha AS (SELECT w.period_id,COUNT(registrationno) his_adm FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t ${ADMISSION_SCOPE} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') GROUP BY w.period_id)
  SELECT w.period_id,COALESCE(op_unknown,0)+COALESCE(admission_unknown,0)+COALESCE(capture_unknown,0) headline_unknown,${[...HEADLINE_FIELDS.filter((k) => k !== "headline_unknown"), "billed", "conversion_billed", "captured", "advised", "admitted", "his_adm", "revenue_l", "lost", "aged_out", "surgical", "medical"].map((k) => `COALESCE(${k},0) ${k}`).join(",")}
  FROM windows w LEFT JOIN ca ON ca.period_id=w.period_id LEFT JOIN oa ON oa.period_id=w.period_id LEFT JOIN ha ON ha.period_id=w.period_id LEFT JOIN hop ON hop.period_id=w.period_id LEFT JOIN hip ON hip.period_id=w.period_id LEFT JOIN hcap ON hcap.period_id=w.period_id ORDER BY w.period_id`;
   // Deduplicate patient/date pairs BEFORE joining bills, so duplicate invoices
@@ -362,7 +366,7 @@ function periodSql(kind: QueryKind, count: number): string {
  vc AS (SELECT period_id,COUNT(*) visits FROM v GROUP BY period_id),
  vm AS (SELECT DISTINCT v.period_id,v.r,v.dt,b.service FROM v JOIN sb b ON b.r=v.r AND b.dt BETWEEN v.dt AND v.dt+7),
  bc AS (SELECT period_id,${SERVICES.map(([name]) => `SUM(CASE WHEN service='${name}' THEN 1 ELSE 0 END) ${name}_billed`).join(",")} FROM vm GROUP BY period_id),
- rc AS (SELECT w.period_id,${SERVICES.map(([name]) => `SUM(CASE WHEN b.service='${name}' THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM windows w JOIN sb b ON b.dt BETWEEN w.f AND w.t WHERE ($9::varchar IS NULL OR EXISTS (SELECT 1 FROM dd WHERE dd.op_doc=REGEXP_REPLACE(TRIM(b.doctor),' +',' ') AND dd.octa_doc=$9)) GROUP BY w.period_id),
+ rc AS (SELECT w.period_id,${SERVICES.map(([name]) => `SUM(CASE WHEN b.service='${name}' THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM windows w JOIN sb b ON b.dt BETWEEN w.f AND w.t ${doctorJoin("b.doctor")} WHERE ${DOCTOR_SCOPE} GROUP BY w.period_id),
  mc AS (SELECT w.period_id,COUNT(*) master_source_rows FROM windows w JOIN b ON b."invoice date"::date BETWEEN w.f AND w.t GROUP BY w.period_id)
  SELECT w.period_id,COALESCE(master_source_rows,0) master_source_rows,${SERVICES.flatMap(
    ([name]) => [
@@ -373,6 +377,27 @@ function periodSql(kind: QueryKind, count: number): string {
    ],
  ).join(",")}
  FROM windows w LEFT JOIN ac ON ac.period_id=w.period_id LEFT JOIN vc ON vc.period_id=w.period_id LEFT JOIN bc ON bc.period_id=w.period_id LEFT JOIN rc ON rc.period_id=w.period_id LEFT JOIN mc ON mc.period_id=w.period_id ORDER BY w.period_id`;
+}
+
+/** Class, SQLSTATE and a message with quoted text and long digit runs removed: driver messages can
+ * quote a failing value (for example a UHID in a cast error). Never logs SQL, parameters or rows. */
+function logSourceFailure(kind: QueryKind, error: unknown): void {
+  const code = (error as { code?: unknown } | null)?.code;
+  console.error(
+    JSON.stringify({
+      event: "octa_metrics_source_failed",
+      kind,
+      errorClass:
+        error instanceof Error ? error.constructor.name : typeof error,
+      ...(typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)
+        ? { sqlState: code }
+        : {}),
+      message: (error instanceof Error ? error.message : "")
+        .replace(/"[^"]*"|'[^']*'/g, "<quoted>")
+        .replace(/\d{3,}/g, "<digits>")
+        .slice(0, 300),
+    }),
+  );
 }
 
 function validate(filter: DataFilter): void {
@@ -496,7 +521,9 @@ export function createMetricsLoader(source: AggregateSource) {
       let row: Record<string, unknown>;
       try {
         row = (await query("core", coreSql(historical), values))[0] ?? {};
-      } catch {
+      } catch (error) {
+        // Grouped history logged once when the batch ran; replays rethrow it per window.
+        if (!historical) logSourceFailure("core", error);
         for (const id of METRIC_IDS.filter((id) => !id.startsWith("F")))
           metrics[id] = unavailable(
             "Aggregate source query failed",
@@ -965,7 +992,8 @@ export function createMetricsLoader(source: AggregateSource) {
               kind,
               await source(periodSql(kind, windows.length), values),
             );
-          } catch {
+          } catch (error) {
+            logSourceFailure(kind, error);
             batches.set(kind, new Error("Period aggregate unavailable"));
             if (kind === "core") break;
           }
