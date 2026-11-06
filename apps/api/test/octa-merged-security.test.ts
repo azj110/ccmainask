@@ -218,9 +218,9 @@ it("binds doctor identity through the real profile on payload, doctor and drill"
   expect((await get("payload")).status).toBe(200);
   expect((await get("drill/pipeline")).status).toBe(200);
   expect(
-    fake.aggregate.mock.calls.every(([, params]) =>
-      params.includes("TEST DOCTOR"),
-    ),
+    fake.aggregate.mock.calls
+      .filter(([sql]) => !sql.includes("label_profile"))
+      .every(([, params]) => params.includes("TEST DOCTOR")),
   ).toBe(true);
   expect(
     fake.drill.mock.calls.every(([, params]) => params.includes("TEST DOCTOR")),

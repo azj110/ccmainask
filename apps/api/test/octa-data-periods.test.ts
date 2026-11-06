@@ -4,15 +4,24 @@ import {
   type DataFilter,
   type AggregateSource,
 } from "../src/octa/data/engine.js";
-// The injected runner returns the same aggregate fixture for each bound window.
+// The injected runner returns the same aggregate fixture for each bound window. Window binds are
+// read from the emitted windows relation; statements without one (labels) pass through.
 const periodSource =
   (source: AggregateSource): AggregateSource =>
   async (sql, p) => {
-    if (p.length === 15) return source(sql, p);
+    const windows = [
+      ...sql.matchAll(
+        /SELECT (\d+)::integer period_id,\$(\d+)::date f,\$(\d+)::date t/g,
+      ),
+    ];
+    if (!windows.length) return source(sql, p);
     const rows = [];
-    for (let i = 15; i < p.length; i += 2)
-      for (const row of await source(sql, [p[i], p[i + 1], ...p.slice(2, 15)]))
-        rows.push({ ...row, period_id: (i - 15) / 2 });
+    for (const [, id, from, to] of windows)
+      for (const row of await source(sql, [
+        p[Number(from) - 1],
+        p[Number(to) - 1],
+      ]))
+        rows.push({ ...row, period_id: Number(id) });
     return rows;
   };
 const filter: DataFilter = {
@@ -70,7 +79,7 @@ it("returns 13 real months and clamped custom comparison windows with bounded re
     from: "2023-03-30",
     to: "2023-03-31",
   });
-  expect(calls).toHaveLength(8);
+  expect(calls).toHaveLength(5);
   expect(result.units[0].facts.pipeline).toBe(12);
   for (const period of [
     ...periods.months,
@@ -85,15 +94,12 @@ it("returns 13 real months and clamped custom comparison windows with bounded re
       expect.arrayContaining([expect.objectContaining({ pipeline: null })]),
     );
   }
-  const cores = calls.filter((q) => q.sql.includes("older_open_leads AS"));
-  expect(cores).toHaveLength(1);
-  const grouped = calls.filter((q) => q.params.length > 15);
+  const grouped = calls.filter((q) => q.sql.includes("windows AS ("));
   expect(grouped).toHaveLength(4);
+  // Current window plus 13 months and 3 comparisons, all in one read.
   for (const q of grouped) {
-    expect(q.sql).toContain("windows AS (");
-    expect(q.sql).not.toContain("current_date");
+    expect(q.sql.match(/::integer period_id/g)).toHaveLength(17);
     expect(q.sql).toContain("GROUP BY");
-    expect(q.params).toHaveLength(47);
     const binds = [...q.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
     expect(Math.max(...binds)).toBe(q.params.length);
     expect(new Set(binds).size).toBe(q.params.length);
@@ -176,20 +182,17 @@ it("preserves source failure, unsupported filters and authorized scope in every 
   let calls = 0;
   const load = createMetricsLoader(async (_, params) => {
     calls++;
-    expect(params[12]).toBeNull();
+    expect(params).not.toContain("banjaracopc");
     throw new Error("private source message");
   });
   const result = await load(filter, true);
-  expect(calls).toBe(2);
+  expect(calls).toBe(5);
   expect(
     result.periods!.months.every(
       (p) => p.units[0].metrics.G1.status === "unavailable",
     ),
   ).toBe(true);
   expect(JSON.stringify(result)).not.toContain("private source message");
-  calls = 0;
-  await load({ ...filter, payor: "CTI" }, true);
-  expect(calls).toBe(0);
 });
 
 it("does not mistake a missing/null window identifier for a confirmed first-month aggregate", async () => {
@@ -204,13 +207,9 @@ it("does not mistake a missing/null window identifier for a confirmed first-mont
 });
 it("isolates grouped matrix/service failures without losing healthy core periods", async () => {
   const result = await createMetricsLoader(async (sql, p) => {
-    if (
-      p.length > 15 &&
-      (sql.includes("care.master") ||
-        sql.includes("GROUP BY period_id,department,doctor"))
-    )
+    if (sql.includes("care.master"))
       throw new Error("private aggregate failure");
-    return periodSource(async () => [{ ...row, lost: 0 }])(sql, p);
+    return periodSource(async () => [{ ...row, lost: 0, reason: 7 }])(sql, p);
   })(filter, true);
   for (const period of [
     ...result.periods!.months,
@@ -218,7 +217,7 @@ it("isolates grouped matrix/service failures without losing healthy core periods
   ]) {
     expect(period.units[0].metrics.G1.value).toBe(75);
     expect(period.units[0].metrics.G3.status).toBe("unavailable");
-    expect(period.units[0].metrics.U12.status).toBe("unavailable");
+    expect(period.units[0].metrics.U11.status).toBe("unavailable");
   }
   expect(JSON.stringify(result)).not.toContain("private aggregate failure");
 });

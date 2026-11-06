@@ -9,6 +9,7 @@ import {
 import { buildPayload, poolMetrics } from "../src/octa/data/payload.js";
 import { buildPagePayload } from "../src/octa/data/projection.js";
 import type { OctaProfile } from "../src/octa/platform-routes.js";
+import { statementGrid } from "./fixtures/metric-sqlite.js";
 
 const filter: DataFilter = {
   from: "2026-02-01",
@@ -26,58 +27,56 @@ const profile: OctaProfile = {
   phiExport: false,
 };
 const source: AggregateSource = async (sql, p) => {
-  if (p.length > 15) {
-    const rows = [];
-    for (let i = 15; i < p.length; i += 2)
-      for (const row of await source(sql, [p[i], p[i + 1], ...p.slice(2, 15)]))
-        rows.push({ ...row, period_id: (i - 15) / 2 });
-    return rows;
-  }
-  const index = p[3] === "hitech" ? 0 : p[3] === "nampally" ? 1 : 2;
-  const advised = [10, 30, 60][index];
-  const current = p[0] === filter.from && p[1] === filter.to;
-  const admitted = current ? [10, 15, 15][index] : [5, 6, 9][index];
-  if (
-    sql.includes("GROUP BY department,doctor") ||
-    sql.includes("GROUP BY period_id,department,doctor")
-  )
-    return [
-      {
-        department: "Cardiology",
-        doctor: "Synthetic",
-        bi_department: "Cardiology",
-        bi_doctor: "Synthetic",
+  const { unitKeys, windows } = statementGrid(sql, p);
+  return unitKeys.flatMap((unit_key) => {
+    const index = unit_key === "hitech" ? 0 : unit_key === "nampally" ? 1 : 2;
+    const advised = [10, 30, 60][index];
+    return windows.flatMap(({ period_id, from, to }) => {
+      const current = from === filter.from && to === filter.to;
+      const admitted = current ? [10, 15, 15][index] : [5, 6, 9][index];
+      const facts = {
+        unit_key,
+        period_id,
+        billed: advised * 2,
+        conversion_billed: advised * 2,
         captured: advised,
         advised,
         admitted,
+        his_adm: admitted,
+        revenue_l: index + 1,
         lost: 0,
-      },
-    ];
-  if (
-    sql.includes("GROUP BY 1 ORDER BY 2 DESC") ||
-    sql.includes("GROUP BY 1,2 ORDER BY period_id,n DESC")
-  )
-    return [{ reason: "Aged out", n: index + 1 }];
-  return [
-    {
-      billed: advised * 2,
-      conversion_billed: advised * 2,
-      captured: advised,
-      advised,
-      admitted,
-      his_adm: admitted,
-      revenue_l: index + 1,
-      lost: 0,
-      pipeline: 0,
-      older_open: 0,
-      unpriced: 0,
-      slms: 0,
-      stale: 0,
-      master_source_rows: 1,
-      ct_advised: advised,
-      ct_converted: admitted,
-    },
-  ];
+        pipeline: 0,
+        older_open: 0,
+        unpriced: 0,
+        slms: 0,
+        stale: 0,
+        master_source_rows: 1,
+        ct_advised: advised,
+        ct_converted: admitted,
+      };
+      if (!sql.includes("scan AS")) return [facts];
+      return [
+        {
+          ...facts,
+          department: "Cardiology",
+          doctor: "Synthetic",
+          bi_department: "Cardiology",
+          bi_doctor: "Synthetic",
+          matrix_advised: advised,
+          matrix_admitted: admitted,
+          matrix_lost: 0,
+        },
+        // A lost-reason row is a further grain row: zero everywhere but its own count.
+        {
+          unit_key,
+          period_id,
+          reason: "Aged out",
+          lost_reason_rows: index + 1,
+          row_count: 0,
+        },
+      ];
+    });
+  });
 };
 function render(p: ReturnType<typeof buildPayload>) {
   const nodes = new Map<
@@ -251,8 +250,17 @@ it("does not turn an absent source into confirmed empty matrix/reasons, but pres
   expect(missing.units[0].metrics.U12.status).toBe("unavailable");
   expect(missing.units[0].metrics.U11.status).toBe("unavailable");
   const zero = await createMetricsLoader(async (sql) =>
-    sql.includes("older_open_leads AS")
-      ? [{ billed: 0, captured: 0, advised: 0, admitted: 0, lost: 0 }]
+    sql.includes("scan AS")
+      ? [
+          {
+            billed: 0,
+            captured: 0,
+            advised: 0,
+            admitted: 0,
+            lost: 0,
+            row_count: 0,
+          },
+        ]
       : [],
   )(filter);
   expect(zero.units[0].metrics.U12).toMatchObject({
@@ -284,37 +292,43 @@ it("keeps nonpercentage distinct-SLM workload unavailable across units and does 
 });
 it("renders unequal doctor denominators and zero safely using admitted counts, not rounded percentages", async () => {
   const result = await createMetricsLoader(async (sql, p) =>
-    sql.includes("GROUP BY department,doctor")
+    sql.includes("scan AS")
       ? [
           {
+            unit_key: "hitech",
+            period_id: 0,
             department: "Cardiology",
             doctor: "<img src=x onerror=alert(1)>",
             bi_department: "Cardiology",
             bi_doctor: "<img src=x onerror=alert(1)>",
             captured: 10,
-            advised: 10,
-            admitted: 10,
-            lost: 0,
+            matrix_advised: 10,
+            matrix_admitted: 10,
+            matrix_lost: 0,
           },
           {
+            unit_key: "hitech",
+            period_id: 0,
             department: "Cardiology",
             doctor: "Second",
             bi_department: "Cardiology",
             bi_doctor: "Second",
             captured: 30,
-            advised: 30,
-            admitted: 0,
-            lost: 0,
+            matrix_advised: 30,
+            matrix_admitted: 0,
+            matrix_lost: 0,
           },
           {
+            unit_key: "hitech",
+            period_id: 0,
             department: "Cardiology",
             doctor: "Zero",
             bi_department: "Cardiology",
             bi_doctor: "Zero",
             captured: 0,
-            advised: 0,
-            admitted: 0,
-            lost: 0,
+            matrix_advised: 0,
+            matrix_admitted: 0,
+            matrix_lost: 0,
           },
         ]
       : source(sql, p),

@@ -124,3 +124,63 @@ it.each([
   },
   3000,
 );
+
+it("with a reserve, a statement that outlives the budget rejects alone and the run returns", async () => {
+  const server = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", () =>
+      socket.write(Buffer.concat([frame("R", Buffer.alloc(4)), ready])),
+    ); // Never answers a query.
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const original = pg.Client.prototype.connect;
+  const clients: { connection: { stream: Socket } }[] = [];
+  vi.spyOn(pg.Client.prototype, "connect").mockImplementation(function (
+    this: pg.Client,
+  ) {
+    const client = this as unknown as {
+      ssl: unknown;
+      connection: { ssl: unknown; stream: Socket };
+    };
+    client.ssl = false;
+    client.connection.ssl = false;
+    clients.push(client);
+    return original.call(this);
+  } as never);
+  const auth = async () => ({
+    host: "127.0.0.1",
+    port: (server.address() as AddressInfo).port,
+    dbname: "fixture",
+    user: "fixture",
+    password: "fixture",
+  });
+  try {
+    const seen: string[] = [];
+    const outcome = await withRequestWork(Date.now() + 500, () =>
+      withRedshift(
+        async (query) => {
+          for (const sql of ["SELECT 1", "SELECT 2"])
+            await query(sql, []).catch((error: Error) =>
+              seen.push(error.message),
+            );
+          return "partial";
+        },
+        auth,
+        { reserveMs: 200 },
+      ),
+    );
+    expect(outcome).toBe("partial");
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe("Metric budget exhausted");
+    expect(clients[0].connection.stream.destroyed).toBe(true);
+  } finally {
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      (
+        server as unknown as { closeAllConnections?: () => void }
+      ).closeAllConnections?.();
+      setTimeout(resolve, 50);
+    });
+  }
+}, 3000);

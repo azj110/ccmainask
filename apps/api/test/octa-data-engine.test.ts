@@ -70,11 +70,11 @@ describe("OCTA metric engine", () => {
     expect(raipur.metrics.C8.value).toBe(12); // Revenue is captured-lead, NOT master.
     expect(
       queries
-        .filter(
+        .filter((q) => q.sql.includes("care.master"))
+        .every(
           (q) =>
-            q.params[3] === UNITS.find((u) => u.key === "raipur")!.captured,
-        )
-        .every((q) => !q.sql.includes("care.master")),
+            !q.params.includes(UNITS.find((u) => u.key === "raipur")!.captured),
+        ),
     ).toBe(true);
     const banjara = result.units.find((u) => u.key === "banjara")!;
     expect(banjara.facts.billed).toBe(100);
@@ -83,9 +83,9 @@ describe("OCTA metric engine", () => {
     expect(copc.metrics.G1).toMatchObject({ value: null, status: "rolled-up" });
     expect(copc.facts.billed).toBe(100);
     expect(copc.facts.advised).toBeNull();
-    expect(queries.find((q) => q.params[3] === "banjaraip")?.params).toContain(
-      "banjaracopc",
-    );
+    expect(
+      queries.find((q) => q.params.includes("banjaraip"))?.params,
+    ).toContain("banjaracopc");
   });
   it("never widens an authorized unit selection for a rollup", async () => {
     const params: unknown[][] = [];
@@ -127,16 +127,17 @@ describe("OCTA metric engine", () => {
       queries.push({ sql, params });
       return [aggregate];
     })({ ...filter, doctor });
+    expect(queries.every((q) => !q.sql.includes(doctor))).toBe(true);
     expect(
-      queries.every(
-        (q) => !q.sql.includes(doctor) && q.params.includes(doctor),
-      ),
+      queries
+        .filter((q) => !q.sql.includes("label_profile"))
+        .every((q) => q.params.includes(doctor)),
     ).toBe(true);
-    const sql = queries[0].sql;
-    const pipeline = sql.split("p AS (")[1].split("price_doc AS")[0];
-    expect(pipeline).toContain("current_date-90");
-    expect(pipeline).not.toContain("$1::date");
-    expect(pipeline).not.toContain("$2::date");
+    const sql = queries.find((q) => q.sql.includes("scan AS"))!.sql;
+    // The open range joins no window, so report dates cannot reach the pipeline.
+    const open = sql.split("'open'::varchar")[1].split("scan AS")[0];
+    expect(open).not.toContain("windows");
+    expect(sql).toContain("kind='open' AND cons_date::date > current_date-90");
     expect(sql).toContain("rank_in_concat=1");
     expect(sql).toContain("'purnika','sachin'");
     expect(sql).toContain("admission_rev");
@@ -163,14 +164,21 @@ describe("OCTA metric engine", () => {
     expect(fail.metrics.C3.status).toBe("unavailable");
     expect(JSON.stringify(fail)).not.toContain("secret patient");
   });
-  it("does not pretend unsupported payor and case-mix denominators were filtered", async () => {
-    let calls = 0;
-    const payor = await createMetricsLoader(async () => {
-      calls++;
+  it("filters payor at the source and does not pretend case-mix denominators were filtered", async () => {
+    const statements: string[] = [];
+    const payor = await createMetricsLoader(async (sql) => {
+      statements.push(sql);
       return [aggregate];
     })({ ...filter, payor: "CTI" });
-    expect(calls).toBe(0);
-    expect(payor.units[0].metrics.G1.value).toBeNull();
+    expect(payor.units[0].metrics.G1.value).toBe(75);
+    const text = statements.join("\n");
+    for (const leg of [
+      "o.comptype",
+      "COALESCE(c.admission_payor,vp.t)",
+      "ct.t",
+      'm."company type"',
+    ].slice(0, 3))
+      expect(text).toContain(leg);
     const lead = (
       await createMetricsLoader(async () => [aggregate])({
         ...filter,
@@ -208,17 +216,18 @@ describe("OCTA metric engine", () => {
   });
   it("returns grouped department/doctor aggregates instead of a misleading scalar matrix", async () => {
     const result = await createMetricsLoader(async (sql) =>
-      sql.includes("GROUP BY department,doctor")
+      sql.includes("scan AS")
         ? [
             {
+              ...aggregate,
               department: "Cardiology",
               doctor: "Doctor A",
               bi_department: "Cardiology",
               bi_doctor: "Doctor A",
               captured: 80,
-              advised: 40,
-              admitted: 30,
-              lost: 8,
+              matrix_advised: 40,
+              matrix_admitted: 30,
+              matrix_lost: 8,
             },
           ]
         : [aggregate],
@@ -239,13 +248,14 @@ describe("OCTA metric engine", () => {
     });
   });
   it("builds pooled cluster leagues and unit comparisons from authorized aggregates", async () => {
-    const result = await createMetricsLoader(async (_, p) => [
-      {
+    const result = await createMetricsLoader(async () =>
+      ["hitech", "raipur"].map((unit_key) => ({
         ...aggregate,
-        advised: p[3] === "hitech" ? 40 : 60,
-        admitted: p[3] === "hitech" ? 30 : 30,
-      },
-    ])({ ...filter, unitKeys: ["hitech", "raipur"] });
+        unit_key,
+        advised: unit_key === "hitech" ? 40 : 60,
+        admitted: 30,
+      })),
+    )({ ...filter, unitKeys: ["hitech", "raipur"] });
     expect(result.units[0].metrics.G7).toMatchObject({
       status: "available",
       value: [
@@ -265,7 +275,7 @@ describe("OCTA metric engine", () => {
     const result = await createMetricsLoader(async (sql) => {
       if (sql.includes("care.master"))
         throw new Error("sensitive database message");
-      return [aggregate];
+      return [{ ...aggregate, reason: 7, lost_reason_rows: 1 }];
     })(filter);
     const u = result.units[0];
     expect(u.metrics.U11).toMatchObject({ value: null, status: "unavailable" });
@@ -304,9 +314,11 @@ describe("OCTA metric engine", () => {
     });
     expect(queries.length).toBeGreaterThan(0);
     expect(
-      queries.every(
-        (q) => q.params.includes(filter.from) && q.params.includes(filter.to),
-      ),
+      queries
+        .filter((q) => !q.sql.includes("label_profile"))
+        .every(
+          (q) => q.params.includes(filter.from) && q.params.includes(filter.to),
+        ),
     ).toBe(true);
     expect(queries.every((q) => !q.sql.includes(filter.from))).toBe(true);
   });

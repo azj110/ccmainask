@@ -33,15 +33,12 @@ describe("current pipeline average lead age", () => {
         },
       ];
     })(filter);
-    expect(queries[0].sql).toContain(
-      "AVG((current_date-cons_date::date)::float) FROM p) pipeline_avg_age",
+    const leads = queries.find((q) => q.sql.includes("scan AS"))!;
+    expect(leads.sql).toContain(
+      "AVG(CASE WHEN kind='open' AND cons_date::date > current_date-90 THEN (current_date-cons_date::date)::float END) pipeline_avg_age",
     );
-    const snapshot = queries[0].sql.split("p AS (")[1].split("price_doc AS")[0];
-    expect(snapshot).toContain("cons_date::date > current_date-90");
-    expect(snapshot).toContain("cons_date::date <= current_date");
-    expect(snapshot).toContain("doctor=$9");
-    expect(snapshot).not.toMatch(/\$[12]::date/);
-    expect(queries[0].params[8]).toBe("Doctor A");
+    expect(leads.sql).toMatch(/c\.doctor=\$\d+/);
+    expect(leads.params).toContain("Doctor A");
     expect(result.units[0].facts.pipelineAvgAge).toBe(7.5);
     for (const id of ["C6", "U7", "D4"])
       expect(result.units[0].metrics[id].value).toMatchObject({ avgAge: 7.5 });
@@ -63,14 +60,11 @@ describe("current pipeline average lead age", () => {
     },
   );
 
-  it("retains a genuine same-day zero and fails closed for unsupported payor or source failure", async () => {
+  it("retains a genuine same-day zero and fails closed on source failure", async () => {
     const load = createMetricsLoader(async () => [
       { pipeline: 1, pipeline_avg_age: 0 },
     ]);
     expect((await load(filter)).units[0].facts.pipelineAvgAge).toBe(0);
-    expect(
-      (await load({ ...filter, payor: "CTI" })).units[0].facts.pipelineAvgAge,
-    ).toBeNull();
     const failed = await createMetricsLoader(async () => {
       throw new Error("unavailable");
     })(filter);
