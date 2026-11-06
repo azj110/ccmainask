@@ -90,7 +90,7 @@ describe("OCTA patient drill", () => {
     >(async () => [{ reason: "Expiration of 60 days", bucket: "Aged out" }]);
     const load = createDrillLoader(source);
     const detail = await load(filter, "lost", 1, 50, true);
-    expect(detail.rows).toEqual([
+    expect(detail.rows).toMatchObject([
       {
         uhid: null,
         name: null,
@@ -104,14 +104,15 @@ describe("OCTA patient drill", () => {
       "c.lead_lost_reason AS reason",
     );
   });
-  it("exposes only verified detail fields and reports missing name/operational mappings", async () => {
+  it("shows the signed-off patient fields to authorized reads and masks identifiers otherwise", async () => {
     const source = vi.fn<
       (sql: string, params: unknown[]) => Promise<Record<string, unknown>[]>
     >(async () => [
       {
         date: "2026-03-01",
         uhid: "fixture-uhid",
-        name: "unsafe",
+        name: "Fixture Name",
+        remarks: "Fixture remark",
         notes: "unsafe",
         reason: "Aged out",
       },
@@ -119,18 +120,44 @@ describe("OCTA patient drill", () => {
     const load = createDrillLoader(source);
     const detail = await load(filter, "lost", 1, 50, true);
     expect(detail).toMatchObject({
-      status: "partial",
+      status: "available",
       hasMore: false,
-      reason: expect.stringContaining("name"),
-      rows: [{ uhid: "fixture-uhid", name: null }],
+      rows: [
+        {
+          uhid: "fixture-uhid",
+          name: "Fixture Name",
+          remarks: "Fixture remark",
+        },
+      ],
     });
+    expect(detail.columns?.map((c) => c.key)).toEqual([
+      "uhid",
+      "name",
+      "date",
+      "unit",
+      "department",
+      "doctor",
+      "slm",
+      "payor",
+      "leadAge",
+      "estimate",
+      "reason",
+      "status",
+      "lastActivity",
+      "remarks",
+      "nextFollowUp",
+    ]);
     expect(source.mock.calls[0][0]).toContain("c.uhid::varchar AS uhid");
     expect(JSON.stringify(detail)).not.toContain("unsafe");
     const masked = await load(filter, "lost", 1, 50, false);
-    expect(masked.rows).toEqual([
-      { date: "2026-03-01", uhid: null, name: null, reason: "Aged out" },
+    expect(masked.rows).toMatchObject([
+      { date: "2026-03-01", uhid: null, name: null, remarks: null },
     ]);
-    expect(JSON.stringify(masked)).not.toContain("fixture-uhid");
+    expect(source.mock.calls[1][0]).toContain("NULL::varchar AS name");
+    expect(source.mock.calls[1][0]).toContain("NULL::varchar AS remarks");
+    expect(source.mock.calls[1][0]).not.toContain("c.note");
+    for (const hidden of ["fixture-uhid", "Fixture Name", "Fixture remark"])
+      expect(JSON.stringify(masked)).not.toContain(hidden);
   });
   it("returns an explicit sanitized unavailable result on source failure without logging", async () => {
     const log = vi.spyOn(console, "log");
@@ -140,7 +167,7 @@ describe("OCTA patient drill", () => {
       const result = await createDrillLoader(async () => {
         throw new Error("sensitive SQL patient secret");
       })(filter, "lost", 3, 10, false);
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         rows: [],
         page: 3,
         pageSize: 10,
@@ -248,7 +275,11 @@ describe("OCTA patient drill", () => {
       false,
     );
     expect(result).toMatchObject({
-      rows: rows.slice(0, 2),
+      rows: rows.slice(0, 2).map(({ date }) => ({
+        date,
+        uhid: null,
+        name: null,
+      })),
       page: 2,
       pageSize: 2,
       hasMore: true,
@@ -276,7 +307,7 @@ describe("OCTA patient drill", () => {
     expect(sql).toContain("'Expiration of 60 days'");
     expect(sql).toMatch(/NULL::varchar AS uhid/);
     expect(sql).toMatch(/NULL::varchar AS name/);
-    expect(sql).not.toMatch(/SELECT\s+\*|notes|remarks/i);
+    expect(sql).not.toMatch(/SELECT\s+\*|notes|c\.note/i);
     expect(sql).toContain("ORDER BY");
     expect(sql).toMatch(/LIMIT \$\d+ OFFSET \$\d+/);
     expect(params.slice(-2)).toEqual([3, 2]);

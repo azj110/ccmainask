@@ -12,7 +12,27 @@ import {
 import { UNIT_BY_KEY } from "../units.js";
 
 export type DrillResult = {
+/** Oct 16 sign-off, every popup and export; labels are what the user reads. */
+export const PATIENT_COLUMNS = [
+  { key: "uhid", label: "UHID" },
+  { key: "name", label: "Patient" },
+  { key: "date", label: "Date" },
+  { key: "unit", label: "Unit" },
+  { key: "department", label: "Department" },
+  { key: "doctor", label: "Doctor" },
+  { key: "slm", label: "SLM" },
+  { key: "payor", label: "Payor" },
+  { key: "leadAge", label: "Lead age" },
+  { key: "estimate", label: "Estimate amount" },
+  { key: "reason", label: "Challenge or lost reason" },
+  { key: "status", label: "Status" },
+  { key: "lastActivity", label: "Last activity date" },
+  { key: "remarks", label: "Remarks" },
+  { key: "nextFollowUp", label: "Next follow-up date" },
+] as const;
+
   rows: unknown[];
+  columns?: typeof PATIENT_COLUMNS;
   page: number;
   pageSize: number;
   hasMore: boolean;
@@ -132,6 +152,7 @@ export function createDrillLoader(source: AggregateSource) {
       pageSize,
       hasMore: result.rows.length > pageSize,
     };
+      columns: PATIENT_COLUMNS,
   };
 }
 
@@ -196,14 +217,28 @@ async function readRows(
   const bucket = open
     ? "NULL::varchar"
     : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Hospital lost' END`;
-  const reason =
-    kind === "lost" && patientDetail ? "c.lead_lost_reason" : bucket;
+  // Masked reads still expose the aged-out/hospital bucket; open leads carry their challenge.
+  const reason = !patientDetail
+    ? bucket
+    : open
+      ? "c.challenge"
+      : "c.lead_lost_reason";
+  const status = open
+    ? "'Open'"
+    : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
+  const identified = (expression: string, cast = "varchar") =>
+    patientDetail ? expression : `NULL::${cast}`;
   const population = open
     ? 'c."admission lost"=0'
     : `c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN (${BAD_LOST})`;
-  const sql = `SELECT c.cons_date::date AS date, ${patientDetail ? "c.uhid::varchar" : "NULL::varchar"} AS uhid,
-      NULL::varchar AS name, c.location AS unit, c.department, c.doctor, c.assigned AS slm,
-      c.admissiontype AS casemix, ${reason} AS reason, ${bucket} AS bucket
+  // estimate is the numeric column PBI reads for 'Estimate Status'; estimate_payors
+  // is PBI's Pipeline_payors with blanks shown as Not Marked (opd_captured.tmdl:767,1112).
+  const sql = `SELECT c.cons_date::date AS date, ${identified("c.uhid::varchar")} AS uhid,
+      ${identified("c.name")} AS name, c.location AS unit, c.department, c.doctor, c.assigned AS slm,
+      c.admissiontype AS casemix, ${reason} AS reason, ${bucket} AS bucket,
+      COALESCE(c.estimate_payors,'Not Marked') AS payor, current_date-c.cons_date::date AS lead_age,
+      c.estimate AS estimate, ${status} AS status, c.last_activity_date AS last_activity,
+      ${identified("c.note")} AS remarks, c.followupdate AS next_follow_up
       FROM care.opd_captured_ultimate c
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
       AND ${capturedImport("c.")}
@@ -242,16 +277,11 @@ async function readRows(
           }
         : {}),
     }));
-    return {
-      rows: safeRows,
-      status: patientDetail ? "partial" : "available",
-      ...(patientDetail
-        ? {
-            reason:
-              "Patient name, payor, estimate, challenge and activity fields lack validated source mappings; only verified fields returned",
-          }
-        : {}),
-    };
+    return { rows: safeRows, status: "available" };
+      leadAge: row.lead_age ?? null,
+      lastActivity: row.last_activity ?? null,
+      remarks: patientDetail ? (row.remarks ?? null) : null,
+      nextFollowUp: row.next_follow_up ?? null,
   } catch {
     return unavailable("Drill source unavailable");
   }

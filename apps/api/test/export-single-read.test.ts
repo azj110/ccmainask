@@ -54,7 +54,7 @@ const row = (uhid = "duplicate") => ({
   date: "2026-03-01",
   unit: "hitech",
   uhid,
-  name: "must not leak",
+  name: "synthetic name",
   notes: "must not leak",
   department: "synthetic",
   doctor: "synthetic",

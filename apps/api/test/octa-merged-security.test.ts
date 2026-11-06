@@ -188,17 +188,12 @@ it("enforces additive page narrowing on payload, doctor and every sibling drill 
   expect(writes.at(-1)?.action).toBe("octa.payload.read");
 });
 
-it("uses the actual profile unit scope and masks synthetic drill identifiers before audited HTTP disclosure", async () => {
+it("uses the actual profile unit scope and shows patient identifiers only after audit, never into audit details", async () => {
   expect((await get("payload?unit=raipur")).status).toBe(403);
   expect(fake.aggregate).not.toHaveBeenCalled();
   const response = await get("drill/lost?page=1&pageSize=1");
   expect(response.status).toBe(200);
-  expect(response.body.rows[0]).toMatchObject({
-    name: null,
-    uhid: null,
-    reason: null,
-  });
-  expect(JSON.stringify(response.body)).not.toContain("SYNTHETIC");
+  expect(response.body.rows[0].uhid).toEqual(expect.any(String));
   expect(response.body.rows[0]).not.toHaveProperty("extra");
   expect(writes.map((w) => w.action)).toEqual([
     "octa.drill.read",
@@ -206,7 +201,8 @@ it("uses the actual profile unit scope and masks synthetic drill identifiers bef
   ]);
   expect(JSON.stringify(writes)).not.toContain("SYNTHETIC");
   const [sql, params] = fake.drill.mock.calls[0];
-  expect(sql).toContain("NULL::varchar AS uhid");
+  expect(sql).toContain("c.uhid::varchar AS uhid");
+  expect(sql).toContain("c.name AS name");
   expect(params).not.toContain("raipur");
 });
 
@@ -329,7 +325,7 @@ it.each([false, true])(
   },
 );
 
-it("preserves explicitly assigned admin access without granting principal PHI", async () => {
+it("preserves explicitly assigned admin access and its patient detail", async () => {
   admin = true;
   user({ role: "admin" });
   const me = await get("me").expect(200);
@@ -344,12 +340,7 @@ it("preserves explicitly assigned admin access without granting principal PHI", 
   await get("configuration?unitKey=hitech&page=pipeline").expect(200);
   await get("payload?unit=hitech").expect(200);
   const drill = await get("drill/pipeline?unit=hitech").expect(200);
-  expect(drill.body.rows[0]).toMatchObject({
-    name: null,
-    uhid: null,
-    reason: null,
-  });
-  expect(JSON.stringify(drill.body)).not.toContain("SYNTHETIC");
+  expect(drill.body.rows[0].uhid).toEqual(expect.any(String));
 });
 
 it("revokes an assigned admin before drill disclosure when its OCTA record disappears", async () => {

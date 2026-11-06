@@ -515,7 +515,8 @@
           "td",
           Array.isArray(row)
             ? row[i]
-            : (row[typeof k === "string" ? k : k.key] ?? "—"),
+            : (row[typeof k === "string" ? k : k.key] ??
+                "Source not available"),
           tr,
         ),
       );

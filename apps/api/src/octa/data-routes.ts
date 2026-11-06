@@ -81,11 +81,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         const resolved = await requestWait(() =>
           octaProfile(session.principal),
         );
-        const profile = {
-          ...resolved,
-          patientDetail:
-            resolved.patientDetail && session.principal.scope.patientDetail,
-        };
+        // Owner decision: names and UHIDs show to authorized roles, audited below.
+        // The role and unit checks here decide it. The nonclinical principal cannot
+        // carry scope.patientDetail: assertNonclinicalPrincipal rejects it at login.
+        const profile = resolved;
         const parsed = (
           mode === "drill"
             ? drillQuery
@@ -263,8 +262,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             selected.some((key) => !fresh.unitKeys.includes(key)) ||
             !payloadPages(fresh).includes(requiredPage!) ||
             (fresh.role === "doctor" && fresh.doctorName !== doctor) ||
-            (profile.patientDetail &&
-              !(fresh.patientDetail && current.principal.scope.patientDetail))
+            (profile.patientDetail && !fresh.patientDetail)
           ) {
             res.status(403).json({ error: "drill_scope_revoked" });
             return;

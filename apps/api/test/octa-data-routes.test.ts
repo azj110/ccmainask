@@ -257,13 +257,28 @@ describe("OCTA data HTTP boundary", () => {
       expect.objectContaining({ action: "octa.drill.read" }),
     );
   });
-  it("does not promote admin or profile access into denied principal PHI permission", async () => {
+  it("takes patient detail from the role profile, audited before the read", async () => {
     const get = await setup();
     vi.mocked(octaProfile).mockResolvedValue({
       ...profile,
       role: "admin",
       admin: true,
       patientDetail: true,
+    });
+    expect((await get("drill/lost")).status).toBe(200);
+    expect(loadDrill).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "lost",
+      1,
+      100,
+      true,
+    );
+    expect(vi.mocked(audit).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(loadDrill).mock.invocationCallOrder[0]!,
+    );
+    vi.mocked(octaProfile).mockResolvedValue({
+      ...profile,
+      patientDetail: false,
     });
     expect((await get("drill/lost")).status).toBe(200);
     expect(loadDrill).toHaveBeenLastCalledWith(
