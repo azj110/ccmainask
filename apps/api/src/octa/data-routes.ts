@@ -234,7 +234,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           pageSize = "pageSize" in q ? Number(q.pageSize) : 100;
         // No patient values, doctor names, raw queries, or notes in audit details.
         const detail = {
-          unitKeys: selected,
+          unitKeys: sourceUnits,
           from,
           to,
           role: profile.role,
@@ -254,7 +254,17 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         );
         if (mode === "drill") {
           const result = await requestWait(() =>
-            loadDrill(filter, kind, page, pageSize, profile.patientDetail),
+            loadDrill(
+              {
+                ...filter,
+                unitKeys:
+                  filter.department === undefined ? sourceUnits : selected,
+              },
+              kind,
+              page,
+              pageSize,
+              profile.patientDetail,
+            ),
           );
           await requestWait(() =>
             audit({
@@ -284,7 +294,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           if (
             current.principal.userId !== session.principal.userId ||
             fresh.role !== profile.role ||
-            selected.some((key) => !fresh.unitKeys.includes(key)) ||
+            sourceUnits.some((key) => !fresh.unitKeys.includes(key)) ||
             !payloadPages(fresh).includes(requiredPage!) ||
             (fresh.role === "doctor" && fresh.doctorName !== doctor) ||
             (profile.patientDetail && !fresh.patientDetail)
@@ -335,6 +345,15 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               .map((u) => ({
                 key: u.key,
                 name: u.label,
+        // COPC conversion is part of Banjara (2026-11-01 decision 2). Load it with
+        // Banjara only when this user is authorized for COPC; never widen scope.
+        const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
+        const sourceUnits =
+          selected.includes("banjara") &&
+          !selected.includes(copc) &&
+          allowed.includes(copc)
+            ? [...selected, copc]
+            : selected;
                 metrics: Object.fromEntries(
                   Object.entries(u.metrics)
                     .filter(
@@ -375,13 +394,6 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             profile,
             q.period,
             today,
-            configuration,
-          ),
-        );
-      }),
-    );
-  }
-}
         if (mode === "section") {
           let body;
           try {
@@ -405,19 +417,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           res.json(body);
           return;
         }
-          const offersPet = new Map<string, boolean>();
-          for (const unit of result.units) {
-            try {
-              const config = await requestWait(() =>
-                resolveEffectiveConfiguration({
-                  actor: session.principal,
-                  unitKey: unit.key,
-                  page: "doctor",
-                }),
-              );
-              offersPet.set(unit.key, config.capabilities.pet?.value === true);
-            } catch {
-              offersPet.set(unit.key, false);
-            }
-          }
-            base: q.base,
+            configuration,
+          ),
+        );
+      }),
+    );
+  }
+}
