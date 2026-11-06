@@ -261,7 +261,7 @@ const coreSql = (historical = false) => `${CTES},
  ${headlineCtes(`SELECT a.* FROM care.admission_report a ${ADMISSION_SCOPE} AND admissiondate::date BETWEEN $1::date AND $2::date`)},
  older_open_leads AS (SELECT l.* FROM care.opd_captured_ultimate l ${LEAD_DOC_JOIN("l")} WHERE ${CAPTURED} AND ${PIPELINE_PAGE} AND ${historical ? "FALSE" : 'admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date <= current_date-90'}),
  p AS (SELECT l.* FROM care.opd_captured_ultimate l ${LEAD_DOC_JOIN("l")} WHERE ${CAPTURED} AND ${PIPELINE_PAGE} AND ${historical ? "FALSE" : 'admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-90 AND cons_date::date <= current_date'}),
- price_doc AS (SELECT octa_doc, MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1),
+ price_doc AS (SELECT LOWER(octa_doc) k, MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1),
  ar AS (SELECT LOWER(TRIM(odep)) dept, MAX(arpd::float) price FROM care.arpd WHERE LOWER(TRIM(unit))=LOWER($8) GROUP BY 1)
  SELECT
  (SELECT COUNT(registrationno) FROM headline_visits WHERE eligible=1) headline_billed,
@@ -294,8 +294,8 @@ const coreSql = (historical = false) => `${CTES},
  (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date > 30) pipeline_over_30,
  (SELECT COUNT(DISTINCT NULLIF(TRIM(assigned),'')) FROM p) slms,
  (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date>=14) stale,
- (SELECT SUM(ar.price)/1e5 FROM p LEFT JOIN price_doc d ON d.octa_doc=p.doctor LEFT JOIN ar ON ar.dept=d.dept) pipeline_value_l,
- (SELECT COUNT(*) FROM p LEFT JOIN price_doc d ON d.octa_doc=p.doctor LEFT JOIN ar ON ar.dept=d.dept WHERE ar.price IS NULL) unpriced`;
+ (SELECT SUM(ar.price)/1e5 FROM p LEFT JOIN price_doc d ON d.k=LOWER(p.doctor) LEFT JOIN ar ON ar.dept=d.dept) pipeline_value_l,
+ (SELECT COUNT(*) FROM p LEFT JOIN price_doc d ON d.k=LOWER(p.doctor) LEFT JOIN ar ON ar.dept=d.dept WHERE ar.price IS NULL) unpriced`;
 
 const LEAD_PAGE_FACTS = [
   "leadCaptured",
@@ -620,7 +620,9 @@ export function createMetricsLoader(source: AggregateSource) {
             facts[k] = null;
       if (facts.conversionBilled === null && unit.key !== "banjara")
         facts.conversionBilled = facts.billed;
-      if (facts.unpriced !== 0) facts.pipelineValueL = null;
+      // PBI's SUM(arpd1) adds nothing for a blank price. Keep that total; the unpriced count travels with
+      // it in C6/U7/D4 and the partial reason. Null only if the count itself is unknown, or nothing is priced.
+      if (facts.unpriced === null) facts.pipelineValueL = null;
       if (facts.pipeline === 0) facts.pipelineValueL = 0;
       const fact = (k: string) =>
         facts[k] === null
@@ -689,9 +691,13 @@ export function createMetricsLoader(source: AggregateSource) {
         ...(facts.olderOpen === null
           ? ["Older source-open aggregate unavailable"]
           : []),
-        ...(facts.pipelineValueL === null
+        ...(facts.unpriced === null
           ? ["ARPD missing for one or more pipeline leads"]
-          : []),
+          : facts.unpriced > 0 && facts.pipeline !== 0
+            ? [
+                `ARPD missing for ${facts.unpriced} pipeline lead${facts.unpriced === 1 ? "" : "s"}; value sums priced leads only`,
+              ]
+            : []),
         ...(pipelineAgeBuckets(facts).some(([, n]) => n === null) ||
         facts.pipelineOver30 === null ||
         facts.stale === null ||

@@ -546,3 +546,53 @@ it("reports filtered lead metrics unavailable, not zero, when a unit's labels do
   // Compliance has no page filter, so it stays.
   expect(unmapped.metrics.C4.status).toBe("available");
 });
+
+const pricedFixture = (doctors: string[]) => {
+  const f = fixture();
+  f.insert("doc", [
+    ["HITECH", "OP A", "A", "Cardiology", "Dr A", "Raw A", "CARDIO"],
+    ["HITECH", "OP B", "B", "Neurology", "Dr B", "Raw B", "NEURO"],
+    ["HITECH", "OP D", "D", "Dental", "Dr D", "Raw D", "DENTAL"],
+  ]);
+  f.insert("arpd", [["Hi-Tech", "Cardiology", 150000]]);
+  f.insert(
+    "opd_captured_ultimate",
+    doctors.map((d, i) => lead(d, String(i), { date: daysAgo(3) })),
+  );
+  return f;
+};
+const pipelineMetric = async (doctors: string[]) =>
+  (
+    await createMetricsLoader(pricedFixture(doctors).source)({
+      ...filter,
+      base: "advised",
+    })
+  ).units[0];
+
+it("sums priced leads like PBI and shows the unpriced count beside the value", async () => {
+  const unit = await pipelineMetric(["A", "A", "B"]);
+  expect(unit.facts.pipelineValueL).toBe(3);
+  expect(unit.facts.unpriced).toBe(1);
+  expect(unit.metrics.C6).toMatchObject({
+    status: "partial",
+    value: { volume: 3, valueL: 3, unpriced: 1 },
+  });
+  expect(unit.metrics.C6.reason).toContain("1 pipeline lead");
+});
+
+it("is fully available when every lead is priced, matching doctor case-insensitively", async () => {
+  const unit = await pipelineMetric(["A", "a"]);
+  expect(unit.metrics.C6).toMatchObject({
+    status: "available",
+    value: { valueL: 3, unpriced: 0 },
+  });
+});
+
+it("has no value to report when no lead is priced", async () => {
+  const unit = await pipelineMetric(["B"]);
+  expect(unit.facts.pipelineValueL).toBeNull();
+  expect(unit.metrics.C6).toMatchObject({
+    status: "partial",
+    value: { volume: 1, valueL: null, unpriced: 1 },
+  });
+});
