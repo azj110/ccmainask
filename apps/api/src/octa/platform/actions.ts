@@ -196,7 +196,7 @@ const narrow = (read: PatientRead, selection: Selection): PatientRead => {
   };
 };
 
-async function selectionTable(
+export async function selectionTable(
   unitKey: string,
   selection: Selection,
   profile: OctaProfile,
@@ -221,7 +221,11 @@ async function selectionTable(
   };
 }
 
-const metaFor = (unitKey: string, selection: Selection, table: Table) =>
+export const selectionMeta = (
+  unitKey: string,
+  selection: Selection,
+  table: Table,
+) =>
   exportMeta({
     title: DATASETS[selection.kind].label,
     dataset: selection.kind,
@@ -262,7 +266,7 @@ export async function resolveSelection(input: {
   if (!table.rows.length) throw new SelectionRefused("selection_empty");
   return {
     columns: table.columns,
-    header: metaFor(input.unitKey, selection, table),
+    header: selectionMeta(input.unitKey, selection, table),
     rows: table.rows.map((row) =>
       Object.fromEntries(table.columns.map((c, i) => [c, row[i]])),
     ),

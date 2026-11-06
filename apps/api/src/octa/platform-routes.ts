@@ -15,6 +15,7 @@ import {
   type ActionCache,
 } from "./platform/actions.js";
 import { DatasetFailure } from "./platform/datasets.js";
+import { ReportDefinitionSchema } from "./platform/report-render.js";
 import {
   MailUnavailableError,
   MAIL_FROM_ADDRESS,
@@ -1414,6 +1415,12 @@ export function mountOctaPlatform(
       )
         return forbid(res);
       if (!w.profile.exportAndEmail) return forbid(res);
+      // A schedule runs unattended, so its scope must be runnable now, not fail on first send.
+      if (
+        input.schedule &&
+        !ReportDefinitionSchema.safeParse(input.definition).success
+      )
+        return bad(res, "invalid_report_definition");
       if (
         input.schedule &&
         !(await authorizedRecipients(input.unitKey, input.schedule.recipients))

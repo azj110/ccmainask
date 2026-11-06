@@ -1,4 +1,4 @@
-import { MailUnavailableError } from "./smtp.js";
+import { MailUnavailableError, type MailAttachment } from "./smtp.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { deps, escapeHtml, istParts, type Item } from "./store.js";
@@ -6,6 +6,7 @@ import {
   authorizedRecipients,
   listUsers,
   OctaUserSchema,
+  type OctaUser,
   userSk,
   userUnits,
   USERS_PK,
@@ -55,16 +56,16 @@ export type FollowUp = {
   closedAt?: string;
 };
 
-/** The data lane must inject an approved renderer; never substitute fabricated data or a ready link. */
+/** Re-queries the saved report scope; an invalid definition fails closed, with no fabricated data. */
 export const reportRenderer: {
-  render: (report: Report) => Promise<{
-    html: string;
-    attachments?: { filename: string; contentType: string; content: string }[];
-  }>;
+  render: (
+    report: Report,
+    context?: { owner: OctaUser },
+  ) => Promise<{ html: string; attachments?: MailAttachment[] }>;
 } = {
-  render: async () => {
-    throw new Error("report renderer unavailable");
-  },
+  // Loaded lazily: the renderer reaches platform-routes, which needs this module's schema first.
+  render: async (report, context) =>
+    (await import("./report-render.js")).renderReport(report, context),
 };
 
 /** Durable occurrence claims are separate from success markers and survive report edits.
@@ -76,7 +77,7 @@ async function deliver(
   actor: string,
   prepare: () => Promise<Parameters<typeof deps.sendMail>[0]>,
   patch: Record<string, unknown>,
-): Promise<"sent" | "failed" | "skipped"> {
+): Promise<"sent" | "failed" | "uncertain" | "skipped"> {
   const version = Number(item.version ?? 0);
   const attempt: Item = {
     pk: `OCTA#SCHEDULE#${item.pk}#${item.sk}`,
@@ -160,7 +161,7 @@ async function deliver(
       throw new Error("delivery outcome requires reconciliation", {
         cause: error,
       });
-    return "failed";
+    return status;
   }
 }
 
@@ -203,43 +204,82 @@ async function* allItems(pk: string, prefix: string) {
   } while (cursor);
 }
 
-export async function runScheduledWork(now: Date = deps.now()) {
-  const result = { reports: 0, nudges: 0, escalations: 0, failures: 0 };
+/** Spec section G: "User notified it could not be sent". Never carries report data. */
+async function notifyReportFailure(
+  r: Report,
+  outcome: "failed" | "uncertain",
+  occurrence: string,
+) {
+  try {
+    const owner = await activeOwner(r.ownerUserId, r.unitKey);
+    if (!owner.email) return;
+    const uncertain = outcome === "uncertain";
+    await deps.sendMail({
+      to: [owner.email],
+      fromName: "Command Center",
+      subject: `Scheduled report ${uncertain ? "could not be confirmed" : "could not be sent"}: ${r.name}`,
+      html: uncertain
+        ? `<p>Your scheduled report <b>${escapeHtml(r.name)}</b> may not have reached its recipients on ${escapeHtml(occurrence)}. It will not be resent automatically.</p>`
+        : `<p>Your scheduled report <b>${escapeHtml(r.name)}</b> could not be sent on ${escapeHtml(occurrence)}. It will run again at its next scheduled time.</p>`,
+    });
+  } catch {
+    /* The durable occurrence and audit records remain the source of truth. */
+  }
+}
+
+export async function runScheduledWork(
+  now: Date = deps.now(),
+  hasTime: () => boolean = () => true,
+) {
+  const result = {
+    reports: 0,
+    nudges: 0,
+    escalations: 0,
+    failures: 0,
+    deferred: 0,
+  };
   const count = (
-    outcome: "sent" | "failed" | "skipped",
+    outcome: "sent" | "failed" | "uncertain" | "skipped",
     kind: "reports" | "nudges" | "escalations",
   ) => {
     if (outcome === "sent") result[kind]++;
-    if (outcome === "failed") result.failures++;
+    if (outcome === "failed" || outcome === "uncertain") result.failures++;
   };
   for await (const item of allItems(REPORTS_PK, "REPORT#")) {
     if (item.deletedAt) continue;
     const r = item.report as Report;
     if (!reportDue(r, now)) continue;
-    count(
-      await deliver(
-        item,
-        `report#${istParts(now).date}`,
-        r.ownerUserId,
-        async () => {
-          const owner = await activeOwner(r.ownerUserId, r.unitKey);
-          if (owner.pages && !owner.pages.includes("reports"))
-            throw new Error("report page unauthorized");
-          const schedule = ScheduleSchema.parse(r.schedule);
-          if (!(await authorizedRecipients(r.unitKey, schedule.recipients)))
-            throw new Error("scheduled recipients unauthorized");
-          const body = await reportRenderer.render(r);
-          return {
-            to: r.schedule!.recipients,
-            subject: `OCTA report: ${r.name}`,
-            html: body.html,
-            ...(body.attachments ? { attachments: body.attachments } : {}),
-          };
-        },
-        { report: { ...r, lastSentDate: istParts(now).date } },
-      ),
-      "reports",
+    // Unclaimed work stays due, so the next run picks it up.
+    if (!hasTime()) {
+      result.deferred++;
+      continue;
+    }
+    const occurrence = istParts(now).date;
+    const outcome = await deliver(
+      item,
+      `report#${occurrence}`,
+      r.ownerUserId,
+      async () => {
+        const owner = await activeOwner(r.ownerUserId, r.unitKey);
+        if (owner.pages && !owner.pages.includes("reports"))
+          throw new Error("report page unauthorized");
+        const schedule = ScheduleSchema.parse(r.schedule);
+        if (!(await authorizedRecipients(r.unitKey, schedule.recipients)))
+          throw new Error("scheduled recipients unauthorized");
+        const body = await reportRenderer.render(r, { owner });
+        return {
+          to: r.schedule!.recipients,
+          fromName: `${owner.displayName} via Command Center`,
+          subject: `OCTA report: ${r.name}`,
+          html: body.html,
+          ...(body.attachments ? { attachments: body.attachments } : {}),
+        };
+      },
+      { report: { ...r, lastSentDate: occurrence } },
     );
+    count(outcome, "reports");
+    if (outcome === "failed" || outcome === "uncertain")
+      await notifyReportFailure(r, outcome, occurrence);
   }
   for await (const item of allItems(FOLLOWUPS_PK, "FU#")) {
     const f = item.followup as FollowUp;
@@ -248,6 +288,10 @@ export async function runScheduledWork(now: Date = deps.now()) {
     const escalation = age >= 4 * DAY && !f.escalatedAt;
     if (!escalation && !(age >= 2 * DAY && !f.nudgedAt && !f.escalatedAt))
       continue;
+    if (!hasTime()) {
+      result.deferred++;
+      continue;
+    }
     const at = now.toISOString();
     count(
       await deliver(
@@ -291,6 +335,7 @@ export async function runScheduledWork(now: Date = deps.now()) {
             throw new Error("follow-up recipients unauthorized");
           return {
             to: [owner.email],
+            fromName: `${owner.displayName} via Command Center`,
             cc,
             subject: `${escalation ? "Escalation" : "Reminder"}: ${f.subject}`,
             html: `<p>This follow-up is still open after ${escalation ? 4 : 2} days.</p><p>Follow-up: <b>${escapeHtml(f.subject)}</b><br>Sent to: ${escapeHtml(f.to.join(", "))}<br>Requested: ${escapeHtml(f.createdAt.slice(0, 10))}</p>`,
@@ -324,13 +369,25 @@ export function isScheduledEvent(event: unknown): boolean {
   );
 }
 
-export async function handleScheduledEvent(event: unknown) {
+export type LambdaClock = { getRemainingTimeInMillis(): number };
+// Enough for one report's source read, workbook and send before Lambda ends.
+const MIN_TIME_FOR_ITEM_MS = 30000;
+
+export async function handleScheduledEvent(
+  event: unknown,
+  context?: LambdaClock,
+) {
   const time = (event as { time?: unknown })?.time;
   const now =
     typeof time === "string" && !Number.isNaN(Date.parse(time))
       ? new Date(time)
       : deps.now();
-  const result = await runScheduledWork(now);
+  const result = await runScheduledWork(
+    now,
+    context
+      ? () => context.getRemainingTimeInMillis() > MIN_TIME_FOR_ITEM_MS
+      : undefined,
+  );
   console.log(
     JSON.stringify({
       event: "octa_scheduled_work",

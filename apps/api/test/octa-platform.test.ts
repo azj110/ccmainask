@@ -1237,6 +1237,28 @@ describe("octa platform", () => {
     expect(body.id).toBeTruthy();
   });
 
+  it("refuses a schedule on a definition it could not run, but stores unscheduled ones", async () => {
+    const a = app();
+    const schedule = {
+      cadence: "daily",
+      hour: 8,
+      recipients: ["uh@care.test"],
+    };
+    for (const definition of [{}, { dataset: "nope" }, { cols: ["a"] }]) {
+      const r = await request(a)
+        .post("/api/octa/reports")
+        .set(as("uh"))
+        .send({ name: "r", unitKey: "hitech", definition, schedule })
+        .expect(400);
+      expect(r.body.error).toBe("invalid_report_definition");
+    }
+    await request(a)
+      .post("/api/octa/reports")
+      .set(as("uh"))
+      .send({ name: "r", unitKey: "hitech", definition: { cols: ["a"] } })
+      .expect(201);
+  });
+
   it("saved reports CRUD + daily/weekly due logic", async () => {
     const a = app();
     const daily = await request(a)
@@ -1246,7 +1268,7 @@ describe("octa platform", () => {
         name: "Daily",
         unitKey: "hitech",
         shared: true,
-        definition: { cols: ["a"] },
+        definition: { dataset: "pipeline" },
         schedule: { cadence: "daily", hour: 8, recipients: ["uh@care.test"] },
       })
       .expect(201);
@@ -1256,7 +1278,7 @@ describe("octa platform", () => {
       .send({
         name: "Weekly",
         unitKey: "hitech",
-        definition: {},
+        definition: { dataset: "pipeline" },
         schedule: {
           cadence: "weekly",
           weekday: 3,
@@ -1271,7 +1293,7 @@ describe("octa platform", () => {
       .send({
         name: "Bad",
         unitKey: "hitech",
-        definition: {},
+        definition: { dataset: "pipeline" },
         schedule: { cadence: "weekly", recipients: ["uh@care.test"] },
       })
       .expect(400);
@@ -1281,7 +1303,7 @@ describe("octa platform", () => {
       .send({
         name: "D",
         unitKey: "hitech",
-        definition: {},
+        definition: { dataset: "pipeline" },
         schedule: { cadence: "daily", recipients: ["d@care.test"] },
       })
       .expect(403);
