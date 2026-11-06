@@ -182,13 +182,13 @@ it.each([null, [null], {}])(
     ).toBe(false);
   },
 );
-it("keeps unavailable filters lazy and source exceptions sanitized", async () => {
+it("keeps unvalidated lists lazy and source exceptions sanitized", async () => {
   for (const payor of ["CTI", "Non-CTI"] as const)
     expect(
       (
         await createExportLoader(fixture.source)(
           { ...filter, payor },
-          "lost",
+          "recon",
           false,
         )
       ).status,

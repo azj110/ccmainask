@@ -68,6 +68,17 @@ const CTI_LIST = CTI_PAYOR_TYPES.map((t) => `'${t}'`).join(",");
 /** True for the selected payor group. A NULL type counts as Non-CTI, so never lets NOT IN drop it. */
 export const payorIs = (group: "CTI" | "Non-CTI", type: string) =>
   `COALESCE(LOWER(TRIM(${type})),'') ${group === "CTI" ? "IN" : "NOT IN"} (${CTI_LIST})`;
+/** A lead's payor type on captured row c: admission_payor, then vp, the visit on the same UHID and date. */
+export const LEAD_PAYOR = "COALESCE(c.admission_payor,vp.t)";
+/**
+ * Visit types per unit, patient and date, where a visit with two types stays NULL rather than picking
+ * one. scope is a relation with unit_key and lower-cased op. Metrics and the drill both read this.
+ */
+export const visitPayorSelect = (scope: string) =>
+  `SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN ${scope} s ON LOWER(TRIM(o.unitname))=s.op GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date`;
+/** Matches vp to captured row c; alias names the relation holding the row's unit_key. */
+export const visitPayorOn = (alias: string) =>
+  `vp.unit_key=${alias}.unit_key AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date`;
 // admission_report has only companyname. master holds both name and type, covering 2143 of 2145
 // Hitech-and-Nampally March 2026 admissions; a name with two types stays NULL rather than picking one.
 export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM("company type")))=1 THEN MIN("company type") END t FROM care.master GROUP BY 1)`;

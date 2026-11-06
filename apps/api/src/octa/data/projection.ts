@@ -185,6 +185,8 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       for (const key of [
         "billed",
         "captured",
+        "pageBilled",
+        "pageCaptured",
         "advisedN",
         "trackedAdmits",
         "hisAdmits",

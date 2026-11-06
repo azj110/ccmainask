@@ -16,6 +16,7 @@ export const DATASETS = {
   neverCalled: { label: "Never called", page: "slm", shape: "patient" },
   calls: { label: "SLM calls", page: "slm", shape: "patient" },
   converted: { label: "SLM converted", page: "slm", shape: "patient" },
+  opp: { label: "OPP patient list", page: "conversion", shape: "patient" },
   conversion: {
     label: "Conversion report",
     page: "conversion",
@@ -337,6 +338,9 @@ export function exportMeta(input: {
     ...(f.doctor !== undefined ? [`Doctor=${f.doctor}`] : []),
     ...(f.department !== undefined ? [`Department=${f.department}`] : []),
     ...(f.ageSubset !== undefined ? [`Age=${f.ageSubset}`] : []),
+    ...(f.challenge !== undefined ? [`Challenge=${f.challenge}`] : []),
+    ...(f.reasonGroup !== undefined ? [`Lost reason=${f.reasonGroup}`] : []),
+    ...(f.procedure !== undefined ? [`Procedure=${f.procedure}`] : []),
   ];
   return [
     `Command Center: ${input.title}`,

@@ -949,6 +949,7 @@
     "neverCalled",
     "calls",
     "converted",
+    "opp",
     "conversion",
     "flash",
     "mom",
@@ -961,12 +962,6 @@
     if (!EXPORT_KINDS.includes(kind) || (format === "pdf" && kind !== "custom"))
       throw new Error("Download unavailable for this dataset/format.");
     const filters = actionFilters(kind, scope);
-    // These narrow the on-screen list only; the export route has no such filter,
-    // so downloading would silently hand over the broader list.
-    if (filters.challenge || filters.reasonGroup || filters.procedure)
-      throw new Error(
-        "Download unavailable for this narrowed list. No broader rows requested.",
-      );
     const q = filterQuery(filters);
     if (filters.department !== undefined && !q.has("unit"))
       throw new Error("Choose one authorized unit for department export");
@@ -987,6 +982,10 @@
       ...(filters.department !== undefined
         ? { department: filters.department }
         : {}),
+      // The server refuses one of these on a list it can't narrow, so no broader file.
+      ...(filters.challenge ? { challenge: filters.challenge } : {}),
+      ...(filters.reasonGroup ? { reasonGroup: filters.reasonGroup } : {}),
+      ...(filters.procedure ? { procedure: filters.procedure } : {}),
     };
     show("Preparing download…");
     const r = await request(

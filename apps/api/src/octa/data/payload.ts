@@ -694,8 +694,15 @@ export function buildPayload(
       }),
     };
   };
+  // Same page-filtered cohort as the advised count beside it. A selected doctor has no PBI page
+  // filter, so uses the unfiltered base, as C5 does.
+  const pageCohort = (read: (key: string) => number | null) => ({
+    billed: filter.doctor ? read("conversionBilled") : read("headlineBilled"),
+    captured: filter.doctor ? read("captured") : read("leadCaptured"),
+  });
   const unitEntry = (u: Result["units"][number], keys: string[]) => {
     const n = (k: string) => u.facts[k] ?? null;
+    const page = pageCohort(n);
     const ratio = (id: string) => {
       const v = val(u, id);
       return v === null ? null : v / 100;
@@ -706,8 +713,12 @@ export function buildPayload(
       metrics: normalizedMetrics[u.key] ?? {},
       ruleInput: {
         window: window.label,
+        // Compliance only: the owner kept it unfiltered (SOURCE_COHORT.md, 2026-11-06).
         billed: n("conversionBilled"),
         captured: n("captured"),
+        // The rules on conversion figures, whose numerators are already page-filtered.
+        pageBilled: page.billed,
+        pageCaptured: page.captured,
         advisedN: n("advised"),
         trackedAdmits: n("admitted"),
         hisAdmits: n("hisAdm"),
@@ -852,12 +863,7 @@ export function buildPayload(
       },
       conversion: {
         cards: {
-          // Same page-filtered cohort as the advised count beside them. A selected doctor has
-          // no PBI page filter, so uses the unfiltered base, as C5 does.
-          billed: filter.doctor
-            ? get("conversionBilled")
-            : get("headlineBilled"),
-          captured: filter.doctor ? get("captured") : get("leadCaptured"),
+          ...pageCohort(get),
           capPct: val(home, "U4"),
           advised: get("advised"),
           advPct: val(home, "U5"),

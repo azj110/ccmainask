@@ -234,16 +234,16 @@ it("exposes page permission as a strict boolean", () => {
   expect(permitted(ui, "reports")).toBe(true);
   expect(permitted(ui, "settings")).toBe(false);
 });
-it.each(["challenge", "reasonGroup", "procedure"])(
-  "refuses to download a list narrowed by %s rather than export the broader list",
-  async (key) => {
-    const ui = harness();
-    await expect(
-      ui.octa.exportView("pipeline", { [key]: "Synthetic" }),
-    ).rejects.toThrow("narrowed list");
-    expect(ui.posts).toEqual([]);
-  },
-);
+it.each([
+  ["challenge", "pipeline"],
+  ["challenge", "olderOpen"],
+  ["reasonGroup", "lost"],
+  ["procedure", "opp"],
+])("sends the %s narrowing a %s download", async (key, kind) => {
+  const ui = harness();
+  await ui.octa.exportView(kind, { [key]: "Synthetic" });
+  expect(ui.posts[0]!.body).toMatchObject({ kind, [key]: "Synthetic" });
+});
 it("offers Ask for follow-up on open patient rows only", async () => {
   const ui = harness();
   const ask = vi.fn(async () => {});

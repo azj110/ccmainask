@@ -129,6 +129,14 @@
     NO_HISTORY: "",
   };
 
+  /* Rules on conversion figures read the page-filtered cohort the conversion cards show; Compliance
+     keeps billed and captured (owner decision, SOURCE_COHORT.md). Absent means data that carries one
+     cohort, such as the dashboard DB adapter's cards. A null is unavailable and never falls back. */
+  const pageCaptured = (d) =>
+    d.pageCaptured === undefined ? d.captured : d.pageCaptured;
+  const pageBilled = (d) =>
+    d.pageBilled === undefined ? d.billed : d.pageBilled;
+
   /* ================= FAMILY CATALOG =================
    band.sev ∈ RED|AMBER|OK|GOOD|INFO. text keys: BAND or BAND_TREND.
    Global guarantees: SMALL_N / MISSING / unmatched cells always resolve. */
@@ -209,7 +217,7 @@
       queue: true,
       higherIsBetter: true,
       value: (d, m) => m.advisedPct,
-      denom: (d) => d.captured,
+      denom: pageCaptured,
       series: null,
       atRiskL: (d, m, c) =>
         Math.max(0, m.unmarkedLo) * c.AVG_REALISATION_L * (d.convPct || 0.25),
@@ -231,7 +239,7 @@
         expHi: m.expectedAdvHi,
         unLo: Math.max(0, m.unmarkedLo),
         unHi: Math.max(0, m.unmarkedHi),
-        captured: fmtIN(d.captured),
+        captured: fmtIN(pageCaptured(d)),
         advised: d.advisedN,
         his: d.hisAdmits,
         factor: Math.max(1, Math.floor(m.undercountFactor)),
@@ -375,7 +383,7 @@
       queue: false,
       higherIsBetter: true,
       value: (d, m) => d.opipWithER || m.opipPct,
-      denom: (d) => d.billed,
+      denom: pageBilled,
       series: null,
       bands: (c) => [
         { name: "BELOW_BAND", sev: "AMBER", test: (v) => v < c.OPIP_BAND_LOW },
@@ -1031,12 +1039,12 @@
   function computeMetrics(d, cfg) {
     const m = {};
     m.compliancePct = d.captured / d.billed;
-    m.advisedPct = d.advisedN / d.captured;
-    m.opipPct = d.hisAdmits / d.billed;
+    m.advisedPct = d.advisedN / pageCaptured(d);
+    m.opipPct = d.hisAdmits / pageBilled(d);
     m.attributionPct = d.trackedAdmits / d.hisAdmits;
     m.undercountFactor = d.hisAdmits / Math.max(1, d.advisedN);
-    m.expectedAdvLo = Math.round(d.captured * cfg.ADVISED_NORM_LOW);
-    m.expectedAdvHi = Math.round(d.captured * cfg.ADVISED_NORM_HIGH);
+    m.expectedAdvLo = Math.round(pageCaptured(d) * cfg.ADVISED_NORM_LOW);
+    m.expectedAdvHi = Math.round(pageCaptured(d) * cfg.ADVISED_NORM_HIGH);
     m.unmarkedLo = m.expectedAdvLo - d.advisedN;
     m.unmarkedHi = m.expectedAdvHi - d.advisedN;
     // Day 14 is stale but shares the 0–14 bucket with fresh leads: use explicit counts.
@@ -1266,7 +1274,7 @@
   const isPositive = (v) => isCount(v) && v > 0;
   const hasRows = (v) => Array.isArray(v) && v.length > 0;
   const APPROVED_INPUTS = {
-    advisory: (d) => isCount(d.advisedN) && isPositive(d.captured),
+    advisory: (d) => isCount(d.advisedN) && isPositive(pageCaptured(d)),
     conversion: (d) =>
       isPositive(d.advisedN) &&
       Number.isFinite(d.convPct) &&
@@ -1274,7 +1282,7 @@
     attribution: (d) => isCount(d.trackedAdmits) && isPositive(d.hisAdmits),
     opipBand: (d) =>
       Number.isFinite(d.opipWithER) ||
-      (isCount(d.hisAdmits) && isPositive(d.billed)),
+      (isCount(d.hisAdmits) && isPositive(pageBilled(d))),
     stale: (d) => isCount(d.staleN) && isPositive(d.pipelineOpenN),
     estimates: (d) => isCount(d.estimateYes) && isPositive(d.pipelineOpenN),
     tagging: (d) => hasRows(d.challenges) && isPositive(d.pipelineOpenN),
@@ -2196,6 +2204,8 @@
       units: U.length,
       billed: U.reduce((a, u) => a + u.data.billed, 0),
       captured: U.reduce((a, u) => a + u.data.captured, 0),
+      pageBilled: U.reduce((a, u) => a + pageBilled(u.data), 0),
+      pageCaptured: U.reduce((a, u) => a + pageCaptured(u.data), 0),
       advisedN: U.reduce((a, u) => a + u.data.advisedN, 0),
       hisAdmits: U.reduce((a, u) => a + u.data.hisAdmits, 0),
       pipelineValueL: U.reduce((a, u) => a + u.data.pipelineValueL, 0),
@@ -2214,8 +2224,8 @@
       groupStaleRiskL: U.reduce((a, u) => a + (u.metrics.pocketRiskL || 0), 0),
     };
     A.compliancePct = A.captured / A.billed;
-    A.advisedPct = A.advisedN / A.captured;
-    A.opipPct = A.hisAdmits / A.billed;
+    A.advisedPct = A.advisedN / A.pageCaptured;
+    A.opipPct = A.hisAdmits / A.pageBilled;
     A.staleShare =
       A.staleN != null &&
       U.every((u) => Number.isFinite(u.data.pipelineOpenN)) &&

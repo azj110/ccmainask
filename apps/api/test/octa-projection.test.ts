@@ -90,6 +90,8 @@ beforeEach(() => {
     {
       billed: 10,
       conversion_billed: 10,
+      headline_billed: 9,
+      lead_captured: 7,
       captured: 8,
       advised: 4,
       admitted: 2,
@@ -365,7 +367,12 @@ it.each(["command", "cluster", "group"])(
     const response = await get("payload?base=advised");
     expect(response.status).toBe(200);
     expect(response.body.units["Hitech City"].matrix.compliance.adv).toBe(0.8);
-    expect(response.body.units["Hitech City"].ruleInput.billed).toBe(10);
+    expect(response.body.units["Hitech City"].ruleInput).toMatchObject({
+      billed: 10,
+      captured: 8,
+      pageBilled: 9,
+      pageCaptured: 7,
+    });
     expect(response.body.db.compliance.billed).toBeNull();
     expect(response.body.db.pipeline.vol).toBeNull();
     expect(response.body.meta.metrics).toEqual({});

@@ -46,7 +46,7 @@ describe("OCTA patient drill", () => {
         "unavailable",
       );
     expect(
-      (await loadDrill({ ...filter, payor: "CTI" }, "lost", 1, 10, false))
+      (await loadDrill({ ...filter, payor: "CTI" }, "recon", 1, 10, false))
         .status,
     ).toBe("unavailable");
     await expect(
@@ -220,12 +220,13 @@ describe("OCTA patient drill", () => {
     await expect(
       load(filter, "lost", 1, 50, "false" as unknown as boolean),
     ).rejects.toThrow(/Invalid/);
+    // A selected payor never opens a list whose own source is unvalidated.
     for (const payor of ["CTI", "Non-CTI"] as const)
       expect(
-        await load({ ...filter, payor }, "lost", 1, 50, false),
+        await load({ ...filter, payor }, "recon", 1, 50, false),
       ).toMatchObject({
         status: "unavailable",
-        reason: expect.stringContaining("payor"),
+        reason: expect.stringContaining("not validated"),
       });
     expect(source).not.toHaveBeenCalled();
   });

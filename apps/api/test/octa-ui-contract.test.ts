@@ -1204,7 +1204,7 @@ it.each([
     expect(ui.blobs).toHaveLength(0);
   },
 );
-it("sends scoped filters only, reads unmasked for the role and propagates unvalidated payor", async () => {
+it("sends scoped filters only, reads unmasked for the role and applies the global payor", async () => {
   const ui = await exportUI();
   const load = vi.spyOn(drillModule, "loadExport");
   await expect(
@@ -1241,8 +1241,10 @@ it("sends scoped filters only, reads unmasked for the role and propagates unvali
   ).rejects.toThrow("Choose one authorized unit");
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadPipeUhid();
-  expect(ui.page.textContent).toContain("source_unavailable");
-  expect(ui.blobs).toHaveLength(0);
+  expect(source.drill.mock.calls.at(-1)![0]).toContain(
+    "COALESCE(c.admission_payor,vp.t))),'') IN (",
+  );
+  expect(ui.blobs).toHaveLength(1);
 });
 
 it("shows export failures inside the open drill dialog", async () => {
@@ -1353,7 +1355,7 @@ it.each(["pipe-age", "pipe-dept", "pipe-payor", "pf-age", "pf-est", "slm-slm"])(
   },
 );
 it.each(["pipe-chal", "pf-chal"])(
-  "narrows the list by %s and refuses a broader export",
+  "narrows the list and the export by %s",
   async (id) => {
     const ui = await exportUI();
     const select = ui.document.createElement("select");
@@ -1364,11 +1366,12 @@ it.each(["pipe-chal", "pf-chal"])(
     expect(ui.calls.at(-1)!.url.searchParams.get("challenge")).toBe(
       "Selected challenge",
     );
-    const before = ui.calls.length;
-    await expect(ui.context.OCTA.exportView("pipeline")).rejects.toThrow(
-      "No broader rows requested",
-    );
-    expect(ui.calls).toHaveLength(before);
+    source.drill.mockClear();
+    await ui.context.OCTA.exportView("pipeline");
+    expect(ui.calls.at(-1)!.url.pathname).toContain("/actions/export");
+    expect(ui.calls.at(-1)!.status).toBe(200);
+    expect(source.drill).toHaveBeenCalledTimes(1);
+    expect(source.drill.mock.calls[0]![1]).toContain("Selected challenge");
   },
 );
 it("does not broaden named subset modals or lost selections", async () => {
@@ -1483,8 +1486,10 @@ it("never clears the global payor with empty legacy lost filters", async () => {
   const ui = await exportUI();
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadLostList();
-  expect(ui.page.textContent).toContain("source_unavailable");
-  expect(ui.blobs).toHaveLength(0);
+  expect(source.drill.mock.calls.at(-1)![0]).toContain(
+    "COALESCE(c.admission_payor,vp.t))),'') IN (",
+  );
+  expect(ui.blobs).toHaveLength(1);
   await ui.context.openLostModal();
   expect(ui.calls.at(-1)!.url.searchParams.get("payor")).toBe("CTI");
 });

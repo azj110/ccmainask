@@ -273,7 +273,7 @@ it("exempts only the exact PBI reference tuple from the label-variant check", ()
   expect(unitLabelState(hitech, null, 1, 0)).toBe("unknown");
 });
 
-it("applies one headline formula per unit, keeps COPC semantics and closes the unmapped drill payor", async () => {
+it("applies one headline formula per unit, keeps COPC semantics and reads each drill payor once", async () => {
   for (const unit of UNITS) {
     const result = await createMetricsLoader(async () => [
       {
@@ -294,17 +294,21 @@ it("applies one headline formula per unit, keeps COPC semantics and closes the u
         unit.key === "banjara" || unit.key === "copc" ? null : 25,
       );
     for (const payor of ["CTI", "Non-CTI"] as const) {
-      let queries = 0;
-      const source = async () => {
-        queries++;
+      const statements: string[] = [];
+      const source = async (sql: string) => {
+        statements.push(sql);
         return [];
       };
       const scoped = { ...filter, unitKeys: [unit.key], payor };
       for (const kind of ["lost", "pipeline", "olderOpen"])
         expect(
           (await createDrillLoader(source)(scoped, kind, 1, 10, false)).status,
-        ).toBe("unavailable");
-      expect(queries).toBe(0);
+        ).toBe("available");
+      expect(statements).toHaveLength(3);
+      for (const sql of statements)
+        expect(sql).toContain(
+          `COALESCE(LOWER(TRIM(COALESCE(c.admission_payor,vp.t))),'') ${payor === "CTI" ? "IN" : "NOT IN"} (`,
+        );
     }
   }
 });

@@ -134,7 +134,10 @@ function hideCombinedOpdVolume(
       card.denominator = null;
     }
   for (const unit of Object.values(payload.units))
-    if (unit.ruleInput) unit.ruleInput.billed = null;
+    if (unit.ruleInput) {
+      unit.ruleInput.billed = null;
+      unit.ruleInput.pageBilled = null;
+    }
 }
 /**
  * One connection and one grouped read for every unit. Each statement already covers them all, and

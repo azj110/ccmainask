@@ -152,14 +152,11 @@ it("fails closed for empty/failed source and restricted rollup scope", async () 
     })(filter),
   ])
     expect(result.units[0].facts.olderOpen).toBeNull();
-  let called = false;
   expect(
     (
       await createDrillLoader(async () => {
-        called = true;
-        return [];
+        throw Error("synthetic");
       })({ ...filter, payor: "CTI" }, "olderOpen", 1, 100, false)
     ).status,
   ).toBe("unavailable");
-  expect(called).toBe(false);
 });

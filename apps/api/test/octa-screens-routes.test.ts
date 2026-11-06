@@ -164,6 +164,7 @@ describe("Banjara alone (item 7)", () => {
           facts: {
             billed: key === "copc" ? 777 : 111,
             conversionBilled: 888,
+            headlineBilled: 888,
             captured: 50,
             advised: 40,
             admitted: 20,

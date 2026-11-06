@@ -13,7 +13,13 @@ import {
 import { audit, octaProfile } from "../platform-routes.js";
 import { payloadPages } from "../data/projection.js";
 import { loadExport, EXPORT_MAX_ROWS as MAX_ROWS } from "../data/drill.js";
-import { ageSubsetSchema, departmentSchema } from "../data/drill-filter.js";
+import {
+  ageSubsetSchema,
+  challengeSchema,
+  departmentSchema,
+  procedureSchema,
+  reasonGroupSchema,
+} from "../data/drill-filter.js";
 import { UNIT_BY_KEY } from "../units.js";
 import {
   CUSTOM_REPORT,
@@ -46,6 +52,9 @@ const inputSchema = z
     doctor: z.string().trim().min(1).max(200).optional(),
     ageSubset: ageSubsetSchema.optional(),
     department: departmentSchema.optional(),
+    challenge: challengeSchema.optional(),
+    reasonGroup: reasonGroupSchema.optional(),
+    procedure: procedureSchema.optional(),
     /** csv keeps its masked default. xlsx/pdf default to unmasked rows for the role (owner decision). */
     patientDetail: z.boolean().optional(),
     /** Custom report only: grid to read and the named columns to keep. */
@@ -56,6 +65,9 @@ const inputSchema = z
 const CSV_KINDS: readonly string[] = ["pipeline", "olderOpen", "lost"];
 const AGE_SUBSET_KINDS: readonly string[] = ["pipeline"];
 const DEPARTMENT_KINDS: readonly string[] = ["pipeline", "olderOpen", "lost"];
+// The lists the drill narrows by these. Elsewhere a filter the rows can't honor is refused,
+// never ignored: the file would hold the broader list.
+const CHALLENGE_KINDS: readonly string[] = ["pipeline", "olderOpen"];
 // Buffered Lambda proxy response: leave envelope/header headroom below 6 MB.
 // CSV is UTF-8 text in the bridge; JSON escaping can exceed base64 expansion.
 const MAX_BYTES = 4_000_000;
@@ -166,6 +178,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           (q.format === "pdf" && q.kind !== "custom") ||
           (q.department !== undefined &&
             (units.length !== 1 || !DEPARTMENT_KINDS.includes(q.kind))) ||
+          (q.challenge !== undefined && !CHALLENGE_KINDS.includes(q.kind)) ||
+          (q.reasonGroup !== undefined && q.kind !== "lost") ||
+          (q.procedure !== undefined && q.kind !== "opp") ||
           (q.kind !== "custom" &&
             (q.customSource !== undefined || q.columns !== undefined))
         )
@@ -220,6 +235,10 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           doctorScoped: !!q.doctor,
           departmentScoped: q.department !== undefined,
           ...(q.ageSubset ? { ageSubset: q.ageSubset } : {}),
+          // Free text stays out of audit details, as for doctor and department.
+          ...(q.challenge !== undefined ? { challengeScoped: true } : {}),
+          ...(q.procedure !== undefined ? { procedureScoped: true } : {}),
+          ...(q.reasonGroup ? { reasonGroup: q.reasonGroup } : {}),
           format: q.format,
         };
         await bounded(() =>
@@ -235,6 +254,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           ...(q.doctor ? { doctor: q.doctor } : {}),
           ...(q.department !== undefined ? { department: q.department } : {}),
           ...(q.ageSubset ? { ageSubset: q.ageSubset } : {}),
+          ...(q.challenge !== undefined ? { challenge: q.challenge } : {}),
+          ...(q.reasonGroup ? { reasonGroup: q.reasonGroup } : {}),
+          ...(q.procedure !== undefined ? { procedure: q.procedure } : {}),
         };
         if (q.format !== "csv") {
           if (!(await authorize())) return;

@@ -1,6 +1,13 @@
 import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
-import { capturedImport, LEAD_DOC_SELECT } from "./cohort.js";
+import {
+  capturedImport,
+  LEAD_DOC_SELECT,
+  LEAD_PAYOR,
+  payorIs,
+  visitPayorOn,
+  visitPayorSelect,
+} from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import type { AggregateSource } from "./engine.js";
 import {
@@ -12,7 +19,7 @@ import {
   reasonGroupSchema,
   type DrillFilter,
 } from "./drill-filter.js";
-import { UNIT_BY_KEY } from "../units.js";
+import { UNIT_BY_KEY, UNITS } from "../units.js";
 
 /** Oct 16 sign-off, every popup and export; labels are what the user reads. */
 export const PATIENT_COLUMNS = [
@@ -199,10 +206,6 @@ async function readRows(
     reason,
   });
   if (UNVERIFIED[kind]) return unavailable(UNVERIFIED[kind]);
-  if (filter.payor !== "All")
-    return unavailable(
-      "CTI/Non-CTI payor source-column mapping is not validated",
-    );
   const values: unknown[] = [];
   const bind = (value: unknown) => {
     values.push(value);
@@ -217,12 +220,36 @@ async function readRows(
   // The summary's page filter, so rows reconcile with the counts: Lost uses the 11-specialty filter,
   // the pipeline also needs department_bi. A selected doctor bypasses it, as in the engine.
   const literal = (text: string) => `'${text.replace(/'/g, "''")}'`;
+  // COPC leads count under Banjara on the cards, and read visits of both, so they do here too.
+  const unitKey = (key: string) => {
+    const parent = UNIT_BY_KEY.get(key)!.conversionInto;
+    return parent && filter.unitKeys.includes(parent) ? parent : key;
+  };
   const docUnits = filter.unitKeys
     .map((key) => {
       const unit = UNIT_BY_KEY.get(key)!;
-      return `SELECT LOWER(${literal(unit.captured)}) loc,LOWER(${literal(unit.doc)}) doc_unit`;
+      return `SELECT LOWER(${literal(unit.captured)}) loc,LOWER(${literal(unit.doc)}) doc_unit,${literal(unitKey(key))} unit_key`;
     })
     .join(" UNION ALL ");
+  // Read only when a payor is selected, as on the cards, so All never pays for this join.
+  const visitUnits = [...new Set(filter.unitKeys.map(unitKey))]
+    .flatMap((key) =>
+      [
+        UNIT_BY_KEY.get(key)!,
+        ...UNITS.filter((unit) => unit.conversionInto === key),
+      ].map(
+        (unit) =>
+          `SELECT ${literal(key)} unit_key,LOWER(${literal(unit.opvisit)}) op`,
+      ),
+    )
+    .join(" UNION ALL ");
+  const visitPayor =
+    filter.payor === "All"
+      ? ""
+      : `
+      LEFT JOIN (${visitPayorSelect(`(${visitUnits})`)}) vp ON ${visitPayorOn("pu")}`;
+  const payor =
+    filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, LEAD_PAYOR)}`;
   const page = open ? "ld.pipeline_page=1" : "ld.k IS NOT NULL";
   const dates = open
     ? kind === "olderOpen"
@@ -274,13 +301,13 @@ async function readRows(
       ${identified("c.note")} AS remarks, c.followupdate AS next_follow_up
       FROM care.opd_captured_ultimate c
       JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))
-      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)
+      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${visitPayor}
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
       AND (${doctor}::varchar IS NOT NULL OR ${page})
       AND ${capturedImport("c.")}
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
-      AND ${dates}${age}${department}${challenge}${
+      AND ${dates}${age}${department}${challenge}${payor}${
         filter.reasonGroup
           ? " AND c.lead_lost_reason LIKE 'Chose another hospital%'"
           : ""

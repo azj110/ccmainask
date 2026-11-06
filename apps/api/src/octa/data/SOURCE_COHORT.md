@@ -94,7 +94,8 @@ Physical values mapped: `CASH PATIENT`, `Corporate Cash`, `Corporate Credit`, `T
 `companyname` through master's name-to-type pairs (2143 of 2145 Hitech and Nampally March 2026
 admissions match). `estimate_payors` is not used: blank on 602 of 636 Hitech open leads. A patient
 with two payors on one day counts in both groups for pharmacy/lab visit pairs (9109 vs 9044).
-The drill still refuses a payor filter. The table below is the evidence as recovered earlier.
+Lost, pipeline and olderOpen drills apply the leads leg through the same SQL as the metrics, so a
+list reconciles with its card. The table below is the evidence as recovered earlier.
 
 | Leg             | Physical metadata + PBIP lineage                                                                                                               | Why not yet a CTI filter                                                                    |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -142,7 +143,7 @@ column/definition findings are recorded here, not source records or embedded lis
 
 Regression acceptance: existing executable Hitech SQL boundary fixture remains
 mandatory; added exact-tuple rejection and all-eleven-unit availability checks.
-The drill's payor refusal is tested across all eleven units for lost/pipeline/olderOpen.
+The drill's payor filter is tested against the cards across all eleven units for lost/pipeline/olderOpen.
 Grouped reads take five statements for all units and windows. These are synthetic/offline proofs, not new-unit or numerical acceptance.
 
 Verification on this isolated candidate: **44 tests / 6 files passed**, including

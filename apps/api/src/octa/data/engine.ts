@@ -9,10 +9,13 @@ import {
   LABEL_FIELDS,
   LABEL_PROFILE,
   LEAD_PAGE_DOCTORS,
+  LEAD_PAYOR,
   payorIs,
   UNIT_LABEL_BLOCKER,
   unitLabelState,
   VISIT_ELIGIBLE,
+  visitPayorOn,
+  visitPayorSelect,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { withLeadSource, type LeadSource } from "./lead-source.js";
@@ -389,9 +392,7 @@ class StatementContext {
       doctor ? `c.doctor=${doctor}` : "",
       mix === "Medical" ? "c.admissiontype='MM'" : "",
       mix === "Surgical" ? "c.admissiontype IN ('Surgery','DC')" : "",
-      !withPayor || this.filter.payor === "All"
-        ? ""
-        : this.payor("COALESCE(c.admission_payor,vp.t)"),
+      !withPayor || this.filter.payor === "All" ? "" : this.payor(LEAD_PAYOR),
     ]
       .filter(Boolean)
       .join(" AND ");
@@ -404,8 +405,8 @@ class StatementContext {
     return this.filter.payor === "All"
       ? { cte: "", join: "" }
       : {
-          cte: `visit_payor AS (SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date),`,
-          join: "LEFT JOIN visit_payor vp ON vp.unit_key=s.unit_key AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date",
+          cte: `visit_payor AS (${visitPayorSelect("scope")}),`,
+          join: `LEFT JOIN visit_payor vp ON ${visitPayorOn("s")}`,
         };
   }
 }
@@ -538,7 +539,7 @@ function leadsSql(
  capture_bounds AS (SELECT s.unit_key,w.period_id,MIN(admissiondate)::date-45 f,MAX(admissiondate)::date t FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${admissionDoctor.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${admissionDoctor.where} GROUP BY s.unit_key,w.period_id),
  ranges AS (SELECT DISTINCT s.unit_key,w.period_id,'report'::varchar kind,w.f,w.t FROM scope s CROSS JOIN windows w
  UNION ALL SELECT unit_key,period_id,'capture'::varchar,f,t FROM capture_bounds${gap ? `\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'payor_gap'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w` : ""}${snapshot ? `\n UNION ALL SELECT DISTINCT unit_key,-1,'open'::varchar,${ctx.bind("1900-01-01")}::date,current_date FROM scope` : ""}),
- scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(COALESCE(c.admission_payor,vp.t)),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
+ scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${LEAD_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
  j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,ar.price,md.bi_department,md.bi_doctor FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)
  WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0 AND ${pipelinePage})))),
  a AS (SELECT unit_key,period_id,kind,
