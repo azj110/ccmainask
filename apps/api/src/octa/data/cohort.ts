@@ -83,6 +83,14 @@ export const visitPayorOn = (alias: string) =>
 // Hitech-and-Nampally March 2026 admissions; a name with two types stays NULL rather than picking one.
 export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM("company type")))=1 THEN MIN("company type") END t FROM care.master GROUP BY 1)`;
 
+/**
+ * The lost-reason segment of a lead: what the chart labels and the list narrows by, so the two can't
+ * disagree. Open-ended on purpose, since any other reason is its own segment as the source wrote it.
+ * No reason, or only blanks, is the one "(blank)" segment. Column prefix: "" or "c.".
+ */
+export const lostReasonGroup = (prefix = "") =>
+  `CASE WHEN ${prefix}lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN ${prefix}lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(NULLIF(TRIM(${prefix}lead_lost_reason),''),'(blank)') END`;
+
 // Shared import eligibility only: ER lookback must NOT inherit report dates,
 // selected doctor/casemix, admission-advice flags or headline exclusions.
 export const capturedImport = (prefix = "") =>

@@ -25,13 +25,36 @@ export const departmentSchema = z
 // Same boundary as a raw department; "(blank)" is the pipeline table's label for no value.
 export const challengeSchema = departmentSchema.refine((v) => v.length > 0);
 export const procedureSchema = departmentSchema.refine((v) => v.length > 0);
-export const reasonGroupSchema = z.enum(["Move to Another Hospital"]);
+// A segment label from cohort.lostReasonGroup. The grouping is open-ended, so a value is checked
+// only at this boundary and compared with that same expression: an unknown one matches no rows.
+export const reasonGroupSchema = departmentSchema.refine((v) => v.length > 0);
+/** List narrowing shared by the file routes, export and email attachments. */
+export const narrowingFields = {
+  challenge: challengeSchema.optional(),
+  reasonGroup: reasonGroupSchema.optional(),
+  procedure: procedureSchema.optional(),
+};
+export type Narrowing = {
+  challenge?: string | undefined;
+  reasonGroup?: string | undefined;
+  procedure?: string | undefined;
+};
+/** A filter the rows can't honor is refused, never ignored: the file would hold the broader list. */
+export const narrowingFits = (kind: string, n: Narrowing): boolean =>
+  (n.challenge === undefined || ["pipeline", "olderOpen"].includes(kind)) &&
+  (n.reasonGroup === undefined || kind === "lost") &&
+  (n.procedure === undefined || kind === "opp");
+export const narrowingOf = (n: Narrowing) => ({
+  ...(n.challenge !== undefined ? { challenge: n.challenge } : {}),
+  ...(n.reasonGroup !== undefined ? { reasonGroup: n.reasonGroup } : {}),
+  ...(n.procedure !== undefined ? { procedure: n.procedure } : {}),
+});
 export type DrillFilter = DataFilter & {
   /** Exact recorded challenge, open pipeline lists only. */
   challenge?: z.infer<typeof challengeSchema>;
   /** OPP list only; the source is not validated, so it reads nothing yet. */
   procedure?: z.infer<typeof procedureSchema>;
-  /** Engine's standardized lost-reason label, lost list only. */
+  /** The lost-reason chart's segment label, lost list only. */
   reasonGroup?: z.infer<typeof reasonGroupSchema>;
   department?: z.infer<typeof departmentSchema>;
   ageSubset?: z.infer<typeof ageSubsetSchema>;

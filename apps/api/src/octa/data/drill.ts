@@ -4,6 +4,7 @@ import {
   capturedImport,
   LEAD_DOC_SELECT,
   LEAD_PAYOR,
+  lostReasonGroup,
   payorIs,
   visitPayorOn,
   visitPayorSelect,
@@ -309,7 +310,7 @@ async function readRows(
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
       AND ${dates}${age}${department}${challenge}${payor}${
         filter.reasonGroup
-          ? " AND c.lead_lost_reason LIKE 'Chose another hospital%'"
+          ? ` AND ${lostReasonGroup("c.")}=${bind(filter.reasonGroup)}::varchar`
           : ""
       } AND c.admission=1 AND c."admission converted"=0 AND ${population}
       ORDER BY c.cons_date::date DESC, c.location, c.uhid, c.department, c.doctor, c.assigned, c.admissiontype, ${reason}

@@ -507,6 +507,128 @@ describe("exports honor the on-screen filters", () => {
     expect(await drilled(filter, kind)).toEqual(want);
   });
 
+  describe("lost-reason chart segments", () => {
+    const REASONS: [string | null, string][] = [
+      ["Expiration of 60 days", "aged-60"],
+      ["Expiration of 90 days", "aged-90"],
+      ["Chose another hospital - nearer", "moved-chose"],
+      ["Move to Another Hospital", "moved-raw"],
+      ["LAMA", "lama"],
+      [" LAMA ", "lama-spaced"],
+      ["Not Responding Anymore", "silent"],
+      [null, "blank-null"],
+      ["", "blank-empty"],
+      ["   ", "blank-spaces"],
+    ];
+    const WANT = {
+      "Aged out": ["aged-60", "aged-90"],
+      "Move to Another Hospital": ["moved-chose", "moved-raw"],
+      LAMA: ["lama", "lama-spaced"],
+      "Not Responding Anymore": ["silent"],
+      "(blank)": ["blank-empty", "blank-null", "blank-spaces"],
+    };
+    beforeEach(() => {
+      fixture.db.exec("DELETE FROM care.opd_captured_ultimate");
+      fixture.insert("doc", [
+        ["HITECH", "OP D", "D", "dental", "Dr D", "R", "R"],
+      ]);
+      for (const [reason, uhid] of REASONS) {
+        const row = (id: string, doctor: string, payor?: string) =>
+          leadRow("hitech", doctor, id, {
+            date: "2026-03-20",
+            lost: 1,
+            reason,
+            ...(payor ? { payor } : {}),
+          });
+        fixture.insert("opd_captured_ultimate", [
+          row(uhid, "A", uhid === "lama" ? "INSURANCE" : undefined),
+          // The page filter drops these from the chart, so they must not reach a list.
+          row("dental-" + uhid, "D"),
+        ]);
+      }
+      // Excluded from Lost altogether.
+      fixture.insert("opd_captured_ultimate", [
+        leadRow("hitech", "A", "duplicate", {
+          date: "2026-03-20",
+          lost: 1,
+          reason: "Duplicate lead",
+        }),
+      ]);
+    });
+    const chart = async (filter: Partial<DataFilter> = {}) => {
+      const scoped = { ...base, ...filter };
+      const result = await createMetricsLoader(fixture.source)(scoped);
+      const page = buildPayload(
+        result,
+        scoped,
+        { unitKeys: ["hitech"], role: "admin" } as never,
+        "MoM",
+        TODAY,
+      );
+      return page.db.conversion.leadLost as {
+        vol: number;
+        reasons: [string, number][];
+      };
+    };
+
+    it("drills and exports every segment the chart renders, to its value", async () => {
+      const { vol, reasons } = await chart();
+      expect(Object.fromEntries(reasons)).toEqual(
+        Object.fromEntries(
+          Object.entries(WANT).map(([label, ids]) => [label, ids.length]),
+        ),
+      );
+      expect(reasons.reduce((n, [, count]) => n + count, 0)).toBe(vol);
+      for (const [label, count] of reasons) {
+        const want = WANT[label as keyof typeof WANT];
+        const filter = { reasonGroup: label };
+        expect(await drilled(filter, "lost")).toEqual(want);
+        for (const format of ["csv", "xlsx"]) {
+          const r = await send({ format, kind: "lost", ...filter })
+            .buffer(true)
+            .parse((res, done) => {
+              const chunks: Buffer[] = [];
+              res.on("data", (chunk: Buffer) => chunks.push(chunk));
+              res.on("end", () => done(null, Buffer.concat(chunks)));
+            })
+            .expect(200);
+          expect(r.headers["x-export-row-count"]).toBe(String(count));
+        }
+      }
+    });
+
+    it("still agrees with a payor selected", async () => {
+      for (const payor of ["CTI", "Non-CTI"] as const) {
+        const { reasons } = await chart({ payor });
+        for (const [label, count] of reasons)
+          expect(
+            await drilled({ payor, reasonGroup: label }, "lost"),
+            label,
+          ).toHaveLength(count);
+      }
+      expect((await chart({ payor: "CTI" })).reasons).toEqual([["LAMA", 1]]);
+    });
+
+    it("gives a label no lead has no rows, never the broader list", async () => {
+      expect(await drilled({ reasonGroup: "Never recorded" }, "lost")).toEqual(
+        [],
+      );
+      const r = await send({
+        kind: "lost",
+        reasonGroup: "Never recorded",
+      }).expect(200);
+      expect(r.headers["x-export-row-count"]).toBe("0");
+    });
+
+    it("binds the label, so it can't reach the SQL text", async () => {
+      const hostile = "x'; DROP TABLE care.doc; --";
+      expect(await drilled({ reasonGroup: hostile }, "lost")).toEqual([]);
+      const { sql, params } = fixture.statements.at(-1)!;
+      expect(sql).not.toContain(hostile);
+      expect(params).toContain(hostile);
+    });
+  });
+
   it("writes the same narrowed rows to Excel", async () => {
     const r = await send({
       format: "xlsx",
@@ -542,7 +664,8 @@ describe("exports honor the on-screen filters", () => {
       { kind: "pipeline", challenge: "" },
       { kind: "pipeline", challenge: "x\n" },
       { kind: "pipeline", challenge: "x".repeat(201) },
-      { kind: "lost", reasonGroup: "LAMA" },
+      { kind: "lost", reasonGroup: "" },
+      { kind: "lost", reasonGroup: "x\n" },
     ])
       await send(body).expect(400);
     expect(f.source).not.toHaveBeenCalled();
@@ -571,9 +694,11 @@ describe("exports honor the on-screen filters", () => {
 
   it("audits that a filter applied without its free text", async () => {
     await send({ kind: "pipeline", challenge: "Private text" }).expect(200);
+    await send({ kind: "lost", reasonGroup: "Private reason" }).expect(200);
     const details = f.audit.mock.calls.map(([event]) => event.detail);
     expect(details.some((d) => d.challengeScoped === true)).toBe(true);
-    expect(JSON.stringify(details)).not.toContain("Private text");
+    expect(details.some((d) => d.reasonGroupScoped === true)).toBe(true);
+    expect(JSON.stringify(details)).not.toMatch(/Private (text|reason)/);
   });
 
   it("lists every applied filter in the file header", () => {

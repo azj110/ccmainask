@@ -1399,6 +1399,14 @@ it("does not broaden named subset modals or lost selections", async () => {
   expect(ui.calls.at(-1)!.url.searchParams.get("reasonGroup")).toBe(
     "Move to Another Hospital",
   );
+  // Any chart segment drills, and the same segment reaches the file.
+  source.drill.mockClear();
+  await ui.context.openLostModal({ reasonGroup: "LAMA" });
+  expect(ui.calls.at(-1)!.status).toBe(200);
+  expect(ui.calls.at(-1)!.url.searchParams.get("reasonGroup")).toBe("LAMA");
+  await ui.context.OCTA.exportView("lost", { reasonGroup: "LAMA" });
+  expect(ui.calls.at(-1)!.status).toBe(200);
+  expect(source.drill.mock.calls.at(-1)![1]).toContain("LAMA");
   const exported = ui.calls.length;
   runInContext("LOST_FILTERS.dept='Synthetic department'", ui.context);
   await expect(ui.context.OCTA.exportView("lost")).rejects.toThrow(

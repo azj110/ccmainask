@@ -10,6 +10,7 @@ import {
   LABEL_PROFILE,
   LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
+  lostReasonGroup,
   payorIs,
   UNIT_LABEL_BLOCKER,
   unitLabelState,
@@ -543,7 +544,7 @@ function leadsSql(
  j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,ar.price,md.bi_department,md.bi_doctor FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)
  WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0 AND ${pipelinePage})))),
  a AS (SELECT unit_key,period_id,kind,
- CASE WHEN ${report} AND ${LOST} THEN CASE WHEN lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(lead_lost_reason,'(blank)') END END reason,
+ CASE WHEN ${report} AND ${LOST} THEN ${lostReasonGroup()} END reason,
  CASE WHEN kind='report' THEN department END department,CASE WHEN kind='report' THEN doctor END doctor,CASE WHEN kind='report' THEN bi_department END bi_department,CASE WHEN kind='report' THEN bi_doctor END bi_doctor,
  COUNT(*) row_count,
  COUNT(CASE WHEN kind='report' THEN uhid END) captured,

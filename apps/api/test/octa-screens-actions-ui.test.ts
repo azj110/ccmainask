@@ -244,6 +244,48 @@ it.each([
   await ui.octa.exportView(kind, { [key]: "Synthetic" });
   expect(ui.posts[0]!.body).toMatchObject({ kind, [key]: "Synthetic" });
 });
+it.each([
+  ["challenge", "pipeline"],
+  ["reasonGroup", "lost"],
+  ["procedure", "opp"],
+])("forwards the %s narrowing a %s email", async (key, kind) => {
+  const ui = harness();
+  ui.replies.set("/actions/compose", { body: draft() });
+  await ui.octa.composeAction("rowEmail", {
+    kind,
+    scope: { [key]: "Synthetic" },
+  });
+  expect(ui.posts[0]!.body.selection).toMatchObject({
+    kind,
+    filters: { [key]: "Synthetic" },
+  });
+});
+it("emails the open list with its own narrowing", async () => {
+  const ui = harness();
+  ui.replies.set("/actions/compose", { body: draft() });
+  ui.replies.set("/drill/", {
+    body: {
+      status: "available",
+      columns: [],
+      rows: [],
+      page: 1,
+      pageSize: 100,
+      hasMore: false,
+    },
+  });
+  const drill = (
+    ui.context.OCTA as { drill: (k: string, s: object) => Promise<void> }
+  ).drill;
+  await drill("lost", { reasonGroup: "LAMA" });
+  const email = ui.dialogNodes().find((n) => n.textContent === "Email")!;
+  // Nothing goes out here: this only opens the draft for the sender to approve.
+  await (email as unknown as { onclick: () => Promise<void> }).onclick();
+  expect(ui.posts).toHaveLength(1);
+  expect(ui.posts[0]!.body).toMatchObject({
+    action: "lostList",
+    selection: { kind: "lost", filters: { reasonGroup: "LAMA" } },
+  });
+});
 it("offers Ask for follow-up on open patient rows only", async () => {
   const ui = harness();
   const ask = vi.fn(async () => {});

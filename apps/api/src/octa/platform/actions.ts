@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { DrillFilter } from "../data/drill-filter.js";
-import { ageSubsetSchema, departmentSchema } from "../data/drill-filter.js";
+import {
+  ageSubsetSchema,
+  departmentSchema,
+  narrowingFields,
+  narrowingFits,
+  narrowingOf,
+} from "../data/drill-filter.js";
 import { payloadPages } from "../data/projection.js";
 import type { OctaPrincipal } from "../context.js";
 import {
@@ -55,6 +61,7 @@ export const selectionFiltersSchema = z
     doctor: z.string().trim().min(1).max(200).optional(),
     department: departmentSchema.optional(),
     ageSubset: ageSubsetSchema.optional(),
+    ...narrowingFields,
     /** Only rows whose department the Settings mapping routes to the To recipient. */
     ownItems: z.literal(true).optional(),
     /** Ticked departments (Work now). Only narrows the re-query. */
@@ -90,6 +97,7 @@ const parseSelection = (input: SelectionInput): Selection => {
   const patient = DATASETS[kind].shape === "patient";
   if (
     (filters.ageSubset !== undefined && kind !== "pipeline") ||
+    !narrowingFits(kind, filters) ||
     (filters.department !== undefined &&
       !["pipeline", "olderOpen", "lost"].includes(kind)) ||
     (!patient &&
@@ -116,6 +124,7 @@ const drillFilter = (unitKey: string, selection: Selection): DrillFilter => {
     ...(f.doctor ? { doctor: f.doctor } : {}),
     ...(f.department !== undefined ? { department: f.department } : {}),
     ...(f.ageSubset ? { ageSubset: f.ageSubset } : {}),
+    ...narrowingOf(f),
   };
 };
 

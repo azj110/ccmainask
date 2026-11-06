@@ -1,11 +1,12 @@
 import express from "express";
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadExport } from "../src/octa/data/drill.js";
 import type { OctaContext, OctaPrincipal } from "../src/octa/context.js";
 import { mountOctaPlatform } from "../src/octa/platform-routes.js";
 import { MailUnavailableError, type Mail } from "../src/octa/platform/smtp.js";
 import { deps, type Db, type Item } from "../src/octa/platform/store.js";
+import { leadRow, metricFixture } from "./fixtures/metric-sqlite.js";
 import { readSheet } from "./xlsx-reader.js";
 
 vi.mock("../src/octa/data/drill.js", () => ({
@@ -821,5 +822,159 @@ describe("staff picker", () => {
     expect(
       ops.body.recipients.map((x: { userId: string }) => x.userId),
     ).toEqual(["ops"]);
+  });
+});
+
+describe("an email from a narrowed list", () => {
+  let fixture: ReturnType<typeof metricFixture>;
+  const lead = (
+    uhid: string,
+    over: Parameters<typeof leadRow>[3],
+    challenge?: string,
+  ) => {
+    const row = leadRow("hitech", "A", uhid, { date: "2026-10-20", ...over });
+    row.push(null, challenge ?? null);
+    return row;
+  };
+  beforeEach(async () => {
+    fixture = metricFixture("2026-11-02");
+    fixture.insert("doc", [
+      ["HITECH", "OP A", "A", "Cardiology", "Dr A", "R", "R"],
+    ]);
+    fixture.insert("opd_captured_ultimate", [
+      lead("SYN-COST", {}, "Cost"),
+      lead("SYN-FAMILY", {}, "Family"),
+      lead("SYN-LAMA", { lost: 1, reason: "LAMA" }),
+      lead("SYN-MOVED", { lost: 1, reason: "Chose another hospital - x" }),
+      lead("SYN-BLANK", { lost: 1 }),
+    ]);
+    const actual = await vi.importActual<
+      typeof import("../src/octa/data/drill.js")
+    >("../src/octa/data/drill.js");
+    source.mockReset();
+    source.mockImplementation(actual.createExportLoader(fixture.source));
+  });
+  afterEach(() => {
+    source.mockReset();
+    fixture.close();
+  });
+  const dates = { from: "2026-10-01", to: "2026-10-31", base: "advised" };
+  const sheet = (mail: Mail) =>
+    readSheet(mail.attachments![0]!.content as Buffer)
+      .rows.flat()
+      .map(String);
+  const ALL = ["SYN-COST", "SYN-FAMILY", "SYN-LAMA", "SYN-MOVED", "SYN-BLANK"];
+
+  it.each([
+    [
+      "rowEmail",
+      "pipeline",
+      { challenge: "Cost" },
+      "SYN-COST",
+      "Challenge=Cost",
+    ],
+    [
+      "lostList",
+      "lost",
+      { reasonGroup: "LAMA" },
+      "SYN-LAMA",
+      "Lost reason=LAMA",
+    ],
+    [
+      "lostList",
+      "lost",
+      { reasonGroup: "Move to Another Hospital" },
+      "SYN-MOVED",
+      "Lost reason=Move to Another Hospital",
+    ],
+    [
+      "lostList",
+      "lost",
+      { reasonGroup: "(blank)" },
+      "SYN-BLANK",
+      "Lost reason=(blank)",
+    ],
+  ])(
+    "%s of %s %j attaches only the narrowed rows, named in the header",
+    async (action, kind, narrowing, uhid, header) => {
+      const r = await compose({
+        action,
+        selection: { kind, filters: { ...dates, ...narrowing } },
+      }).expect(200);
+      // Drafted for approval: nothing has gone anywhere yet.
+      expect(sent).toHaveLength(0);
+      expect(r.body.summary.rowCount).toBe(1);
+      expect(r.body.attachment.rowCount).toBe(1);
+      expect(JSON.stringify(r.body)).not.toContain("SYN-");
+      await post("email", {
+        ...r.body.draft,
+        subject: "Synthetic subject",
+        body: "Synthetic body",
+        toUserId: "ops",
+      }).expect(200);
+      expect(sent).toHaveLength(1);
+      const cells = sheet(sent[0]!);
+      expect(ALL.filter((id) => cells.includes(id))).toEqual([uhid]);
+      expect(cells.join("\n")).toContain(header);
+      expect(JSON.stringify(events())).not.toContain("SYN-");
+    },
+  );
+
+  it.each([
+    ["lost", { challenge: "Cost" }],
+    ["recon", { challenge: "Cost" }],
+    ["conversion", { challenge: "Cost" }],
+    ["pipeline", { reasonGroup: "LAMA" }],
+    ["olderOpen", { reasonGroup: "LAMA" }],
+    ["mom", { reasonGroup: "LAMA" }],
+    ["pipeline", { procedure: "Synthetic" }],
+    ["lost", { procedure: "Synthetic" }],
+    ["opportunity", { procedure: "Synthetic" }],
+    ["pipeline", { challenge: "" }],
+    ["lost", { reasonGroup: "x\n" }],
+  ])("refuses %s %j, as the export does, before any read", async (kind, f) => {
+    const selection = { kind, filters: { ...dates, ...f } };
+    const r = await compose({ action: "rowEmail", selection });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe("invalid_selection");
+    const mail = await post("email", {
+      unitKey: "hitech",
+      page: "pipeline",
+      toUserId: "ops",
+      subject: "s",
+      body: "b",
+      selection,
+    });
+    expect(mail.status).toBe(400);
+    expect(sent).toHaveLength(0);
+    expect(source).not.toHaveBeenCalled();
+  });
+
+  it("keeps a procedure attachment unavailable until OPP has a source", async () => {
+    const r = await compose({
+      action: "rowEmail",
+      selection: {
+        kind: "opp",
+        filters: { ...dates, procedure: "Synthetic" },
+      },
+    });
+    expect(r.status).toBe(503);
+    expect(fixture.statements).toHaveLength(0);
+  });
+
+  it("still denies a doctor, narrowed or not", async () => {
+    const r = await compose(
+      {
+        action: "lostList",
+        selection: {
+          kind: "lost",
+          filters: { ...dates, reasonGroup: "LAMA" },
+        },
+      },
+      "doc",
+    );
+    expect(r.status).toBe(403);
+    expect(source).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
   });
 });

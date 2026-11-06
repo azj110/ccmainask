@@ -586,6 +586,19 @@
             fail(e);
           }),
       });
+      // G9: this exact list, drafted for the sender to review. Nothing goes without Send.
+      element("button", "Email", d, {
+        type: "button",
+        onclick: () =>
+          composeAction(kind === "lost" ? "lostList" : "rowEmail", {
+            kind,
+            scope: filters,
+          }).catch((e) => {
+            exportStatus.textContent =
+              e.status === 401 ? "Session expired. Sign in again." : e.message;
+            fail(e);
+          }),
+      });
     }
     const load = async () => {
       if (busy) return;
@@ -941,6 +954,12 @@
       }
     };
   }
+  const narrowingOf = (filters) =>
+    Object.fromEntries(
+      ["challenge", "reasonGroup", "procedure"]
+        .filter((key) => filters[key])
+        .map((key) => [key, filters[key]]),
+    );
   const EXPORT_KINDS = [
     "pipeline",
     "olderOpen",
@@ -983,9 +1002,7 @@
         ? { department: filters.department }
         : {}),
       // The server refuses one of these on a list it can't narrow, so no broader file.
-      ...(filters.challenge ? { challenge: filters.challenge } : {}),
-      ...(filters.reasonGroup ? { reasonGroup: filters.reasonGroup } : {}),
-      ...(filters.procedure ? { procedure: filters.procedure } : {}),
+      ...narrowingOf(filters),
     };
     show("Preparing download…");
     const r = await request(
@@ -1077,6 +1094,8 @@
             ? { department: filters.department }
             : {}),
           ...(filters.ageSubset ? { ageSubset: filters.ageSubset } : {}),
+          // The attachment holds the list on screen; the server refuses what it can't narrow.
+          ...narrowingOf(filters),
         },
       };
     }
