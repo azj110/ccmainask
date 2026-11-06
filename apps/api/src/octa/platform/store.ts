@@ -9,7 +9,7 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
-import { MailUnavailableError, type Mail } from "./smtp.js";
+import { defaultSendMail, type Mail } from "./smtp.js";
 
 export type Item = Record<string, unknown> & { pk: string; sk: string };
 export type Put = {
@@ -171,9 +171,7 @@ export const deps: {
     config: process.env.ASTER_GOVERNANCE_CONFIG_TABLE_NAME ?? "",
     auth: process.env.ASTER_AUTH_TABLE_NAME ?? "",
   },
-  sendMail: async () => {
-    throw new MailUnavailableError();
-  },
+  sendMail: defaultSendMail,
   now: () => new Date(),
   appUrl: process.env.ALLOWED_ORIGIN ?? "",
 };
