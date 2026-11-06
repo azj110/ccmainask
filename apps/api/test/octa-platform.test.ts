@@ -17,6 +17,7 @@ import {
   isScheduledEvent,
   runScheduledWork,
 } from "../src/octa/platform/scheduler.js";
+import { readSheet } from "./xlsx-reader.js";
 import { seedTestUsers } from "../src/octa/platform/seed-test-users.js";
 import {
   dynamoDb,
@@ -1074,10 +1075,13 @@ describe("octa platform", () => {
       ["uh@care.test"],
     ]);
     const att = sent[0]!.attachments![0]!;
-    expect(att.filename).toBe("slm-a.csv");
-    expect(att.content).toContain(
-      '"Unit: Hitech City"\r\n"uhid","name"\r\n"1","\'=cmd"',
-    );
+    expect(att.filename).toBe("slm-a.xlsx");
+    expect(readSheet(att.content as Buffer).rows).toEqual([
+      ["Unit: Hitech City"],
+      [],
+      ["uhid", "name"],
+      ["1", "'=cmd"],
+    ]);
     expect(
       mem.items(deps.tables.config).filter((i) => i.action === "email.send"),
     ).toHaveLength(2);

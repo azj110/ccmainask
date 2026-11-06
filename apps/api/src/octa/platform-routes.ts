@@ -5,7 +5,22 @@ import {
   normalizeConfiguration,
   type EffectiveConfiguration,
 } from "./platform/configuration.js";
-import { MailUnavailableError } from "./platform/smtp.js";
+import {
+  authorizeSelection,
+  composeDraft,
+  composeSchema,
+  newActionCache,
+  resolveSelection,
+  SelectionRefused,
+  type ActionCache,
+} from "./platform/actions.js";
+import { DatasetFailure } from "./platform/datasets.js";
+import {
+  MailUnavailableError,
+  MAIL_FROM_ADDRESS,
+  type Mail,
+} from "./platform/smtp.js";
+import { buildXlsx, XLSX_CONTENT_TYPE } from "./platform/xlsx.js";
 import { randomBytes } from "node:crypto";
 import express from "express";
 import { z } from "zod";
@@ -247,7 +262,9 @@ const messageSchema = z
         "doctor",
       ])
       .default("pipeline"),
-    to: z.array(email).min(1).max(1),
+    /** Exactly one of to or toUserId. toUserId names a person with no address on file. */
+    to: z.array(email).min(1).max(1).optional(),
+    toUserId: userIdSchema.optional(),
     cc: z.array(email).max(50).default([]),
     bcc: z.array(email).max(50).default([]),
     subject: z
@@ -257,7 +274,7 @@ const messageSchema = z
       .max(250)
       .regex(/^[^\r\n]+$/),
     body: z.string().min(1).max(100_000),
-    /** Excel attachment (CSV). header = internal header lines: unit, period, filters (PRD exports). */
+    /** Native Excel attachment, re-queried server-side. Client rows are never accepted. */
     selection: z
       .object({
         kind: z.string().min(1).max(64),
@@ -302,23 +319,7 @@ const createUserSchema = z
   })
   .strict();
 
-function csv(header: string[] | undefined, rows: Record<string, unknown>[]) {
-  const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))];
-  // Leading =+-@ neutralised against spreadsheet formula injection.
-  const q = (v: unknown) => {
-    const s = v === null || v === undefined ? "" : String(v);
-    return `"${(/^\s*[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`;
-  };
-  return [
-    ...(header ?? []).map((h) => q(h)),
-    cols.map(q).join(","),
-    ...rows.map((r) => cols.map((c) => q(r[c])).join(",")),
-  ].join("\r\n");
-}
-
-/** Inject a data-lane resolver that re-queries selected rows under BOTH actor and recipient scope.
- * Client rows are never accepted. Without a resolver, data attachments are unavailable.
- */
+/** Re-queries selected rows under BOTH actor and recipient scope. Client rows are never accepted. */
 export const actionData: {
   resolve: (input: {
     actor: string;
@@ -326,18 +327,31 @@ export const actionData: {
     page: string;
     recipients: string[];
     selection: NonNullable<z.infer<typeof messageSchema>["selection"]>;
-  }) => Promise<{ rows: Record<string, unknown>[]; header: string[] }>;
+    profile?: OctaProfile;
+    cache?: ActionCache;
+  }) => Promise<{
+    rows: Record<string, unknown>[];
+    header: string[];
+    columns?: string[];
+  }>;
 } = {
-  resolve: async () => {
-    throw new Error("scoped action data unavailable");
-  },
+  resolve: (input) => resolveSelection(input),
+};
+
+type Message = Omit<z.infer<typeof messageSchema>, "to"> & { to: string[] };
+type AttachmentAudit = {
+  kind: string;
+  rowCount: number;
+  patientDetail: true;
 };
 
 async function toMail(
-  m: z.infer<typeof messageSchema>,
+  m: Message,
   actor: string,
   displayName: string,
-) {
+  profile: OctaProfile,
+  cache: ActionCache,
+): Promise<{ mail: Mail; attachment?: AttachmentAudit }> {
   const data = m.selection
     ? await actionData.resolve({
         actor,
@@ -345,27 +359,96 @@ async function toMail(
         page: m.page,
         recipients: [...m.to, ...m.cc, ...m.bcc],
         selection: m.selection,
+        profile,
+        cache,
       })
     : undefined;
+  const sender = `${displayName} via Command Center`;
+  const columns = data
+    ? (data.columns ?? [...new Set(data.rows.flatMap((r) => Object.keys(r)))])
+    : [];
   return {
-    to: m.to,
-    cc: m.cc,
-    bcc: m.bcc,
-    subject: m.subject,
-    html: `<p>${escapeHtml(displayName)} via Command Center</p><p>${escapeHtml(m.body).replace(/\n/g, "<br>")}</p>`,
+    mail: {
+      to: m.to,
+      cc: m.cc,
+      bcc: m.bcc,
+      subject: m.subject,
+      fromName: sender,
+      html: `<p>${escapeHtml(sender)}</p><p>${escapeHtml(m.body).replace(/\n/g, "<br>")}</p>`,
+      ...(data
+        ? {
+            attachments: [
+              {
+                filename: `${m.filename ?? "octa-export"}.xlsx`,
+                contentType: XLSX_CONTENT_TYPE,
+                content: buildXlsx({
+                  sheetName: m.selection!.kind,
+                  meta: data.header,
+                  columns,
+                  rows: data.rows.map((row) =>
+                    columns.map((c) => row[c] as string | number | null),
+                  ),
+                }),
+              },
+            ],
+          }
+        : {}),
+    },
     ...(data
       ? {
-          attachments: [
-            {
-              filename: `${m.filename ?? "octa-export"}.csv`,
-              contentType: "text/csv; charset=utf-8",
-              content: `\uFEFF${csv(data.header, data.rows)}`,
-            },
-          ],
+          attachment: {
+            kind: m.selection!.kind,
+            rowCount: data.rows.length,
+            patientDetail: true as const,
+          },
         }
       : {}),
   };
 }
+
+/** Exactly one addressing form; toUserId resolves to the address on file, or is named as missing. */
+async function resolveAddressees(
+  messages: z.infer<typeof messageSchema>[],
+): Promise<
+  | { ok: Message[] }
+  | { invalid: true }
+  | { missing: { userId: string; name: string; reason: string }[] }
+> {
+  if (messages.some((m) => !m.to === !m.toUserId)) return { invalid: true };
+  if (messages.every((m) => m.to)) return { ok: messages as Message[] };
+  const users = await listUsers();
+  const missing: { userId: string; name: string; reason: string }[] = [];
+  const ok: Message[] = [];
+  for (const m of messages) {
+    if (m.to) {
+      ok.push(m as Message);
+      continue;
+    }
+    const user = users.find((u) => u.userId === m.toUserId && !u.disabled);
+    if (!user?.email) {
+      const entry = {
+        userId: m.toUserId!,
+        name: user?.displayName ?? m.toUserId!,
+        reason: user ? "no_email" : "no_staff_record",
+      };
+      if (!missing.some((x) => x.userId === entry.userId)) missing.push(entry);
+      continue;
+    }
+    ok.push({ ...m, to: [user.email.toLowerCase()] });
+  }
+  return missing.length ? { missing } : { ok };
+}
+
+const mailFailure = (res: express.Response, error: unknown) => {
+  if (error instanceof SelectionRefused)
+    return void res.status(error.status).json({ error: error.code });
+  res.status(503).json({
+    error: "attachment_unavailable",
+    ...(error instanceof DatasetFailure && error.reason
+      ? { reason: error.reason }
+      : {}),
+  });
+};
 
 /** Per-user hourly send budget (config table counter, TTL-expired). */
 async function allowSends(userId: string, n: number) {
@@ -413,6 +496,7 @@ async function notifyTargetChange(
   });
   await deps.sendMail({
     to: ceos,
+    fromName: "Command Center",
     subject: "OCTA target change notice",
     html: `<p>${escapeHtml(actor)} changed OCTA KPI targets at ${escapeHtml(deps.now().toISOString())}.</p><table border="1" cellpadding="4"><tr><th>Metric</th><th>Before</th><th>After</th></tr>${rows}</table>`,
   });
@@ -582,18 +666,28 @@ export function mountOctaPlatform(
       const w = await who(req, res, { export: true });
       if (!w) return;
       const q = parse(
-        z.object({ unitKey: z.enum(ALL as [string, ...string[]]) }).strict(),
+        z
+          .object({
+            unitKey: z.enum(ALL as [string, ...string[]]),
+            /** Staff picker search box: name or role, case-insensitive. */
+            q: z.string().trim().max(100).optional(),
+          })
+          .strict(),
         req.query,
         res,
       );
       if (!q) return;
       if (!w.profile.unitKeys.includes(q.unitKey)) return forbid(res);
       const recipients = [];
+      const search = q.q?.toLowerCase();
       for (const u of await listUsers()) {
         if (
           !u.disabled &&
           u.role !== "doctor" &&
-          (await userUnits(u)).includes(q.unitKey)
+          (await userUnits(u)).includes(q.unitKey) &&
+          (!search ||
+            u.displayName.toLowerCase().includes(search) ||
+            u.role.includes(search))
         )
           recipients.push({
             userId: u.userId,
@@ -909,7 +1003,16 @@ export function mountOctaPlatform(
       if (!w) return;
       const input = parse(emailSchema, req.body, res);
       if (!input) return;
-      const messages = "messages" in input ? input.messages : [input];
+      const addressed = await resolveAddressees(
+        "messages" in input ? input.messages : [input],
+      );
+      if ("invalid" in addressed) return bad(res);
+      if ("missing" in addressed)
+        return void res
+          .status(422)
+          .json({ error: "recipient_missing", missing: addressed.missing });
+      const messages = addressed.ok;
+      const cache = newActionCache();
       for (const m of messages) {
         if (
           !w.profile.unitKeys.includes(m.unitKey) ||
@@ -917,6 +1020,18 @@ export function mountOctaPlatform(
           !(await authorizedRecipients(m.unitKey, [...m.to, ...m.cc, ...m.bcc]))
         )
           return forbid(res);
+        if (m.selection)
+          try {
+            await authorizeSelection({
+              profile: w.profile,
+              unitKey: m.unitKey,
+              recipients: [...m.to, ...m.cc, ...m.bcc],
+              selection: m.selection,
+              cache,
+            });
+          } catch (error) {
+            return mailFailure(res, error);
+          }
       }
       if (
         !(await allowSends(
@@ -928,34 +1043,55 @@ export function mountOctaPlatform(
         ))
       )
         return void res.status(429).json({ error: "rate_limited" });
+      // Build every attachment first: if any cannot be built, nothing goes to anyone.
+      const prepared: Awaited<ReturnType<typeof toMail>>[] = [];
+      try {
+        for (const m of messages)
+          prepared.push(
+            await toMail(
+              m,
+              w.userId,
+              w.principal.displayName,
+              w.profile,
+              cache,
+            ),
+          );
+      } catch (error) {
+        return mailFailure(res, error);
+      }
       // Personalised multi-send: one email per message, each with only its own rows.
       let unavailable = false;
-      const results: { to: string[]; status: "sent" | "failed" }[] = [];
-      for (const m of messages) {
+      const results: {
+        to: string[];
+        status: "sent" | "failed" | "uncertain";
+      }[] = [];
+      for (const [index, m] of messages.entries()) {
+        const { mail, attachment } = prepared[index]!;
+        const scope = {
+          unitKey: m.unitKey,
+          to: m.to,
+          cc: m.cc,
+          bcc: m.bcc,
+          ...(attachment ? { attachment } : {}),
+        };
         try {
           await audit({
             actor: w.userId,
             action: "email.attempt",
-            detail: { unitKey: m.unitKey, to: m.to, cc: m.cc, bcc: m.bcc },
+            detail: scope,
           });
-          await deps.sendMail(
-            await toMail(m, w.userId, w.principal.displayName),
-          );
+          await deps.sendMail(mail);
           results.push({ to: m.to, status: "sent" });
         } catch (error) {
-          unavailable ||= error instanceof MailUnavailableError;
-          results.push({ to: m.to, status: "failed" });
+          // Only a definite refusal is "failed". Anything else may have been delivered.
+          const definite = error instanceof MailUnavailableError;
+          unavailable ||= definite;
+          results.push({ to: m.to, status: definite ? "failed" : "uncertain" });
         }
         await audit({
           actor: w.userId,
           action: "email.send",
-          detail: {
-            to: m.to,
-            cc: m.cc,
-            bcc: m.bcc,
-            unitKey: m.unitKey,
-            status: results.at(-1)!.status,
-          },
+          detail: { ...scope, status: results.at(-1)!.status },
         });
       }
       res
@@ -970,6 +1106,45 @@ export function mountOctaPlatform(
           results,
           ...(unavailable ? { error: "email_transport_unavailable" } : {}),
         });
+    }),
+  );
+  /** Draft only: template, staff To, summary, attachment facts. Never sends, never returns rows. */
+  app.post(
+    "/api/octa/actions/compose",
+    body,
+    ctx.guarded(async (req, res) => {
+      const raw = composeSchema.safeParse(req.body);
+      const w = await who(req, res, {
+        mutation: true,
+        export: true,
+        ...(raw.success ? { page: raw.data.page } : {}),
+      });
+      if (!w) return;
+      if (!raw.success) return bad(res);
+      if (
+        !UNIT_BY_KEY.has(raw.data.unitKey) ||
+        !w.profile.unitKeys.includes(raw.data.unitKey)
+      )
+        return forbid(res);
+      try {
+        const { audit: detail, ...draft } = await composeDraft(raw.data, {
+          userId: w.userId,
+          displayName: w.principal.displayName,
+          profile: w.profile,
+          principal: w.principal,
+        });
+        await audit({ actor: w.userId, action: "email.compose", detail });
+        res.json({ ...draft, sender: MAIL_FROM_ADDRESS });
+      } catch (error) {
+        if (error instanceof SelectionRefused)
+          return void res.status(error.status).json({ error: error.code });
+        if (error instanceof DatasetFailure)
+          return void res.status(error.status).json({
+            error: error.code,
+            ...(error.reason ? { reason: error.reason } : {}),
+          });
+        throw error;
+      }
     }),
   );
   app.get(
@@ -997,8 +1172,19 @@ export function mountOctaPlatform(
     ctx.guarded(async (req, res) => {
       const w = await who(req, res, { mutation: true, export: true });
       if (!w) return;
-      const input = parse(followupSchema, req.body, res);
-      if (!input) return;
+      const parsed = parse(followupSchema, req.body, res);
+      if (!parsed) return;
+      const addressed = await resolveAddressees([parsed]);
+      if ("invalid" in addressed) return bad(res);
+      if ("missing" in addressed)
+        return void res
+          .status(422)
+          .json({ error: "recipient_missing", missing: addressed.missing });
+      const input = {
+        ...parsed,
+        to: addressed.ok[0]!.to,
+      };
+      const cache = newActionCache();
       if (
         !w.profile.unitKeys.includes(input.unitKey) ||
         !navigation(w.profile, w.profile.pages).pages.includes(input.page) ||
@@ -1010,6 +1196,18 @@ export function mountOctaPlatform(
         ]))
       )
         return forbid(res);
+      if (input.selection)
+        try {
+          await authorizeSelection({
+            profile: w.profile,
+            unitKey: input.unitKey,
+            recipients: [...input.to, ...input.cc, ...input.bcc],
+            selection: input.selection,
+            cache,
+          });
+        } catch (error) {
+          return mailFailure(res, error);
+        }
       const id = `${w.userId}-${input.requestId}`;
       const existing = await deps.db.get(
         deps.tables.config,
@@ -1025,9 +1223,12 @@ export function mountOctaPlatform(
           )
         )
           return forbid(res);
-        return void res
-          .status(409)
-          .json({ error: "request_already_recorded", id });
+        // A replay never resends; it reports what is on record, including "uncertain".
+        return void res.status(409).json({
+          error: "request_already_recorded",
+          id,
+          deliveryStatus: prior.deliveryStatus,
+        });
       }
       const requesterEmail = (await octaUser(w.userId))?.user.email;
       if (!requesterEmail) return bad(res, "requester_email_missing");
@@ -1038,6 +1239,19 @@ export function mountOctaPlatform(
         ))
       )
         return void res.status(429).json({ error: "rate_limited" });
+      // Before the durable record: a build failure sent nothing, so the requestId stays usable.
+      let prepared: Awaited<ReturnType<typeof toMail>>;
+      try {
+        prepared = await toMail(
+          input,
+          w.userId,
+          w.principal.displayName,
+          w.profile,
+          cache,
+        );
+      } catch (error) {
+        return mailFailure(res, error);
+      }
       const followup: FollowUp = {
         id,
         requesterUserId: w.userId,
@@ -1057,18 +1271,23 @@ export function mountOctaPlatform(
           auditWrite({
             actor: w.userId,
             action: "followup.attempt",
-            detail: { id, unitKey: input.unitKey, to: input.to },
+            detail: {
+              id,
+              unitKey: input.unitKey,
+              to: input.to,
+              ...(prepared.attachment
+                ? { attachment: prepared.attachment }
+                : {}),
+            },
           }),
         ]))
       )
         return void res
           .status(409)
           .json({ error: "request_already_recorded", id });
-      let deliveryStatus: "sent" | "failed" | "uncertain" = "failed";
+      let deliveryStatus: "sent" | "failed" | "uncertain" = "uncertain";
       try {
-        const mail = await toMail(input, w.userId, w.principal.displayName);
-        deliveryStatus = "uncertain";
-        await deps.sendMail(mail);
+        await deps.sendMail(prepared.mail);
         deliveryStatus = "sent";
       } catch (error) {
         if (error instanceof MailUnavailableError) deliveryStatus = "failed";
@@ -1099,8 +1318,20 @@ export function mountOctaPlatform(
       )
         throw new Error("follow-up outcome requires reconciliation");
       res
-        .status(deliveryStatus === "sent" ? 201 : 502)
-        .json({ id, deliveryStatus });
+        .status(
+          deliveryStatus === "sent"
+            ? 201
+            : deliveryStatus === "failed"
+              ? 503
+              : 502,
+        )
+        .json({
+          id,
+          deliveryStatus,
+          ...(deliveryStatus === "failed"
+            ? { error: "email_transport_unavailable" }
+            : {}),
+        });
     }),
   );
   app.post(
