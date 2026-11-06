@@ -158,6 +158,8 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
   }
   for (const [name, unit] of Object.entries(shell.units)) {
     const source = full.units[name]!;
+  // Capability labels only, governed by configuration; cards hide on these.
+  shell.scope.units = full.scope.units;
     unit.metrics = {};
     if (pages.includes("command-center")) {
       // Command Center reads these inputs without detail-page access; its
@@ -180,14 +182,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
         available = copyNumber(source, unit, `ruleInput.${key}`) || available;
       }
       unit.ruleInput.ageBuckets = copyAgeBuckets(source.ruleInput.ageBuckets);
-      for (const key of [
-        "compliance",
-        "opip",
-        "opct",
-        "opmri",
-        "oppet",
-        "oppharm",
-      ]) {
+      for (const key of Object.keys(unit.matrix)) {
         for (const basis of ["op", "adv"])
           available =
             copyNumber(source, unit, `matrix.${key}.${basis}`) || available;
@@ -243,6 +238,8 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
         "denominator",
       ])
         available = copyNumber(original, card, key) || available;
+      card.reason =
+        typeof original.reason === "string" ? original.reason : null;
       card.series = (source.kpiSeries[card.key] ?? []).map((n) =>
         typeof n === "number" && Number.isFinite(n) ? n : null,
       );

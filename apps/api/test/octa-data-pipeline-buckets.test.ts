@@ -35,9 +35,10 @@ it("propagates D-52 buckets and strictly over-30 count per unit, not the home-un
     },
   ])(filter);
   const payload = buildPayload(result, filter, profile, "MoM", "2026-11-02");
-  const buckets = labels.map((label, i) => [label, i + 1]);
+  // Two units selected: the page reads pooled counts.
+  const buckets = labels.map((label, i) => [label, i === 0 ? 12 : (i + 1) * 2]);
   expect(payload.db.pipeline.ageBuckets).toEqual(buckets);
-  expect(payload.db.pipeline.stale).toMatchObject({ count: 9, over1mo: 7 });
+  expect(payload.db.pipeline.stale).toMatchObject({ count: 18, over1mo: 14 });
   for (const unit of result.units) {
     const expected = labels.map((label, i) => [
       label,
@@ -167,7 +168,13 @@ it("retains real empty-cohort zeros and fails closed on source failure, unsuppor
   };
   const load = createMetricsLoader(async () => [zero]);
   const result = await load({ ...filter, unitKeys: ["hitech"] });
-  const p = buildPayload(result, filter, profile, "MoM", "2026-11-02");
+  const p = buildPayload(
+    result,
+    { ...filter, unitKeys: ["hitech"] },
+    profile,
+    "MoM",
+    "2026-11-02",
+  );
   expect(p.db.pipeline.ageBuckets).toEqual(labels.map((label) => [label, 0]));
   expect(p.db.pipeline.stale).toEqual({ count: 0, pct: null, over1mo: 0 });
   expect(p.db.pipeline.avgAge).toBeNull();

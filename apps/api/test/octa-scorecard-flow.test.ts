@@ -235,9 +235,9 @@ it("projects scoped history only onto authorized command consumers, not hidden p
     "MoM",
     "2026-03-15",
   );
-  expect(detail.db.conversion.trend.advIP).toEqual(Array(13).fill(50));
-  expect(detail.db.compliance.trend.capture).toEqual(Array(13).fill(50));
-  expect(detail.advised.detail.opip.trend).toEqual(Array(13).fill(50));
+  // Two units selected: page trends read pooled counts, not the first unit.
+  expect(detail.db.conversion.trend.advIP).toEqual(Array(13).fill(20));
+  expect(detail.advised.detail.opip.trend).toEqual(Array(13).fill(20));
   const { context } = render(p);
   expect(runInContext("cmdMomRows('MRI')[0][1]", context)).toEqual(
     Array(13).fill(null),

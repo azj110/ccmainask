@@ -93,6 +93,34 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
         value: [...counts].map(([reason, count]) => ({ reason, count })),
         status: "available",
       };
+    } else if (id === "U12" && rows.every((m) => Array.isArray(m.value))) {
+      // The same doctor in two units is one row: pool counts, then derive the ratio.
+      const merged = new Map<string, Record<string, unknown>>();
+      for (const m of rows)
+        for (const row of m.value as Record<string, unknown>[]) {
+          const key = JSON.stringify([row.department, row.doctor]);
+          const prior = merged.get(key);
+          merged.set(
+            key,
+            prior
+              ? Object.fromEntries(
+                  Object.entries(row).map(([k, v]) => [
+                    k,
+                    typeof v === "number" && typeof prior[k] === "number"
+                      ? (prior[k] as number) + v
+                      : v,
+                  ]),
+                )
+              : { ...row },
+          );
+        }
+      metrics[id] = {
+        value: [...merged.values()].map((row) => ({
+          ...row,
+          conversionPct: pct(row.admitted as number, row.advised as number),
+        })),
+        status: "available",
+      };
     } else metrics[id] = missing;
   }
   const facts: Record<string, number | null> = {};
@@ -122,15 +150,60 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
   return { key: "scope", label: "Scope", metrics, facts };
 }
 
-const SCORECARDS = [
-  ["compliance", "Capture compliance", "U4", "compliance"],
-  ["advrate", "Advice rate", "U5", "advised"],
-  ["opip", "Admission conversion", "U1", "opip"],
-  ["ct", "CT conversion", "U16", "opct"],
-  ["mri", "MRI conversion", "U17", "opmri"],
-  ["pet", "PET conversion", "U15", "oppet"],
-  ["pharm", "Pharmacy conversion", "U14", "oppharm"],
+export const ALL_UNITS = "All units";
+const NOT_AVAILABLE = "Source not available";
+type Card = {
+  key: string;
+  label: (op: boolean) => string;
+  id?: string;
+  fact?: string;
+  matrix: string;
+  blocked?: string;
+  capability?: "pet" | "linac";
+};
+const opOr = (name: string) => (op: boolean) =>
+  `${op ? "OP" : "Advised"} to ${name} %`;
+// PRD ten cards. LINAC and OPP stay explicit unavailable states until their
+// owners supply the Radiation Oncology marker and the OPP service IDs.
+const SCORECARDS: Card[] = [
+  {
+    key: "compliance",
+    label: () => "Compliance %",
+    id: "U4",
+    matrix: "compliance",
+  },
+  { key: "advrate", label: () => "Advised %", id: "U5", matrix: "advised" },
+  { key: "opip", label: opOr("IP"), id: "U1", matrix: "opip" },
+  {
+    key: "opp",
+    label: opOr("OPP"),
+    id: "G2",
+    matrix: "opopp",
+    blocked:
+      "OPP service IDs are incomplete; a validated service catalogue is required",
+  },
+  {
+    key: "linac",
+    label: opOr("LINAC"),
+    matrix: "oplinac",
+    capability: "linac",
+    blocked:
+      "Radiation Oncology capture/source marker has not been supplied by the unit",
+  },
+  {
+    key: "pet",
+    label: opOr("PET"),
+    id: "U15",
+    matrix: "oppet",
+    capability: "pet",
+  },
+  { key: "ct", label: opOr("CT"), id: "U16", matrix: "opct" },
+  { key: "mri", label: opOr("MRI"), id: "U17", matrix: "opmri" },
+  { key: "pharm", label: opOr("Pharmacy"), id: "U14", matrix: "oppharm" },
+  { key: "lab", label: opOr("Lab"), fact: "labPct", matrix: "oplab" },
 ];
+const cardValue = (u: Result["units"][number], card: Card) =>
+  card.fact ? (u.facts?.[card.fact] ?? null) : card.id ? val(u, card.id) : null;
 
 /** Unsupported positional datasets remain empty; never substitute sample rows. */
 export function buildPayload(
@@ -183,7 +256,17 @@ export function buildPayload(
         ];
       }),
     );
-  const homeConfig = configFor(result.units[0]!.key);
+  const homeConfig = configFor(filter.unitKeys[0]!);
+  // Governed configuration only: absent means not offered, never inferred from activity.
+  const capable = (key: string, capability: "pet" | "linac") =>
+    configuration.some(
+      (c) =>
+        c.unitKey === key &&
+        (c.capabilities as Record<string, { value?: unknown } | undefined>)[
+          capability
+        ]?.value === true,
+    );
+  const empty = () => ({ metrics: {}, facts: {} }) as Result["units"][number];
   const scorecard = (keys: string[]) => {
     const aggregate = (rows: Result["units"]) => {
       const selected = select(rows, keys);
@@ -202,18 +285,26 @@ export function buildPayload(
         : result.periods?.previous[period as "MoM" | "QoQ" | "YoY"];
     const prior = previous ? aggregate(previous.units) : undefined;
     const kpiSeries = Object.fromEntries(
-      SCORECARDS.map(([key, , id]) => [key, monthly.map((u) => val(u, id))]),
+      SCORECARDS.map((card) => [
+        card.key,
+        monthly.map((units) =>
+          units.length
+            ? cardValue(aggregate(units, eligible(card)), card)
+            : null,
+        ),
+      ]),
     );
-    const cmdKpis = SCORECARDS.map(([key, label, id]) => ({
-      key,
-      label,
-      series: kpiSeries[key],
-      currentValue: val(current, id),
-      previousValue: prior ? val(prior, id) : null,
-      comparisonLabel: previous ? `${previous.from} – ${previous.to}` : null,
-      target:
-        key === "compliance" && approvedTarget(keys) !== null
-          ? approvedTarget(keys)! * 100
+    const cmdKpis = SCORECARDS.map((card) => {
+      const now = aggregate(result.units, eligible(card));
+      const metric = card.id ? now.metrics[card.id] : undefined;
+      const value = cardValue(now, card);
+      return {
+        key: card.key,
+        label: card.label(filter.base === "op"),
+        series: kpiSeries[card.key]!,
+        currentValue: value,
+        previousValue: previous
+          ? cardValue(aggregate(previous.units, eligible(card)), card)
           : null,
       targetApproved: key === "compliance" && approvedTarget(keys) !== null,
       statusBands: bandsFor(keys),
@@ -223,19 +314,17 @@ export function buildPayload(
       denominator: current.metrics[id]?.denominator ?? null,
     }));
     const matrix = Object.fromEntries(
-      SCORECARDS.map(([, , id, key]) => [
-        key,
-        {
-          op:
-            filter.base === "op" && val(current, id) !== null
-              ? val(current, id)! / 100
-              : null,
-          adv:
-            filter.base === "advised" && val(current, id) !== null
-              ? val(current, id)! / 100
-              : null,
-        },
-      ]),
+      SCORECARDS.map((card) => {
+        const value = cmdKpis.find((c) => c.key === card.key)!.currentValue;
+        return [
+          card.matrix,
+          {
+            op: filter.base === "op" && value !== null ? value / 100 : null,
+            adv:
+              filter.base === "advised" && value !== null ? value / 100 : null,
+          },
+        ];
+      }),
     );
     return {
       cmdKpis,
@@ -256,9 +345,13 @@ export function buildPayload(
           : null,
     };
   };
-  const home = result.units[0];
-  if (!home) throw new Error("No authorized unit data");
-  const homeScorecard = scorecard([home.key]);
+  if (!result.units.length) throw new Error("No authorized unit data");
+  // "All units" reads pooled counts, never the first unit and never averaged ratios.
+  const pooledHome = result.units.length > 1;
+  const home = pooledHome
+    ? { ...poolMetrics(result.units), key: "scope", label: ALL_UNITS }
+    : result.units[0]!;
+  const homeScorecard = scorecard(filter.unitKeys);
   type DoctorRow = {
     department: string;
     doctor: string;
@@ -379,68 +472,68 @@ export function buildPayload(
       ),
     ]),
   );
-  const units = Object.fromEntries(
-    result.units.map((u) => {
-      const n = (k: string) => u.facts[k] ?? null;
-      const ratio = (id: string) => {
-        const v = val(u, id);
-        return v === null ? null : v / 100;
-      };
-      return [
-        u.label,
-        {
-          ...scorecard([u.key]),
-          metrics: normalizedMetrics[u.key],
-          ruleInput: {
-            window: window.label,
-            billed: n("conversionBilled"),
-            captured: n("captured"),
-            advisedN: n("advised"),
-            trackedAdmits: n("admitted"),
-            hisAdmits: n("hisAdm"),
-            convPct:
-              pct(n("admitted"), n("advised")) === null
-                ? null
-                : n("admitted")! / n("advised")!,
-            opipWithER: filter.base === "op" ? ratio("U1") : null,
-            pipelineOpenN: n("pipeline"),
-            olderOpenN: n("olderOpen"),
-            pipelineValueL: n("pipelineValueL"),
-            pipelineWindowN: null,
-            ageBuckets: pipelineAgeBuckets(u.facts),
-            staleN: n("stale"),
-            over1moN: n("pipelineOver30"),
-            estimateYes: null,
-            challenges: [],
-            pockets: [],
-            deptConv: [],
-            reconCapNotBilled: { n: null, valueL: null },
-            reconBilledNotCap: { n: null },
-            overCaptureRows: [],
-            complianceSeries: scorecard([u.key]).kpiSeries.compliance,
-            complianceLabels: monthLabels,
-            advIPSeries:
-              filter.base === "advised"
-                ? scorecard([u.key]).kpiSeries.opip
-                : unavailableSeries(),
-            lost: { n: n("lost"), valueL: null, byDeptSample: [] },
-            moveHospitalN: null,
-            slmReport: [],
-            inorganicShare: null,
-            fuPerConv: null,
-            neverAttSeriesPct: unavailableSeries(),
-            neverAttN: null,
-            neverAttTotal: n("advised"),
-            neverAttERShare: null,
-            leadSourceBlank: null,
-            services: null,
-            incentiveConfigured: false,
-          },
-          staleLeads: [],
-        },
-      ];
-    }),
-  );
+  const unitEntry = (u: Result["units"][number], keys: string[]) => {
+    const n = (k: string) => u.facts[k] ?? null;
+    const ratio = (id: string) => {
+      const v = val(u, id);
+      return v === null ? null : v / 100;
+    };
+    const card = scorecard(keys);
+    return {
+      ...card,
+      metrics: normalizedMetrics[u.key] ?? {},
+      ruleInput: {
+        window: window.label,
+        billed: n("conversionBilled"),
+        captured: n("captured"),
+        advisedN: n("advised"),
+        trackedAdmits: n("admitted"),
+        hisAdmits: n("hisAdm"),
+        convPct:
+          pct(n("admitted"), n("advised")) === null
+            ? null
+            : n("admitted")! / n("advised")!,
+        opipWithER: filter.base === "op" ? ratio("U1") : null,
+        pipelineOpenN: n("pipeline"),
+        olderOpenN: n("olderOpen"),
+        pipelineValueL: n("pipelineValueL"),
+        pipelineWindowN: null,
+        ageBuckets: pipelineAgeBuckets(u.facts),
+        staleN: n("stale"),
+        over1moN: n("pipelineOver30"),
+        estimateYes: null,
+        challenges: [],
+        pockets: [],
+        deptConv: [],
+        reconCapNotBilled: { n: null, valueL: null },
+        reconBilledNotCap: { n: null },
+        overCaptureRows: [],
+        complianceSeries: card.kpiSeries.compliance,
+        complianceLabels: monthLabels,
+        advIPSeries:
+          filter.base === "advised" ? card.kpiSeries.opip : unavailableSeries(),
+        lost: { n: n("lost"), valueL: null, byDeptSample: [] },
+        moveHospitalN: null,
+        slmReport: [],
+        inorganicShare: null,
+        fuPerConv: null,
+        neverAttSeriesPct: unavailableSeries(),
+        neverAttN: null,
+        neverAttTotal: n("advised"),
+        neverAttERShare: null,
+        leadSourceBlank: null,
+        services: null,
+        incentiveConfigured: false,
+      },
+      staleLeads: [],
+    };
+  };
+  const units = Object.fromEntries([
+    ...result.units.map((u) => [u.label, unitEntry(u, [u.key])] as const),
+    ...(pooledHome
+      ? ([[ALL_UNITS, unitEntry(home, filter.unitKeys)]] as const)
+      : []),
+  ]);
   const reasons = home.metrics.U11?.value;
   const reasonsRows = Array.isArray(reasons)
     ? reasons.map((r: { reason: string; count: number }) => [r.reason, r.count])
@@ -490,7 +583,10 @@ export function buildPayload(
         orgId: null,
         spoc: null,
         opsHead: null,
-        services: [],
+        services: [
+          ...(capable(u.key, "pet") ? ["PET-CT"] : []),
+          ...(capable(u.key, "linac") ? ["LINAC"] : []),
+        ],
       })),
       role: profile.role,
     },
@@ -638,10 +734,19 @@ export function buildPayload(
         convertedRows: [],
       },
     },
-    cmdKpis: scorecard([home.key]).cmdKpis,
+    cmdKpis: homeScorecard.cmdKpis,
     cmdMom: {
       Admission: [
-        ["Admission conversion", scorecard([home.key]).kpiSeries.opip],
+        [
+          filter.base === "op" ? "OP to IP %" : "Advised to IP %",
+          homeScorecard.kpiSeries.opip,
+        ],
+      ],
+      CT: [
+        [
+          filter.base === "op" ? "OP to CT %" : "Advised to CT %",
+          homeScorecard.kpiSeries.ct,
+        ],
       ],
       CT: [["CT conversion", scorecard([home.key]).kpiSeries.ct]],
     },
@@ -661,7 +766,27 @@ export function buildPayload(
     },
     diag: {},
     advised: {
-      services: [],
+      services: SCORECARDS.filter(
+        (card) =>
+          !["compliance", "advrate"].includes(card.key) &&
+          (!card.capability ||
+            filter.unitKeys.some((key) => capable(key, card.capability!))),
+      ).map((card) => {
+        const kpi = homeScorecard.cmdKpis.find((c) => c.key === card.key)!;
+        return {
+          id: card.key,
+          label: kpi.label,
+          sub: kpi.reason ?? "",
+          unit: "%",
+          series: kpi.series,
+          target: null,
+          targetLabel: null,
+          best: null,
+          bestVal: null,
+          status: kpi.status,
+          accent: null,
+        };
+      }),
       detail: {
         opip: {
           status: home.metrics.U12?.status ?? "source_unavailable",
@@ -752,7 +877,7 @@ export function buildPayload(
       engine: {
         approvedOnly: true,
         ...(homeConfig
-          ? { COMPLIANCE_TARGET: approvedTarget([home.key]) }
+          ? { COMPLIANCE_TARGET: approvedTarget(filter.unitKeys) }
           : {}),
       },
       statusBands: {
