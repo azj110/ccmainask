@@ -23,6 +23,8 @@ import {
   DatasetFailure,
   exportMeta,
   loadDatasetTable,
+  patientCell,
+  PATIENT_FIELDS,
   type DatasetKey,
 } from "./datasets.js";
 import { buildPdf, PDF_CONTENT_TYPE } from "./pdf.js";
@@ -54,18 +56,6 @@ const inputSchema = z
 const CSV_KINDS: readonly string[] = ["pipeline", "olderOpen", "lost"];
 const AGE_SUBSET_KINDS: readonly string[] = ["pipeline"];
 const DEPARTMENT_KINDS: readonly string[] = ["pipeline", "olderOpen", "lost"];
-const columns = [
-  "date",
-  "unit",
-  "department",
-  "doctor",
-  "slm",
-  "casemix",
-  "name",
-  "uhid",
-  "reason",
-  "bucket",
-];
 // Buffered Lambda proxy response: leave envelope/header headroom below 6 MB.
 // CSV is UTF-8 text in the bridge; JSON escaping can exceed base64 expansion.
 const MAX_BYTES = 4_000_000;
@@ -208,15 +198,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
                 ? "unit_scope_denied"
                 : !payloadPages(profile).includes(page)
                   ? "page_scope_denied"
-                  : patientDetail &&
-                      !(
-                        profile.patientDetail &&
-                        // Runtime scope is hard false for OCTA logins. Native
-                        // exports follow the owner role decision, with audit.
-                        (q.format !== "csv" ||
-                          (current.principal.scope.patientDetail &&
-                            current.principal.scope.phiExport))
-                      )
+                  : // Owner decision: the role profile decides, audited below. The principal
+                    // flags stay false: assertNonclinicalPrincipal rejects true.
+                    patientDetail && !profile.patientDetail
                     ? "phi_scope_denied"
                     : null;
           if (reason) {
@@ -334,7 +318,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           return;
         }
         const unitKey = units[0]!;
-        const lines = [columns.map(cell).join(",")];
+        const lines = [
+          PATIENT_FIELDS.map(([, label]) => cell(label)).join(","),
+        ];
         let count = 0,
           bytes = Buffer.byteLength(lines[0]!) + 5,
           encodedBytes = Buffer.byteLength(JSON.stringify(lines[0]!)) + 7,
@@ -366,38 +352,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
             (q.department !== undefined && row.department !== q.department)
           )
             throw new ExportFailure("source_scope_denied", 403);
-          const line = columns
-            .map((key) => {
-              let value = row[key];
-              if (
-                key === "date" &&
-                value instanceof Date &&
-                Number.isFinite(value.getTime())
-              ) {
-                // pg's DATE parser uses local midnight; UTC conversion shifts IST dates.
-                value = [
-                  value.getFullYear(),
-                  String(value.getMonth() + 1).padStart(2, "0"),
-                  String(value.getDate()).padStart(2, "0"),
-                ].join("-");
-              }
-              if (!patientDetail && ["name", "uhid"].includes(key))
-                value = null;
-              if (
-                !patientDetail &&
-                ["reason", "bucket"].includes(key) &&
-                !["Aged out", "Hospital lost"].includes(String(value))
-              )
-                value = null;
-              if (
-                value != null &&
-                typeof value !== "string" &&
-                typeof value !== "number"
-              )
-                throw new ExportFailure("source_unavailable", 503);
-              return cell(value);
-            })
-            .join(",");
+          const line = PATIENT_FIELDS.map(([key]) =>
+            cell(patientCell(key, row, patientDetail)),
+          ).join(",");
           bytes += Buffer.byteLength(line) + 2;
           encodedBytes += Buffer.byteLength(JSON.stringify(line)) + 2;
           if (

@@ -145,7 +145,7 @@ describe("xlsx export", () => {
     expect(text).toContain("Case mix=All");
     const head = rows.findIndex((c) => c[0] === "UHID");
     expect(rows[head]).toEqual(
-      expect.arrayContaining(["UHID", "Patient name", "Doctor", "SLM"]),
+      expect.arrayContaining(["UHID", "Patient", "Doctor", "SLM"]),
     );
     expect(rows[head + 1]![0]).toBe("SYN-0001");
     expect(rows[head + 1]).toContain("Synthetic Patient");
@@ -260,17 +260,120 @@ describe("xlsx export", () => {
     ).toContain("Synthetic mapping gap");
   });
 
-  it("omits source-unknown columns and whitelists source fields", async () => {
+  const COLUMNS = [
+    "UHID",
+    "Patient",
+    "Date",
+    "Unit",
+    "Department",
+    "Doctor",
+    "SLM",
+    "Payor",
+    "Lead age",
+    "Estimate amount",
+    "Challenge or lost reason",
+    "Status",
+    "Last activity date",
+    "Remarks",
+    "Next follow-up date",
+  ];
+  const full = {
+    ...row,
+    doctor: "Synthetic Doctor",
+    payor: "Synthetic payor",
+    leadAge: 12,
+    estimate: 150000,
+    status: "Open",
+    lastActivity: new Date(2026, 0, 5),
+    remarks: "Synthetic remark",
+    nextFollowUp: new Date(2026, 0, 9),
+  };
+
+  it("emits exactly the 15 signed-off columns, in order, whitelisting source fields", async () => {
     source.mockResolvedValueOnce({
-      rows: [{ ...row, secret: "must-not-appear", payor: "Synthetic payor" }],
+      rows: [{ ...full, secret: "must-not-appear" }],
       status: "available",
     });
     const r = await send().expect(200);
     const { rows } = readSheet(r.body as Buffer);
-    expect(rows.flat()).toContain("Payor");
-    expect(rows.flat()).toContain("Synthetic payor");
+    expect(rows.at(-2)).toEqual(COLUMNS);
+    expect(rows.at(-1)).toEqual([
+      "SYN-0001",
+      "Synthetic Patient",
+      "2026-01-02",
+      "hitech",
+      "Synthetic Dept",
+      "Synthetic Doctor",
+      "Synthetic SLM",
+      "Synthetic payor",
+      12,
+      150000,
+      "Synthetic reason",
+      "Open",
+      "2026-01-05",
+      "Synthetic remark",
+      "2026-01-09",
+    ]);
     expect(rows.flat()).not.toContain("must-not-appear");
-    expect(rows.flat()).not.toContain("Estimate");
+  });
+
+  it("keeps all 15 columns when there are no rows or a field is absent", async () => {
+    source.mockResolvedValueOnce({ rows: [], status: "available" });
+    const empty = await send().expect(200);
+    expect(readSheet(empty.body as Buffer).rows.at(-1)).toEqual(COLUMNS);
+    const sparse = await send().expect(200);
+    expect(readSheet(sparse.body as Buffer).rows.at(-2)).toEqual(COLUMNS);
+  });
+
+  it("masks identity and free text, and refuses an unexpected value type", async () => {
+    source.mockResolvedValueOnce({ rows: [full], status: "available" });
+    const r = await send({ ...input, patientDetail: false }).expect(200);
+    const flat = readSheet(r.body as Buffer).rows.flat();
+    for (const secret of [
+      "SYN-0001",
+      "Synthetic Patient",
+      "Synthetic remark",
+      "Synthetic reason",
+    ])
+      expect(flat).not.toContain(secret);
+    expect(flat).toContain("Synthetic payor");
+    source.mockResolvedValueOnce({
+      rows: [{ ...full, remarks: { nested: true } }],
+      status: "available",
+    });
+    expect((await send()).status).toBe(503);
+  });
+
+  it("gives csv the same 15 columns, role gate and masking", async () => {
+    source.mockResolvedValue({ rows: [full], status: "available" });
+    const csv = await request(app())
+      .post("/api/octa/actions/export")
+      .set({ "x-user": "viewer", "x-csrf": "yes" })
+      .send({ ...input, format: "csv", patientDetail: true })
+      .expect(200);
+    const [header, line] = csv.text.replace(/^\uFEFF/, "").split("\r\n");
+    expect(header).toBe(COLUMNS.map((c) => `"${c}"`).join(","));
+    expect(line).toContain('"SYN-0001"');
+    expect(line).toContain('"2026-01-05"');
+    expect(line).toContain('"Synthetic remark"');
+    expect(events.at(-1)).toMatchObject({
+      action: "octa.export.release",
+      detail: { format: "csv", patientDetail: true, rowCount: 1 },
+    });
+    const masked = await request(app())
+      .post("/api/octa/actions/export")
+      .set({ "x-user": "viewer", "x-csrf": "yes" })
+      .send({ ...input, format: "csv" })
+      .expect(200);
+    expect(masked.text).not.toContain("Synthetic remark");
+    expect(masked.text).not.toContain("SYN-0001");
+  });
+
+  it("still denies a doctor patient detail in every format", async () => {
+    viewer({ role: "doctor", unitKeys: ["hitech"], doctorName: "Synthetic" });
+    for (const format of ["csv", "xlsx"])
+      await send({ ...input, format, patientDetail: true }).expect(403);
+    expect(source).not.toHaveBeenCalled();
   });
 
   it("honors an explicit masked request", async () => {

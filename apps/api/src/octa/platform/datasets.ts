@@ -55,10 +55,10 @@ export class DatasetFailure extends Error {
 const unavailable = (reason?: string) =>
   new DatasetFailure("source_unavailable", 503, reason);
 
-/** Frozen patient-list field order (2026-10-16 sign-off) plus the existing source context fields. */
-const PATIENT_FIELDS: [key: string, label: string][] = [
+/** The 15 fields signed off on 2026-10-16, with the labels from build/screens drill.ts. */
+export const PATIENT_FIELDS: [key: string, label: string][] = [
   ["uhid", "UHID"],
-  ["name", "Patient name"],
+  ["name", "Patient"],
   ["date", "Date"],
   ["unit", "Unit"],
   ["department", "Department"],
@@ -66,27 +66,13 @@ const PATIENT_FIELDS: [key: string, label: string][] = [
   ["slm", "SLM"],
   ["payor", "Payor"],
   ["leadAge", "Lead age"],
-  ["estimate", "Estimate"],
+  ["estimate", "Estimate amount"],
   ["reason", "Challenge or lost reason"],
   ["status", "Status"],
-  ["lastActivity", "Last activity"],
+  ["lastActivity", "Last activity date"],
   ["remarks", "Remarks"],
-  ["nextFollowUp", "Next follow-up"],
-  ["casemix", "Case mix"],
-  ["bucket", "Lost bucket"],
+  ["nextFollowUp", "Next follow-up date"],
 ];
-const SOURCE_DEFAULT_KEYS = new Set([
-  "uhid",
-  "name",
-  "date",
-  "unit",
-  "department",
-  "doctor",
-  "slm",
-  "reason",
-  "casemix",
-  "bucket",
-]);
 const NON_PHI_REASONS = ["Aged out", "Hospital lost"];
 
 export type PatientRow = Record<string, unknown>;
@@ -138,9 +124,13 @@ export async function readPatientRows(
   };
 }
 
-const patientCell = (key: string, row: PatientRow, patientDetail: boolean) => {
+export const patientCell = (
+  key: string,
+  row: PatientRow,
+  patientDetail: boolean,
+) => {
   let value = row[key];
-  if (key === "date" && value instanceof Date) {
+  if (value instanceof Date) {
     // pg's DATE parser uses local midnight; UTC conversion shifts IST dates.
     if (!Number.isFinite(value.getTime())) throw unavailable();
     value = [
@@ -149,10 +139,11 @@ const patientCell = (key: string, row: PatientRow, patientDetail: boolean) => {
       String(value.getDate()).padStart(2, "0"),
     ].join("-");
   }
-  if (!patientDetail && (key === "uhid" || key === "name")) value = null;
+  if (!patientDetail && (key === "uhid" || key === "name" || key === "remarks"))
+    value = null;
   if (
     !patientDetail &&
-    (key === "reason" || key === "bucket") &&
+    key === "reason" &&
     !NON_PHI_REASONS.includes(String(value))
   )
     value = null;
@@ -161,16 +152,12 @@ const patientCell = (key: string, row: PatientRow, patientDetail: boolean) => {
   return value as Cell;
 };
 
-/** Only whitelisted fields the source actually returned; unmapped fields are omitted, never blank-faked. */
+/** Always the 15 agreed columns. Rows carry only whitelisted fields; a field the source omits is blank. */
 export function patientTable(read: PatientRead, patientDetail: boolean): Table {
-  const present = new Set(read.rows.flatMap((row) => Object.keys(row)));
-  const fields = PATIENT_FIELDS.filter(([key]) =>
-    read.rows.length ? present.has(key) : SOURCE_DEFAULT_KEYS.has(key),
-  );
   return {
-    columns: fields.map(([, label]) => label),
+    columns: PATIENT_FIELDS.map(([, label]) => label),
     rows: read.rows.map((row) =>
-      fields.map(([key]) => patientCell(key, row, patientDetail)),
+      PATIENT_FIELDS.map(([key]) => patientCell(key, row, patientDetail)),
     ),
     status: read.status,
     ...(read.reason ? { reason: read.reason } : {}),
