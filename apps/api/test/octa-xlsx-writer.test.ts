@@ -95,6 +95,113 @@ describe("native xlsx writer", () => {
     expect(name).not.toMatch(/[/\\?*[\]:]/);
   });
 
+  // Excel would not open these files: found by opening real output in Excel.
+  it.each([32764, 32765, 32766, 32767])(
+    "never cuts an XML entity at the cell limit, with %i characters before it",
+    (length) => {
+      const { raw, rows } = readSheet(
+        buildXlsx({
+          sheetName: "Synthetic",
+          meta: [],
+          columns: ["Remarks"],
+          rows: [["y".repeat(length) + "&&&&&&&&"]],
+        }),
+      );
+      expect(raw).not.toMatch(/&(?!(?:amp|lt|gt|quot|apos);)/);
+      expect(String(rows.at(-1)![0]).length).toBe(32767);
+    },
+  );
+
+  it("does not leave half of a surrogate pair at the cell limit", () => {
+    const { rows } = readSheet(
+      buildXlsx({
+        sheetName: "Synthetic",
+        meta: [],
+        columns: ["Remarks"],
+        rows: [["y".repeat(32766) + "\u{1F600}"]],
+      }),
+    );
+    expect(String(rows.at(-1)![0])).toBe("y".repeat(32766));
+  });
+
+  it.each([
+    ["'Synthetic report'", "Synthetic report"],
+    ["''", "Export"],
+    ["\u0001", "Export"],
+    ["x".repeat(30) + "' y", "x".repeat(30)],
+    ["Synth & co", "Synth &amp; co"],
+  ])("makes %j a sheet name Excel accepts", (given, expected) => {
+    const workbook = unzip(
+      buildXlsx({ sheetName: given, meta: [], columns: ["A"], rows: [] }),
+    )
+      .get("xl/workbook.xml")!
+      .toString();
+    expect(workbook).toContain(`<sheet name="${expected}"`);
+  });
+
+  it("keeps a literal _xHHHH_ from being decoded by Excel", () => {
+    const { raw } = readSheet(build([["code _x0041_ and _x_ here", 1]]));
+    expect(raw).toContain("code _x005F_x0041_ and _x_ here");
+  });
+
+  const typed = (columns: string[], row: (string | number | null)[]) => {
+    const { raw, rows } = readSheet(
+      buildXlsx({ sheetName: "Synthetic", meta: [], columns, rows: [row] }),
+    );
+    const styles = [...raw.matchAll(/<c r="[A-Z]+2"( s="(\d+)")?/g)].map(
+      (match) => Number(match[2] ?? 0),
+    );
+    return { values: rows.at(-1)!, styles };
+  };
+
+  it("stores a date column as a real date", () => {
+    expect(
+      typed(
+        ["Date", "Last activity date", "Remarks"],
+        ["2026-06-02", "2024-02-29", "2026-06-02"],
+      ),
+    ).toEqual({ values: [46175, 45351, "2026-06-02"], styles: [2, 2, 0] });
+  });
+
+  it("leaves anything that is not a calendar date as text", () => {
+    const { values } = typed(
+      ["Date", "Date", "Date"],
+      ["2026-02-30", "02/06/2026", "Pending"],
+    );
+    expect(values).toEqual(["2026-02-30", "02/06/2026", "Pending"]);
+  });
+
+  it("stores pg NUMERIC text in an amount column as a number, and keeps identifiers as text", () => {
+    expect(
+      typed(["Estimate amount", "Lead age", "UHID"], ["125000.00", "12", "007"])
+        .values,
+    ).toEqual([125000, 12, "007"]);
+    expect(typed(["Estimate amount"], ["Not given"]).values).toEqual([
+      "Not given",
+    ]);
+  });
+
+  it("groups quantities in lakhs and crores, but not years or small values", () => {
+    expect(
+      typed(
+        ["Amount", "Amount", "Amount", "Amount", "Amount", "Year"],
+        [1234567, 1234567.5, -250000, -1234.5, 999, 2026],
+      ).styles,
+    ).toEqual([3, 5, 4, 6, 0, 0]);
+    const styles = unzip(build([])).get("xl/styles.xml")!.toString();
+    expect(styles).toContain('formatCode="dd/mm/yyyy"');
+    expect(styles).toContain(
+      'formatCode="[&gt;=10000000]##\\,##\\,##\\,##0;[&gt;=100000]##\\,##\\,##0;##,##0"',
+    );
+    expect(styles).toContain('<cellXfs count="7">');
+  });
+
+  it("declares the workbook view its sheet refers to", () => {
+    expect(unzip(build([])).get("xl/workbook.xml")!.toString()).toContain(
+      "<bookViews><workbookView/></bookViews>",
+    );
+  });
+
   it("refuses non-finite numbers rather than writing a corrupt cell", () => {
     expect(() => build([[Number.NaN, 1]])).toThrow();
   });
