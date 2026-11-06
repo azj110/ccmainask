@@ -38,6 +38,7 @@ export type AssetManifest = Record<
 >;
 const base64 =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const DEFAULT_PAGE = "/assets/v21.html";
 
 export function checkedAssets(
   manifest: unknown,
@@ -249,8 +250,9 @@ export async function adaptRest(
     ) {
       if (input.path !== "/" && rawQueryString)
         return reply(400, "invalid_request");
+      // The packaged /index.html (legacy React shell) has no route: never fall back to it.
       const asset = options.assets.get(
-        input.path === "/" ? "/index.html" : input.path,
+        input.path === "/" ? DEFAULT_PAGE : input.path,
       );
       if (!asset) return reply(404, "not_found");
       return {

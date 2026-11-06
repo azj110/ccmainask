@@ -254,3 +254,79 @@ it("reads the extracted public files through the checked manifest and REST route
   }
   expect(invoke).not.toHaveBeenCalled();
 });
+
+describe("default page at the stage root", () => {
+  const page = Buffer.from(read("assets/v21.html"));
+  const legacy = Buffer.from("<html>legacy React shell</html>");
+  const entry = (bytes: Buffer) => ({
+    body: bytes.toString("base64"),
+    size: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    mime: "text/html; charset=utf-8",
+  });
+  const assets = checkedAssets({
+    "/index.html": entry(legacy),
+    "/assets/v21.html": entry(page),
+  });
+  const root = (method = "GET") => ({
+    ...event("/", method),
+    resource: "/",
+  });
+
+  it("serves v21 for GET and HEAD with the unchanged static headers", async () => {
+    const invoke = vi.fn();
+    const result = await adaptRest(root(), invoke, { ...options, assets });
+    expect(result.statusCode).toBe(200);
+    expect(Buffer.from(result.body, "base64").equals(page)).toBe(true);
+    expect(result.multiValueHeaders).toEqual({
+      "content-type": ["text/html; charset=utf-8"],
+      "cache-control": ["no-store"],
+      "x-content-type-options": ["nosniff"],
+    });
+    const head = await adaptRest(root("HEAD"), invoke, { ...options, assets });
+    expect(head.statusCode).toBe(200);
+    expect(head.body).toBe("");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("serves v21 for old shell bookmarks that carry a query", async () => {
+    const result = await adaptRest(
+      {
+        ...root(),
+        multiValueQueryStringParameters: { view: ["settings"] },
+        queryStringParameters: { view: "settings" },
+      },
+      vi.fn(),
+      { ...options, assets },
+    );
+    expect(Buffer.from(result.body, "base64").equals(page)).toBe(true);
+  });
+
+  it("gives the legacy shell no route and no fallback", async () => {
+    const invoke = vi.fn();
+    expect(
+      (await adaptRest(event("/index.html"), invoke, { ...options, assets }))
+        .statusCode,
+    ).toBe(404);
+    const missing = await adaptRest(root(), invoke, {
+      ...options,
+      assets: checkedAssets({ "/index.html": entry(legacy) }),
+    });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.body).not.toContain("legacy");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("references only allow-listed stage-absolute assets", () => {
+    const urls = [
+      ...page
+        .toString()
+        .matchAll(/<(?:script|link)\b[^>]*(?:src|href)="([^"]+)"/g),
+    ].map((match) => match[1]);
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls)
+      expect(url).toMatch(
+        /^\/uat\/octa\/(?:chart\.js|octa-rules\.js|octa\.css|runtime\.js)$/,
+      );
+  });
+});

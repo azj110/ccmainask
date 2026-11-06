@@ -23,7 +23,8 @@ test.afterAll(async () => {
   await vite?.close();
 });
 
-test("/uat/ keeps login, API, history, reload and share paths staged (mock transport)", async ({
+// Vite serves the legacy React shell here directly. The deployed /uat/ serves v21: default-page.spec.ts.
+test("legacy shell keeps login, API, history, reload and share paths staged under Vite (mock transport)", async ({
   page,
 }) => {
   const requests: string[] = [];
