@@ -88,10 +88,126 @@ describe("native pdf writer", () => {
   });
 
   it("encodes Latin-1 and punctuation, and declares what it could not draw", () => {
-    const { text } = parse(build([["Café – తె ₹", 1]]));
-    expect(text).toContain("Caf\u00E9 \u0096 ?? ?");
-    expect(text).toMatch(/3 characters could not be drawn/);
+    const { text } = parse(
+      build([["Caf\u00E9 \u2013 \u0C24\u0C46 \u20B9", 1]]),
+    );
+    expect(text).toContain("Caf\u00E9 \u0096 ?? Rs.");
+    expect(text).toMatch(/2 characters could not be drawn/);
     expect(parse(build([["plain", 1]])).text).not.toMatch(/could not be drawn/);
+  });
+
+  it("draws every character WinAnsi has, rather than a question mark", () => {
+    const { text } = parse(
+      build([["\u0160 \u017E \u2122 \u0152 \u2030 \u2020", 1]]),
+    );
+    expect(text).toContain("\u008A \u009E \u0099 \u008C \u0089 \u0086");
+    expect(text).not.toMatch(/could not be drawn/);
+  });
+
+  /** Every text position: nothing may start outside the page. */
+  const positions = (pdf: Buffer) => {
+    const inflated: string[] = [];
+    const raw = pdf.toString("latin1");
+    const pattern = /\nstream\n/g;
+    for (let m = pattern.exec(raw); m; m = pattern.exec(raw)) {
+      const from = m.index + m[0].length;
+      const to = raw.indexOf("\nendstream", from);
+      inflated.push(inflateSync(pdf.subarray(from, to)).toString("latin1"));
+    }
+    return [...inflated.join("\n").matchAll(/ ([\d.-]+) ([\d.-]+) Td/g)].map(
+      (m) => [Number(m[1]), Number(m[2])] as const,
+    );
+  };
+
+  it("prints every one of 64 columns, in sections, inside the page", () => {
+    const columns = Array.from({ length: 64 }, (_, i) => `Col${i + 1}`);
+    const pdf = build([columns.map((_, i) => `v${i + 1}`)], columns);
+    const { text, pages } = parse(pdf);
+    for (let i = 1; i <= 64; i++) expect(text).toContain(`\nv${i}\n`);
+    expect(pages).toBe(3);
+    expect(text).toContain("Columns 1 to 26 of 64");
+    expect(text).toContain(
+      "Columns 52 to 64 of 64, with the first column repeated",
+    );
+    for (const [x] of positions(pdf)) expect(x).toBeLessThan(812);
+  });
+
+  it("does not let one long remark split the short columns", () => {
+    const { text } = parse(
+      buildPdf({
+        title: "Synthetic",
+        meta: [],
+        columns: ["Patient", "Estimate amount", "Remarks"],
+        rows: [["Synthetic", 12345678, "remark ".repeat(400)]],
+      }),
+    );
+    expect(text).toContain("\nSynthetic\n");
+    expect(text).toContain("\n1,23,45,678\n");
+  });
+
+  it("keeps amounts whole even when other long words must break", () => {
+    const columns = Array.from({ length: 14 }, (_, i) => `Text ${i}`);
+    const { text } = parse(
+      build(
+        [[...columns.map(() => "x".repeat(200)), 12345678]],
+        [...columns, "Estimate amount"],
+      ),
+    );
+    expect(text).toContain("\n1,23,45,678\n");
+  });
+
+  it("shows dates as dd/mm/yyyy and amounts in lakhs, only in their own columns", () => {
+    const { text } = parse(
+      buildPdf({
+        title: "Synthetic",
+        meta: [],
+        columns: ["Date", "Estimate amount", "Remarks", "Year"],
+        rows: [["2026-06-02", "125000.00", "2026-06-02", 2026]],
+      }),
+    );
+    expect(text).toContain("\n02/06/2026\n");
+    expect(text).toContain("\n1,25,000\n");
+    expect(text).toContain("\n2026-06-02\n");
+    expect(text).toContain("\n2026\n");
+  });
+
+  it("wraps a long title and flows long meta onto a new page", () => {
+    const pdf = buildPdf({
+      title: "Synthetic long title ".repeat(20),
+      meta: Array.from({ length: 80 }, (_, i) => `Filter line ${i}`),
+      columns: ["A"],
+      rows: [["x"]],
+    });
+    const { text, pages } = parse(pdf);
+    expect(pages).toBe(2);
+    expect(text).toContain("Filter line 79");
+    for (const [x, y] of positions(pdf)) {
+      expect(x).toBeLessThan(812);
+      expect(y).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps the footer title clear of the page number and the notice", () => {
+    const pdf = buildPdf({
+      title: "Synthetic title ".repeat(40),
+      meta: [],
+      columns: ["A"],
+      rows: [["\u0C24\u0C46\u0C32\u0C41\u0C17\u0C41"]],
+    });
+    expect(parse(pdf).text).toMatch(/Synthetic title \S*\.\.\.\n/);
+    expect(positions(pdf).filter(([, y]) => y === 24)).toHaveLength(1);
+  });
+
+  it("finishes when a header alone would fill the page", () => {
+    const pdf = buildPdf({
+      title: "Synthetic",
+      meta: [],
+      columns: Array.from({ length: 26 }, (_, i) =>
+        `${i} ${"word ".repeat(150)}`.trim(),
+      ),
+      rows: [Array.from({ length: 26 }, () => "x")],
+    });
+    expect(parse(pdf).text).toContain("x");
   });
 
   it("cannot be broken out of its text operators", () => {

@@ -300,7 +300,7 @@ describe("xlsx export", () => {
     expect(rows.at(-1)).toEqual([
       "SYN-0001",
       "Synthetic Patient",
-      "2026-01-02",
+      46024, // Excel serial for 2026-01-02, shown as dd/mm/yyyy.
       "hitech",
       "Synthetic Dept",
       "Synthetic Doctor",
@@ -310,9 +310,9 @@ describe("xlsx export", () => {
       150000,
       "Synthetic reason",
       "Open",
-      "2026-01-05",
+      46027,
       "Synthetic remark",
-      "2026-01-09",
+      46031,
     ]);
     expect(rows.flat()).not.toContain("must-not-appear");
   });
