@@ -135,12 +135,25 @@
     };
   }
   const viewName = (v) => (v === "command-center" ? "command" : v);
+  // PRD navigation by role: leadership lands on its own level's Command Center.
+  // Ticks still apply: removing command-center removes all three levels.
+  const landingView = (v) => {
+    const name = viewName(v);
+    if (name !== "command") return name;
+    return me.profile.role === "cxo"
+      ? "group"
+      : me.profile.role === "cluster-head"
+        ? "cluster"
+        : name;
+  };
   const activeView = () => window.OCTA_RENDER?.currentView?.() ?? current;
   function permitted(v) {
     return (
       me?.pages?.map(viewName).includes(v) ||
-      (v === "cluster" && me?.profile.role === "cluster-head") ||
-      (v === "group" && ["cxo", "admin"].includes(me?.profile.role))
+      (me?.pages?.includes("command-center") &&
+        ((v === "cluster" &&
+          ["cluster-head", "cxo", "admin"].includes(me?.profile.role)) ||
+          (v === "group" && ["cxo", "admin"].includes(me?.profile.role))))
     );
   }
   function unitKey() {
@@ -1062,7 +1075,7 @@
         });
       });
       hooks();
-      const landing = viewName(me.landing);
+      const landing = landingView(me.landing);
       current = landing;
       await window.OCTA_RENDER(payload, {
         persona: persona(),
@@ -1247,6 +1260,7 @@
     name.required = true;
     const email = field("Email", record.email, "email");
     const roleLabel = element("label", "Role ", form);
+          b.dataset.view ||
     const role = element("select", null, roleLabel);
     const roles = [
       "admin",
