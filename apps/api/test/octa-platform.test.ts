@@ -1198,7 +1198,7 @@ describe("octa platform", () => {
     expect(await runScheduledWork(at(2))).toMatchObject({ nudges: 1 });
     expect(sent[1]).toMatchObject({
       to: ["uh@care.test"],
-      subject: "Reminder: Call UHID 1",
+      subject: "Reminder (2 days): follow-up pending for Hitech City",
     });
     expect(await runScheduledWork(at(3))).toMatchObject({
       nudges: 0,

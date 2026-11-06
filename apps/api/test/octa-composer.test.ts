@@ -58,11 +58,20 @@ const row = (
   reason: null,
   bucket: null,
 });
+// Source SLM names are deliberately misleading: routing must never read them.
 const rows = [
-  row("SYN-A1", "Synthetic SLM A"),
-  row("SYN-A2", "Synthetic SLM A", "Other Dept"),
-  row("SYN-B1", "Synthetic SLM B"),
+  row("SYN-A1", "Synthetic SLM B"),
+  row("SYN-A2", "Synthetic SLM B", "Other Dept"),
+  row("SYN-B1", "Synthetic SLM A", "B Dept"),
 ];
+const routing = {
+  hitech: {
+    "Synthetic Dept": "a@synthetic.test",
+    "Other Dept": "a@synthetic.test",
+    "B Dept": "b@synthetic.test",
+    "Gone Dept": "gone@synthetic.test",
+  },
+};
 
 let items: Map<string, Item>;
 let sent: Mail[];
@@ -149,6 +158,13 @@ const post = (path: string, body: unknown, user = "uh") =>
     .send(body as object);
 const compose = (body: Record<string, unknown>, user = "uh") =>
   post("compose", { unitKey: "hitech", page: "pipeline", ...body }, user);
+const setSetting = (name: string, value: unknown) =>
+  items.set(key(`OCTA#SETTING#${name}`, "CURRENT"), {
+    pk: `OCTA#SETTING#${name}`,
+    sk: "CURRENT",
+    version: 1,
+    value,
+  });
 const events = () => [...items.values()].filter((i) => i.action);
 const window = { from: "2026-01-01", to: "2026-01-31" };
 const stale = {
@@ -162,6 +178,8 @@ beforeEach(() => {
   deps.db = db;
   deps.tables.config = "config";
   deps.now = () => new Date("2026-11-02T03:30:00Z");
+  deps.appUrl = "https://synthetic.test/uat/";
+  setSetting("slmRouting", routing);
   deps.sendMail = async (m) => void sent.push(m);
   seed("uh", staff("Synthetic Asha", "unit-head", "uh@synthetic.test"));
   seed("slma", staff("Synthetic SLM A", "slm", "a@synthetic.test"));
@@ -205,7 +223,8 @@ describe("POST /actions/compose", () => {
     const first = r.body.messages[0];
     expect(first.endpoint).toBe("/api/octa/actions/followup");
     expect(first.send.requestId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    expect(first.send.selection.filters.slm).toBe("Synthetic SLM A");
+    expect(first.send.selection.filters.ownItems).toBe(true);
+    expect(first.send.selection.filters.slm).toBeUndefined();
     expect(first.send.subject).toBe("Work now — stale pipeline (Hitech City)");
     expect(first.send.body).toContain("2 records");
     expect(JSON.stringify(r.body)).not.toContain("SYN-A1");
@@ -214,13 +233,13 @@ describe("POST /actions/compose", () => {
     expect(JSON.stringify(events())).not.toContain("SYN-A1");
   });
 
-  it("names a recipient with no email and blocks the whole draft", async () => {
+  it("names every unmapped department and blocks the whole draft", async () => {
     source.mockResolvedValueOnce({
       rows: [
         ...rows,
-        row("SYN-C1", "Synthetic SLM C"),
-        row("SYN-X1", "Synthetic Nobody"),
-        row("SYN-N1", null),
+        row("SYN-U1", "Synthetic SLM A", "Unmapped Dept"),
+        row("SYN-G1", "Synthetic SLM A", "Gone Dept"),
+        { ...row("SYN-N1", "Synthetic SLM A"), department: null },
       ],
       status: "available",
     });
@@ -229,10 +248,42 @@ describe("POST /actions/compose", () => {
     );
     expect(r.body.blocked).toBe(true);
     expect(r.body.missing).toEqual([
-      { name: "Synthetic SLM C", reason: "no_email" },
-      { name: "Synthetic Nobody", reason: "no_staff_record" },
-      { name: "Unassigned", reason: "no_staff_record" },
+      { name: "SLM for Unmapped Dept", reason: "slm_not_mapped" },
+      { name: "SLM for Gone Dept", reason: "slm_not_staff" },
+      { name: "SLM for Unspecified", reason: "slm_not_mapped" },
     ]);
+  });
+
+  it("blocks when no mapping is configured, even if an SLM name matches staff", async () => {
+    items.delete(key("OCTA#SETTING#slmRouting", "CURRENT"));
+    const r = await compose({ action: "workNow", selection: stale }).expect(
+      200,
+    );
+    expect(r.body.blocked).toBe(true);
+    expect(r.body.messages).toEqual([]);
+    expect(r.body.missing).toHaveLength(3);
+  });
+
+  it("fails closed on a corrupt mapping", async () => {
+    setSetting("slmRouting", { hitech: { "Synthetic Dept": "not-an-email" } });
+    expect(
+      (await compose({ action: "workNow", selection: stale })).status,
+    ).toBe(503);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("routes department alerts through the mapping", async () => {
+    const r = await compose({
+      action: "alertDepartment",
+      page: "compliance",
+      departments: ["Synthetic Dept", "Other Dept", "Unmapped Dept"],
+    }).expect(200);
+    expect(r.body.messages).toHaveLength(1);
+    expect(r.body.messages[0].recipient.email).toBe("a@synthetic.test");
+    expect(r.body.missing).toEqual([
+      { name: "SLM for Unmapped Dept", reason: "slm_not_mapped" },
+    ]);
+    expect(r.body.blocked).toBe(true);
   });
 
   it("pre-fills Send leads to the Operations Head with the prototype wording", async () => {
@@ -307,7 +358,7 @@ describe("POST /actions/compose", () => {
     const r = await compose({
       action: "rowEmail",
       page: "conversion",
-      recipients: ["Synthetic SLM A"],
+      recipientUserIds: ["slma"],
       selection: { kind: "conversion", filters: window },
     }).expect(200);
     expect(r.body.attachment).toEqual({ format: "xlsx", rowCount: 1 });
@@ -316,7 +367,7 @@ describe("POST /actions/compose", () => {
     expect(r.body.messages[0].send.body).not.toContain("0 records");
   });
 
-  it("addresses Ask for follow-up to that patient's own SLM", async () => {
+  it("addresses Ask for follow-up through the mapping, with the draft template", async () => {
     const r = await compose({
       action: "followup",
       selection: {
@@ -327,20 +378,46 @@ describe("POST /actions/compose", () => {
     expect(r.body.messages).toHaveLength(1);
     expect(r.body.messages[0].recipient.email).toBe("b@synthetic.test");
     expect(r.body.messages[0].rowCount).toBe(1);
-    expect(r.body.template.source).toBe("none");
-    expect(r.body.messages[0].send.requestId).toBeTruthy();
+    expect(r.body.template.source).toBe("default");
+    const { send } = r.body.messages[0];
+    expect(send.requestId).toBeTruthy();
+    expect(send.subject).toBe("Follow-up requested: Hitech City B Dept");
+    expect(send.body).toBe(
+      "Synthetic Asha has asked you to follow up on 1 leads in Hitech City B Dept. Please review them in the Command Center: https://synthetic.test/uat/",
+    );
+    expect(JSON.stringify(send.subject)).not.toContain("SYN-");
   });
 
-  it("finds a named recipient, and reports a doctor as not mailable", async () => {
+  it("uses an administered follow-up template from Settings", async () => {
+    setSetting("emailTemplates", {
+      followup: { subject: "Chase {department}", body: "From {sender}" },
+    });
+    const r = await compose({ action: "followup", selection: stale }).expect(
+      200,
+    );
+    expect(r.body.template.source).toBe("settings");
+    expect(r.body.messages[1].send.subject).toBe("Chase B Dept");
+    expect(r.body.messages[0].send.subject).toBe(
+      "Chase Synthetic Dept, Other Dept",
+    );
+  });
+
+  it("finds a chosen recipient by staff id, never by name", async () => {
     const r = await compose({
       action: "rowEmail",
       page: "compliance",
-      recipients: ["Synthetic SLM A", "Synthetic Doctor"],
+      recipientUserIds: ["slma", "doc", "slmc"],
     }).expect(200);
     expect(r.body.messages).toHaveLength(1);
     expect(r.body.missing).toEqual([
-      { name: "Synthetic Doctor", reason: "no_staff_record" },
+      { name: "doc", reason: "no_staff_record" },
+      { name: "Synthetic SLM C", reason: "no_email" },
     ]);
+    await compose({
+      action: "rowEmail",
+      page: "compliance",
+      recipients: ["Synthetic SLM A"],
+    }).expect(400);
   });
 
   it("says Owner not configured for a metric with no owner", async () => {
@@ -389,24 +466,24 @@ describe("POST /actions/compose", () => {
 });
 
 describe("sending with server-built attachments", () => {
-  const message = (slm: string, to: string) => ({
+  const message = (to: string) => ({
     unitKey: "hitech",
     page: "pipeline",
     to: [to],
     subject: "Synthetic subject",
     body: "Synthetic body",
     filename: "stale-list",
-    selection: { kind: "pipeline", filters: { ...stale.filters, slm } },
+    selection: {
+      kind: "pipeline",
+      filters: { ...stale.filters, ownItems: true },
+    },
   });
   const sheet = (mail: Mail) =>
     readSheet(mail.attachments![0]!.content as Buffer).rows.flat();
 
   it("gives each SLM only their own rows in a native workbook, on one source read", async () => {
     const r = await post("email", {
-      messages: [
-        message("Synthetic SLM A", "a@synthetic.test"),
-        message("Synthetic SLM B", "b@synthetic.test"),
-      ],
+      messages: [message("a@synthetic.test"), message("b@synthetic.test")],
     }).expect(200);
     expect(r.body.results.map((x: { status: string }) => x.status)).toEqual([
       "sent",
@@ -426,7 +503,7 @@ describe("sending with server-built attachments", () => {
 
   it("audits the attachment scope and counts, never patient values or bodies", async () => {
     await post("email", {
-      messages: [message("Synthetic SLM A", "a@synthetic.test")],
+      messages: [message("a@synthetic.test")],
     }).expect(200);
     const attempt = events().find((e) => e.action === "email.attempt")!;
     expect(attempt.detail).toMatchObject({
@@ -439,7 +516,7 @@ describe("sending with server-built attachments", () => {
 
   it("narrows to ticked rows from the re-query, ignoring unknown identifiers", async () => {
     await post("email", {
-      ...message("Synthetic SLM A", "a@synthetic.test"),
+      ...message("a@synthetic.test"),
       selection: {
         kind: "pipeline",
         filters: { ...stale.filters, uhids: ["SYN-A2", "SYN-B1", "SYN-GHOST"] },
@@ -452,12 +529,37 @@ describe("sending with server-built attachments", () => {
     expect(flat).not.toContain("SYN-GHOST");
   });
 
-  it("refuses another SLM's rows, and sends nothing in that batch", async () => {
+  it("refuses SLM-name narrowing outright", async () => {
     const r = await post("email", {
-      messages: [
-        message("Synthetic SLM A", "a@synthetic.test"),
-        message("Synthetic SLM A", "b@synthetic.test"),
-      ],
+      ...message("a@synthetic.test"),
+      selection: {
+        kind: "pipeline",
+        filters: { ...stale.filters, slm: "Synthetic SLM A" },
+      },
+    });
+    expect(r.status).toBe(400);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("names an unmapped department at send time and sends nothing", async () => {
+    source.mockResolvedValueOnce({
+      rows: [...rows, row("SYN-U1", "Synthetic SLM A", "Unmapped Dept")],
+      status: "available",
+    });
+    const r = await post("email", {
+      messages: [message("a@synthetic.test"), message("b@synthetic.test")],
+    });
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({
+      error: "recipient_missing",
+      missing: [{ name: "SLM for Unmapped Dept", reason: "slm_not_mapped" }],
+    });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("refuses rows for someone the mapping does not name, and sends nothing in that batch", async () => {
+    const r = await post("email", {
+      messages: [message("a@synthetic.test"), message("uh@synthetic.test")],
     });
     expect(r.status).toBe(403);
     expect(r.body.error).toBe("selection_recipient_mismatch");
@@ -471,7 +573,7 @@ describe("sending with server-built attachments", () => {
       pages: ["compliance"],
     });
     const r = await post("email", {
-      messages: [message("Synthetic SLM A", "a@synthetic.test")],
+      messages: [message("a@synthetic.test")],
     });
     expect(r.status).toBe(403);
     expect(r.body.error).toBe("recipient_scope_denied");
@@ -484,7 +586,7 @@ describe("sending with server-built attachments", () => {
       pages: ["pipeline"],
     });
     const r = await post("email", {
-      ...message("Synthetic SLM A", "a@synthetic.test"),
+      ...message("a@synthetic.test"),
       selection: { kind: "lost", filters: window },
     });
     expect(r.status).toBe(403);
@@ -498,7 +600,7 @@ describe("sending with server-built attachments", () => {
       reason: "Synthetic gap",
     } as never);
     const r = await post("email", {
-      messages: [message("Synthetic SLM A", "a@synthetic.test")],
+      messages: [message("a@synthetic.test")],
     });
     expect(r.status).toBe(503);
     expect(r.body).toMatchObject({
@@ -510,9 +612,14 @@ describe("sending with server-built attachments", () => {
 
   it("refuses to send an empty narrowed list", async () => {
     const r = await post("email", {
-      messages: [message("Synthetic SLM C", "uh@synthetic.test")],
+      ...message("a@synthetic.test"),
+      selection: {
+        kind: "pipeline",
+        filters: { ...stale.filters, ownItems: true, uhids: ["SYN-B1"] },
+      },
     });
     expect(r.status).toBe(403);
+    expect(r.body.error).toBe("selection_empty");
     expect(sent).toHaveLength(0);
   });
 
@@ -641,12 +748,41 @@ describe("follow-up requestId", () => {
     } as never);
     const withSelection = {
       ...followup,
-      selection: { kind: "pipeline", filters: stale.filters },
+      selection: {
+        kind: "pipeline",
+        filters: { ...stale.filters, ownItems: true },
+      },
     };
     expect((await post("followup", withSelection)).status).toBe(503);
     await post("followup", withSelection).expect(201);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.attachments).toHaveLength(1);
+  });
+
+  it("will not attach rows to a follow-up outside the mapping", async () => {
+    const r = await post("followup", {
+      ...followup,
+      selection: { kind: "pipeline", filters: stale.filters },
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe("followup_requires_mapped_slm");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("records departments and count for the nudge, never rows", async () => {
+    await post("followup", {
+      ...followup,
+      selection: {
+        kind: "pipeline",
+        filters: { ...stale.filters, ownItems: true },
+      },
+    }).expect(201);
+    const record = [...items.values()].find((i) => i.followup)!;
+    expect(record.followup).toMatchObject({
+      departments: ["Synthetic Dept", "Other Dept"],
+      count: 2,
+    });
+    expect(JSON.stringify(record)).not.toContain("SYN-");
   });
 
   it("accepts toUserId and names a missing address", async () => {

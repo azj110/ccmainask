@@ -22,6 +22,15 @@ import {
   type PatientRead,
   type Table,
 } from "./datasets.js";
+import {
+  configuredTemplate,
+  DRAFT_TEMPLATES,
+  fillTemplate,
+  loadSlmRouting,
+  slmLabel,
+  SlmUnmapped,
+  type MissingRecipient,
+} from "./mail-config.js";
 import { deps, istDate } from "./store.js";
 import { listUsers, userUnits, type OctaUser } from "./users.js";
 
@@ -46,8 +55,8 @@ export const selectionFiltersSchema = z
     doctor: z.string().trim().min(1).max(200).optional(),
     department: departmentSchema.optional(),
     ageSubset: ageSubsetSchema.optional(),
-    /** One SLM's own rows (personalised multi-send). Checked against the To recipient. */
-    slm: z.string().min(1).max(200).optional(),
+    /** Only rows whose department the Settings mapping routes to the To recipient. */
+    ownItems: z.literal(true).optional(),
     /** Ticked rows. Only narrows the re-query; never grants or adds a row. */
     uhids: z.array(z.string().min(1).max(64)).min(1).max(10000).optional(),
     columns: z.array(z.string().min(1).max(100)).min(1).max(64).optional(),
@@ -81,7 +90,8 @@ const parseSelection = (input: SelectionInput): Selection => {
     (filters.ageSubset !== undefined && kind !== "pipeline") ||
     (filters.department !== undefined &&
       !["pipeline", "olderOpen", "lost"].includes(kind)) ||
-    (!patient && (filters.slm !== undefined || filters.uhids !== undefined))
+    (!patient &&
+      (filters.ownItems !== undefined || filters.uhids !== undefined))
   )
     throw new SelectionRefused("invalid_selection", 400);
   return parsed.data;
@@ -107,11 +117,6 @@ const drillFilter = (unitKey: string, selection: Selection): DrillFilter => {
   };
 };
 
-const sameName = (a: unknown, b: unknown) =>
-  typeof a === "string" &&
-  typeof b === "string" &&
-  a.trim().toLowerCase() === b.trim().toLowerCase();
-
 const recipientPages = (user: StaffUser) =>
   payloadPages({
     role: user.role,
@@ -124,7 +129,7 @@ const recipientPages = (user: StaffUser) =>
 
 /**
  * Both scopes, before any source read: the sender may open the dataset's page in this
- * unit, every recipient may too, and an SLM-narrowed list only goes to that SLM.
+ * unit, every recipient may too, and own-items rows only go to an SLM the mapping names.
  */
 export async function authorizeSelection(input: {
   profile: OctaProfile;
@@ -156,11 +161,10 @@ export async function authorizeSelection(input: {
     )
       throw new SelectionRefused("recipient_scope_denied");
   }
-  const slm = selection.filters.slm;
-  if (slm !== undefined) {
-    const to = input.recipients[0];
-    const user = to ? byEmail(to) : undefined;
-    if (!sameName(user?.displayName, slm))
+  if (selection.filters.ownItems) {
+    const to = input.recipients[0]?.toLowerCase();
+    const routing = await loadSlmRouting(input.unitKey);
+    if (!to || ![...routing.values()].includes(to))
       throw new SelectionRefused("selection_recipient_mismatch");
   }
   return selection;
@@ -183,15 +187,37 @@ async function readCached(
 }
 
 const narrow = (read: PatientRead, selection: Selection): PatientRead => {
-  const { slm, uhids } = selection.filters;
-  if (slm === undefined && !uhids) return read;
-  const ticked = uhids ? new Set(uhids) : undefined;
+  const { uhids } = selection.filters;
+  if (!uhids) return read;
+  const ticked = new Set(uhids);
+  return {
+    ...read,
+    rows: read.rows.filter((row) => ticked.has(String(row.uhid))),
+  };
+};
+
+const departmentsOf = (rows: Record<string, unknown>[]) => [
+  ...new Set(rows.map((row) => String(row.department ?? "")).filter(Boolean)),
+];
+
+/** Rows for one mapped SLM. Any unmapped department in the selection blocks the send. */
+const ownRows = (
+  read: PatientRead,
+  routing: Map<string, string>,
+  to: string,
+): PatientRead => {
+  const missing: MissingRecipient[] = [];
+  for (const row of read.rows)
+    if (typeof row.department !== "string" || !routing.has(row.department)) {
+      const name = slmLabel(row.department);
+      if (!missing.some((m) => m.name === name))
+        missing.push({ name, reason: "slm_not_mapped" });
+    }
+  if (missing.length) throw new SlmUnmapped(missing);
   return {
     ...read,
     rows: read.rows.filter(
-      (row) =>
-        (slm === undefined || sameName(row.slm, slm)) &&
-        (!ticked || ticked.has(String(row.uhid))),
+      (row) => routing.get(row.department as string) === to.toLowerCase(),
     ),
   };
 };
@@ -201,6 +227,7 @@ export async function selectionTable(
   selection: Selection,
   profile: OctaProfile,
   cache: ActionCache,
+  ownFor?: string,
 ): Promise<{ table: Table; read?: PatientRead }> {
   if (DATASETS[selection.kind].shape !== "patient")
     return {
@@ -214,7 +241,9 @@ export async function selectionTable(
           : {}),
       }),
     };
-  const read = narrow(await readCached(unitKey, selection, cache), selection);
+  let read = narrow(await readCached(unitKey, selection, cache), selection);
+  if (selection.filters.ownItems && ownFor)
+    read = ownRows(read, await loadSlmRouting(unitKey), ownFor);
   return {
     read,
     table: selectColumns(patientTable(read, true), selection.filters.columns),
@@ -247,6 +276,7 @@ export async function resolveSelection(input: {
   rows: Record<string, unknown>[];
   header: string[];
   columns: string[];
+  departments?: string[];
 }> {
   if (!input.profile) throw new SelectionRefused("selection_scope_denied");
   const cache = input.cache ?? newActionCache();
@@ -257,14 +287,16 @@ export async function resolveSelection(input: {
     selection: input.selection,
     cache,
   });
-  const { table } = await selectionTable(
+  const { table, read } = await selectionTable(
     input.unitKey,
     selection,
     input.profile,
     cache,
+    input.recipients[0],
   );
   if (!table.rows.length) throw new SelectionRefused("selection_empty");
   return {
+    ...(read ? { departments: departmentsOf(read.rows) } : {}),
     columns: table.columns,
     header: selectionMeta(input.unitKey, selection, table),
     rows: table.rows.map((row) =>
@@ -298,24 +330,27 @@ export const composeSchema = z
       })
       .strict()
       .optional(),
-    /** Named people from a row or ticked rows, looked up in the unit staff list. */
-    recipients: z
-      .array(z.string().trim().min(1).max(200))
+    /** People chosen from the staff picker. Identified by id, never by name. */
+    recipientUserIds: z
+      .array(z.string().min(1).max(64))
       .min(1)
       .max(50)
       .optional(),
+    /** Ticked departments for alertDepartment, routed through the Settings mapping. */
+    departments: z.array(z.string().max(200)).min(1).max(200).optional(),
     metric: z.string().min(1).max(64).optional(),
   })
   .strict();
 
 /**
  * Default wording is taken from the v21 prototype's mail actions with unbacked figures
- * removed. Follow-up wording is PRD OPEN-6 and metric, department and coordinator alerts
+ * removed. Follow-up wording is an owner-review draft. Department and coordinator alerts
  * need figures this server does not hold, so those start blank for an admin template.
  */
 const DEFAULT_TEMPLATES: Partial<
   Record<ComposeAction, { subject: string; body: string }>
 > = {
+  followup: DRAFT_TEMPLATES.followup,
   sendLeads: {
     subject: "Pipeline leads — {segment} ({count} open)",
     body: "Hi Ops Head,\n\nPlease action the {count} open {segment} leads for {unit}. Assign SLM follow-up on the never-called and stale items first, and confirm coverage by EOD.\n\n{summary}\n\n— OCTA Command Center",
@@ -343,9 +378,7 @@ const DEFAULT_TEMPLATES: Partial<
 };
 
 const FOLLOWUP_ACTIONS: readonly ComposeAction[] = ["followup", "workNow"];
-const GROUPED_BY_SLM: readonly ComposeAction[] = ["followup", "workNow"];
-const fill = (text: string, tokens: Record<string, string>) =>
-  text.replace(/\{(\w+)\}/g, (whole, name: string) => tokens[name] ?? whole);
+const ROUTED_BY_DEPARTMENT: readonly ComposeAction[] = ["followup", "workNow"];
 
 const countLine = (n: number) =>
   `${n} ${n === 1 ? "record" : "records"}. Full list attached as Excel.`;
@@ -361,7 +394,6 @@ const summaryOf = (rows: Record<string, unknown>[]) => {
   ].join("\n");
 };
 
-export type Missing = { name: string; reason: string };
 const requestId = () => randomBytes(16).toString("hex");
 
 export async function composeDraft(
@@ -383,7 +415,7 @@ export async function composeDraft(
         cache,
       })
     : undefined;
-  if (GROUPED_BY_SLM.includes(input.action) && !selection)
+  if (ROUTED_BY_DEPARTMENT.includes(input.action) && !selection)
     throw new SelectionRefused("invalid_selection", 400);
 
   const staff: StaffUser[] = [];
@@ -395,27 +427,12 @@ export async function composeDraft(
     )
       staff.push(user);
 
-  const setting = await deps.db.get(
-    deps.tables.config,
-    "OCTA#SETTING#emailTemplates",
-    "CURRENT",
-  );
-  const configured = (
-    setting?.value as
-      | Record<string, { subject?: unknown; body?: unknown }>
-      | undefined
-  )?.[input.action];
-  const template =
-    typeof configured?.subject === "string" &&
-    typeof configured.body === "string"
-      ? {
-          subject: configured.subject,
-          body: configured.body,
-          source: "settings",
-        }
-      : DEFAULT_TEMPLATES[input.action]
-        ? { ...DEFAULT_TEMPLATES[input.action]!, source: "default" }
-        : { subject: "", body: "", source: "none" };
+  const configured = await configuredTemplate(input.action);
+  const template = configured
+    ? { ...configured, source: "settings" }
+    : DEFAULT_TEMPLATES[input.action]
+      ? { ...DEFAULT_TEMPLATES[input.action]!, source: "default" }
+      : { subject: "", body: "", source: "none" };
 
   let read: PatientRead | undefined;
   let rowCount: number | null = null;
@@ -430,40 +447,48 @@ export async function composeDraft(
     rowCount = loaded.table.rows.length;
   }
 
-  const missing: Missing[] = [];
+  const missing: MissingRecipient[] = [];
   const addMissing = (name: string, reason: string) => {
     if (!missing.some((m) => m.name === name)) missing.push({ name, reason });
   };
-  const byName = (name: string) => {
-    const found = staff.filter((u) => sameName(u.displayName, name));
-    if (found.length !== 1) {
-      addMissing(
-        name,
-        found.length ? "ambiguous_staff_record" : "no_staff_record",
-      );
-      return undefined;
-    }
-    if (!found[0]!.email) {
-      addMissing(name, "no_email");
-      return undefined;
-    }
-    return found[0]!;
-  };
 
-  /** One target per message; slm marks personalised rows. */
-  const targets: { user: StaffUser; slm?: string; count: number | null }[] = [];
-  if (GROUPED_BY_SLM.includes(input.action) && read) {
-    const groups = new Map<string, number>();
-    for (const row of narrow(read, selection!).rows) {
-      const name =
-        typeof row.slm === "string" && row.slm.trim() ? row.slm : "Unassigned";
-      groups.set(name, (groups.get(name) ?? 0) + 1);
+  /** One target per message. departments marks rows routed through the Settings mapping. */
+  const targets: {
+    user: StaffUser;
+    departments?: string[];
+    count: number | null;
+  }[] = [];
+  const routedTo = new Map<StaffUser, Set<string>>();
+  const routeDepartment = (
+    routing: Map<string, string>,
+    department: unknown,
+  ): StaffUser | undefined => {
+    const name = slmLabel(department);
+    const email =
+      typeof department === "string" ? routing.get(department) : undefined;
+    if (!email) return void addMissing(name, "slm_not_mapped");
+    const user = staff.find((u) => u.email?.toLowerCase() === email);
+    if (!user) return void addMissing(name, "slm_not_staff");
+    const owned = routedTo.get(user) ?? new Set<string>();
+    owned.add(department as string);
+    routedTo.set(user, owned);
+    return user;
+  };
+  if (ROUTED_BY_DEPARTMENT.includes(input.action) && read) {
+    const routing = await loadSlmRouting(input.unitKey);
+    const counts = new Map<StaffUser, number>();
+    for (const row of read.rows) {
+      const user = routeDepartment(routing, row.department);
+      if (user) counts.set(user, (counts.get(user) ?? 0) + 1);
     }
-    for (const [name, count] of groups) {
-      const user = name === "Unassigned" ? undefined : byName(name);
-      if (name === "Unassigned") addMissing(name, "no_staff_record");
-      if (user) targets.push({ user, slm: name, count });
-    }
+    for (const [user, count] of counts)
+      targets.push({ user, departments: [...routedTo.get(user)!], count });
+  } else if (input.action === "alertDepartment" && input.departments) {
+    const routing = await loadSlmRouting(input.unitKey);
+    for (const department of input.departments)
+      routeDepartment(routing, department);
+    for (const [user, owned] of routedTo)
+      targets.push({ user, departments: [...owned], count: rowCount });
   } else if (input.action === "sendLeads") {
     const heads = staff.filter((u) => u.role === "ops-head");
     if (!heads.length) addMissing("Operations Head", "not_configured");
@@ -495,20 +520,27 @@ export async function composeDraft(
     if (user) targets.push({ user, count: null });
     else addMissing(metric, "owner_not_configured");
   } else
-    for (const name of input.recipients ?? []) {
-      const user = byName(name);
-      if (user) targets.push({ user, count: rowCount });
+    for (const id of input.recipientUserIds ?? []) {
+      const user = staff.find((u) => u.userId === id);
+      if (!user) addMissing(id, "no_staff_record");
+      else if (!user.email) addMissing(user.displayName, "no_email");
+      else targets.push({ user, count: rowCount });
     }
-  // HCO, department and coordinator SLMs have no source mapping: the caller names them.
+  // HCO and coordinator SLMs have no mapping: the caller chooses them from the staff list.
   if (
-    ["hco", "alertDepartment", "alertCoordinator"].includes(input.action) &&
-    !input.recipients?.length
+    (["hco", "alertCoordinator"].includes(input.action) &&
+      !input.recipientUserIds?.length) ||
+    (input.action === "alertDepartment" && !input.departments?.length)
   )
     addMissing(input.action === "hco" ? "HCO" : "Recipient", "not_configured");
 
   const unit = UNIT_BY_KEY.get(input.unitKey)!.label;
-  const narrowedRows = read && selection ? narrow(read, selection).rows : [];
-  const draftFor = (recipient: string, rows: Record<string, unknown>[]) => {
+  const narrowedRows = read?.rows ?? [];
+  const draftFor = (
+    recipient: string,
+    rows: Record<string, unknown>[],
+    departments: string[],
+  ) => {
     // Aggregate datasets have a table but no patient rows to group.
     const count = read ? rows.length : (rowCount ?? 0);
     const summary = !selection ? "" : read ? summaryOf(rows) : countLine(count);
@@ -520,13 +552,16 @@ export async function composeDraft(
       summary,
       recipient,
       metric: input.metric ?? "",
+      department: departments.join(", "),
+      link: deps.appUrl,
     };
-    const body = fill(template.body, tokens);
+    const body = fillTemplate(template.body, tokens);
     return {
-      subject: fill(template.subject, tokens),
-      // PRD: a summary in the body, even when an administered template omits it.
+      subject: fillTemplate(template.subject, tokens).slice(0, 250),
+      // PRD: a summary in the body, even when an administered template omits it. The
+      // follow-up request is the owner's wording, which already carries its count.
       body:
-        summary && !body.includes(summary)
+        summary && input.action !== "followup" && !body.includes(summary)
           ? `${body}${body ? "\n\n" : ""}${summary}`
           : body,
     };
@@ -535,8 +570,10 @@ export async function composeDraft(
   const followup = FOLLOWUP_ACTIONS.includes(input.action);
   const filename = `octa-${selection?.kind ?? input.action}-${input.unitKey}`;
   const messages = targets.map((target) => {
-    const own = target.slm
-      ? narrowedRows.filter((row) => sameName(row.slm, target.slm))
+    const own = target.departments
+      ? narrowedRows.filter((row) =>
+          target.departments!.includes(row.department as string),
+        )
       : narrowedRows;
     return {
       recipient: {
@@ -552,7 +589,11 @@ export async function composeDraft(
         unitKey: input.unitKey,
         page: input.page,
         toUserId: target.user.userId,
-        ...draftFor(target.user.displayName, own),
+        ...draftFor(
+          target.user.displayName,
+          own,
+          target.departments ?? departmentsOf(own),
+        ),
         ...(selection
           ? {
               filename,
@@ -560,7 +601,7 @@ export async function composeDraft(
                 kind: selection.kind,
                 filters: {
                   ...input.selection!.filters,
-                  ...(target.slm ? { slm: target.slm } : {}),
+                  ...(target.departments ? { ownItems: true } : {}),
                 },
               },
             }
@@ -581,7 +622,7 @@ export async function composeDraft(
     draft: {
       unitKey: input.unitKey,
       page: input.page,
-      ...draftFor("", narrowedRows),
+      ...draftFor("", narrowedRows, departmentsOf(narrowedRows)),
       ...(selection ? { filename, selection: input.selection } : {}),
     },
     summary: selection

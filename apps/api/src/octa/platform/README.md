@@ -9,7 +9,7 @@ Existing session restoration and Origin + `x-aster-csrf` mutation guard apply th
 - `GET /api/octa/me`: profile, navigation, landing, authorized units/clusters.
 - `GET /api/octa/recipients?unitKey=...&q=...`: staff picker. Scoped active staff, optional case-insensitive name or role search; null emails identify missing addresses. Doctor-only accounts excluded.
 - `GET /api/octa/settings/:key`, `GET .../:key/history?cursor=...`, `PUT .../:key`: admin-only except owner-private `octaConvViews`. Write `{value,expectedVersion}`; 0 creates. History/audit return `nextCursor`. Target writes expose notification outcome separately from persistence.
-- Keys: `octaConvViews`, `octaExceptions`, `octaMetricOwners`, `octaStatusBands`, `octaDiagCfg`, `targets`, `clusters`, `capabilities`, `serviceWindows`, `arpd`, `caseMix`, `recipientGroups`, `emailTemplates`. `users` is a read-only list alias.
+- Keys: `octaConvViews`, `octaExceptions`, `octaMetricOwners`, `octaStatusBands`, `octaDiagCfg`, `targets`, `clusters`, `capabilities`, `serviceWindows`, `arpd`, `caseMix`, `recipientGroups`, `emailTemplates`, `slmRouting`. `users` is a read-only list alias.
 - `GET /api/octa/users`, `POST /api/octa/users`, `PUT /api/octa/users/:userId`: admin-only. Create `{userId,password,user}`; update `{user,expectedVersion}`. List includes versions. Disable through `user.disabled`. Crossing the admin/non-admin runtime role boundary is refused.
 - `GET /api/octa/audit?date=YYYY-MM-DD&limit=50&cursor=...`: admin-only, IST date partitions, append-only conditional writes.
 - `POST /api/octa/actions/compose`: draft only, never sends or returns rows. See the composer contract below.
@@ -32,9 +32,22 @@ Existing session restoration and Origin + `x-aster-csrf` mutation guard apply th
 
 ## Composer contract
 
-`POST /api/octa/actions/compose` with `{action,unitKey,page,selection?:{kind,filters},recipients?:[name],metric?}`. Actions: `sendLeads`, `alertDepartment`, `alertCoordinator`, `rowEmail`, `followup`, `workNow`, `lostList`, `reconList`, `hco`, `metricOwner`. Filters: `from,to,payor,casemix,base,doctor,department,ageSubset,slm,uhids,columns`; unknown keys are refused.
+`POST /api/octa/actions/compose` with `{action,unitKey,page,selection?:{kind,filters},recipientUserIds?,departments?,metric?}`. Actions: `sendLeads`, `alertDepartment`, `alertCoordinator`, `rowEmail`, `followup`, `workNow`, `lostList`, `reconList`, `hco`, `metricOwner`. Filters: `from,to,payor,casemix,base,doctor,department,ageSubset,ownItems,uhids,columns`; unknown keys are refused.
 
-Returns `{action,from,sender,template:{source},blocked,missing:[{name,reason}],messages:[{recipient,rowCount,endpoint,send}],draft,summary,attachment}`. Show `from` as the identity and `missing` by name. While `blocked` is true do not offer send. Let the user edit each `send.subject`/`send.body`, then POST `send` unchanged to `endpoint`, one recipient per request. `requestId` is in `send` for follow-up actions: keep it for the life of the draft. For list actions `messages` is empty: pick To from `/recipients`, add `toUserId` to `draft`, POST to `/api/octa/actions/email`. An SLM-narrowed selection is refused unless To is that SLM. Staff are matched to source SLM names by exact, case-insensitive display name.
+Returns `{action,from,sender,template:{source},blocked,missing:[{name,reason}],messages:[{recipient,rowCount,endpoint,send}],draft,summary,attachment}`. Show `from` as the identity and `missing` by name. While `blocked` is true do not offer send. Let the user edit each `send.subject`/`send.body`, then POST `send` unchanged to `endpoint`, one recipient per request. `requestId` is in `send` for follow-up actions: keep it for the life of the draft. For list actions `messages` is empty: pick To from `/recipients`, add `toUserId` to `draft`, POST to `/api/octa/actions/email`.
+
+## SLM routing
+
+Settings key `slmRouting` (admin, versioned, audited): `{"<unitKey>":{"<department>":"<slm email>"}}`, supplied by Purnika. Department keys must match the raw captured value exactly. Follow-up, Work now, department alerts and nudges use only this mapping; display names and source SLM names are never used to route. An unmapped department, or a mapped address that is not active unit staff, is named in `missing` and blocks the draft. At send, `ownItems` narrows rows to the To recipient's mapped departments, and any unmapped department in the selection returns 422 `recipient_missing` with nothing sent. A follow-up carrying rows must set `ownItems`. A nudge whose department is no longer mapped is not sent, and the audit outcome names it. The mapping is not yet supplied, so these actions stay blocked until it is entered.
+
+## Email templates
+
+**DRAFT, pending owner review:** the follow-up and nudge wording below is not final. Edit it through Settings key `emailTemplates`, entries `followup` and `nudge` (`{subject,body}`). The nudge entry serves both 2-day and 4-day. Tokens hold no patient identifier. A nudge never reuses the request's free-text subject.
+
+- Follow-up subject: `Follow-up requested: {unit} {department}`. Body: `{sender} has asked you to follow up on {count} leads in {unit} {department}. Please review them in the Command Center: {link}`
+- Nudge subject: `Reminder ({days} days): follow-up pending for {unit} {department}`. Body: `A follow-up requested on {date} by {sender} is still open for {count} leads. Please review them in the Command Center: {link}`
+
+`{link}` is `ALLOWED_ORIGIN` (`deps.appUrl`), which the scheduled Lambda must also set.
 
 ## Mail setup (outside code)
 

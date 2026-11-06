@@ -1,7 +1,16 @@
+import { UNIT_BY_KEY } from "../units.js";
+import {
+  assertDepartmentsMapped,
+  configuredTemplate,
+  DRAFT_TEMPLATES,
+  fillTemplate,
+  SlmUnmapped,
+  type MissingRecipient,
+} from "./mail-config.js";
 import { MailUnavailableError, type MailAttachment } from "./smtp.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { deps, escapeHtml, istParts, type Item } from "./store.js";
+import { deps, escapeHtml, istDate, istParts, type Item } from "./store.js";
 import {
   authorizedRecipients,
   listUsers,
@@ -50,6 +59,9 @@ export type FollowUp = {
   slmHeadEmails: string[];
   unitKey: string;
   subject: string;
+  /** Departments and lead count for the nudge wording. Never rows or identifiers. */
+  departments?: string[];
+  count?: number;
   createdAt: string;
   nudgedAt?: string;
   escalatedAt?: string;
@@ -86,7 +98,11 @@ async function deliver(
     version: 1,
     at: deps.now().toISOString(),
   };
-  const auditPut = (action: string, status: string) => ({
+  const auditPut = (
+    action: string,
+    status: string,
+    missing?: MissingRecipient[],
+  ) => ({
     table: deps.tables.config,
     item: {
       pk: `OCTA#AUDIT#${istParts(deps.now()).date}`,
@@ -94,7 +110,13 @@ async function deliver(
       at: deps.now().toISOString(),
       actor,
       action,
-      detail: { itemPk: item.pk, itemSk: item.sk, occurrence, status },
+      detail: {
+        itemPk: item.pk,
+        itemSk: item.sk,
+        occurrence,
+        status,
+        ...(missing ? { missing } : {}),
+      },
     },
     ifNew: true,
   });
@@ -155,7 +177,11 @@ async function deliver(
           },
           ifVersion: 1,
         },
-        auditPut("scheduler.outcome", status),
+        auditPut(
+          "scheduler.outcome",
+          status,
+          error instanceof SlmUnmapped ? error.missing : undefined,
+        ),
       ]))
     )
       throw new Error("delivery outcome requires reconciliation", {
@@ -306,6 +332,7 @@ export async function runScheduledWork(
           )
             throw new Error("follow-up page unauthorized");
           if (!owner.email) throw new Error("requester email unavailable");
+          await assertDepartmentsMapped(f.unitKey, f.departments ?? []);
           const heads: string[] = [];
           if (escalation) {
             for (const u of await listUsers()) {
@@ -333,12 +360,24 @@ export async function runScheduledWork(
             ]))
           )
             throw new Error("follow-up recipients unauthorized");
+          const template =
+            (await configuredTemplate("nudge")) ?? DRAFT_TEMPLATES.nudge;
+          const tokens = {
+            days: escalation ? "4" : "2",
+            unit: UNIT_BY_KEY.get(f.unitKey)?.label ?? f.unitKey,
+            department: (f.departments ?? []).join(", "),
+            date: istDate(new Date(f.createdAt)),
+            sender: owner.displayName,
+            count: f.count === undefined ? "the selected" : String(f.count),
+            link: deps.appUrl,
+          };
+          // The stored request subject was free text, so it never goes into a nudge.
           return {
             to: [owner.email],
             fromName: `${owner.displayName} via Command Center`,
             cc,
-            subject: `${escalation ? "Escalation" : "Reminder"}: ${f.subject}`,
-            html: `<p>This follow-up is still open after ${escalation ? 4 : 2} days.</p><p>Follow-up: <b>${escapeHtml(f.subject)}</b><br>Sent to: ${escapeHtml(f.to.join(", "))}<br>Requested: ${escapeHtml(f.createdAt.slice(0, 10))}</p>`,
+            subject: fillTemplate(template.subject, tokens),
+            html: `<p>${escapeHtml(fillTemplate(template.body, tokens)).replace(/\n/g, "<br>")}</p>`,
           };
         },
         {
