@@ -515,6 +515,30 @@ describe("datasets", () => {
     expect(r.status).toBe(400);
   });
 
+  it("offers PDF for a custom report, audited, with its header lines", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "available", value: doctors }) as never,
+    );
+    const r = await send({
+      ...input,
+      format: "pdf",
+      kind: "custom",
+      customSource: "conversion",
+    }).expect(200);
+    expect(r.headers["content-type"]).toContain("application/pdf");
+    expect(r.headers["content-disposition"]).toBe(
+      'attachment; filename="octa-custom-hitech-2026-01-01-2026-01-31.pdf"',
+    );
+    expect((r.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
+    expect(actions()).toEqual(["octa.export.attempt", "octa.export.release"]);
+    expect(events.at(-1)!.detail).toMatchObject({ format: "pdf", rowCount: 1 });
+  });
+
+  it("refuses PDF where the spec offers Excel only", async () => {
+    await send({ ...input, format: "pdf" }).expect(400);
+    expect(source).not.toHaveBeenCalled();
+  });
+
   it("keeps csv to its original three kinds", async () => {
     await send({ ...input, format: "csv", kind: "conversion" }).expect(400);
     expect(metrics).not.toHaveBeenCalled();

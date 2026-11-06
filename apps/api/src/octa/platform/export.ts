@@ -25,12 +25,13 @@ import {
   loadDatasetTable,
   type DatasetKey,
 } from "./datasets.js";
+import { buildPdf, PDF_CONTENT_TYPE } from "./pdf.js";
 import { buildXlsx, XLSX_CONTENT_TYPE } from "./xlsx.js";
 
 const date = z.iso.date();
 const inputSchema = z
   .object({
-    format: z.enum(["csv", "xlsx"]),
+    format: z.enum(["csv", "xlsx", "pdf"]),
     kind: z.enum([...DATASET_KEYS, "custom"]),
     unitKey: z.string().min(1).max(64).optional(),
     /** Multi-unit scope (cluster/group views). xlsx/pdf only; each must be authorized. */
@@ -171,6 +172,8 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           new Set(units).size !== units.length ||
           (q.format === "csv" &&
             (!CSV_KINDS.includes(q.kind) || q.unitKeys !== undefined)) ||
+          // Spec section H offers PDF on the custom report only.
+          (q.format === "pdf" && q.kind !== "custom") ||
           (q.department !== undefined &&
             (units.length !== 1 || !DEPARTMENT_KINDS.includes(q.kind))) ||
           (q.kind !== "custom" &&
@@ -267,18 +270,27 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
             }),
           );
           check();
-          const artifact = buildXlsx({
-            sheetName: definition.label,
-            meta: exportMeta({
-              title: definition.label,
-              dataset,
-              filter,
-              status: table.status,
-              reason: table.reason,
-            }),
-            columns: table.columns,
-            rows: table.rows,
+          const meta = exportMeta({
+            title: definition.label,
+            dataset,
+            filter,
+            status: table.status,
+            reason: table.reason,
           });
+          const artifact =
+            q.format === "pdf"
+              ? buildPdf({
+                  title: definition.label,
+                  meta: meta.slice(1),
+                  columns: table.columns,
+                  rows: table.rows,
+                })
+              : buildXlsx({
+                  sheetName: definition.label,
+                  meta,
+                  columns: table.columns,
+                  rows: table.rows,
+                });
           if (
             artifact.length > MAX_BYTES ||
             (artifact.length * 4) / 3 > MAX_ENCODED_BYTES
@@ -306,8 +318,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
             ?.replace(/[^\x20-\x7e]/g, "")
             .slice(0, 200);
           res.set({
-            "Content-Type": XLSX_CONTENT_TYPE,
-            "Content-Disposition": `attachment; filename="octa-${q.kind}-${scope}-${q.from}-${q.to}.xlsx"`,
+            "Content-Type":
+              q.format === "pdf" ? PDF_CONTENT_TYPE : XLSX_CONTENT_TYPE,
+            "Content-Disposition": `attachment; filename="octa-${q.kind}-${scope}-${q.from}-${q.to}.${q.format}"`,
             "X-Content-Type-Options": "nosniff",
             "X-Export-Row-Count": String(table.rows.length),
             "X-Export-Source-Status": table.status,
