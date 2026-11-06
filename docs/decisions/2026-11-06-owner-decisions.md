@@ -20,3 +20,31 @@ Exact Power BI match for all 11 units.
 ## Mail
 
 Mail is sent via Google Workspace.
+
+# Further decisions — Nov 6 2026 (Shubham)
+
+## U13 Top 5 Problem Doctors
+
+- Shortfall = max(0, advised x target - admitted-from-advised), using the approved Advised to IP target.
+- Follows the selected dashboard period and ranks doctors within the selected unit. Shows the top 5 with advised, converted, rate, target and shortfall.
+- No minimum volume. Equal scores keep equal rank, with no hidden tie-break, so a tie at rank 5 can show more than five rows.
+- Missing inputs show "Source not available", never a score. No approved target means U13 shows unavailable.
+- Colors are against the approved target and the status bands configured in Settings. With no approved band the color stays neutral. No band thresholds are invented.
+
+This settles the U13 question left open on 2026-11-02. The target is stored as `ADVISED_TO_IP_TARGET`.
+
+## Approved targets at launch
+
+Compliance 95%, Advised 9%, Advised to IP 80% for all units, saved by an Admin in Settings at go-live; per 2026-11-02 that save is the approval. Not seeded in code or migrations. All other metrics stay grey.
+
+## CTI
+
+CTI = Corporate, Cash, TPA, Insurance. The owner chose this knowing it reverses decision 3 of 2026-11-01.
+
+## Acceptance
+
+Within +1% of Power BI. Intended differences must be listed. This replaces the exact-match statement above.
+
+## Launch scope
+
+Launch without OPP service IDs, Radiation Oncology and LINAC; those metrics stay visibly unavailable. The real user list comes from Purnika. Shubham sets up the Google Workspace mail login.

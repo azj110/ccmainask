@@ -561,7 +561,15 @@ describe("datasets", () => {
     expect(actions()).not.toContain("octa.export.release");
   });
 
-  it.each(["flash", "mom", "opportunity"])(
+  it("exports the flash grid from the engine's doctor rows", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "available", value: doctors }) as never,
+    );
+    expect((await send({ ...input, kind: "flash" })).status).toBe(200);
+  });
+
+  // MoM needs trend history, which this source lacks; OPP is out of launch scope.
+  it.each(["mom", "opportunity"])(
     "fails closed with an explanation while %s has no validated source",
     async (kind) => {
       metrics.mockResolvedValueOnce(

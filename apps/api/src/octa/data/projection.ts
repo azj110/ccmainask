@@ -146,6 +146,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     today,
     configuration.filter((c) => pages.includes(c.page)),
   );
+  // The shell's own target-free U13 is replaced below for Command Center readers.
   const shell = buildPayload(
     {
       ...result,
@@ -199,6 +200,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
         available = copyNumber(source, unit, `ruleInput.${key}`) || available;
       }
       unit.ruleInput.ageBuckets = copyAgeBuckets(source.ruleInput.ageBuckets);
+      unit.problemDoctors = source.problemDoctors;
       for (const key of Object.keys(unit.matrix)) {
         for (const basis of ["op", "adv"])
           available =
@@ -207,6 +209,8 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     } else {
       Reflect.deleteProperty(unit, "ruleInput");
       unit.matrix = {};
+      // Command Center only, so a doctor account can never receive the list.
+      Reflect.deleteProperty(unit, "problemDoctors");
     }
   }
   // Copy only generated scorecard numeric leaves; never canonical/source blobs.
@@ -346,6 +350,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       shell.advised.detail.opip.status = "available";
     }
   }
+  if (pages.includes("reports")) shell.reports = full.reports;
   // Reports has no core figures: its tables load on demand, so read the source state.
   if (pages.includes("reports"))
     available = available || full.meta.sourceStatus === "partial";

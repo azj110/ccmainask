@@ -14,7 +14,7 @@ const val = (u: Result["units"][number], id: string) =>
   typeof u.metrics[id]?.value === "number"
     ? (u.metrics[id].value as number)
     : null;
-const labels = (date: string) =>
+const monthLabelsFor = (date: string) =>
   Array.from({ length: 13 }, (_, i) =>
     new Intl.DateTimeFormat("en-GB", {
       month: "short",
@@ -205,6 +205,90 @@ const SCORECARDS: Card[] = [
 const cardValue = (u: Result["units"][number], card: Card) =>
   card.fact ? (u.facts?.[card.fact] ?? null) : card.id ? val(u, card.id) : null;
 
+type DoctorInput = {
+  department: string;
+  doctor: string;
+  advised: number | null;
+  admitted: number | null;
+};
+const SOURCE_NOT_AVAILABLE = "Source not available";
+/**
+ * U13 Top 5 Problem Doctors (owner decision 2026-11-06):
+ * shortfall = max(0, advised x target - admitted from advised), target as a fraction.
+ * Equal shortfalls share a rank, so every doctor at rank 5 or better is shown rather
+ * than a hidden tie-break choosing among them; names order those rows for display only.
+ * A doctor with a missing input has no score and is listed after the ranked rows.
+ */
+export function rankProblemDoctors(
+  rows: DoctorInput[],
+  target: number,
+  bands: { on: number | null; watch: number | null },
+) {
+  const scored = rows.map((row) => {
+    const complete = row.advised !== null && row.admitted !== null;
+    const shortfall = complete
+      ? // Rounded so floating-point noise cannot split a genuine tie.
+        Math.round(Math.max(0, row.advised! * target - row.admitted!) * 1e6) /
+        1e6
+      : null;
+    const rate = complete ? pct(row.admitted, row.advised) : null;
+    const attainment =
+      rate === null || target <= 0
+        ? null
+        : Math.round((rate / 100 / target) * 1e9) / 1e9;
+    return {
+      department: row.department,
+      doctor: row.doctor,
+      advised: row.advised,
+      converted: row.admitted,
+      rate,
+      target: target * 100,
+      shortfall,
+      status:
+        attainment === null || bands.on === null || bands.watch === null
+          ? "neutral"
+          : attainment >= bands.on
+            ? "on"
+            : attainment >= bands.watch
+              ? "watch"
+              : "off",
+    };
+  });
+  const byName = (a: { doctor: string }, b: { doctor: string }) =>
+    a.doctor.localeCompare(b.doctor);
+  const ranked = scored
+    .filter((row) => row.shortfall !== null)
+    .sort((a, b) => b.shortfall! - a.shortfall! || byName(a, b));
+  return [
+    ...ranked
+      .map((row) => ({
+        ...row,
+        rank: ranked.findIndex((r) => r.shortfall === row.shortfall) + 1,
+      }))
+      .filter((row) => row.rank <= 5),
+    ...scored
+      .filter((row) => row.shortfall === null)
+      .sort(byName)
+      .map((row) => ({ ...row, rank: null })),
+  ];
+}
+const FLASH_HEADERS = [
+  "Department",
+  "Doctor",
+  "OPD Billed",
+  "Adm Advised",
+  "Adm from Advised",
+  "Pipeline",
+  "Pipeline Value ₹L",
+  "Conv% Adv (MTD)",
+  "Conv% Adv (LMTD)",
+  "OP→IP% MTD",
+  "OP→IP% LMTD",
+  "MoM Var",
+  "Lost",
+  "Lost%",
+];
+
 /** Unsupported positional datasets remain empty; never substitute sample rows. */
 export function buildPayload(
   result: Result,
@@ -229,8 +313,8 @@ export function buildPayload(
   result = { ...result, units: select(result.units, filter.unitKeys) };
   const configFor = (key: string) =>
     configuration.find((c) => c.unitKey === key && c.page === "command-center");
-  const approvedTarget = (keys: string[]) => {
-    const values = keys.map((key) => configFor(key)?.targets.COMPLIANCE_TARGET);
+  const approvedTarget = (keys: string[], name = "COMPLIANCE_TARGET") => {
+    const values = keys.map((key) => configFor(key)?.targets[name]);
     return values.length &&
       values.every(
         (v) =>
@@ -381,6 +465,101 @@ export function buildPayload(
     Array.isArray(home.metrics.U12.value)
       ? (home.metrics.U12.value as DoctorRow[])
       : [];
+  const doctorsIn = (units: Result["units"]) => {
+    if (!units.length) return null;
+    const selected = select(units, filter.unitKeys);
+    const metric = (selected.length > 1 ? poolMetrics(selected) : selected[0]!)
+      .metrics.U12;
+    return metric?.status === "available" && Array.isArray(metric.value)
+      ? (metric.value as DoctorRow[])
+      : null;
+  };
+  const doctorKey = (d: DoctorRow) => JSON.stringify([d.department, d.doctor]);
+  const lastMonth = result.periods
+    ? doctorsIn(result.periods.previous.MoM.units)
+    : null;
+  const flash = doctors.map((d) => {
+    const prior = lastMonth?.find((p) => doctorKey(p) === doctorKey(d));
+    const mtd = pct(d.admitted, d.advised);
+    const lmtd = prior ? pct(prior.admitted, prior.advised) : null;
+    // Billed, pipeline and OP to IP have no per-doctor engine aggregate here; the
+    // Reports page table read fills billed and pipeline.
+    return [
+      d.department,
+      d.doctor,
+      null,
+      d.advised,
+      d.admitted,
+      null,
+      null,
+      mtd,
+      lmtd,
+      null,
+      null,
+      mtd === null || lmtd === null ? null : mtd - lmtd,
+      d.lost,
+      pct(d.lost, d.advised),
+    ];
+  });
+  // Column positions follow the v21 tracker, which the renderer formats by index.
+  const momMonths = result.periods?.months.slice(-9) ?? [];
+  const momMonthDoctors = momMonths.map((month) => doctorsIn(month.units));
+  const momHeaders = momMonths.length
+    ? [
+        "Department",
+        "Doctor",
+        ...monthLabelsFor(filter.to)
+          .slice(-9)
+          .map((label) => label + " Adv-Adm"),
+        "Selected range Adv-Adm Converted",
+        "OPD Billed",
+        "OPD Captured",
+        "Compliance %",
+        "Advised from Captured",
+        "Advised %",
+        "Admitted from Advised",
+        "Admitted (HIS)",
+        "OP To IP Conv %",
+        "Pipeline",
+        "Pipeline %",
+        "Pipeline Value (Lacs)",
+        "Lost Leads",
+        "Lost %",
+        "Wayforward cases",
+        "Revenue",
+        "Pipeline Remarks",
+      ]
+    : [];
+  const momData = momMonths.length
+    ? doctors.map((d) => {
+        const ratio = (n: number, of: number) => (of ? n / of : null);
+        return [
+          d.department,
+          d.doctor,
+          ...momMonthDoctors.map((rows) => {
+            const row = rows?.find((r) => doctorKey(r) === doctorKey(d));
+            return row ? `${row.advised}-${row.admitted}` : null;
+          }),
+          `${d.advised}-${d.admitted}`,
+          null,
+          d.captured,
+          null,
+          d.advised,
+          ratio(d.advised, d.captured),
+          d.admitted,
+          null,
+          null,
+          null,
+          null,
+          null,
+          d.lost,
+          ratio(d.lost, d.advised),
+          null,
+          null,
+          null,
+        ];
+      })
+    : [];
   const departments = [...new Set(doctors.map((d) => d.department))].map(
     (department) => {
       const rows = doctors.filter((d) => d.department === department);
@@ -413,7 +592,7 @@ export function buildPayload(
     to: filter.to,
     label: `${filter.from} – ${filter.to}`,
   };
-  const monthLabels = labels(filter.to);
+  const monthLabels = monthLabelsFor(filter.to);
   const unavailableSeries = (): (number | null)[] =>
     monthLabels.map(() => null);
   const trend = {
@@ -461,7 +640,8 @@ export function buildPayload(
     "deptEcon",
     "metricOwners",
     "metricInsights",
-    "reportsMom",
+    ...(momData.length ? [] : ["reportsMom"]),
+    ...(flash.length ? [] : ["reportsFlash"]),
     "config",
     "settings",
     "targets",
@@ -489,6 +669,31 @@ export function buildPayload(
       ),
     ]),
   );
+  const problemDoctors = (u: Result["units"][number], keys: string[]) => {
+    const off = (reason: string) => ({
+      status: "source_unavailable",
+      reason,
+      target: null as number | null,
+      rows: [] as ReturnType<typeof rankProblemDoctors>,
+    });
+    if (keys.length !== 1)
+      return off("Problem doctors rank within one unit: select a unit");
+    const target = approvedTarget(keys, "ADVISED_TO_IP_TARGET");
+    if (target === null) return off("No approved Advised to IP target");
+    const matrix = u.metrics.U12;
+    if (matrix?.status !== "available" || !Array.isArray(matrix.value))
+      return off(matrix?.reason ?? SOURCE_NOT_AVAILABLE);
+    const bands = bandsFor(keys);
+    return {
+      status: "available",
+      reason: null as string | null,
+      target: target * 100,
+      rows: rankProblemDoctors(matrix.value as DoctorInput[], target, {
+        on: bands.on ?? null,
+        watch: bands.watch ?? null,
+      }),
+    };
+  };
   const unitEntry = (u: Result["units"][number], keys: string[]) => {
     const n = (k: string) => u.facts[k] ?? null;
     const ratio = (id: string) => {
@@ -543,6 +748,7 @@ export function buildPayload(
         incentiveConfigured: false,
       },
       staleLeads: [],
+      problemDoctors: problemDoctors(u, keys),
     };
   };
   const units = Object.fromEntries([
@@ -857,7 +1063,9 @@ export function buildPayload(
       deptBestUnit: {},
       doctorDirectory: { unit: [], cluster: [], group: [] },
     },
+    // Launch scope: OPP stays visibly unavailable, so its grid stays empty.
     opp: {
+      leakHeaders: [] as string[],
       cards: {
         billed: null,
         rxIssued: null,
@@ -884,7 +1092,12 @@ export function buildPayload(
     deptEcon: {},
     metricOwners: {},
     metricInsights: {},
-    reports: { momHeaders: [], momData: [], flash: [] },
+    reports: {
+      momHeaders,
+      momData,
+      flash,
+      ...(flash.length ? { flashHeaders: FLASH_HEADERS } : {}),
+    },
     units,
     scopes: Object.fromEntries(
       [...clusters.map((c) => c.name), "Group"].map((name) => [
