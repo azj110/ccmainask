@@ -72,10 +72,10 @@ it("executes emitted age/status predicates on synthetic day 89/90/91, future and
   })(filter);
   expect(core).toContain(") older_open");
   const older = core.match(
-    /older_open_leads AS \(SELECT \* FROM care.opd_captured_ultimate WHERE (.*?)\),\n/s,
+    /older_open_leads AS \(SELECT l\.\* FROM care.opd_captured_ultimate l LEFT JOIN lead_doc ld ON \S+ WHERE (.*?)\),\n/s,
   )![1];
   const younger = core.match(
-    /p AS \(SELECT \* FROM care.opd_captured_ultimate WHERE (.*?)\),\n/s,
+    /p AS \(SELECT l\.\* FROM care.opd_captured_ultimate l LEFT JOIN lead_doc ld ON \S+ WHERE (.*?)\),\n/s,
   )![1];
   const db = new DatabaseSync(":memory:");
   try {

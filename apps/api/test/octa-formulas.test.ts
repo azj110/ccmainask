@@ -429,3 +429,120 @@ it("does not report an unfiltered admission volume when the filter cannot be app
     (await createMetricsLoader(conflicted.source)(filter)).units[0].metrics.U2,
   ).toMatchObject({ value: null, status: "unavailable" });
 });
+
+const daysAgo = (n: number) =>
+  new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+const leadFixture = () => {
+  const f = fixture();
+  f.insert("doc", [
+    ["HITECH", "OP A", "A", "Cardiology", "Dr A", "Raw A", "CARDIO"],
+    ["HITECH", "OP D", "D", "Dental", "Dr D", "Raw D", "DENTAL"],
+    // Blank specialty passes Not In, but blank bi_Doc fails the Pipeline page's extra filter.
+    ["HITECH", "OP N", "N", null, null, "Raw N", "BLANK"],
+    // octa_doc is the many-to-many key: one surviving doc row keeps the doctor.
+    ["HITECH", "OP M1", "M", "Dental", "Dr M", "Raw M", "DENTAL"],
+    ["HITECH", "OP M2", "M", "Cardiology", "Dr M", "Raw M", "CARDIO"],
+  ]);
+  f.insert("opvisit", [
+    [OP, "2026-03-10", "1", "OP A"],
+    [OP, "2026-03-10", "2", "OP A"],
+    [OP, "2026-03-10", "3", "OP D"],
+    [OP, "2026-03-10", "4", "OP D"],
+  ]);
+  f.insert("admission_report", [
+    [FACILITY, "2026-03-10", "OP", 11, "OP A", "CARDIO"],
+  ]);
+  for (const doctor of ["A", "D", "N", "M", "Not In Doc"]) {
+    const converted = lead(doctor, "1", { converted: 1 });
+    converted[11] = 100000;
+    f.insert("opd_captured_ultimate", [
+      converted,
+      lead(doctor, "2", { lost: 1, reason: "LAMA" }),
+      lead(doctor, "3", { advised: 0 }),
+      lead(doctor, "4", { date: daysAgo(5) }),
+      lead(doctor, "5", { date: daysAgo(120) }),
+    ]);
+  }
+  return f;
+};
+
+it("applies the PBI specialty page filter to lead metrics through doc.octa_doc", async () => {
+  const f = leadFixture();
+  const load = createMetricsLoader(f.source);
+  const { metrics, facts } = (await load({ ...filter, base: "advised" }))
+    .units[0];
+  // A, N and M survive. D is Dental; "Not In Doc" has no doc row on the limited
+  // many-to-many relationship, so it has no blank row to survive on, unlike visits.
+  expect(facts.advised).toBe(6);
+  expect(facts.admitted).toBe(3);
+  expect(metrics.G1).toMatchObject({ numerator: 3, denominator: 6, value: 50 });
+  expect(metrics.C7.value).toBe(3);
+  expect(metrics.U8.value).toBe(3);
+  expect(metrics.G9.value).toEqual([{ reason: "LAMA", count: 3 }]);
+  // Advised % numerator and denominator are both on the filtered page.
+  expect(metrics.C5).toMatchObject({ numerator: 6, denominator: 9 });
+  expect(metrics.D3).toMatchObject({ numerator: 6, denominator: 9 });
+  // Med/surg is a split of admitted, so it must still add up to it.
+  expect(metrics.C9.value).toEqual({ medical: 3, surgical: 0 });
+  // The Pipeline page also drops blank bi_Doc: A and M, not N.
+  expect(metrics.C6.value).toMatchObject({ volume: 2, olderOpen: 2 });
+  expect(metrics.U7.value).toMatchObject({ volume: 2 });
+});
+
+it("leaves the unfiltered Compliance page and decided revenue alone", async () => {
+  const f = leadFixture();
+  const { metrics, facts } = (
+    await createMetricsLoader(f.source)({ ...filter, base: "advised" })
+  ).units[0];
+  expect(facts.captured).toBe(15);
+  expect(metrics.C4).toMatchObject({ numerator: 15, denominator: 4 });
+  // Decision 2026-11-01 item 4 cites the unfiltered figure.
+  expect(metrics.C8.value).toBe(5);
+});
+
+it("uses the filtered OPD billed base for OP-base advised ratio", async () => {
+  const f = leadFixture();
+  const { C5 } = (await createMetricsLoader(f.source)(filter)).units[0].metrics;
+  expect(C5).toMatchObject({ numerator: 6, denominator: 2 });
+});
+
+it("does not hide a selected doctor's own leads behind the page filter", async () => {
+  const f = leadFixture();
+  const { metrics } = (
+    await createMetricsLoader(f.source)({
+      ...filter,
+      base: "advised",
+      doctor: "D",
+    })
+  ).units[0];
+  expect(metrics.D3).toMatchObject({ numerator: 2, denominator: 3 });
+  expect(metrics.D6.value).toBe(1);
+  expect(metrics.D4.value).toMatchObject({ volume: 1 });
+});
+
+it("gives grouped history the same filtered lead cohort", async () => {
+  const f = leadFixture();
+  const load = createMetricsLoader(f.source);
+  const history = await load({ ...filter, base: "advised" }, true);
+  const march = history.periods!.months.at(-1)!.units[0];
+  expect(march.facts.advised).toBe(6);
+  expect(march.metrics.C7.value).toBe(3);
+  expect(march.metrics.G9.value).toEqual([{ reason: "LAMA", count: 3 }]);
+});
+
+it("reports filtered lead metrics unavailable, not zero, when a unit's labels do not map", async () => {
+  const unmapped = (
+    await createMetricsLoader(unitFixture(["Cardiology"]).source)({
+      ...filter,
+      base: "advised",
+      unitKeys: ["nampally"],
+    })
+  ).units[0];
+  for (const id of ["G1", "C5", "C6", "C7", "U5", "U7", "U8", "D3", "G9"]) {
+    expect(unmapped.metrics[id].value).toBeNull();
+    expect(unmapped.metrics[id].reason).toContain("bi_doc labels");
+  }
+  expect(unmapped.facts.advised).toBeNull();
+  // Compliance has no page filter, so it stays.
+  expect(unmapped.metrics.C4.status).toBe("available");
+});

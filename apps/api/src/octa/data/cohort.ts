@@ -72,6 +72,13 @@ const numericUhid = (field: string) =>
 const eligible = (field: string) =>
   `(${field} IS NULL OR ${field} NOT IN (${excluded}))`;
 
+// Report pages Conversion - Admission and Admission Lead Lost carry the 11-specialty filter; page
+// Pipeline adds Not(doc[bi_Doc] In null), where model bi_Doc is physical department_bi. It reaches
+// opd_captured over doctor -> doc.octa_doc (relationships.tmdl:52-55), a many-to-many and therefore
+// limited relationship: no blank row, so a doctor absent from doc is dropped, and a doctor survives
+// if any of its doc rows does. That differs from visits and admissions on purpose.
+export const LEAD_PAGE_DOCTORS = `lead_doc AS (SELECT LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) AND ${eligible("LOWER(bi_doc)")} GROUP BY LOWER(octa_doc))`;
+
 export function headlineCtes(admissions: string): string {
   // Duplicate identical mappings are harmless; no mapping or an all-null value is a blank, as in PBI.
   // Conflicts could not refresh in PBI (one-side key / LOOKUPVALUE error), so they stay a blocker:
