@@ -1,8 +1,10 @@
 import {
   capturedImport,
   headlineCtes,
-  hasHeadlineProfile,
   HEADLINE_MAPPING_BLOCKER,
+  LABEL_FIELDS,
+  UNIT_LABEL_BLOCKER,
+  unitLabelState,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import {
@@ -245,6 +247,7 @@ const HEADLINE_FIELDS = [
   "headline_admission_rows",
   "headline_capture_rows",
   "headline_unknown",
+  ...LABEL_FIELDS,
 ];
 const coreSql = (historical = false) => `${CTES},
  ${headlineCtes(`SELECT a.* FROM care.admission_report a ${ADMISSION_SCOPE} AND admissiondate::date BETWEEN $1::date AND $2::date`)},
@@ -259,6 +262,7 @@ const coreSql = (historical = false) => `${CTES},
  (SELECT COUNT(*) FROM headline_visits) headline_op_rows,
  (SELECT COUNT(*) FROM headline_admissions) headline_admission_rows,
  (SELECT COUNT(*) FROM er_captured) headline_capture_rows,
+ ${LABEL_FIELDS.map((k) => `(SELECT ${k} FROM label_profile) ${k}`).join(",")},
  ((SELECT COUNT(*) FROM headline_visits WHERE registrationno IS NOT NULL AND specialty_conflict=1)+(SELECT COUNT(*) FROM headline_admissions WHERE registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1))) headline_unknown,
  (SELECT COUNT(registrationno) FROM o WHERE LOWER(TRIM(unitname))=LOWER($11)) billed,
  (SELECT COUNT(registrationno) FROM o) conversion_billed,
@@ -348,7 +352,7 @@ function periodSql(kind: QueryKind, count: number): string {
  oa AS (SELECT period_id,COUNT(CASE WHEN LOWER(TRIM(unitname))=LOWER($11) THEN registrationno END) billed,COUNT(registrationno) conversion_billed FROM o GROUP BY period_id),
  ha AS (SELECT w.period_id,COUNT(registrationno) his_adm FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t ${ADMISSION_SCOPE} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') GROUP BY w.period_id)
  SELECT w.period_id,COALESCE(op_unknown,0)+COALESCE(admission_unknown,0) headline_unknown,${[...HEADLINE_FIELDS.filter((k) => k !== "headline_unknown"), "billed", "conversion_billed", "captured", "advised", "admitted", "his_adm", "revenue_l", "lost", "aged_out", "surgical", "medical"].map((k) => `COALESCE(${k},0) ${k}`).join(",")}
- FROM windows w LEFT JOIN ca ON ca.period_id=w.period_id LEFT JOIN oa ON oa.period_id=w.period_id LEFT JOIN ha ON ha.period_id=w.period_id LEFT JOIN hop ON hop.period_id=w.period_id LEFT JOIN hip ON hip.period_id=w.period_id LEFT JOIN hcap ON hcap.period_id=w.period_id ORDER BY w.period_id`;
+ FROM windows w CROSS JOIN label_profile LEFT JOIN ca ON ca.period_id=w.period_id LEFT JOIN oa ON oa.period_id=w.period_id LEFT JOIN ha ON ha.period_id=w.period_id LEFT JOIN hop ON hop.period_id=w.period_id LEFT JOIN hip ON hip.period_id=w.period_id LEFT JOIN hcap ON hcap.period_id=w.period_id ORDER BY w.period_id`;
   // Deduplicate patient/date pairs BEFORE joining bills, so duplicate invoices
   // cannot multiply converted visits/advice. Billing-row metrics stay row counts.
   return `${ctes},
@@ -577,8 +581,14 @@ export function createMetricsLoader(source: AggregateSource) {
           filter.base === "op" ? facts.conversionBilled : facts.captured,
         ),
       );
+      const labels = unitLabelState(
+        unit,
+        number(row, "headline_label_mapped"),
+        number(row, "headline_label_excluded"),
+        number(row, "headline_label_variant"),
+      );
       const headlineReady =
-        hasHeadlineProfile(unit) &&
+        labels === "mapped" &&
         number(row, "headline_unknown") === 0 &&
         [
           "headline_op_rows",
@@ -588,9 +598,9 @@ export function createMetricsLoader(source: AggregateSource) {
       const headline = headlineReady
         ? rate(number(row, "headline_admitted"), number(row, "headline_billed"))
         : unavailable(
-            hasHeadlineProfile(unit)
-              ? HEADLINE_MAPPING_BLOCKER
-              : "Power BI source transformations are recovered for Hitech only; unit-specific doctor/specialty profile is not validated",
+            labels === "unmapped"
+              ? UNIT_LABEL_BLOCKER
+              : HEADLINE_MAPPING_BLOCKER,
             "unavailable",
           );
       set(

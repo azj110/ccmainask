@@ -53,6 +53,8 @@ function fixture() {
   ]) {
     insert("doc", [
       [doc, "OP Doctor", "Doctor A", "cardiology", "Cardiology", "CARDIOLOGY"],
+      // A unit proves its label vocabulary with at least one exact excluded specialty.
+      [doc, "OP Dental", "Dental Doctor", "dental", "Dental", "DENTAL"],
     ]);
     const dates = [
       "2023-02-28",

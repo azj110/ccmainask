@@ -200,6 +200,9 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
               headline_admission_rows: 50,
               headline_capture_rows: 10,
               headline_unknown: 0,
+              headline_label_mapped: 20,
+              headline_label_excluded: 5,
+              headline_label_variant: 0,
               ...overrides,
             },
           ]
@@ -221,13 +224,15 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
       headline_admission_rows: 50,
       headline_capture_rows: 10,
       headline_unknown: 0,
+      headline_label_mapped: 20,
+      headline_label_excluded: 5,
+      headline_label_variant: 0,
     },
   ])({ ...filter, unitKeys: ["nampally"] });
   expect(other.units[0].metrics.G1).toMatchObject({
-    value: null,
-    status: "unavailable",
+    value: 25,
+    status: "available",
   });
-  expect(other.units[0].metrics.G1.reason).toContain("Hitech only");
   expect(unit.metrics.X4.value).toBe(0);
   expect(
     (await load({ headline_admitted: 20 })).units[0].metrics.X4.value,
@@ -253,20 +258,25 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
   ).toBe(80);
 });
 
-import { hasHeadlineProfile } from "../src/octa/data/cohort.js";
+import { isPbiReferenceUnit, unitLabelState } from "../src/octa/data/cohort.js";
 import { UNITS } from "../src/octa/units.js";
 import { createDrillLoader } from "../src/octa/data/drill.js";
 
-it("requires the exact evidenced source tuple, not a familiar unit label", () => {
-  expect(UNITS.filter(hasHeadlineProfile).map((u) => u.key)).toEqual([
+it("exempts only the exact PBI reference tuple from the label-variant check", () => {
+  expect(UNITS.filter(isPbiReferenceUnit).map((u) => u.key)).toEqual([
     "hitech",
   ]);
   const hitech = UNITS.find((u) => u.key === "hitech")!;
   for (const field of ["opvisit", "captured", "admission", "doc"] as const)
-    expect(hasHeadlineProfile({ ...hitech, [field]: "NAMPALLY" })).toBe(false);
+    expect(unitLabelState({ ...hitech, [field]: "NAMPALLY" }, 5, 1, 1)).toBe(
+      "unmapped",
+    );
+  expect(unitLabelState(hitech, 5, 1, 1)).toBe("mapped");
+  expect(unitLabelState(hitech, 5, 0, 0)).toBe("unmapped");
+  expect(unitLabelState(hitech, null, 1, 0)).toBe("unknown");
 });
 
-it("keeps every unproven unit and both payor selections closed", async () => {
+it("applies one headline formula per unit, keeps COPC semantics and both payor selections closed", async () => {
   for (const unit of UNITS) {
     const result = await createMetricsLoader(async () => [
       {
@@ -276,11 +286,15 @@ it("keeps every unproven unit and both payor selections closed", async () => {
         headline_admission_rows: 50,
         headline_capture_rows: 10,
         headline_unknown: 0,
+        headline_label_mapped: 20,
+        headline_label_excluded: 5,
+        headline_label_variant: 0,
       },
     ])({ ...filter, unitKeys: [unit.key] });
+    // Banjara needs COPC in the selection; COPC itself is rolled into Banjara.
     for (const id of ["G1", "C1", "U1", "D2", "X4"])
       expect(result.units[0].metrics[id].value).toBe(
-        unit.key === "hitech" ? 25 : null,
+        unit.key === "banjara" || unit.key === "copc" ? null : 25,
       );
     for (const payor of ["CTI", "Non-CTI"] as const) {
       let queries = 0;

@@ -1,8 +1,8 @@
 import type { UnitDef } from "../units.js";
 
-// Exact import tuple in the authorized Hitech PBIP; other units are not clones.
-// Evidence and physical-column lineage: SOURCE_COHORT.md.
-export const hasHeadlineProfile = (unit: UnitDef): boolean =>
+// Exact import tuple of the authorized Hitech PBIP: the only unit whose bi_doc labels are, by
+// definition, what the PBI page filter sees. Evidence and lineage: SOURCE_COHORT.md.
+export const isPbiReferenceUnit = (unit: UnitDef): boolean =>
   unit.key === "hitech" &&
   unit.opvisit === "HITECH CITY" &&
   unit.captured === "hitech" &&
@@ -27,6 +27,32 @@ export const EXCLUDED_SPECIALTIES = [
 const excluded = EXCLUDED_SPECIALTIES.map((s) => `'${s.toLowerCase()}'`).join(
   ",",
 );
+
+// Owner decision: same formulas for all units. But labels differ per unit, and a label the exact
+// NOT IN cannot see would silently not be excluded, so each unit must prove its vocabulary from
+// care.doc: it has labels, at least one is an exact excluded name, and none merely resembles one.
+// Surgical Oncology is deliberately not a variant: PBI's list does not exclude it at Hitech.
+const LABEL_VARIANT =
+  "anaesth|anesth|dental|dentist|dermat|endocrin|nuclear|ophthal|physio|psychiat|emergency|haemat|hemat|radiation|radiother|medical oncology|^oncology$";
+export const LABEL_FIELDS = [
+  "headline_label_mapped",
+  "headline_label_excluded",
+  "headline_label_variant",
+];
+export const UNIT_LABEL_BLOCKER =
+  "This unit's care.doc bi_doc labels do not map to the Power BI specialty names, so excluded specialties cannot be applied";
+/** Unknown only when the columns are absent; the emitted SQL always returns counts. */
+export function unitLabelState(
+  unit: UnitDef,
+  mapped: number | null,
+  exact: number | null,
+  variant: number | null,
+): "mapped" | "unmapped" | "unknown" {
+  if (mapped === null || exact === null || variant === null) return "unknown";
+  return mapped > 0 && exact > 0 && (variant === 0 || isPbiReferenceUnit(unit))
+    ? "mapped"
+    : "unmapped";
+}
 
 // Shared import eligibility only: ER lookback must NOT inherit report dates,
 // selected doctor/casemix, admission-advice flags or headline exclusions.
@@ -56,7 +82,8 @@ export function headlineCtes(admissions: string): string {
   // aggregated once per distinct admission key and LEFT JOINed back. Row counts are preserved:
   // er_match has one row per key, and a NULL registrationno stays unmatched.
   const matching = `e.uhid_num=a.registrationno AND e.cons_date::date BETWEEN a.a_date-45 AND a.a_date AND ((a.a_facility=LOWER($5) AND LOWER(TRIM(e.location))=LOWER($4)) OR (a.a_facility=LOWER($14) AND LOWER(TRIM(e.location))=LOWER($13)))`;
-  return `headline_specialty AS (${mapping("op_doc", "bi_doc")}),
+  return `label_profile AS (SELECT COUNT(lbl) headline_label_mapped,COUNT(CASE WHEN lbl IN (${excluded}) THEN 1 END) headline_label_excluded,COUNT(CASE WHEN lbl NOT IN (${excluded}) AND REGEXP_INSTR(lbl,'${LABEL_VARIANT}')>0 THEN 1 END) headline_label_variant FROM (SELECT DISTINCT LOWER(bi_doc) lbl FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7)) l),
+ headline_specialty AS (${mapping("op_doc", "bi_doc")}),
  er_doctor AS (${mapping("octa_doc", "op_doc")}),
  er_specialty AS (${mapping("octa_dep", "REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE')")}),
  admission_scope AS (${admissions}),

@@ -289,3 +289,103 @@ it("still refuses a genuinely conflicting mapping, which PBI could not import", 
       .value,
   ).toBe(75);
 });
+
+const nampally = {
+  loc: "nampally",
+  op: "NAMPALLY",
+  fac: "CARE Hospital,Nampally",
+  doc: "NAMPALLY",
+};
+const unitFixture = (labels: (string | null)[]) => {
+  const f = fixture();
+  labels.forEach((label, i) =>
+    f.insert("doc", [
+      [nampally.doc, "OP " + i, "D" + i, label, "Dr " + i, "Raw", "RAW"],
+    ]),
+  );
+  f.insert("opvisit", [
+    [nampally.op, "2026-03-10", "1", "OP 0"],
+    [nampally.op, "2026-03-10", "2", "OP 0"],
+  ]);
+  f.insert("admission_report", [
+    [nampally.fac, "2026-03-10", "OP", 11, "OP 0", "RAW"],
+  ]);
+  const row = lead("D0", "11");
+  row[0] = nampally.loc;
+  f.insert("opd_captured_ultimate", [row]);
+  return f;
+};
+const unitHeadline = async (labels: (string | null)[]) =>
+  (
+    await createMetricsLoader(unitFixture(labels).source)({
+      ...filter,
+      unitKeys: ["nampally"],
+    })
+  ).units[0].metrics.G1;
+
+it("computes the headline for any unit whose bi_doc labels map to the PBI specialties", async () => {
+  expect(await unitHeadline(["Cardiology", "DENTAL"])).toMatchObject({
+    value: 50,
+    status: "available",
+  });
+  // Unrelated specialty names, including surgical oncology, are not variants.
+  expect(
+    await unitHeadline(["Surgical Oncology", "Rheumatology", "Dental"]),
+  ).toMatchObject({ value: 50 });
+});
+
+it.each([
+  ["no doc rows", []],
+  ["all labels null", [null]],
+  ["no recognised excluded label", ["Cardiology", "Neurology"]],
+  ["a variant spelling", ["Cardiology", "Dental", "Dentistry"]],
+  ["a split oncology label", ["Cardiology", "Dental", "Medical Oncology"]],
+])(
+  "keeps a unit explicitly unavailable, not silently unexcluded: %s",
+  async (_, labels) => {
+    const metric = await unitHeadline(labels);
+    expect(metric.value).toBeNull();
+    expect(metric.status).toBe("unavailable");
+    expect(metric.reason).toContain("bi_doc labels");
+  },
+);
+
+it("does not second-guess the PBI reference unit's own labels as variants", async () => {
+  const f = headlineFixture();
+  f.insert("doc", [
+    ["HITECH", "OP V", "V", "Dentistry", "Dr V", "Raw V", "RAW"],
+  ]);
+  expect(
+    (await createMetricsLoader(f.source)(filter)).units[0].metrics.G1.value,
+  ).toBe(75);
+});
+
+it("keeps COPC rolled into Banjara and requires COPC in the selection", async () => {
+  const f = fixture();
+  f.insert("doc", [
+    ["BANJARA", "OP B", "B", "Cardiology", "Dr B", "Raw B", "RAW"],
+    ["BANJARA", "OP E", "E", "Dental", "Dr E", "Raw E", "RAW"],
+  ]);
+  f.insert("opvisit", [
+    ["Banjara", "2026-03-10", "1", "OP B"],
+    ["COPC", "2026-03-10", "2", "OP B"],
+    ["COPC", "2026-03-10", "3", "OP B"],
+    ["COPC", "2026-03-10", "4", "OP B"],
+  ]);
+  f.insert("admission_report", [
+    ["CARE Hospital Banjara Hills", "2026-03-10", "OP", 11, "OP B", "RAW"],
+  ]);
+  const row = lead("B", "11");
+  row[0] = "banjaraip";
+  f.insert("opd_captured_ultimate", [row]);
+  const load = createMetricsLoader(f.source);
+  const both = await load({ ...filter, unitKeys: ["banjara", "copc"] });
+  expect(both.units[0].metrics.G1).toMatchObject({
+    numerator: 1,
+    denominator: 4,
+  });
+  expect(both.units[1].metrics.G1.status).toBe("rolled-up");
+  expect(both.units[1].metrics.C3.value).toBe(3);
+  const alone = await load({ ...filter, unitKeys: ["banjara"] });
+  expect(alone.units[0].metrics.G1.status).toBe("rolled-up");
+});
