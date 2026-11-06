@@ -150,15 +150,86 @@ describe("Banjara alone (item 7)", () => {
       "copc",
     ]);
   });
-  it("never widens: a Banjara-only user keeps the explicit rolled-up state", async () => {
-    vi.mocked(octaProfile).mockResolvedValue({
-      ...profile,
-      role: "unit-head",
-      unitKeys: ["banjara"],
+  describe("a Banjara-only user", () => {
+    beforeEach(() => {
+      vi.mocked(octaProfile).mockResolvedValue({
+        ...profile,
+        role: "unit-head",
+        unitKeys: ["banjara"],
+      });
+      vi.mocked(loadMetrics).mockImplementation(async (f) => ({
+        generatedAt: "2026-11-06T00:00:00.000Z",
+        units: f.unitKeys.map((key) => ({
+          ...unit(key),
+          facts: {
+            billed: key === "copc" ? 777 : 111,
+            conversionBilled: 888,
+            captured: 50,
+            advised: 40,
+            admitted: 20,
+          },
+        })),
+      }));
     });
-    await get("payload?unit=banjara").expect(200);
-    expect(vi.mocked(loadMetrics).mock.calls[0]![0].unitKeys).toEqual([
+    it("sees conversion that includes COPC", async () => {
+      const r = await get("payload").expect(200);
+      expect(vi.mocked(loadMetrics).mock.calls[0]![0].unitKeys).toEqual([
+        "banjara",
+        "copc",
+      ]);
+      expect(r.body.db.conversion.cards.convPct).toBe(50);
+      expect(vi.mocked(audit).mock.calls[0]![0].detail).toMatchObject({
+        unitKeys: ["banjara", "copc"],
+        copcConversionOnly: true,
+      });
+    });
+    it("cannot select COPC", async () => {
+      await get("payload?unit=copc").expect(403);
+      await get("section/slm?unit=copc").expect(403);
+      await get("drill/lost?unit=copc").expect(403);
+      expect(loadMetrics).not.toHaveBeenCalled();
+    });
+    it("cannot see COPC's OPD volume, directly or by subtraction", async () => {
+      const r = await get("payload").expect(200);
+      expect(
+        r.body.scope.units.map((u: { unitId: string }) => u.unitId),
+      ).toEqual(["banjara"]);
+      expect(Object.keys(r.body.units)).toEqual(["Banjara Hills"]);
+      expect(r.body.db.compliance.billed).toBe(111);
+      const text = JSON.stringify(r.body);
+      expect(text).not.toContain("777");
+      expect(text).not.toContain("888");
+    });
+    it("reads compliance tables from its own unit and masks OPD counts elsewhere", async () => {
+      await get("section/compliance").expect(200);
+      expect(vi.mocked(loadSection).mock.calls[0]![1].unitKeys).toEqual([
+        "banjara",
+      ]);
+      expect(vi.mocked(loadSection).mock.calls[0]![2]).toEqual({
+        maskOpdVolume: true,
+      });
+      await get("section/conversion").expect(200);
+      expect(vi.mocked(loadSection).mock.calls[1]![1].unitKeys).toEqual([
+        "banjara",
+        "copc",
+      ]);
+    });
+    it("gets no COPC patient rows", async () => {
+      await get("drill/lost").expect(200);
+      expect(vi.mocked(loadDrill).mock.calls[0]![0].unitKeys).toEqual([
+        "banjara",
+      ]);
+    });
+  });
+  it("leaves OPD counts visible to a user who also holds COPC", async () => {
+    await get("section/conversion?unit=banjara").expect(200);
+    expect(vi.mocked(loadSection).mock.calls[0]![2]).toEqual({
+      maskOpdVolume: false,
+    });
+    await get("drill/lost?unit=banjara").expect(200);
+    expect(vi.mocked(loadDrill).mock.calls[0]![0].unitKeys).toEqual([
       "banjara",
+      "copc",
     ]);
   });
   it("applies the same cohort to the section and the drill", async () => {

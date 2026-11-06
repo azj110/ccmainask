@@ -219,10 +219,13 @@ const by = (rows: Row[], key: string) => {
 const doctorKey = (row: Row) =>
   `${text(row, "department")}|${text(row, "doctor")}`;
 
+/** maskOpdVolume: the selection holds COPC for conversion only; no OPD count may show. */
+export type SectionOptions = { maskOpdVolume?: boolean };
 export function createSectionLoader(source: AggregateSource) {
   return async (
     section: SectionPage,
     filter: DataFilter,
+    { maskOpdVolume = false }: SectionOptions = {},
   ): Promise<SectionResult> => {
     const available: string[] = [];
     const unavailable: Record<string, string> = {};
@@ -331,7 +334,8 @@ export function createSectionLoader(source: AggregateSource) {
         db: {
           conversion: {
             depts: [...by(matrix, "department")].map(([name, rows]) => {
-              const billed = lostOpBase ? null : sum(rows, "billed");
+              const billed =
+                lostOpBase || maskOpdVolume ? null : sum(rows, "billed");
               const captured = sum(rows, "captured");
               const advised = sum(rows, "advised");
               const admitted = sum(rows, "admitted");
@@ -530,7 +534,7 @@ export function createSectionLoader(source: AggregateSource) {
           return [
             text(r, "department"),
             text(r, "doctor"),
-            num(r, "billed"),
+            maskOpdVolume ? null : num(r, "billed"),
             num(r, "advised"),
             num(r, "admitted"),
             pipe?.leads ?? 0,
@@ -553,7 +557,12 @@ export function createSectionLoader(source: AggregateSource) {
 export const loadSection = (
   section: SectionPage,
   filter: DataFilter,
+  options: SectionOptions = {},
 ): Promise<SectionResult> =>
   withRedshift((query) =>
-    createSectionLoader((sql, values) => query(sql, values))(section, filter),
+    createSectionLoader((sql, values) => query(sql, values))(
+      section,
+      filter,
+      options,
+    ),
   );

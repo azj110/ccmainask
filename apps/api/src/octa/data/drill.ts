@@ -236,6 +236,8 @@ async function readRows(
   const population = open
     ? 'c."admission lost"=0'
     : `c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN (${BAD_LOST})`;
+  // First name only (owner decision 2026-11-06): PBI's last-name lookup keys on UHID
+  // and latest date, which octa_care does not hold unique.
   // estimate is the numeric column PBI reads for 'Estimate Status'; estimate_payors
   // is PBI's Pipeline_payors with blanks shown as Not Marked (opd_captured.tmdl:767,1112).
   const sql = `SELECT c.cons_date::date AS date, ${identified("c.uhid::varchar")} AS uhid,
