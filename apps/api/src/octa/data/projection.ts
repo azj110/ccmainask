@@ -72,6 +72,20 @@ const PAGE_NUMBERS: Record<string, string[]> = {
   advised: ["captured", "advised", "fulfilled"].map(
     (k) => `advised.detail.opip.funnel.${k}`,
   ),
+  slm: [
+    ...[
+      "captured",
+      "capPct",
+      "advised",
+      "advPct",
+      "won",
+      "wonPct",
+      "lost",
+      "lostPct",
+      "pipe",
+      "pipeVal",
+    ].map((k) => `db.slm.cards.${k}`),
+  ],
 };
 
 function copyNumber(from: object, to: object, path: string): boolean {
@@ -309,6 +323,9 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
   if (pages.includes("conversion")) {
     for (const key of ["advIP", "opipER", "opipNoER"] as const)
       shell.db.conversion.trend[key] = series(full.db.conversion.trend[key]);
+  if (pages.includes("slm"))
+    for (const key of ["rxCapture", "advIP", "opipER", "opipNoER"] as const)
+      shell.db.slm.monthly[key] = series(full.db.slm.monthly[key]);
   }
   if (pages.includes("advised")) {
     shell.advised.detail.opip.deptDoc = rows(
@@ -319,9 +336,11 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     shell.advised.detail.opip.trend = series(full.advised.detail.opip.trend);
     if (full.advised.detail.opip.status === "available") {
       shell.advised.detail.opip.status = "available";
-      delete shell.meta.unavailable.advised;
     }
   }
   shell.meta.sourceStatus = available ? "partial" : "source_unavailable";
   return shell;
 }
+  // Reports has no core figures: its tables load on demand, so read the source state.
+  if (pages.includes("reports"))
+    available = available || full.meta.sourceStatus === "partial";

@@ -427,6 +427,12 @@ export function buildPayload(
     ...(home.metrics.U12?.status !== "available" ? ["departmentTables"] : []),
     "coordinators",
     "emrOctaSplit",
+  const moveHospital = Array.isArray(home.metrics.U11?.value)
+    ? ((home.metrics.U11.value as { reason: string; count: number }[]).find(
+        (r) => r.reason === "Move to Another Hospital",
+      )?.count ?? 0)
+    : null;
+  const pipelineSnapshot = get("pipeline");
     "reconciliation",
     ...(ageBuckets.some(([, count]) => count === null)
       ? ["pipelineAgeBuckets"]
@@ -618,7 +624,7 @@ export function buildPayload(
           advPct: val(home, "U5"),
           admitted: get("admitted"),
           convPct: pct(get("admitted"), get("advised")),
-          pipeline: null,
+          pipeline: pipelineSnapshot,
           hisAdm: get("hisAdm"),
           opip: filter.base === "op" ? val(home, "U1") : null,
           revenue: get("revenueL"),
@@ -653,7 +659,7 @@ export function buildPayload(
           reasons: reasonsRows,
           rows: [],
         },
-        moveHospital: { vol: null, rows: [] },
+        moveHospital: { vol: moveHospital, rows: [] },
         leadSourceBlank: null,
         trend,
       },
@@ -683,15 +689,17 @@ export function buildPayload(
       slm: {
         window: window.label,
         cards: {
-          captured: null,
-          capPct: null,
-          advised: null,
-          advPct: null,
-          won: null,
-          wonPct: null,
-          lost: null,
-          lostPct: null,
-          pipe: null,
+          captured: get("captured"),
+          capPct: val(home, "U4"),
+          advised: get("advised"),
+          advPct: val(home, "U5"),
+          won: get("admitted"),
+          wonPct: pct(get("admitted"), get("advised")),
+          lost: get("lost"),
+          lostPct: pct(get("lost"), get("advised")),
+          pipe: pipelineSnapshot,
+          // Pipeline is an as-on-today snapshot; a share of a dated advised
+          // cohort would mix windows, so no percentage is derived.
           pipePct: null,
           pipeVal: null,
         },
@@ -808,7 +816,17 @@ export function buildPayload(
             null,
             d.admitted,
           ]),
-          breakup: {},
+          breakup: {
+            title: "Advised share of captured",
+            centerLbl: "Advised",
+            aLbl: "Advised",
+            aVal: null,
+            bLbl: "Not advised",
+            bVal: null,
+            bestLbl: "BIC",
+            bestVal: null,
+            bestName: NOT_AVAILABLE,
+          },
           topProc: [],
           topDx: [],
         },
