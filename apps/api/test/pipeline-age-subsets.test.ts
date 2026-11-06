@@ -193,7 +193,10 @@ it("keeps 90+ separate, totals partition and masking survives subsets", async ()
       .send(body("stale"))
       .expect(200);
     expect(masked.headers["x-export-row-count"]).toBe("7");
-    expect(masked.text).not.toContain('"14"');
+    // Fixture UHIDs equal the lead age, so check the identity columns, not the whole file.
+    const lines = masked.text.trim().split("\r\n").slice(1);
+    expect(lines).toHaveLength(7);
+    for (const line of lines) expect(line.startsWith('"","",')).toBe(true);
   } finally {
     db.close();
   }
