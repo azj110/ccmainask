@@ -22,7 +22,10 @@ export const departmentSchema = z
         (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
       ),
   );
+export const reasonGroupSchema = z.enum(["Move to Another Hospital"]);
 export type DrillFilter = DataFilter & {
+  /** Engine's standardized lost-reason label, lost list only. */
+  reasonGroup?: z.infer<typeof reasonGroupSchema>;
   department?: z.infer<typeof departmentSchema>;
   ageSubset?: z.infer<typeof ageSubsetSchema>;
 };

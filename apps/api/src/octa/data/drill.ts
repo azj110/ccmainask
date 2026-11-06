@@ -7,11 +7,32 @@ import {
   ageSubsetSchema,
   departmentSchema,
   pipelineAgeBounds,
+  reasonGroupSchema,
   type DrillFilter,
 } from "./drill-filter.js";
 import { UNIT_BY_KEY } from "../units.js";
 
+/** Oct 16 sign-off, every popup and export; labels are what the user reads. */
+export const PATIENT_COLUMNS = [
+  { key: "uhid", label: "UHID" },
+  { key: "name", label: "Patient" },
+  { key: "date", label: "Date" },
+  { key: "unit", label: "Unit" },
+  { key: "department", label: "Department" },
+  { key: "doctor", label: "Doctor" },
+  { key: "slm", label: "SLM" },
+  { key: "payor", label: "Payor" },
+  { key: "leadAge", label: "Lead age" },
+  { key: "estimate", label: "Estimate amount" },
+  { key: "reason", label: "Challenge or lost reason" },
+  { key: "status", label: "Status" },
+  { key: "lastActivity", label: "Last activity date" },
+  { key: "remarks", label: "Remarks" },
+  { key: "nextFollowUp", label: "Next follow-up date" },
+] as const;
+
 export type DrillResult = {
+  columns?: typeof PATIENT_COLUMNS;
   rows: unknown[];
   page: number;
   pageSize: number;
@@ -62,8 +83,12 @@ function validate(
           "doctor",
           "ageSubset",
           "department",
+          "reasonGroup",
         ].includes(key),
     ) ||
+    (filter.reasonGroup !== undefined &&
+      (kind !== "lost" ||
+        !reasonGroupSchema.safeParse(filter.reasonGroup).success)) ||
     (filter.ageSubset !== undefined &&
       (kind !== "pipeline" ||
         !ageSubsetSchema.safeParse(filter.ageSubset).success)) ||
@@ -127,6 +152,7 @@ export function createDrillLoader(source: AggregateSource) {
     );
     return {
       ...result,
+      columns: PATIENT_COLUMNS,
       rows: result.rows.slice(0, pageSize),
       page,
       pageSize,
@@ -196,20 +222,38 @@ async function readRows(
   const bucket = open
     ? "NULL::varchar"
     : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Hospital lost' END`;
-  const reason =
-    kind === "lost" && patientDetail ? "c.lead_lost_reason" : bucket;
+  // Masked reads still expose the aged-out/hospital bucket; open leads carry their challenge.
+  const reason = !patientDetail
+    ? bucket
+    : open
+      ? "c.challenge"
+      : "c.lead_lost_reason";
+  const status = open
+    ? "'Open'"
+    : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
+  const identified = (expression: string, cast = "varchar") =>
+    patientDetail ? expression : `NULL::${cast}`;
   const population = open
     ? 'c."admission lost"=0'
     : `c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN (${BAD_LOST})`;
-  const sql = `SELECT c.cons_date::date AS date, ${patientDetail ? "c.uhid::varchar" : "NULL::varchar"} AS uhid,
-      NULL::varchar AS name, c.location AS unit, c.department, c.doctor, c.assigned AS slm,
-      c.admissiontype AS casemix, ${reason} AS reason, ${bucket} AS bucket
+  // estimate is the numeric column PBI reads for 'Estimate Status'; estimate_payors
+  // is PBI's Pipeline_payors with blanks shown as Not Marked (opd_captured.tmdl:767,1112).
+  const sql = `SELECT c.cons_date::date AS date, ${identified("c.uhid::varchar")} AS uhid,
+      ${identified("c.name")} AS name, c.location AS unit, c.department, c.doctor, c.assigned AS slm,
+      c.admissiontype AS casemix, ${reason} AS reason, ${bucket} AS bucket,
+      COALESCE(c.estimate_payors,'Not Marked') AS payor, current_date-c.cons_date::date AS lead_age,
+      c.estimate AS estimate, ${status} AS status, c.last_activity_date AS last_activity,
+      ${identified("c.note")} AS remarks, c.followupdate AS next_follow_up
       FROM care.opd_captured_ultimate c
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
       AND ${capturedImport("c.")}
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
-      AND ${dates}${age}${department} AND c.admission=1 AND c."admission converted"=0 AND ${population}
+      AND ${dates}${age}${department}${
+        filter.reasonGroup
+          ? " AND c.lead_lost_reason LIKE 'Chose another hospital%'"
+          : ""
+      } AND c.admission=1 AND c."admission converted"=0 AND ${population}
       ORDER BY c.cons_date::date DESC, c.location, c.uhid, c.department, c.doctor, c.assigned, c.admissiontype, ${reason}
       LIMIT ${bind(limit)}${offset === undefined ? "" : ` OFFSET ${bind(offset)}`}`;
   try {
@@ -218,13 +262,35 @@ async function readRows(
     const safeRows = rows.map((row) => ({
       ...Object.fromEntries(
         Object.entries(row).filter(([key]) =>
-          ["date", "unit", "department", "doctor", "slm", "casemix"].includes(
-            key,
-          ),
+          [
+            "date",
+            "unit",
+            "department",
+            "doctor",
+            "slm",
+            "casemix",
+            "payor",
+            "estimate",
+            "status",
+          ].includes(key),
         ),
       ),
-      name: null,
+      // Parsed pg DATE is local midnight; a JSON Date would shift IST dates.
+      ...(row.date instanceof Date
+        ? {
+            date: [
+              row.date.getFullYear(),
+              String(row.date.getMonth() + 1).padStart(2, "0"),
+              String(row.date.getDate()).padStart(2, "0"),
+            ].join("-"),
+          }
+        : {}),
+      name: patientDetail ? (row.name ?? null) : null,
       uhid: patientDetail ? (row.uhid ?? null) : null,
+      leadAge: row.lead_age ?? null,
+      lastActivity: row.last_activity ?? null,
+      remarks: patientDetail ? (row.remarks ?? null) : null,
+      nextFollowUp: row.next_follow_up ?? null,
       ...(Object.hasOwn(row, "reason")
         ? {
             reason:
@@ -242,16 +308,7 @@ async function readRows(
           }
         : {}),
     }));
-    return {
-      rows: safeRows,
-      status: patientDetail ? "partial" : "available",
-      ...(patientDetail
-        ? {
-            reason:
-              "Patient name, payor, estimate, challenge and activity fields lack validated source mappings; only verified fields returned",
-          }
-        : {}),
-    };
+    return { rows: safeRows, status: "available" };
   } catch {
     return unavailable("Drill source unavailable");
   }

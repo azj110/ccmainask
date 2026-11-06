@@ -1,0 +1,382 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createSectionLoader,
+  conversionGap,
+} from "../src/octa/data/sections.js";
+import type { DataFilter } from "../src/octa/data/engine.js";
+
+const filter: DataFilter = {
+  from: "2026-03-10",
+  to: "2026-03-31",
+  unitKeys: ["hitech", "nampally"],
+  payor: "All",
+  casemix: "All",
+  base: "advised",
+};
+type Rows = Record<string, unknown>[];
+const matrix: Rows = [
+  {
+    department: "Cardiology",
+    doctor: "Synthetic A",
+    billed: "100",
+    captured: "80",
+    emr: "20",
+    advised: "10",
+    admitted: "5",
+    lost: "2",
+  },
+  {
+    department: "Cardiology",
+    doctor: "Synthetic B",
+    billed: "50",
+    captured: "50",
+    emr: "0",
+    advised: "0",
+    admitted: "0",
+    lost: "0",
+  },
+];
+const route = (sql: string): Rows => {
+  if (sql.includes(" coordinator,"))
+    return [
+      {
+        coordinator: "Synthetic Coordinator",
+        department: "Cardiology",
+        doctor: "Synthetic A",
+        captured: 40,
+      },
+    ];
+  if (sql.includes("FULL OUTER JOIN p"))
+    return [
+      {
+        slm: "Synthetic SLM",
+        captured: 80,
+        advised: 10,
+        won: 5,
+        lost: 2,
+        pipeline: 4,
+      },
+    ];
+  if (sql.includes(") slm,") && !sql.includes("FULL OUTER JOIN p"))
+    return [
+      {
+        slm: "Synthetic SLM",
+        department: "Cardiology",
+        doctor: "Synthetic A",
+        leads: 4,
+        value_l: 2,
+        avg_age: 20,
+        estimate_yes: 1,
+        stale: 3,
+        stale_value_l: 1.5,
+        stale_avg_age: 25,
+      },
+      {
+        slm: "Other SLM",
+        department: "Cardiology",
+        doctor: "Synthetic B",
+        leads: 6,
+        value_l: null,
+        avg_age: 2,
+        estimate_yes: 0,
+        stale: 0,
+        stale_value_l: null,
+        stale_avg_age: null,
+      },
+    ];
+  if (sql.includes(" challenge,"))
+    return [{ challenge: "Synthetic challenge", leads: 10 }];
+  if (sql.includes("FULL OUTER JOIN p"))
+    return [
+      {
+        slm: "Synthetic SLM",
+        captured: 80,
+        advised: 10,
+        won: 5,
+        lost: 2,
+        pipeline: 4,
+      },
+    ];
+  if (sql.includes(" service,")) return [{ service: "Synthetic", leads: 3 }];
+  if (sql.includes(" opip,"))
+    return [
+      {
+        department: "Cardiology",
+        doctor: "Synthetic A",
+        captured: 100,
+        opip: 10,
+        admitted: 5,
+        ct: 20,
+        mri: 0,
+        pet: 0,
+        pharm: 0,
+        lab: 0,
+      },
+    ];
+  return matrix;
+};
+const loader = (fail?: (sql: string) => boolean) => {
+  const source = vi.fn(async (sql: string) => {
+    if (fail?.(sql)) throw new Error("synthetic source failure");
+    return route(sql);
+  });
+  return { source, load: createSectionLoader(source) };
+};
+
+// Columns the sections may read, from redshift_catalog.json (checked 2026-07-30).
+const CATALOG: Record<string, string[]> = {
+  opd_captured_ultimate:
+    "cons_date department doctor uhid admissiontype admission ctscan lab mri petct pharmacy followupdate assigned location challenge lead_lost_reason estimate note estimatevalue last_activity_date servicename estimate_payors rank_in_concat name".split(
+      " ",
+    ),
+};
+
+describe("page tables come from one grouped statement per table (items 4, 5, 9)", () => {
+  it("serves all units from the same statement count as one unit", async () => {
+    for (const section of [
+      "compliance",
+      "conversion",
+      "advised",
+      "pipeline",
+      "slm",
+      "reports",
+    ] as const) {
+      const all = loader();
+      await all.load(section, filter);
+      const one = loader();
+      await one.load(section, { ...filter, unitKeys: ["hitech"] });
+      expect(all.source.mock.calls.length).toBe(one.source.mock.calls.length);
+      expect(all.source.mock.calls.length).toBeLessThanOrEqual(3);
+    }
+  });
+  it("binds every value and scopes only the selected units", async () => {
+    const { source, load } = loader();
+    await load("pipeline", filter);
+    const [sql, params] = source.mock.calls[0] as unknown as [
+      string,
+      unknown[],
+    ];
+    expect(params).toEqual(
+      expect.arrayContaining(["HITECH CITY", "hitech", "NAMPALLY", "nampally"]),
+    );
+    expect(params).not.toContain("raipur");
+    expect(sql).not.toContain("hitech'");
+    expect(sql).toContain("rank_in_concat=1");
+    expect(sql).toContain('"admission lost"=0');
+    expect(sql).toContain("cons_date::date > current_date-90");
+    expect(sql).not.toContain(filter.from);
+  });
+  it("never reports a dated cohort for the pipeline snapshot", async () => {
+    const { source, load } = loader();
+    await load("pipeline", filter);
+    for (const [, params] of source.mock.calls as unknown as [
+      string,
+      unknown[],
+    ][])
+      expect(params).not.toContain(filter.from);
+  });
+});
+
+describe("compliance", () => {
+  it("fills departments, doctors, coordinators and the EMR split from source rows", async () => {
+    const { load } = loader();
+    const r = await load("compliance", filter);
+    expect(r.status).toBe("available");
+    const c = (r.patch.db as { compliance: Record<string, unknown> })
+      .compliance;
+    expect(c.depts).toEqual([["Cardiology", 150, 130]]);
+    expect(c.deptDoctors).toEqual({
+      Cardiology: [
+        ["Synthetic A", 100, 80],
+        ["Synthetic B", 50, 50],
+      ],
+    });
+    expect(c.emrOctaSplit).toEqual({ octa: 110, emr: 20 });
+    expect(c.coordinators).toEqual([
+      ["Synthetic Coordinator", "Cardiology", "Synthetic A", 100, 40],
+    ]);
+  });
+  it("does not expose reconciliation, which has no validated source", async () => {
+    const { load } = loader();
+    const r = await load("compliance", filter);
+    const c = (r.patch.db as { compliance: Record<string, unknown> })
+      .compliance;
+    expect(c).not.toHaveProperty("recon");
+    expect(r.available).not.toContain("reconciliation");
+  });
+  it("treats a null 'captured by' as EMR, the PBIP rule", async () => {
+    const { source, load } = loader();
+    await load("compliance", filter);
+    const sql = source.mock.calls.map((c) => c[0]).join("\n");
+    expect(sql).toContain(`"captured by" IS NULL`);
+    expect(sql).toContain(`COALESCE(l."captured by",'EMR')`);
+  });
+});
+
+describe("pipeline", () => {
+  it("fills SLM rows, estimates, challenges and the stale list", async () => {
+    const { load } = loader();
+    const r = await load("pipeline", filter);
+    const p = (r.patch.db as { pipeline: Record<string, unknown> }).pipeline;
+    expect(p.estimate).toEqual({ yes: 1, no: 9 });
+    expect(p.challenges).toEqual([["Synthetic challenge", 10]]);
+    expect(p.slmRows).toEqual([
+      ["Synthetic SLM", "Cardiology", "Synthetic A", 4, 40, 2, null, 20],
+      ["Other SLM", "Cardiology", "Synthetic B", 6, 60, null, null, 2],
+    ]);
+    expect(p.staleHot).toEqual([
+      ["Synthetic SLM", "Synthetic A", "Cardiology", 3, 1.5, 25],
+    ]);
+  });
+  it("leaves unpriced stale leads out of the sum, as NULL, never as zero", async () => {
+    const { source, load } = loader();
+    await load("pipeline", filter);
+    const sql = source.mock.calls[0]![0];
+    expect(sql).toMatch(/>=14 THEN ar\.price END\)/);
+    expect(sql).not.toMatch(/THEN ar\.price ELSE 0/);
+  });
+  it("keeps an unpriced row's value unknown rather than zero", async () => {
+    const { load } = loader();
+    const r = await load("pipeline", filter);
+    const rows = (r.patch.db as { pipeline: { slmRows: unknown[][] } }).pipeline
+      .slmRows;
+    expect(rows[1]![5]).toBeNull();
+  });
+});
+
+describe("SLM, Reports and Advised", () => {
+  it("builds the SLM report; call coverage is not invented", async () => {
+    const { load } = loader();
+    const r = await load("slm", filter);
+    const s = (r.patch.db as { slm: Record<string, unknown> }).slm;
+    expect(s.report).toEqual([
+      ["Synthetic SLM", 80, 10, 5, 50, 2, 20, 4, null, null],
+    ]);
+    expect(s).toMatchObject({
+      reportTotal: { advised: 10, won: 5, wonPct: 50, pipe: 4, pipePct: null },
+    });
+    expect(s).not.toHaveProperty("callCoverage");
+  });
+  it("builds the Flash report with last month's window for LMTD", async () => {
+    const { source, load } = loader();
+    const r = await load("reports", filter);
+    const flash = (r.patch.reports as { flash: unknown[][] }).flash;
+    expect(flash[0]).toEqual([
+      "Cardiology",
+      "Synthetic A",
+      100,
+      10,
+      5,
+      4,
+      2,
+      50,
+      50,
+      null,
+      null,
+      0,
+      2,
+      20,
+    ]);
+    // A doctor with no open leads has a real zero pipeline.
+    expect(flash[1]![5]).toBe(6);
+    const windows = source.mock.calls.map(
+      (c) => (c as unknown as [string, unknown[]])[1],
+    );
+    expect(windows.some((p) => p.includes("2026-02-10"))).toBe(true);
+    expect(windows.some((p) => p.includes("2026-02-28"))).toBe(true);
+  });
+  it("gives each advised service its own funnel and leaves billing conversion to the engine", async () => {
+    const { load } = loader();
+    const r = await load("advised", filter);
+    const detail = (
+      r.patch.advised as { detail: Record<string, Record<string, unknown>> }
+    ).detail;
+    expect(Object.keys(detail).sort()).toEqual(
+      ["ct", "lab", "mri", "opip", "pet", "pharm"].sort(),
+    );
+    expect(detail.ct!.funnel).toEqual({
+      captured: 100,
+      advised: 20,
+      fulfilled: null,
+    });
+    expect((detail.ct!.deptDoc as unknown[][])[0]).toEqual([
+      "Cardiology",
+      "Synthetic A",
+      100,
+      20,
+      20,
+      null,
+      null,
+      null,
+    ]);
+    expect(detail.opip!.topProc).toEqual([["Synthetic", "Advised leads", 3]]);
+  });
+});
+
+describe("one failed query blanks only its own tables (item 8)", () => {
+  it("keeps compliance departments when coordinators fail", async () => {
+    const { load } = loader((sql) => sql.includes(" coordinator,"));
+    const r = await load("compliance", filter);
+    expect(r.status).toBe("partial");
+    expect(r.available).toEqual(["complianceDepartments", "emrOctaSplit"]);
+    expect(r.unavailable).toEqual({ coordinators: "Source not available" });
+    expect(
+      (r.patch.db as { compliance: Record<string, unknown> }).compliance,
+    ).not.toHaveProperty("coordinators");
+  });
+  it("keeps estimates and SLM rows when challenges fail, and reverse", async () => {
+    const a = await loader((sql) => sql.includes(" challenge,")).load(
+      "pipeline",
+      filter,
+    );
+    expect(a.unavailable).toEqual({
+      pipelineChallenges: "Source not available",
+    });
+    const b = await loader(
+      (sql) => sql.includes(") slm,") && !sql.includes("FULL OUTER JOIN p"),
+    ).load("pipeline", filter);
+    expect(Object.keys(b.unavailable).sort()).toEqual([
+      "pipelineAssignments",
+      "pipelineEstimates",
+    ]);
+    expect(b.available).toEqual(["pipelineChallenges"]);
+  });
+  it("reports source_unavailable with no invented rows when everything fails", async () => {
+    const r = await loader(() => true).load("slm", filter);
+    expect(r).toMatchObject({ status: "source_unavailable", patch: {} });
+    const sensitive = JSON.stringify(r);
+    expect(sensitive).not.toContain("synthetic source failure");
+  });
+  it("does not read the source for a blocked payor or a partial COPC cohort", async () => {
+    const { source, load } = loader();
+    const cti = await load("pipeline", { ...filter, payor: "CTI" });
+    expect(cti.status).toBe("source_unavailable");
+    const banjara = { ...filter, unitKeys: ["banjara"] };
+    expect(conversionGap(banjara)).toMatch(/COPC/);
+    expect((await load("slm", banjara)).status).toBe("source_unavailable");
+    expect(source).not.toHaveBeenCalled();
+    expect(
+      conversionGap({ ...filter, unitKeys: ["banjara", "copc"] }),
+    ).toBeNull();
+  });
+});
+
+it("reads only columns named in the Redshift catalog snapshot", () => {
+  const code = readFileSync(
+    new URL("../src/octa/data/sections.ts", import.meta.url),
+    "utf8",
+  );
+  for (const column of [
+    "challenge",
+    "estimate",
+    "servicename",
+    "assigned",
+    "lead_lost_reason",
+  ]) {
+    expect(CATALOG.opd_captured_ultimate).toContain(column);
+    expect(code).toContain(column);
+  }
+  // Blocked sources must not appear at all.
+  expect(code).not.toMatch(/care\.opp\b|call_center|care\.flash_report/i);
+});

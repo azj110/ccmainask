@@ -38,6 +38,9 @@ const PAGE_NUMBERS: Record<string, string[]> = {
     "db.compliance.billed",
     "db.compliance.captured",
     "db.compliance.rate",
+    ...["billed", "captured", "rate"].map(
+      (k) => `db.compliance.coordTotal.${k}`,
+    ),
   ],
   conversion: [
     ...[
@@ -68,6 +71,20 @@ const PAGE_NUMBERS: Record<string, string[]> = {
     "db.pipeline.estimate.yes",
     "db.pipeline.estimate.no",
     ...["vol", "valLacs", "avgAge"].map((k) => `db.pipeline.slmTotal.${k}`),
+  ],
+  slm: [
+    ...[
+      "captured",
+      "capPct",
+      "advised",
+      "advPct",
+      "won",
+      "wonPct",
+      "lost",
+      "lostPct",
+      "pipe",
+      "pipeVal",
+    ].map((k) => `db.slm.cards.${k}`),
   ],
   advised: ["captured", "advised", "fulfilled"].map(
     (k) => `advised.detail.opip.funnel.${k}`,
@@ -141,6 +158,8 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     today,
   );
   shell.config = full.config;
+  // Capability labels only, governed by configuration; cards hide on these.
+  shell.scope.units = full.scope.units;
   shell.meta.metrics = {};
   shell.focus = {} as typeof shell.focus;
   let available = false;
@@ -180,14 +199,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
         available = copyNumber(source, unit, `ruleInput.${key}`) || available;
       }
       unit.ruleInput.ageBuckets = copyAgeBuckets(source.ruleInput.ageBuckets);
-      for (const key of [
-        "compliance",
-        "opip",
-        "opct",
-        "opmri",
-        "oppet",
-        "oppharm",
-      ]) {
+      for (const key of Object.keys(unit.matrix)) {
         for (const basis of ["op", "adv"])
           available =
             copyNumber(source, unit, `matrix.${key}.${basis}`) || available;
@@ -226,6 +238,8 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       card.targetApproved = original.targetApproved === true;
       card.target = card.targetApproved ? original.target : null;
       card.statusBands = original.statusBands;
+      card.reason =
+        typeof original.reason === "string" ? original.reason : null;
       card.status = ["available", "no-data", "partial", "rolled-up"].includes(
         original.status,
       )
@@ -309,6 +323,9 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     shell.db.compliance.trend.capture = series(
       full.db.compliance.trend.capture,
     );
+  if (pages.includes("slm"))
+    for (const key of ["rxCapture", "advIP", "opipER", "opipNoER"] as const)
+      shell.db.slm.monthly[key] = series(full.db.slm.monthly[key]);
   if (pages.includes("conversion")) {
     for (const key of ["advIP", "opipER", "opipNoER"] as const)
       shell.db.conversion.trend[key] = series(full.db.conversion.trend[key]);
@@ -320,11 +337,18 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       2,
     );
     shell.advised.detail.opip.trend = series(full.advised.detail.opip.trend);
+    // Generated from the scorecards: labels, statuses and numeric series only.
+    shell.advised.services = full.advised.services.map((service) => ({
+      ...service,
+      series: series(service.series),
+    }));
     if (full.advised.detail.opip.status === "available") {
       shell.advised.detail.opip.status = "available";
-      delete shell.meta.unavailable.advised;
     }
   }
+  // Reports has no core figures: its tables load on demand, so read the source state.
+  if (pages.includes("reports"))
+    available = available || full.meta.sourceStatus === "partial";
   shell.meta.sourceStatus = available ? "partial" : "source_unavailable";
   return shell;
 }

@@ -140,6 +140,8 @@ export async function createOctaUser(
     permissions: admin ? ["dashboard.read", "admin.write"] : ["dashboard.read"],
     scope: {
       authorizedUnits: [NONCLINICAL_SCOPE],
+      // Stays false: assertNonclinicalPrincipal rejects true here and at every session
+      // restore. Patient detail is granted by role in octaProfile, checked in data-routes.
       patientDetail: false,
       phiExport: false,
       reportIds: [],

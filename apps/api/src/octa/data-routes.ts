@@ -10,15 +10,27 @@ import {
 } from "./platform-routes.js";
 import type { Item } from "./platform/store.js";
 import type { EffectiveConfiguration } from "./platform/configuration.js";
-import { UNIT_BY_KEY } from "./units.js";
-import { loadMetrics } from "./data/engine.js";
+import { UNIT_BY_KEY, UNITS } from "./units.js";
+import {
+  loadMetrics,
+  METRIC_IDS,
+  type DataFilter,
+  type MetricsResult,
+  type MetricsUnit,
+} from "./data/engine.js";
 import {
   ageSubsetSchema,
   departmentSchema,
+  reasonGroupSchema,
   type DrillFilter,
 } from "./data/drill-filter.js";
 import { loadDrill } from "./data/drill.js";
 import { buildPagePayload, payloadPages } from "./data/projection.js";
+import {
+  loadSection,
+  SECTION_PAGES,
+  type SectionPage,
+} from "./data/sections.js";
 
 const date = z
   .string()
@@ -38,12 +50,18 @@ const fields = {
   period: z.enum(["MoM", "QoQ", "YoY", "off"]).default("MoM"),
 };
 const common = z.object(fields).strict();
+// shell: data-free page structure, no source access. core: current window only.
+// full: core plus trend history. The browser asks for core, then full after paint.
+const payloadQuery = common
+  .extend({ detail: z.enum(["shell", "core", "full"]).default("full") })
+  .strict();
 const doctorQuery = common
   .extend({ name: z.string().trim().min(1).max(200).optional() })
   .strict();
 const drillQuery = common
   .extend({
     ageSubset: ageSubsetSchema.optional(),
+    reasonGroup: reasonGroupSchema.optional(),
     department: departmentSchema.optional(),
     doctor: z.string().trim().min(1).max(200).optional(),
     page: z
@@ -67,11 +85,108 @@ const kinds = new Set([
   "converted",
 ]);
 
+const unavailableUnit = (key: string): MetricsUnit => ({
+  key,
+  label: UNIT_BY_KEY.get(key)!.label,
+  metrics: Object.fromEntries(
+    METRIC_IDS.map((id) => [
+      id,
+      { value: null, status: "unavailable", reason: "Source not available" },
+    ]),
+  ),
+  facts: {},
+});
+/** COPC conversion belongs to Banjara, so those two always load together. */
+export function loadGroups(unitKeys: string[]): string[][] {
+  const groups: string[][] = [];
+  for (const key of unitKeys) {
+    const family = UNIT_BY_KEY.get(key)?.conversionInto ?? key;
+    const group = groups.find((g) =>
+      g.some((k) => (UNIT_BY_KEY.get(k)?.conversionInto ?? k) === family),
+    );
+    if (group) group.push(key);
+    else groups.push([key]);
+  }
+  return groups;
+}
+const LOAD_CONCURRENCY = 4;
+/**
+ * Each group runs on its own connection and database budget, so eleven units do
+ * not share one 12 s budget. A unit that fails is unavailable on its own; pooled
+ * figures that need it then read unavailable too, never a partial sum.
+ * ponytail: the engine's cross-unit G7/C10 only see their own group here; the
+ * projection does not expose them. Replace with one grouped engine read when it has one.
+ */
+export async function loadScopedMetrics(
+  filter: DataFilter,
+  includePeriods: boolean,
+  load: typeof loadMetrics = loadMetrics,
+): Promise<MetricsResult> {
+  const groups = loadGroups(filter.unitKeys);
+  if (groups.length === 1) return load(filter, includePeriods);
+  const results: (MetricsResult | null)[] = groups.map(() => null);
+  let next = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(LOAD_CONCURRENCY, groups.length) },
+      async () => {
+        while (next < groups.length) {
+          const index = next++;
+          try {
+            results[index] = await load(
+              { ...filter, unitKeys: groups[index]! },
+              includePeriods,
+            );
+          } catch {
+            results[index] = null;
+          }
+        }
+      },
+    ),
+  );
+  const loaded = results.filter((r): r is MetricsResult => r !== null);
+  if (!loaded.length) throw new Error("Source not available");
+  const units = (read: (r: MetricsResult) => MetricsUnit[] | undefined) => {
+    const found = new Map(
+      loaded.flatMap((r) => read(r) ?? []).map((u) => [u.key, u]),
+    );
+    return filter.unitKeys.map((key) => found.get(key) ?? unavailableUnit(key));
+  };
+  const periods = loaded.find((r) => r.periods)?.periods;
+  return {
+    generatedAt: loaded.map((r) => r.generatedAt).sort()[0]!,
+    units: units((r) => r.units),
+    ...(periods
+      ? {
+          periods: {
+            months: periods.months.map((month, i) => ({
+              ...month,
+              units: units((r) => r.periods?.months[i]?.units),
+            })),
+            previous: Object.fromEntries(
+              (["MoM", "QoQ", "YoY"] as const).map((key) => [
+                key,
+                {
+                  ...periods.previous[key],
+                  units: units((r) => r.periods?.previous[key]?.units),
+                },
+              ]),
+            ) as NonNullable<MetricsResult["periods"]>["previous"],
+          },
+        }
+      : {}),
+  };
+}
+
 /** All source reads are session scoped and audit-gated; query values never grant access. */
 export function mountOctaData(app: express.Express, ctx: OctaContext): void {
-  for (const mode of ["payload", "doctor", "drill"] as const) {
+  for (const mode of ["payload", "doctor", "drill", "section"] as const) {
     const path =
-      mode === "drill" ? "/api/octa/drill/:kind" : `/api/octa/${mode}`;
+      mode === "drill"
+        ? "/api/octa/drill/:kind"
+        : mode === "section"
+          ? "/api/octa/section/:section"
+          : `/api/octa/${mode}`;
     app.get(
       path,
       ctx.guarded(async (req, res) => {
@@ -81,17 +196,18 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         const resolved = await requestWait(() =>
           octaProfile(session.principal),
         );
-        const profile = {
-          ...resolved,
-          patientDetail:
-            resolved.patientDetail && session.principal.scope.patientDetail,
-        };
+        // Owner decision: names and UHIDs show to authorized roles, audited below.
+        // The role and unit checks here decide it. The nonclinical principal cannot
+        // carry scope.patientDetail: assertNonclinicalPrincipal rejects it at login.
+        const profile = resolved;
         const parsed = (
           mode === "drill"
             ? drillQuery
             : mode === "doctor"
               ? doctorQuery
-              : common
+              : mode === "payload"
+                ? payloadQuery
+                : common
         ).safeParse(req.query);
         if (!parsed.success) {
           res.status(400).json({ error: "invalid_query" });
@@ -136,6 +252,15 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           res.status(403).json({ error: "unit_scope_denied" });
           return;
         }
+        const detailLevel = "detail" in q ? q.detail : "full";
+        const section = String(req.params.section ?? "");
+        if (
+          mode === "section" &&
+          !SECTION_PAGES.includes(section as SectionPage)
+        ) {
+          res.status(400).json({ error: "invalid_section" });
+          return;
+        }
         const kind = String(req.params.kind ?? "");
         if (
           mode === "drill" &&
@@ -146,7 +271,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                 !["pipeline", "olderOpen", "lost"].includes(kind))) ||
             ("ageSubset" in q &&
               q.ageSubset !== undefined &&
-              kind !== "pipeline"))
+              kind !== "pipeline") ||
+            ("reasonGroup" in q &&
+              q.reasonGroup !== undefined &&
+              kind !== "lost"))
         ) {
           res.status(400).json({ error: "invalid_drill_kind" });
           return;
@@ -167,15 +295,22 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             ? "doctor"
             : mode === "drill"
               ? drillPage[kind]!
-              : undefined;
+              : mode === "section"
+                ? section
+                : undefined;
         if (!pages.length || (requiredPage && !pages.includes(requiredPage))) {
+          res.status(403).json({ error: "page_scope_denied" });
+          return;
+        }
+        // Page tables are unit-wide; a doctor's scope is his own patients only.
+        if (mode === "section" && profile.role === "doctor") {
           res.status(403).json({ error: "page_scope_denied" });
           return;
         }
         // Resolve before any source access. Each resolution rechecks the current
         // profile; persisted settings never constitute business approval.
         const configuration: EffectiveConfiguration[] = [];
-        if (mode === "payload") {
+        if (mode === "payload" && detailLevel !== "shell") {
           try {
             const recordsRead = new Map<string, Item | undefined>();
             for (const unitKey of selected)
@@ -200,6 +335,15 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             return;
           }
         }
+        // COPC conversion is part of Banjara (2026-11-01 decision 2). Load it with
+        // Banjara only when this user is authorized for COPC; never widen scope.
+        const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
+        const sourceUnits =
+          selected.includes("banjara") &&
+          !selected.includes(copc) &&
+          allowed.includes(copc)
+            ? [...selected, copc]
+            : selected;
         const filter: DrillFilter = {
           from,
           to,
@@ -214,12 +358,15 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           ...("ageSubset" in q && q.ageSubset !== undefined
             ? { ageSubset: ageSubsetSchema.parse(q.ageSubset) }
             : {}),
+          ...("reasonGroup" in q && q.reasonGroup !== undefined
+            ? { reasonGroup: reasonGroupSchema.parse(q.reasonGroup) }
+            : {}),
         };
         const page = "page" in q ? Number(q.page) : 1,
           pageSize = "pageSize" in q ? Number(q.pageSize) : 100;
         // No patient values, doctor names, raw queries, or notes in audit details.
         const detail = {
-          unitKeys: selected,
+          unitKeys: sourceUnits,
           from,
           to,
           role: profile.role,
@@ -237,9 +384,43 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             detail,
           }),
         );
+        if (mode === "section") {
+          let body;
+          try {
+            body = await requestWait(() =>
+              loadSection(section as SectionPage, {
+                ...filter,
+                unitKeys: sourceUnits,
+              }),
+            );
+          } catch {
+            res.json({
+              schemaVersion: "v21.1",
+              section,
+              status: "source_unavailable",
+              patch: {},
+              available: [],
+              unavailable: { [section]: "Source not available" },
+            });
+            return;
+          }
+          res.json(body);
+          return;
+        }
         if (mode === "drill") {
+          // Older-open and pipeline lists follow the same Banjara cohort as their cards.
           const result = await requestWait(() =>
-            loadDrill(filter, kind, page, pageSize, profile.patientDetail),
+            loadDrill(
+              {
+                ...filter,
+                unitKeys:
+                  filter.department === undefined ? sourceUnits : selected,
+              },
+              kind,
+              page,
+              pageSize,
+              profile.patientDetail,
+            ),
           );
           await requestWait(() =>
             audit({
@@ -260,11 +441,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           if (
             current.principal.userId !== session.principal.userId ||
             fresh.role !== profile.role ||
-            selected.some((key) => !fresh.unitKeys.includes(key)) ||
+            sourceUnits.some((key) => !fresh.unitKeys.includes(key)) ||
             !payloadPages(fresh).includes(requiredPage!) ||
             (fresh.role === "doctor" && fresh.doctorName !== doctor) ||
-            (profile.patientDetail &&
-              !(fresh.patientDetail && current.principal.scope.patientDetail))
+            (profile.patientDetail && !fresh.patientDetail)
           ) {
             res.status(403).json({ error: "drill_scope_revoked" });
             return;
@@ -278,20 +458,55 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           });
           return;
         }
-        let result: Awaited<ReturnType<typeof loadMetrics>>;
-        try {
-          result = await requestWait(() =>
-            loadMetrics(filter, mode === "payload"),
-          );
-        } catch {
-          res.status(503).json({ error: "source_unavailable" });
-          return;
+        const dataFree = (): MetricsResult => ({
+          generatedAt: new Date().toISOString(),
+          units: filter.unitKeys.map(unavailableUnit),
+        });
+        let result: MetricsResult;
+        let sourceFailed = detailLevel === "shell";
+        if (detailLevel === "shell") result = dataFree();
+        else {
+          try {
+            result = await requestWait(() =>
+              mode === "payload"
+                ? loadScopedMetrics(
+                    { ...filter, unitKeys: sourceUnits },
+                    detailLevel === "full",
+                  )
+                : loadMetrics({ ...filter, unitKeys: sourceUnits }, false),
+            );
+          } catch {
+            // Doctor has no page shell to degrade into; the payload does, and
+            // Settings and the rest of the app must keep working (PRD: explicit states).
+            if (mode === "doctor") {
+              res.status(503).json({ error: "source_unavailable" });
+              return;
+            }
+            result = dataFree();
+            sourceFailed = true;
+          }
         }
         if (mode === "doctor") {
+          const offersPet = new Map<string, boolean>();
+          for (const unit of result.units) {
+            try {
+              const config = await requestWait(() =>
+                resolveEffectiveConfiguration({
+                  actor: session.principal,
+                  unitKey: unit.key,
+                  page: "doctor",
+                }),
+              );
+              offersPet.set(unit.key, config.capabilities.pet?.value === true);
+            } catch {
+              offersPet.set(unit.key, false);
+            }
+          }
           res.json({
             schemaVersion: "v21.1",
             asOf: result.generatedAt,
             name: doctor,
+            base: q.base,
             window: { from, to },
             status: result.units.some((u) =>
               Object.entries(u.metrics).some(
@@ -302,45 +517,57 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             )
               ? "partial"
               : "source_unavailable",
-            units: result.units.map((u) => ({
-              key: u.key,
-              name: u.label,
-              metrics: Object.fromEntries(
-                Object.entries(u.metrics)
-                  .filter(([id]) => id.startsWith("D"))
-                  .map(([id, m]) => [
-                    id,
-                    {
-                      ...m,
-                      status: [
-                        "available",
-                        "partial",
-                        "no-data",
-                        "dropped",
-                        "rolled-up",
-                      ].includes(m.status)
-                        ? m.status
-                        : "source_unavailable",
-                    },
-                  ]),
-              ),
-            })),
+            units: result.units
+              .filter((u) => selected.includes(u.key))
+              .map((u) => ({
+                key: u.key,
+                name: u.label,
+                metrics: Object.fromEntries(
+                  Object.entries(u.metrics)
+                    .filter(
+                      ([id]) =>
+                        id.startsWith("D") &&
+                        (id !== "D9" || offersPet.get(u.key)),
+                    )
+                    .map(([id, m]) => [
+                      id,
+                      {
+                        ...m,
+                        status: [
+                          "available",
+                          "partial",
+                          "no-data",
+                          "dropped",
+                          "rolled-up",
+                        ].includes(m.status)
+                          ? m.status
+                          : "source_unavailable",
+                      },
+                    ]),
+                ),
+              })),
             procedureMix: null,
             comparison: null,
           });
           return;
         }
         // Role ceilings apply even without explicit page ticks (including doctors).
-        res.json(
-          buildPagePayload(
-            result,
-            filter,
-            profile,
-            q.period,
-            today,
-            configuration,
-          ),
+        const payload = buildPagePayload(
+          result,
+          filter,
+          profile,
+          q.period,
+          today,
+          configuration,
         );
+        res.json({
+          ...payload,
+          meta: {
+            ...payload.meta,
+            detail: detailLevel,
+            ...(sourceFailed ? { sourceStatus: "source_unavailable" } : {}),
+          },
+        });
       }),
     );
   }

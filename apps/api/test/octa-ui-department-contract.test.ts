@@ -362,9 +362,6 @@ it("rejects malformed, alias, all-unit and unsupported kind without source or fi
       expect(ui.calls).toHaveLength(before);
     }
     ui.context.OCTA_RENDER.filters = () => ({ unit: "All units" });
-    await expect(ui.context.OCTA.drill("pipeline")).rejects.toThrow(
-      "one authorized unit",
-    );
     await expect(ui.context.OCTA.exportView("pipeline")).rejects.toThrow(
       "one authorized unit",
     );

@@ -1,0 +1,693 @@
+import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
+import { describe, expect, it, vi } from "vitest";
+
+const script = readFileSync(
+  new URL("../../web/public/octa/runtime.js", import.meta.url),
+  "utf8",
+);
+
+// Minimal DOM: only what runtime.js touches. Text-only, no layout.
+type Node = {
+  tag: string;
+  id: string;
+  textContent: string;
+  children: Node[];
+  dataset: Record<string, string>;
+  style: Record<string, string>;
+  hidden: boolean;
+  className: string;
+  disabled: boolean;
+  onclick?: () => unknown;
+  append(...c: Node[]): void;
+  prepend(...c: Node[]): void;
+  setAttribute(): void;
+  getAttribute(): string | null;
+  querySelectorAll(selector: string): Node[];
+  querySelector(selector: string): Node | null;
+  addEventListener(): void;
+  removeEventListener(): void;
+  replaceChildren(...c: Node[]): void;
+  showModal(): void;
+  close(): void;
+  remove(): void;
+  isConnected: boolean;
+};
+const allText = (n: Node): string =>
+  [n.textContent, ...n.children.map(allText)].join(" ");
+function makeDom(navViews: string[]) {
+  const make = (tag: string): Node => {
+    const n: Node = {
+      tag,
+      id: "",
+      textContent: "",
+      children: [],
+      dataset: {},
+      style: {},
+      hidden: false,
+      className: "",
+      disabled: false,
+      isConnected: true,
+      append(...c) {
+        this.children.push(...c);
+      },
+      prepend(...c) {
+        this.children.unshift(...c);
+      },
+      setAttribute() {},
+      getAttribute: () => null,
+      querySelectorAll: (selector) => (selector === ".nav-btn" ? nav : []),
+      querySelector: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+      replaceChildren(...c) {
+        this.children = c;
+      },
+      showModal() {},
+      close() {},
+      remove() {},
+    };
+    return n;
+  };
+  const nav = navViews.map((view) => {
+    const b = make("button");
+    b.dataset.view = view;
+    return b;
+  });
+  const page = make("main");
+  const body = make("body");
+  const views = new Map<string, Node>();
+  const document = {
+    body,
+    createElement: make,
+    querySelector: (selector: string) => (selector === ".page" ? page : null),
+    querySelectorAll: (selector: string) =>
+      selector === ".nav-btn" ? nav : [...views.values()],
+    getElementById: (id: string) => {
+      if (id === "octa-dialog")
+        return (
+          [...body.children].reverse().find((c) => c.tag === "dialog") ?? null
+        );
+      if (id === "view-doctor") {
+        if (!views.has(id)) views.set(id, make("section"));
+        return views.get(id)!;
+      }
+      return null;
+    },
+    addEventListener: (type: string, fn: () => void) => {
+      if (type === "octa:rendered") listeners.push(fn);
+    },
+  };
+  const listeners: (() => void)[] = [];
+  return { document, page, body, nav, make, views, listeners };
+}
+
+const units = [
+  { key: "hitech", label: "Hitech City" },
+  { key: "nampally", label: "Nampally" },
+];
+const payload = (over: Record<string, unknown> = {}) => ({
+  meta: { schemaVersion: "v21.1", sourceStatus: "partial", detail: "core" },
+  scope: {
+    units: [{ name: "Hitech City", unitId: "hitech" }],
+    homeUnit: "Hitech City",
+  },
+  db: { compliance: {} },
+  units: {},
+  ...over,
+});
+type Options = {
+  role: string;
+  pages: string[];
+  landing: string;
+  tabRow: boolean;
+  fetch?: (path: string) => { status?: number; body: unknown } | undefined;
+  expectRender?: boolean;
+  slowSection?: Promise<void>;
+};
+async function boot({
+  role,
+  pages,
+  landing,
+  tabRow,
+  fetch: custom,
+  expectRender = true,
+  slowSection,
+}: Options) {
+  const dom = makeDom([
+    "command",
+    "compliance",
+    "conversion",
+    "advised",
+    "pipeline",
+    "slm",
+    "reports",
+    "settings",
+  ]);
+  const calls: string[] = [];
+  const rendered: {
+    view?: string;
+    persona?: string;
+    detail?: string;
+    depts?: unknown;
+  }[] = [];
+  const context = createContext({
+    document: dom.document,
+    console,
+    URLSearchParams,
+    AbortController,
+    DOMException,
+    CustomEvent: class {},
+    setTimeout,
+    addEventListener() {},
+    location: { reload() {} },
+  }) as Record<string, unknown>;
+  context.window = context;
+  context.fetch = async (path: string) => {
+    calls.push(path);
+    const hit = custom?.(path);
+    const respond = (status: number, body: unknown) => ({
+      ok: status < 400,
+      status,
+      json: async () => body,
+    });
+    if (hit) return respond(hit.status ?? 200, hit.body);
+    if (path.endsWith("/auth/session"))
+      return respond(200, { principal: { userId: "synthetic" } });
+    if (path.endsWith("/api/octa/me"))
+      return respond(200, {
+        pages,
+        landing,
+        tabRow,
+        units,
+        clusters: [],
+        displayName: "Synthetic",
+        profile: { role, patientDetail: true, exportAndEmail: true },
+      });
+    if (path.includes("/payload?")) return respond(200, payload());
+    if (path.includes("/section/")) await slowSection;
+    if (path.includes("/section/"))
+      return respond(200, {
+        section: "x",
+        status: "available",
+        patch: { db: { compliance: { depts: [["Synthetic", 1, 1]] } } },
+        available: ["complianceDepartments"],
+        unavailable: {},
+      });
+    return respond(200, {
+      status: "available",
+      columns: [{ key: "uhid", label: "UHID" }],
+      rows: [],
+      page: 1,
+      pageSize: 100,
+      hasMore: false,
+    });
+  };
+  let current = "";
+  const go = vi.fn((view: string) => {
+    current = view;
+  });
+  dom.body.append = function (...nodes: Node[]) {
+    this.children.push(...nodes);
+    for (const node of nodes)
+      if (node.tag === "script") {
+        context.OCTA_RENDER = Object.assign(
+          async (
+            p: {
+              meta: { detail?: string };
+              db?: { compliance?: { depts?: unknown } };
+            },
+            options: {
+              view?: string;
+              persona?: string;
+              render?: boolean;
+            },
+          ) => {
+            rendered.push({
+              view: options.view,
+              persona: options.persona,
+              detail: p.meta.detail,
+              depts: p.db?.compliance?.depts,
+            });
+            if (options.render !== false && options.view)
+              (context.go as (v: string) => void)(options.view);
+            dom.listeners.forEach((fn) => fn());
+          },
+          {
+            filters: () => ({ unit: "Hitech City", basis: "adv" }),
+            currentView: () => current,
+            selectView() {},
+            actionFilters: () => ({}),
+          },
+        );
+        context.go = go;
+        context.navTo = go;
+        context.OCTA_APP_LOADED = true;
+        (node as unknown as { onload: () => void }).onload();
+      }
+  };
+  runInContext(script, context, { filename: "runtime.js" });
+  if (expectRender)
+    await vi.waitFor(() => expect(rendered.length).toBeGreaterThan(0));
+  return { ...dom, context, calls, rendered, go };
+}
+
+describe("role landing (item 1)", () => {
+  const cases = [
+    ["cxo", "group", "group", true],
+    ["cluster-head", "cluster", "cluster", true],
+    ["unit-head", "command", "unit", true],
+  ] as const;
+  it.each(cases)("%s lands on %s", async (role, view, persona) => {
+    const ui = await boot({
+      role,
+      pages: ["command-center", "compliance", "reports", "doctor"],
+      landing: "command-center",
+      tabRow: false,
+    });
+    expect(ui.rendered[0]).toMatchObject({ view, persona });
+  });
+  it("gives leadership no tab row but keeps Reports, which has no drill route yet", async () => {
+    const ui = await boot({
+      role: "cxo",
+      pages: ["command-center", "compliance", "reports", "doctor"],
+      landing: "command-center",
+      tabRow: false,
+    });
+    const visible = ui.nav.filter((b) => !b.hidden).map((b) => b.dataset.view);
+    expect(visible).toEqual(["reports"]);
+  });
+  it("keeps the operational row and compliance landing", async () => {
+    const ui = await boot({
+      role: "unit-user",
+      pages: ["compliance", "conversion", "reports", "doctor"],
+      landing: "compliance",
+      tabRow: true,
+    });
+    expect(ui.rendered[0]).toMatchObject({
+      view: "compliance",
+      persona: "unit",
+    });
+    expect(ui.nav.filter((b) => !b.hidden).map((b) => b.dataset.view)).toEqual([
+      "compliance",
+      "conversion",
+      "reports",
+    ]);
+  });
+  it("lets ticks narrow leadership: no command-center means no group or cluster", async () => {
+    const ui = await boot({
+      role: "cxo",
+      pages: ["compliance"],
+      landing: "compliance",
+      tabRow: false,
+    });
+    expect(ui.rendered[0]).toMatchObject({ view: "compliance" });
+    (ui.context.go as (v: string) => void)("group");
+    expect(ui.go.mock.calls.map((c) => c[0])).not.toContain("group");
+  });
+  it("lets admin reach Group and Cluster while still landing on Settings", async () => {
+    const ui = await boot({
+      role: "admin",
+      pages: ["command-center", "settings"],
+      landing: "settings",
+      tabRow: true,
+    });
+    expect(ui.rendered[0]).toMatchObject({ view: "settings" });
+    const go = ui.context.go as (v: string) => void;
+    go("group");
+    go("cluster");
+    expect(ui.go.mock.calls.map((c) => c[0])).toEqual(
+      expect.arrayContaining(["group", "cluster"]),
+    );
+  });
+});
+
+describe("load order and degraded boot (items 8, 9)", () => {
+  const leader = {
+    role: "cxo",
+    pages: ["command-center", "compliance", "reports", "settings"],
+    landing: "command-center",
+    tabRow: false,
+  };
+  it("paints the core read, then replaces it with full history", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full")
+          ? {
+              body: payload({
+                meta: {
+                  schemaVersion: "v21.1",
+                  sourceStatus: "partial",
+                  detail: "full",
+                },
+              }),
+            }
+          : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.rendered.map((r) => r.detail)).toEqual(["core", "full"]),
+    );
+    const payloads = ui.calls.filter((c) => c.includes("/payload?"));
+    expect(payloads[0]).toContain("detail=core");
+    expect(payloads[1]).toContain("detail=full");
+    expect(payloads).toHaveLength(2);
+  });
+  it("keeps the painted page when history fails", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full") ? { status: 504, body: {} } : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.textContent).toMatch(/Trend history/),
+    );
+    expect(ui.rendered).toHaveLength(1);
+  });
+  it("does not swap good figures for a full read that lost the source", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full")
+          ? {
+              body: payload({
+                meta: {
+                  schemaVersion: "v21.1",
+                  sourceStatus: "source_unavailable",
+                  detail: "full",
+                },
+              }),
+            }
+          : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("detail=full"))).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ui.rendered).toHaveLength(1);
+  });
+  it("still boots, including Settings, when the payload request fails outright", async () => {
+    const ui = await boot({
+      role: "admin",
+      pages: ["command-center", "settings"],
+      landing: "settings",
+      tabRow: true,
+      fetch: (path) =>
+        path.includes("detail=core")
+          ? { status: 504, body: {} }
+          : path.includes("detail=shell")
+            ? {
+                body: payload({
+                  meta: {
+                    schemaVersion: "v21.1",
+                    sourceStatus: "source_unavailable",
+                    detail: "shell",
+                  },
+                }),
+              }
+            : undefined,
+    });
+    expect(ui.rendered[0]).toMatchObject({ view: "settings", detail: "shell" });
+    expect(ui.page.children[0]!.textContent).toBe("");
+    expect(ui.go.mock.calls.map((c) => c[0])).toContain("settings");
+  });
+  it("shows the plain failure only when even the shell cannot load", async () => {
+    const ui = await boot({
+      ...leader,
+      expectRender: false,
+      fetch: (path) =>
+        path.includes("/payload?") ? { status: 504, body: {} } : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.textContent).toContain("504"),
+    );
+    expect(ui.calls.filter((c) => c.includes("/payload?"))).toHaveLength(2);
+    expect(ui.rendered).toHaveLength(0);
+  });
+  it.each([401, 403])("does not degrade past a %i", async (status) => {
+    const ui = await boot({
+      ...leader,
+      expectRender: false,
+      fetch: (path) =>
+        path.includes("/payload?") ? { status, body: {} } : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("detail=core"))).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ui.calls.filter((c) => c.includes("/payload?"))).toHaveLength(1);
+    expect(ui.rendered).toHaveLength(0);
+  });
+  it("loads a page's tables on arrival, once, and re-renders it", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full") ? { status: 504, body: {} } : undefined,
+    });
+    const go = ui.context.go as (v: string) => void;
+    go("compliance");
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({
+        view: "compliance",
+        depts: [["Synthetic", 1, 1]],
+      }),
+    );
+    const section = ui.calls.filter((c) => c.includes("/section/compliance?"));
+    expect(section).toHaveLength(1);
+    go("compliance");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(
+      ui.calls.filter((c) => c.includes("/section/compliance?")),
+    ).toHaveLength(1);
+  });
+  it("sends no empty period and no hidden case mix on a page's table read", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("detail=full") ? { status: 504, body: {} } : undefined,
+    });
+    (ui.context.OCTA_RENDER as { filters: () => object }).filters = () => ({
+      unit: "Hitech City",
+      basis: "adv",
+      period: "",
+      casemix: "Surgical",
+    });
+    (ui.context.go as (v: string) => void)("compliance");
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("/section/compliance?"))).toBe(
+        true,
+      ),
+    );
+    const read = ui.calls.find((c) => c.includes("/section/compliance?"))!;
+    expect(read).not.toContain("period=");
+    expect(read).toContain("casemix=All");
+  });
+  it("keeps a table that arrives after the fuller payload replaced the painted one", async () => {
+    let releaseSection = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseSection = resolve;
+    });
+    const ui = await boot({
+      role: "unit-user",
+      pages: ["compliance"],
+      landing: "compliance",
+      tabRow: true,
+      slowSection: held,
+      fetch: (path) =>
+        path.includes("detail=full")
+          ? {
+              body: payload({
+                meta: {
+                  schemaVersion: "v21.1",
+                  sourceStatus: "partial",
+                  detail: "full",
+                },
+              }),
+            }
+          : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.rendered.some((r) => r.detail === "full")).toBe(true),
+    );
+    releaseSection();
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({
+        detail: "full",
+        depts: [["Synthetic", 1, 1]],
+      }),
+    );
+  });
+  it("marks a failed section and keeps the page", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("/section/")
+          ? { status: 503, body: {} }
+          : path.includes("detail=full")
+            ? { status: 504, body: {} }
+            : undefined,
+    });
+    const go = ui.context.go as (v: string) => void;
+    go("compliance");
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({ view: "compliance" }),
+    );
+    expect(ui.go.mock.calls.map((c) => c[0])).toContain("compliance");
+  });
+});
+
+describe("modal drills (item 6)", () => {
+  const start = () =>
+    boot({
+      role: "unit-head",
+      pages: ["command-center", "compliance", "conversion", "pipeline", "slm"],
+      landing: "command-center",
+      tabRow: false,
+    });
+  const lastDrill = (calls: string[]) =>
+    calls.filter((c) => c.includes("/drill/")).at(-1) ?? "";
+  it.each([
+    ["reconcile", "recon"],
+    ["capnotbilled", "recon"],
+    ["billednotcap", "recon"],
+    ["leadlost", "lost"],
+    ["slmcalls", "calls"],
+    ["notattempted", "calls"],
+    ["slmconv", "converted"],
+    ["pipefull", "pipeline"],
+    ["movehosp", "lost"],
+    ["stalehot", "pipeline"],
+  ])("%s requests the %s list", async (key, kind) => {
+    const ui = await start();
+    await (ui.context.openModal as (k: string) => Promise<void>)(key);
+    expect(lastDrill(ui.calls)).toContain("/drill/" + kind + "?");
+    expect(ui.page.children[0]!.textContent).not.toMatch(/Selected list/);
+  });
+  it("narrows the two subset drills instead of broadening them", async () => {
+    const ui = await start();
+    const open = ui.context.openModal as (k: string) => Promise<void>;
+    await open("movehosp");
+    expect(lastDrill(ui.calls)).toContain(
+      "reasonGroup=Move+to+Another+Hospital",
+    );
+    await open("stalehot");
+    expect(lastDrill(ui.calls)).toContain("ageSubset=stale");
+  });
+  it.each(["leadsource", "oppleak", "not-a-modal"])(
+    "%s says Source not available without any request",
+    async (key) => {
+      const ui = await start();
+      const before = ui.calls.length;
+      await (ui.context.openModal as (k: string) => Promise<void>)(key);
+      expect(ui.calls).toHaveLength(before);
+      expect(allText(ui.body)).toContain("Source not available");
+    },
+  );
+  it("opens a drill across the whole scope without naming a unit", async () => {
+    const ui = await start();
+    (ui.context.OCTA_RENDER as { filters: () => object }).filters = () => ({
+      unit: "All units",
+      basis: "adv",
+    });
+    await (ui.context.openModal as (k: string) => Promise<void>)("pipefull");
+    expect(lastDrill(ui.calls)).not.toContain("unit=");
+  });
+  it("shows a missing patient field as Source not available, never a blank or zero", async () => {
+    const ui = await boot({
+      role: "unit-head",
+      pages: ["pipeline"],
+      landing: "pipeline",
+      tabRow: false,
+      fetch: (path) =>
+        path.includes("/drill/")
+          ? {
+              body: {
+                status: "available",
+                columns: [
+                  { key: "uhid", label: "UHID" },
+                  { key: "remarks", label: "Remarks" },
+                ],
+                rows: [{ uhid: "SYNTHETIC-1", remarks: null }],
+                page: 1,
+                pageSize: 100,
+                hasMore: false,
+              },
+            }
+          : undefined,
+    });
+    await (ui.context.openModal as (k: string) => Promise<void>)("pipefull");
+    const text = allText(ui.body);
+    expect(text).toContain("SYNTHETIC-1");
+    expect(text).toContain("Source not available");
+    expect(text).toContain("Remarks");
+  });
+});
+
+describe("Doctor page (item 6)", () => {
+  const metrics = {
+    D1: { value: 120, status: "available" },
+    D2: { value: 12.5, status: "available" },
+    D3: { value: 25, status: "available" },
+    D4: {
+      value: { volume: 3, olderOpen: 2 },
+      status: "available",
+    },
+    D5: { value: null, status: "unsupported", reason: "Mapping not validated" },
+    D6: { value: 4, status: "available" },
+    D7: { value: null, status: "unsupported", reason: "Cohort unvalidated" },
+    D8: { value: null, status: "unavailable", reason: "No billing feed" },
+    D10: { value: 9.5, status: "available" },
+    D11: { value: 0, status: "available" },
+  };
+  const open = async () => {
+    const ui = await boot({
+      role: "doctor",
+      pages: ["doctor"],
+      landing: "doctor",
+      tabRow: false,
+      fetch: (path) =>
+        path.includes("/api/octa/doctor?")
+          ? {
+              body: {
+                name: "Synthetic Doctor",
+                base: "advised",
+                status: "partial",
+                units: [{ key: "hitech", name: "Hitech City", metrics }],
+              },
+            }
+          : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("/api/octa/doctor?"))).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return allText(ui.views.get("view-doctor")!);
+  };
+  it("labels cards in words, never raw metric IDs or object text", async () => {
+    const text = await open();
+    expect(text).not.toMatch(/\bD\d+\b/);
+    expect(text).not.toContain("[object Object]");
+    for (const label of [
+      "OP consults",
+      "Advised to IP",
+      "Advised to CT",
+      "Advised to MRI",
+      "Advised to Pharmacy",
+      "Lost leads",
+      "Open pipeline, as on today",
+      "Procedure Mix",
+      "How You Compare",
+    ])
+      expect(text).toContain(label);
+  });
+  it("formats figures and keeps a real zero distinct from missing", async () => {
+    const text = await open();
+    expect(text).toContain("12.5%");
+    expect(text).toContain("0.0%");
+    expect(text).toContain("Source not available");
+    expect(text).toContain("No billing feed");
+  });
+  it("hides PET when the server omits it for that unit", async () => {
+    expect(await open()).not.toContain("to PET");
+  });
+});

@@ -50,14 +50,14 @@
         ),
         { status: r.status },
       );
-      if (r.status === 401) {
+      if (r.status === 401 && path !== "/auth/login") {
         generation++;
         controller?.abort();
         document.querySelectorAll(".view").forEach((v) => v.replaceChildren());
         document.querySelectorAll("dialog").forEach((d) => d.remove());
         document.getElementById("modal")?.classList.remove("open");
         settings.clear();
-        login("Session expired. Sign in again.");
+        login(me ? "Session expired. Sign in again." : undefined);
       }
       if (raw) {
         const detail = await r.json().catch(() => ({}));
@@ -135,12 +135,25 @@
     };
   }
   const viewName = (v) => (v === "command-center" ? "command" : v);
+  // PRD navigation by role: leadership lands on its own level's Command Center.
+  // Ticks still apply: removing command-center removes all three levels.
+  const landingView = (v) => {
+    const name = viewName(v);
+    if (name !== "command") return name;
+    return me.profile.role === "cxo"
+      ? "group"
+      : me.profile.role === "cluster-head"
+        ? "cluster"
+        : name;
+  };
   const activeView = () => window.OCTA_RENDER?.currentView?.() ?? current;
   function permitted(v) {
     return (
       me?.pages?.map(viewName).includes(v) ||
-      (v === "cluster" && me?.profile.role === "cluster-head") ||
-      (v === "group" && ["cxo", "admin"].includes(me?.profile.role))
+      (me?.pages?.includes("command-center") &&
+        ((v === "cluster" &&
+          ["cluster-head", "cxo", "admin"].includes(me?.profile.role)) ||
+          (v === "group" && ["cxo", "admin"].includes(me?.profile.role))))
     );
   }
   function unitKey() {
@@ -166,8 +179,9 @@
     if (!["adv", "advised", "op"].includes(basis))
       throw new Error("Invalid basis");
     q.set("base", basis === "op" ? "op" : "advised");
+    // A custom date range leaves period empty; the server rejects an empty value.
     for (const k of ["from", "to", "payor", "casemix", "period"])
-      if (filters[k] != null) q.set(k, String(filters[k]));
+      if (filters[k] != null && filters[k] !== "") q.set(k, String(filters[k]));
     return q;
   }
   function validate(p) {
@@ -209,6 +223,105 @@
         throw new Error("Payload scope mismatch");
     return p;
   }
+  // Trend history arrives after first paint so a slow read never holds the page.
+  const pendingFull = new WeakMap();
+  const sections = new WeakMap();
+  const SECTION_VIEWS = [
+    "compliance",
+    "conversion",
+    "advised",
+    "pipeline",
+    "slm",
+    "reports",
+  ];
+  function merge(target, patch) {
+    for (const [key, value] of Object.entries(patch)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        target[key] &&
+        typeof target[key] === "object" &&
+        !Array.isArray(target[key])
+      )
+        merge(target[key], value);
+      else target[key] = value;
+    }
+  }
+  function applySection(target, result) {
+    target.meta.unavailable = target.meta.unavailable || {};
+    for (const key of result.available || [])
+      delete target.meta.unavailable[key];
+    for (const [key, reason] of Object.entries(result.unavailable || {}))
+      target.meta.unavailable[key] = { status: "source_unavailable", reason };
+    merge(target, result.patch || {});
+  }
+  // One page's tables, on demand. A failure marks only that page's section.
+  async function loadViewSection(view) {
+    const p = payload;
+    if (!p || !SECTION_VIEWS.includes(view) || !permitted(view)) return;
+    if (
+      p.meta.detail === "shell" ||
+      p.meta.sourceStatus === "source_unavailable"
+    )
+      return;
+    const loaded = sections.get(p) || new Map();
+    sections.set(p, loaded);
+    if (loaded.has(view)) return;
+    loaded.set(view, null);
+    const id = generation;
+    let result;
+    try {
+      const selected = window.OCTA_RENDER.filters();
+      const q = filterQuery({
+        ...selected,
+        // Hidden filters are never applied (PRD): same rule as the page refetch.
+        casemix: ["conversion", "advised", "pipeline", "slm"].includes(view)
+          ? selected.casemix
+          : "All",
+      });
+      result = await request(api + "/section/" + view + "?" + q);
+      validate({ ...p, sectionCheck: result });
+    } catch (e) {
+      if (e.status === 401) return;
+      result = {
+        patch: {},
+        available: [],
+        unavailable: { ["section:" + view]: "Source not available" },
+      };
+    }
+    // The fuller payload may have replaced p while this read was in flight; it
+    // shares this table map, so apply to whichever payload is current.
+    if (id !== generation || sections.get(payload) !== loaded) return;
+    loaded.set(view, result);
+    applySection(payload, result);
+    if (activeView() === view)
+      await window.OCTA_RENDER(payload, { view }).catch(fail);
+  }
+  async function loadFullPayload(p) {
+    const filters = pendingFull.get(p);
+    if (!filters || p.meta.sourceStatus === "source_unavailable") return;
+    pendingFull.delete(p);
+    const id = generation;
+    try {
+      const q = filterQuery(filters);
+      q.set("detail", "full");
+      const full = validate(await request(api + "/payload?" + q));
+      if (id !== generation || payload !== p) return;
+      if (full.meta.sourceStatus === "source_unavailable") return;
+      // Tables already loaded for this selection stay valid for the fuller payload.
+      const loaded = sections.get(p);
+      if (loaded) {
+        sections.set(full, loaded);
+        for (const result of loaded.values())
+          if (result) applySection(full, result);
+      }
+      payload = full;
+      await window.OCTA_RENDER(full, { view: activeView() });
+    } catch (e) {
+      if (e.status !== 401) show("Trend history: source not available.");
+    }
+  }
   async function refetch(filters = {}) {
     const id = ++generation;
     controller?.abort();
@@ -218,16 +331,44 @@
       .querySelectorAll(".view")
       .forEach((v) => (v.style.visibility = "hidden"));
     try {
+      const q = filterQuery(filters);
+      q.set("detail", "core");
       const p = validate(
-        await request(api + "/payload?" + filterQuery(filters), {
+        await request(api + "/payload?" + q, {
           signal: controller.signal,
         }),
       );
       if (id !== generation) throw new DOMException("Superseded", "AbortError");
       payload = p;
-      show("");
+      pendingFull.set(p, filters);
+      show(
+        p.meta.sourceStatus === "source_unavailable"
+          ? "Source not available. Figures below are not confirmed zero counts."
+          : "",
+      );
       return p;
     } catch (e) {
+      if (e.name !== "AbortError" && e.status !== 401 && e.status !== 403) {
+        // One failing load must not take Settings and navigation with it.
+        try {
+          const q = filterQuery(filters);
+          q.set("detail", "shell");
+          const p = validate(
+            await request(api + "/payload?" + q, {
+              signal: controller.signal,
+            }),
+          );
+          if (id !== generation)
+            throw new DOMException("Superseded", "AbortError");
+          payload = p;
+          show(
+            "Source not available. Figures below are not confirmed zero counts.",
+          );
+          return p;
+        } catch (fallback) {
+          if (fallback.name === "AbortError") throw fallback;
+        }
+      }
       if (e.name !== "AbortError") {
         document.querySelectorAll(".view").forEach((v) => v.replaceChildren());
         fail(e);
@@ -358,7 +499,7 @@
       throw new Error(
         "Invalid pipeline age subset. No broader rows requested.",
       );
-    supported.push("ageSubset", "doctor", "department");
+    supported.push("ageSubset", "doctor", "department", "reasonGroup");
     if (
       Object.hasOwn(filters, "department") &&
       (typeof filters.department !== "string" ||
@@ -402,8 +543,10 @@
     )
       throw new Error("Drill kind unavailable");
     const filters = actionFilters(kind, scope);
-    if (!filterQuery(filters).has("unit"))
-      throw new Error("Choose one authorized unit for patient detail");
+    if (filters.department !== undefined && !filterQuery(filters).has("unit"))
+      throw new Error("Choose one authorized unit for department detail");
+    // "All units" is every unit in this user's scope; the server enforces it and
+    // audits the unit list. Each row names its unit.
     if (
       filters.department !== undefined &&
       !["pipeline", "olderOpen", "lost"].includes(kind)
@@ -440,6 +583,7 @@
         if (filters.doctor) q.set("doctor", filters.doctor);
         if (filters.department !== undefined)
           q.set("department", filters.department);
+        if (filters.reasonGroup) q.set("reasonGroup", filters.reasonGroup);
         q.set("page", String(pageNo));
         q.set("pageSize", "100");
         const r = await request(
@@ -502,7 +646,8 @@
           "td",
           Array.isArray(row)
             ? row[i]
-            : (row[typeof k === "string" ? k : k.key] ?? "—"),
+            : (row[typeof k === "string" ? k : k.key] ??
+                "Source not available"),
           tr,
         ),
       );
@@ -537,46 +682,81 @@
       if (!Array.isArray(r.units)) throw new Error("Doctor data unavailable");
       if (r.status === "source_unavailable")
         element("p", "Doctor data source unavailable", v);
+      const NA = "Source not available";
+      const percent = (m) =>
+        m?.value == null ? NA : Number(m.value).toFixed(1) + "%";
+      const count = (m) =>
+        m?.value == null ? NA : Number(m.value).toLocaleString("en-IN");
+      const card = (parent, label, value, note) => {
+        const c = element("div", null, parent, { className: "ucard neutral" });
+        element("div", label, c, { className: "u-lbl" });
+        element("div", value, c, { className: "u-val" });
+        if (note) element("div", note, c, { className: "u-sub" });
+        return c;
+      };
       for (const unit of r.units) {
         element("h3", unit.name, v);
-        for (const [id, metric] of Object.entries(unit.metrics || {})) {
-          const card = element("div", null, v, { className: "ucard neutral" });
-          element("div", id, card, { className: "u-lbl" });
-          if (id === "D4") {
-            element(
-              "div",
-              "Pipeline (0–89 days): " +
-                (metric.value?.volume ?? "Not available"),
-              card,
-            );
-            element("div", "90+ days source-open", card, {
-              className: "u-lbl",
-            });
-            element(
-              "div",
-              metric.value?.olderOpen == null
-                ? "Not available"
-                : String(metric.value.olderOpen),
-              card,
-              { className: "u-val" },
-            );
-            element("p", "Excluded from under-90 pipeline; not Lost", card);
-            // Other roles select a doctor by name, which the drill API does not accept.
-            if (me.profile.role === "doctor")
-              element("button", "View older open leads →", card, {
-                type: "button",
-                onclick: () =>
-                  drill("olderOpen", { unit: unit.name }).catch(fail),
-              });
-          } else
-            element(
-              "div",
-              metric.value == null ? "Not available" : String(metric.value),
-              card,
-              { className: "u-val" },
-            );
-          if (metric.reason) element("p", metric.reason, card);
-        }
+        const m = unit.metrics || {};
+        const grid = element("div", null, v, { className: "grid g-kpi" });
+        card(grid, "OP consults", count(m.D1), m.D1?.reason);
+        card(grid, "Advised", percent(m.D3), m.D3?.reason);
+        card(
+          grid,
+          r.base === "op" ? "OP to IP" : "Advised to IP",
+          percent(m.D2),
+          m.D2?.reason,
+        );
+        // PET hides where the hospital does not offer it (PRD Doctor page).
+        if (m.D9)
+          card(
+            grid,
+            r.base === "op" ? "OP to PET" : "Advised to PET",
+            percent(m.D9),
+            m.D9.reason,
+          );
+        card(
+          grid,
+          r.base === "op" ? "OP to CT" : "Advised to CT",
+          percent(m.D10),
+          m.D10?.reason,
+        );
+        card(
+          grid,
+          r.base === "op" ? "OP to MRI" : "Advised to MRI",
+          percent(m.D11),
+          m.D11?.reason,
+        );
+        card(
+          grid,
+          r.base === "op" ? "OP to Pharmacy" : "Advised to Pharmacy",
+          percent(m.D8),
+          m.D8?.reason,
+        );
+        card(grid, "Lost leads", count(m.D6), m.D6?.reason);
+        const pipelineCard = card(
+          grid,
+          "Open pipeline, as on today",
+          m.D4?.value?.volume == null ? NA : String(m.D4.value.volume),
+          m.D4?.reason,
+        );
+        element(
+          "div",
+          "90+ days source-open: " +
+            (m.D4?.value?.olderOpen == null
+              ? NA
+              : String(m.D4.value.olderOpen)),
+          pipelineCard,
+          { className: "u-sub" },
+        );
+        element("p", "Excluded from under-90 pipeline; not Lost", pipelineCard);
+        // Other roles select a doctor by name, which the drill API does not accept.
+        if (me.profile.role === "doctor")
+          element("button", "View older open leads →", pipelineCard, {
+            type: "button",
+            onclick: () => drill("olderOpen", { unit: unit.name }).catch(fail),
+          });
+        card(grid, "Procedure Mix", NA, m.D5?.reason);
+        card(grid, "How You Compare", NA, m.D7?.reason);
       }
     } catch (e) {
       v.replaceChildren();
@@ -946,9 +1126,10 @@
         return;
       }
       current = view;
-      return view === "doctor"
-        ? doctor(options?.name, options)
-        : original(view, options);
+      if (view === "doctor") return doctor(options?.name, options);
+      const result = original(view, options);
+      void loadViewSection(view);
+      return result;
     };
     window.navTo = (v) => {
       if (!permitted(v)) return window.go(v, { noPush: true });
@@ -971,18 +1152,34 @@
     );
     window.openStaleDrill = (unit) =>
       drill("pipeline", { unit, ageSubset: "stale" }).catch(fail);
+    // Every modal key resolves: a patient list where the server has one, and a
+    // plain unavailable message where the source is not validated. A key never
+    // silently opens a broader list.
+    const MODAL_SOURCE_GAPS = {
+      leadsource: "Lead source",
+      oppleak: "OPP leakage",
+    };
     window.openModal = (key) => {
       const kind = {
         reconcile: "recon",
+        capnotbilled: "recon",
+        billednotcap: "recon",
         leadlost: "lost",
         slmcalls: "calls",
+        notattempted: "calls",
         slmconv: "converted",
         pipefull: "pipeline",
       }[key];
-      return drill(
-        kind || "recon",
-        kind ? {} : { unsupportedSelection: key || "Unknown selection" },
-      ).catch(fail);
+      if (kind) return drill(kind).catch(fail);
+      if (key === "movehosp")
+        return drill("lost", { reasonGroup: "Move to Another Hospital" }).catch(
+          fail,
+        );
+      if (key === "stalehot")
+        return drill("pipeline", { ageSubset: "stale" }).catch(fail);
+      const d = modal(MODAL_SOURCE_GAPS[key] || "Patient detail");
+      element("p", "Source not available", d);
+      return Promise.resolve();
     };
     [
       "emailOwner",
@@ -1062,7 +1259,7 @@
         });
       });
       hooks();
-      const landing = viewName(me.landing);
+      const landing = landingView(me.landing);
       current = landing;
       await window.OCTA_RENDER(payload, {
         persona: persona(),
@@ -1073,9 +1270,12 @@
       if (landing === "doctor") await doctor();
       document.querySelectorAll(".nav-btn").forEach((b) => {
         const v =
+          b.dataset.view ||
           b.dataset.v ||
           b.getAttribute("onclick")?.match(/['"]([^'"]+)['"]/)?.[1];
-        b.hidden = !permitted(v);
+        // Leadership has no tab row and reaches pages by drilling (PRD); Reports
+        // has no drill route yet, so it stays on the row until the UI adds one.
+        b.hidden = !permitted(v) || (me.tabRow === false && v !== "reports");
       });
       const brand = document.querySelector(".mh-brand span");
       if (brand) brand.textContent = payload.scope.homeUnit;
@@ -1368,6 +1568,7 @@
     dialog.showModal();
   }
   document.addEventListener("octa:rendered", () => {
+    if (payload && pendingFull.has(payload)) void loadFullPayload(payload);
     const root = document.getElementById("view-reports");
     if (
       root &&

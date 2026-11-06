@@ -218,7 +218,8 @@ it("takes persisted configuration through the scoped payload to the actual rende
     COMPLIANCE_TARGET: null,
   });
   expect(p.config.statusBands).toEqual({ on: null, watch: null });
-  expect(p.scope.units[0].services).toEqual([]);
+  // Capability is governed configuration, separate from target approval.
+  expect(p.scope.units[0].services).toEqual(["LINAC"]);
   expect(JSON.stringify(p)).not.toContain("PRIVATE_UNKNOWN");
   const { document, context, evaluate } = renderPayload(p);
   const html = document.getElementById("view-command").innerHTML;

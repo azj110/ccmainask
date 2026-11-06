@@ -174,9 +174,7 @@ it.each([
   expect(p.config.targetApproved).toBe(false);
   expect(p.meta.unavailable.targets.status).toBe("source_unavailable");
   expect(p.meta.sourceStatus).toBe(
-    ["slm", "reports", "doctor"].includes(page)
-      ? "source_unavailable"
-      : "partial",
+    page === "doctor" ? "source_unavailable" : "partial",
   );
 });
 
@@ -379,17 +377,18 @@ it.each(["compliance", "conversion", "pipeline", "advised", "slm", "reports"])(
     const response = await get("payload?base=advised");
     expect(response.status).toBe(200);
     const view = await render(response.body, page);
-    if (["slm", "reports"].includes(page))
-      expect(view.textContent).toMatch(/unavailable/i);
-    else
-      expect(view.innerHTML).toContain(
-        page === "pipeline"
-          ? "Pipeline Volume"
-          : page === "compliance"
-            ? "OPD Billed"
-            : page === "advised"
-              ? "Doctor Advices Report"
-              : "Conversion",
-      );
+    expect(view.innerHTML).toContain(
+      page === "pipeline"
+        ? "Pipeline Volume"
+        : page === "compliance"
+          ? "OPD Billed"
+          : page === "advised"
+            ? "Service-Level Advisory"
+            : page === "slm"
+              ? "Output Metrics"
+              : page === "reports"
+                ? "Flash Report"
+                : "Conversion",
+    );
   },
 );

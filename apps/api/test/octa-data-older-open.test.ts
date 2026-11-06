@@ -126,7 +126,9 @@ it("executes emitted age/status predicates on synthetic day 89/90/91, future and
           `${datePredicate} AND admission=1 AND "admission converted"=0 AND "admission lost"=0`,
         ),
       ).toEqual(expected);
-      expect(result.rows).toEqual([{ name: null, uhid: null, bucket: null }]);
+      expect(result.rows).toMatchObject([
+        { name: null, uhid: null, bucket: null },
+      ]);
     }
   } finally {
     db.close();

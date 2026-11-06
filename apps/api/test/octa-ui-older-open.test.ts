@@ -335,11 +335,12 @@ it.each([17, 0, null])(
     const view = document.getElementById("view-doctor")!;
     expect(view.textContent).toContain("90+ days source-open");
     expect(view.textContent).not.toContain("[object Object]");
-    expect(view.textContent).toContain("Pipeline (0–89 days): 3");
+    expect(view.textContent).toContain("Open pipeline, as on today");
+    expect(view.textContent).not.toMatch(/\bD\d+\b/);
     const card = view
       .querySelectorAll(".ucard")
       .find((c) => c.textContent.includes("90+ days source-open"))!;
-    expect(card.textContent).toContain(String(count ?? "Not available"));
+    expect(card.textContent).toContain(String(count ?? "Source not available"));
     await card.querySelector("button")!.onclick!();
     expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/olderOpen");
     expect(calls.at(-1)!.searchParams.get("unit")).toBeTruthy();
@@ -352,7 +353,7 @@ it("keeps day 90 out of operational age bands", async () => {
   expect(context.ncAgeBucket(90)).toBe("Not available");
 });
 
-it("rejects all-unit detail and preserves filters after selecting one unit", async () => {
+it("requests all-unit detail without naming a unit and preserves filters after selecting one", async () => {
   const { context, calls } = await boot();
   runInContext(
     "renderPayload.selectedUnit='All units'; gstate.dateFrom='2026-11-01'; gstate.dateTo='2026-11-02'; gstate.payor='All'; gstate.casemix='Surgical'; BASIS='op'",
@@ -360,7 +361,8 @@ it("rejects all-unit detail and preserves filters after selecting one unit", asy
   );
   const before = calls.length;
   await context.openOlderOpen();
-  expect(calls).toHaveLength(before);
+  expect(calls).toHaveLength(before + 1);
+  expect(calls.at(-1)!.searchParams.has("unit")).toBe(false);
   runInContext("renderPayload.selectedUnit=P.scope.units[0].name", context);
   await context.openOlderOpen();
   const q = calls.at(-1)!.searchParams;
