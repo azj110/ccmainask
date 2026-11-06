@@ -7,6 +7,8 @@ import {
   headlineCtes,
   headlineVisitJoin,
   LABEL_FIELDS,
+  FEED_ABSENT_BLOCKER,
+  headlineCaveats,
   LABEL_PROFILE,
   LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
@@ -271,6 +273,29 @@ const LEAD_PAGE_METRICS = [
   "U10",
   "G9",
   "U11",
+];
+/** Lead facts and metrics read from the report window, not the undated pipeline snapshot. */
+const WINDOW_LEAD_FACTS = [
+  "leadCaptured",
+  "advised",
+  "admitted",
+  "lost",
+  "agedOut",
+  "medical",
+  "surgical",
+];
+const WINDOW_LEAD_METRICS = [
+  "C5",
+  "U5",
+  "D3",
+  "C7",
+  "U8",
+  "D6",
+  "C9",
+  "U10",
+  "G9",
+  "U11",
+  "U12",
 ];
 
 const SERVICES = [
@@ -935,6 +960,16 @@ export function createMetricsLoader(source: AggregateSource) {
         for (const k of Object.keys(facts))
           if (k.startsWith("pipeline") || LEAD_PAGE_FACTS.includes(k))
             facts[k] = null;
+      // Nothing loaded for this unit and window is not a zero. The pipeline is an undated snapshot, so stays.
+      // A selected doctor with no rows is a real zero, so this reads only the unit as a whole.
+      const feedAbsent =
+        !filter.doctor &&
+        [
+          "headline_op_rows",
+          "headline_admission_rows",
+          "headline_capture_rows",
+          "captured",
+        ].every((k) => number(row, k) === 0);
       if (facts.conversionBilled === null && unit.key !== "banjara")
         facts.conversionBilled = facts.billed;
       // PBI's SUM(arpd1) adds nothing for a blank price. Keep that total; the unpriced count travels with
@@ -960,8 +995,9 @@ export function createMetricsLoader(source: AggregateSource) {
         ),
       );
       // C2/U2 are the PBI card: same page filters as the G1 numerator, so they reconcile with it.
-      const volumeBlocker =
-        labels === "unmapped"
+      const volumeBlocker = feedAbsent
+        ? FEED_ABSENT_BLOCKER
+        : labels === "unmapped"
           ? labelBlocker
           : failed.has("headline")
             ? QUERY_FAILED
@@ -984,7 +1020,11 @@ export function createMetricsLoader(source: AggregateSource) {
       const headline = headlineReady
         ? rate(number(row, "headline_admitted"), number(row, "headline_billed"))
         : unavailable(
-            labels === "unmapped" ? labelBlocker : headlineBlocker,
+            feedAbsent
+              ? FEED_ABSENT_BLOCKER
+              : labels === "unmapped"
+                ? labelBlocker
+                : headlineBlocker,
             "unavailable",
           );
       set(
@@ -996,13 +1036,18 @@ export function createMetricsLoader(source: AggregateSource) {
       // Owner decision: conflicting care.doc mappings are counted and reported, not a blocker.
       // An ER admission whose attribution rests on one stays out of the numerator.
       const conflicts = facts.headlineConflicts ?? 0;
-      if (conflicts > 0)
+      const headlineNote = [
+        ...(conflicts > 0
+          ? [
+              `${conflicts} rows rest on conflicting care.doc mappings and are not counted as eligible admissions`,
+            ]
+          : []),
+        ...headlineCaveats(unit.key, filter.from),
+      ].join(". ");
+      if (headlineNote)
         for (const id of ["G1", "C1", "U1", "D2", "C2", "U2"])
           if (metrics[id].status === "available" && filter.base === "op")
-            metrics[id] = {
-              ...metrics[id],
-              note: `${conflicts} rows rest on conflicting care.doc mappings and are not counted as eligible admissions`,
-            };
+            metrics[id] = { ...metrics[id], note: headlineNote };
       metrics.D3 = rate(facts.advised, facts.leadCaptured);
       set(["C7", "U8", "D6"], fact("lost"));
       set(["C8", "U9"], fact("revenueL"));
@@ -1262,11 +1307,8 @@ export function createMetricsLoader(source: AggregateSource) {
         unavailable("Special view dropped by D-36", "dropped"),
       );
       metrics.X4 =
-        conflicts > 0 && headline.status === "available"
-          ? {
-              ...headline,
-              note: `${conflicts} rows rest on conflicting care.doc mappings and are not counted as eligible admissions`,
-            }
+        headlineNote && headline.status === "available"
+          ? { ...headline, note: headlineNote }
           : headline;
       if (labelsBlockLeads) {
         const blocked = unavailable(labelBlocker, "unavailable");
@@ -1274,6 +1316,18 @@ export function createMetricsLoader(source: AggregateSource) {
         set(["U12"], blocked);
         if (filter.base === "advised")
           set(["G1", "C1", "U1", "D2", "G8", "C11"], blocked);
+      }
+      if (feedAbsent) {
+        for (const k of WINDOW_LEAD_FACTS) facts[k] = null;
+        set(
+          [
+            ...WINDOW_LEAD_METRICS,
+            ...(filter.base === "advised"
+              ? ["G1", "C1", "U1", "D2", "G8", "C11"]
+              : []),
+          ],
+          unavailable(FEED_ABSENT_BLOCKER, "unavailable"),
+        );
       }
       if (filter.casemix !== "All") {
         set(

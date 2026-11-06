@@ -24,16 +24,26 @@ export const EXCLUDED_SPECIALTIES = [
   "Radiation Oncology",
   "Emergency And Acute Care",
 ] as const;
-const excluded = EXCLUDED_SPECIALTIES.map((s) => `'${s.toLowerCase()}'`).join(
-  ",",
-);
+// Same specialty under another label, per the mapping sheet Ritesh Mittal signed off (ClickUp 86bc0v3zp,
+// Specialty Mapping.xlsx: BBSR2 DIABETOLOGY -> Endocrinology). Only Bhubaneswar has this label.
+export const EXCLUDED_LABEL_ALIASES = ["diabetology"] as const;
+const quoted = (labels: readonly string[]) =>
+  labels.map((s) => `'${s.toLowerCase()}'`).join(",");
+const excluded = quoted([...EXCLUDED_SPECIALTIES, ...EXCLUDED_LABEL_ALIASES]);
+
+// Reviewed labels that stay in the cohort. The same sheet keeps Medical and Haemato Oncology as their
+// own lines, neither maps to an excluded name, and PBI's list leaves both in at Hitech.
+export const RETAINED_LABELS = [
+  "medical oncology",
+  "haemato oncology",
+] as const;
 
 // Owner decision: same formulas for all units. But labels differ per unit, and a label the exact
 // NOT IN cannot see would silently not be excluded, so each unit must prove its vocabulary from
 // care.doc: it has labels, at least one is an exact excluded name, and none merely resembles one.
 // Surgical Oncology is deliberately not a variant: PBI's list does not exclude it at Hitech.
 const LABEL_VARIANT =
-  "anaesth|anesth|dental|dentist|dermat|endocrin|nuclear|ophthal|physio|psychiat|emergency|haemat|hemat|radiation|radiother|medical oncology|^oncology$";
+  "anaesth|anesth|dental|dentist|dermat|diabet|endocrin|nuclear|ophthal|physio|psychiat|emergency|haemat|hemat|radiation|radiother|^oncology$";
 export const LABEL_FIELDS = [
   "headline_label_mapped",
   "headline_label_excluded",
@@ -119,7 +129,7 @@ export const LEAD_PAGE_DOCTORS = `lead_doc AS (${LEAD_DOC_SELECT})`;
 
 // One row per doc unit with labels; a unit without any keeps zero counts, read as unmapped.
 export const LABEL_PROFILE = `label_rows AS (SELECT DISTINCT LOWER(TRIM(unit)) doc_unit,LOWER(bi_doc) lbl FROM care.doc),
- label_profile AS (SELECT doc_unit,COUNT(lbl) headline_label_mapped,COUNT(CASE WHEN lbl IN (${excluded}) THEN 1 END) headline_label_excluded,COUNT(CASE WHEN lbl NOT IN (${excluded}) AND REGEXP_INSTR(lbl,'${LABEL_VARIANT}')>0 THEN 1 END) headline_label_variant FROM label_rows GROUP BY doc_unit)`;
+ label_profile AS (SELECT doc_unit,COUNT(lbl) headline_label_mapped,COUNT(CASE WHEN lbl IN (${excluded}) THEN 1 END) headline_label_excluded,COUNT(CASE WHEN lbl NOT IN (${excluded},${quoted(RETAINED_LABELS)}) AND REGEXP_INSTR(lbl,'${LABEL_VARIANT}')>0 THEN 1 END) headline_label_variant FROM label_rows GROUP BY doc_unit)`;
 
 // Duplicate identical mappings are harmless; no mapping or an all-null value is a blank, as in PBI.
 // Conflicts could not refresh in PBI (one-side key / LOOKUPVALUE error), so they stay a blocker:
@@ -179,3 +189,37 @@ export function headlineCtes(admissions: string): string {
 
 export const HEADLINE_MAPPING_BLOCKER =
   "Power BI exclusions recovered; care.doc op_doc→bi_doc (PBI department_bi) and octa_doc→op_doc / octa_dep→op_dep mappings or source coverage unavailable";
+export const FEED_ABSENT_BLOCKER =
+  "No OP, admission or captured-lead rows for this unit in the selected period";
+
+// First captured-lead date per unit, care.captured_leads_summary, profiled 2026-11-07. Earlier dates
+// are not in the feed, so an ER admission within 45 days of this date has only a part of its lookback.
+const CAPTURED_FEED_START: Record<string, string> = {
+  hitech: "2025-11-06",
+  nampally: "2025-12-01",
+  banjara: "2026-05-22",
+  musheerabad: "2026-05-28",
+  malakpet: "2026-05-29",
+  indore: "2026-08-17",
+  raipur: "2026-08-21",
+  "vizag-ramnagar": "2026-08-24",
+  "vizag-healthcity": "2026-08-24",
+  bhubaneswar: "2026-08-29",
+};
+const DAY_MS = 86_400_000;
+/** Facts a reader needs to weigh this unit's headline. They qualify the number; they do not block it. */
+export function headlineCaveats(unitKey: string, from: string): string[] {
+  const caveats: string[] = [];
+  const start = CAPTURED_FEED_START[unitKey];
+  if (start && Date.parse(from) - 45 * DAY_MS < Date.parse(start))
+    caveats.push(
+      `Captured leads start ${start}, so the 45-day ER lookback is partial and ER conversions may be undercounted`,
+    );
+  // Profiled March and September 2026: 514 of 518 September ER admissions are booked under Emergency
+  // And Acute Care, which is excluded, and those doctors never match an OP visit.
+  if (unitKey === "nampally")
+    caveats.push(
+      "Nampally books ER admissions under Emergency And Acute Care, so almost none count as OP conversions",
+    );
+  return caveats;
+}

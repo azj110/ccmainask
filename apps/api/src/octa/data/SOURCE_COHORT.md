@@ -42,7 +42,7 @@ CALL care.refresh_captured_leads_summary();
 
 ## Conservative availability / remaining blockers
 
-- Only Hitech is enabled by this recovered source profile. Other units explicitly remain unavailable pending their source transformation/doctor/specialty profiles. COPC authorization and existing conversion rollup are unchanged.
+- **Superseded 2026-11-07, see "All-unit enablement" below:** the owner reports all 11 units have Power BI and wants them at once, on Hitech's rule set. COPC authorization and existing conversion rollup are unchanged.
 - Conflicting/null LOOKUPVALUE outputs are unknown, never arbitrary MAX, but count rather than block (owner decision above). Unmapped contributing OP/admission doctors, uncertain ER attribution or malformed nonblank numeric captured UHIDs suppress the headline. A proven matching OP row wins over an additional unknown candidate.
 - Empty OP/admission/lookback populations cannot prove a valid zero-feed day: headline is unavailable. Positive feed-presence counters plus complete attribution allow a genuine zero eligible numerator. This is **presence evidence, not a feed-completion watermark**. Partially loaded days cannot be detected without approved completion metadata; that remains a release blocker.
 - F2 is implemented; see Payor below. F3 and C9/U10 remain unchanged/provisional. Medical/Surgical cannot silently filter an OP/HIS denominator.
@@ -54,6 +54,33 @@ CALL care.refresh_captured_leads_summary();
 `octa-data-cohort.test.ts` executes emitted SQL over synthetic SQLite rows (casts/date syntax adapted), covering 45/46 days, same-day timestamps, future visits, doctor/specialty mismatch, emergency casing, cross-unit exclusion, unknown/nonunique mappings, physical/model column lineage, emergency department rename, numeric UHID and all 11 exclusions. Aggregate injection separates absent source from a valid zero, preserves raw volumes and advised base.
 
 `octa-data-period-sql.test.ts` executes full emitted current/grouped SQL, compares all 16 history windows with independent single-window runs, and retains the eight-versus-68-call assertion. Existing authorization/routes/drill tests remain regression gates. SQLite and injected-source evidence do **not** establish Redshift execution or live PBI parity. No source records, credentials, mail, AWS changes, deployment or push used.
+
+## All-unit enablement (2026-11-07)
+
+Same rule set as Hitech: 11 exclusions, 45-day ER lookback, doctor mapping lineage. **No number here is verified: the Power BI check is outstanding, and only Hitech has PBIP evidence in this repo.**
+
+The gate was never unmapped doctors. It was the label-variant check: `medical oncology` matched the variant pattern in every unit but Musheerabad, which has no such doctor, and Hitech, which is exempt. Doctor mapping is near complete: 80 of 88,407 September OP rows and 14 of 12,193 admission rows have no `care.doc` key.
+
+Evidence, ClickUp, read as data:
+
+- `Specialty Mapping.xlsx` on [Department Master Table Mapping](https://app.clickup.com/t/86bc0v3zp): 307 rows, unit and department to mapping name, all 11 units, no patient data. Ritesh Mittal attached it with "this is done".
+- `specialty_mapping_ritesh_final (1).xlsx` on [Common Department Mapping Sheet](https://app.clickup.com/t/86bc6v11v): the five Hyderabad units only, same byte size as the file attached before Ritesh's review. It is the one titled approved. Neither sheet contradicts what is used here, but which one is authoritative is unconfirmed.
+
+Decisions from them:
+
+- **Retained, `RETAINED_LABELS`:** Medical Oncology and Haemato Oncology. Neither sheet maps them to an excluded name, the five-unit sheet keeps Medical Oncology as its own line, and PBI's list leaves both in at Hitech. That sheet also says Medical Oncology conversion reflects daycare chemo, so this inflates comparison: an owner question, and it would change Hitech too.
+- **Excluded alias, `EXCLUDED_LABEL_ALIASES`:** `diabetology`, per the sheet's BBSR2 DIABETOLOGY to Endocrinology. Bhubaneswar only. 246 September OP rows.
+- **Still a variant:** `haematology`. One Bhubaneswar doctor, on neither sheet, could be either the excluded Oncology/Haematology or a retained label. No OP or admission rows in any month, so the answer does not change any current number, but it stays a question.
+
+Structure differences that do not block, and are noted on the metric (`headlineCaveats`):
+
+- **Captured feed start:** the feeds begin at different dates, so a window within 45 days of the start has a partial ER lookback, which undercounts. This covers all of September for Indore, Raipur, both Vizag units and Bhubaneswar.
+- **Nampally:** 514 of 518 September ER admissions are booked under Emergency And Acute Care, which is excluded. The ER branch therefore adds almost nothing, unlike Hitech: 9 of 518 matched in September, 0 of 280 in March. The five-unit sheet separately warns Nampally's extract filters differently.
+- **Malakpet:** `octa_dep` has older labels, such as `gynaecology`, while captured rows carry `obstetrics and gynaecology`, so 787 of 3,803 September leads have no department mapping. They fail the ER match like any blank. At most 8 September admissions are affected. Not guessed: `care.doc` needs its owner.
+
+A window with no OP, admission and captured rows now says so (`FEED_ABSENT_BLOCKER`) rather than a mapping reason or a zero. In March 2026 only Hitech and Nampally have rows. First OP dates: Banjara and COPC 2026-05-21; Malakpet and Musheerabad 05-28; Vizag Health City 08-07; Indore 08-17; Vizag Ramnagar 08-18; Raipur 08-21; Bhubaneswar 08-29. Raw volume and revenue (C3, U3, D1, C8, U9) still read 0 in such a window, unchanged.
+
+This supersedes the unit statuses in the 2026-11-02 table below. Its evidence statements remain true.
 
 ## Bounded eleven-unit reinspection (2026-11-02)
 
