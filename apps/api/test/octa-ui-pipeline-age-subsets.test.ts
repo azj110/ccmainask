@@ -303,7 +303,7 @@ it("transports league stale scope and keeps its CSV identical", async () => {
   const button = document
     .getElementById("octa-dialog")!
     .querySelectorAll("button")
-    .find((b) => b.textContent.startsWith("Download CSV"))!;
+    .find((b) => b.textContent.startsWith("Download Excel"))!;
   await button.onclick!();
   expect(exports.at(-1)).toMatchObject({
     kind: "pipeline",
@@ -312,7 +312,7 @@ it("transports league stale scope and keeps its CSV identical", async () => {
     base: "op",
     from: "2026-11-01",
     to: "2026-11-02",
-    patientDetail: false,
+    format: "xlsx",
   });
 });
 
@@ -396,7 +396,7 @@ it.each(["stale", "0-14", "15-30", "31-60", "61-89", "over30"])(
     });
     await dialog
       .querySelectorAll("button")
-      .find((b) => b.textContent.startsWith("Download CSV"))!.onclick!();
+      .find((b) => b.textContent.startsWith("Download Excel"))!.onclick!();
     expect(exports.at(-1)).toMatchObject({
       ageSubset,
       doctor: "Synthetic Doctor",

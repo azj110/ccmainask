@@ -62,7 +62,10 @@
       if (raw) {
         const detail = await r.json().catch(() => ({}));
         if (typeof detail.error === "string")
-          e.message = "CSV export failed: " + detail.error;
+          e.message =
+            "Download failed: " +
+            detail.error +
+            (typeof detail.reason === "string" ? ": " + detail.reason : "");
       }
       throw e;
     }
@@ -563,7 +566,7 @@
       ["pipeline", "olderOpen", "lost"].includes(kind)
     ) {
       const exportStatus = element("p", "", d, { role: "alert" });
-      element("button", "Download CSV (identifiers masked)", d, {
+      element("button", "Download Excel", d, {
         type: "button",
         onclick: () =>
           exportView(kind, filters).catch((e) => {
@@ -907,34 +910,48 @@
       }
     };
   }
-  async function exportView(kind, scope = {}) {
+  const EXPORT_KINDS = [
+    "pipeline",
+    "olderOpen",
+    "lost",
+    "recon",
+    "neverCalled",
+    "calls",
+    "converted",
+    "conversion",
+    "flash",
+    "mom",
+    "opportunity",
+    "custom",
+  ];
+  async function exportView(kind, scope = {}, format = "xlsx") {
     if (!me.profile.exportAndEmail || me.profile.role === "doctor")
       throw new Error("Export is not authorized");
-    if (!["pipeline", "olderOpen", "lost"].includes(kind))
-      throw new Error(
-        "Download unavailable for this dataset/format. XLSX and PDF are not supported.",
-      );
+    if (!EXPORT_KINDS.includes(kind) || (format === "pdf" && kind !== "custom"))
+      throw new Error("Download unavailable for this dataset/format.");
     const filters = actionFilters(kind, scope);
     const q = filterQuery(filters);
-    if (!q.has("unit"))
-      throw new Error("Choose one authorized unit for CSV export");
+    if (filters.department !== undefined && !q.has("unit"))
+      throw new Error("Choose one authorized unit for department export");
     const body = {
-      format: "csv",
+      format,
       kind,
-      unitKey: q.get("unit"),
+      // "All units" is every unit in this user's scope; the server re-checks each.
+      ...(q.has("unit")
+        ? { unitKey: q.get("unit") }
+        : { unitKeys: me.units.map((u) => u.key) }),
       from: q.get("from"),
       to: q.get("to"),
       payor: q.get("payor") || "All",
       casemix: q.get("casemix") || "All",
       base: q.get("base"),
-      patientDetail: false,
       ...(filters.doctor ? { doctor: filters.doctor } : {}),
       ...(filters.ageSubset ? { ageSubset: filters.ageSubset } : {}),
       ...(filters.department !== undefined
         ? { department: filters.department }
         : {}),
     };
-    show("Preparing server CSV…");
+    show("Preparing download…");
     const r = await request(
       api + "/actions/export",
       {
@@ -946,13 +963,15 @@
     const status = r.headers.get("X-Export-Source-Status"),
       consistency = r.headers.get("X-Export-Consistency");
     if (
-      !r.headers.get("Content-Type")?.startsWith("text/csv") ||
+      !r.headers
+        .get("Content-Type")
+        ?.includes(format === "pdf" ? "application/pdf" : "spreadsheetml") ||
       !["available", "partial"].includes(status) ||
       r.headers.get("X-Export-Pagination") !== "complete" ||
       !consistency?.trim()
     )
       throw new Error(
-        "CSV unavailable: missing or unsupported source consistency metadata",
+        "Download unavailable: missing or unsupported source consistency metadata",
       );
     const warning =
       (status === "partial"
@@ -966,14 +985,15 @@
         : "Server consistency: " +
           consistency +
           ". Snapshot isolation and source feed completeness are not verified by this UI. ") +
-      "Patient identifiers are masked. " +
       (kind === "lost"
         ? "Dates filter consultation dates, not loss-event dates."
-        : "Current source-open cohort (" +
-          (kind === "pipeline" ? "0–89" : "90+") +
-          " days); report dates are not applied, including dates in the filename.");
+        : ["pipeline", "olderOpen"].includes(kind)
+          ? "Current source-open cohort (" +
+            (kind === "pipeline" ? "0–89" : "90+") +
+            " days); report dates are not applied, including dates in the filename."
+          : "");
     show(warning);
-    if (!window.confirm(warning + "\nDownload CSV?")) return;
+    if (!window.confirm(warning + "\nDownload?")) return;
     const url = URL.createObjectURL(await r.blob());
     const a = element("a", null, document.body, {
       href: url,
@@ -981,12 +1001,13 @@
         "octa-" +
         kind +
         "-" +
-        body.unitKey +
+        (body.unitKey ?? "all-units") +
         "-" +
         body.from +
         "-" +
         body.to +
-        ".csv",
+        "." +
+        format,
     });
     try {
       a.click();
@@ -994,6 +1015,165 @@
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
+  }
+  // Draft from the server, the user edits, each recipient is one request (README composer contract).
+  async function composeAction(action, options = {}) {
+    if (!me.profile.exportAndEmail)
+      throw new Error("Messaging is not authorized");
+    const view = activeView();
+    if (!permitted(view)) throw new Error("This page is not authorized");
+    const key = unitKey();
+    const page = view === "command" ? "command-center" : view;
+    let selection;
+    if (options.kind) {
+      const filters = actionFilters(options.kind, options.scope || {});
+      const q = filterQuery(filters);
+      selection = {
+        kind: options.kind,
+        filters: {
+          from: q.get("from"),
+          to: q.get("to"),
+          payor: q.get("payor") || "All",
+          casemix: q.get("casemix") || "All",
+          base: q.get("base"),
+          ...(filters.doctor ? { doctor: filters.doctor } : {}),
+          ...(filters.department !== undefined
+            ? { department: filters.department }
+            : {}),
+          ...(filters.ageSubset ? { ageSubset: filters.ageSubset } : {}),
+        },
+      };
+    }
+    const r = await request(api + "/actions/compose", {
+      method: "POST",
+      body: JSON.stringify({
+        action,
+        unitKey: key,
+        page,
+        ...(selection ? { selection } : {}),
+        ...(options.recipients?.length
+          ? { recipients: options.recipients }
+          : {}),
+        ...(options.metric ? { metric: options.metric } : {}),
+      }),
+    });
+    const d = modal("Email");
+    element("p", "From: " + r.from, d);
+    if (r.summary?.rowCount != null)
+      element(
+        "p",
+        r.summary.rowCount + " records. Full list attached as Excel.",
+        d,
+      );
+    if (r.missing?.length) {
+      const list = element("ul", null, d);
+      r.missing.forEach((m) => element("li", m.name + ": " + m.reason, list));
+    }
+    if (r.blocked) {
+      element("p", "Nothing can be sent until the names above are fixed.", d);
+      return;
+    }
+    const editor = (draft, heading, pick) => {
+      const f = element("form", null, d);
+      element("h3", heading, f);
+      const toUserId = pick?.(f);
+      const subject = element("input", null, element("label", "Subject", f), {
+        value: draft.subject,
+      });
+      const text = element("textarea", null, element("label", "Message", f), {
+        value: draft.body,
+      });
+      const press = element("button", "Send", f, { type: "submit" });
+      const status = element("p", "", f);
+      status.setAttribute("role", "status");
+      f.onsubmit = async (event) => {
+        event.preventDefault();
+        if (press.disabled) return;
+        const chosen = toUserId ? toUserId() : undefined;
+        if (toUserId && !chosen) {
+          status.textContent = "Choose a recipient.";
+          return;
+        }
+        press.disabled = true;
+        const send = {
+          ...draft,
+          ...(chosen ? { toUserId: chosen } : {}),
+          subject: subject.value,
+          body: text.value,
+        };
+        // A follow-up keeps its requestId: a replay answers 409 and never resends.
+        const endpoint = draft.requestId
+          ? "/actions/followup"
+          : "/actions/email";
+        try {
+          const result = await request(api + endpoint, {
+            method: "POST",
+            body: JSON.stringify(send),
+          });
+          const outcome =
+            result.results?.[0]?.status ?? result.deliveryStatus ?? "sent";
+          status.textContent =
+            outcome === "sent"
+              ? "Sent."
+              : outcome === "failed"
+                ? "Not sent. You can press Send again."
+                : "Delivery could not be confirmed. Do not resend.";
+          press.disabled = outcome === "sent" || outcome !== "failed";
+        } catch (e) {
+          if (e.status === 422) {
+            status.textContent =
+              "Recipient has no email on file. Nothing was sent.";
+            press.disabled = false;
+          } else if (e.status === 409) {
+            status.textContent = "Already recorded. Not sent again.";
+          } else if (e.status === 502) {
+            status.textContent =
+              "Delivery could not be confirmed. Do not resend.";
+          } else {
+            status.textContent = "Not sent: " + e.message;
+            press.disabled = false;
+          }
+        }
+      };
+    };
+    (r.messages || []).forEach((m) =>
+      editor(
+        m.send,
+        "To: " +
+          m.recipient.displayName +
+          (m.rowCount == null ? "" : " · " + m.rowCount + " records"),
+      ),
+    );
+    // List actions: the sender picks To from the staff list.
+    if (!r.messages?.length)
+      editor(r.draft, "To", (f) => {
+        const search = element(
+          "input",
+          null,
+          element("label", "Find staff", f),
+        );
+        const select = element("select", null, f);
+        select.setAttribute("aria-label", "Recipient");
+        const load = async () => {
+          const q = new URLSearchParams({ unitKey: key });
+          if (search.value.trim()) q.set("q", search.value.trim());
+          const found = await request(api + "/recipients?" + q);
+          select.replaceChildren();
+          element("option", "Choose a recipient", select, { value: "" });
+          (found.recipients || []).forEach((p) =>
+            element(
+              "option",
+              (p.displayName ?? p.name ?? p.userId) +
+                (p.email ? "" : " (no email on file)"),
+              select,
+              { value: p.userId, disabled: !p.email },
+            ),
+          );
+        };
+        search.onchange = () => load().catch(fail);
+        load().catch(fail);
+        return () => select.value;
+      });
   }
   async function reports() {
     const d = modal("Saved / shared reports"),
@@ -1181,24 +1361,34 @@
       element("p", "Source not available", d);
       return Promise.resolve();
     };
-    [
-      "emailOwner",
-      "emailComplianceSLM",
-      "workNowStale",
-      "emailReconList",
-      "emailLostList",
-      "emailMissedCaptures",
-      "emailAdvDoctor",
-      "emailNeverCalled",
-      "testException",
-      "emailStaleList",
-      "emailAllHco",
-      "emailHcoDirect",
-    ].forEach(
-      (fn) =>
-        (window[fn] = () =>
-          compose("", "OCTA action — " + activeView(), "").catch(fail)),
+    const actions = {
+      emailOwner: (metric) => ["metricOwner", { metric }],
+      emailComplianceSLM: () => ["alertDepartment", {}],
+      workNowStale: () => [
+        "workNow",
+        { kind: "pipeline", scope: { ageSubset: "stale" } },
+      ],
+      emailStaleList: () => [
+        "workNow",
+        { kind: "pipeline", scope: { ageSubset: "stale" } },
+      ],
+      emailReconList: () => ["reconList", { kind: "recon" }],
+      emailLostList: () => ["lostList", { kind: "lost" }],
+      emailMissedCaptures: () => ["rowEmail", {}],
+      emailAdvDoctor: () => ["rowEmail", {}],
+      emailNeverCalled: () => ["rowEmail", { kind: "neverCalled" }],
+      emailAllHco: () => ["hco", {}],
+      emailHcoDirect: () => ["hco", {}],
+    };
+    Object.entries(actions).forEach(
+      ([fn, plan]) =>
+        (window[fn] = (argument) =>
+          composeAction(
+            ...plan(typeof argument === "string" ? argument : undefined),
+          ).catch(fail)),
     );
+    window.testException = () =>
+      compose("", "OCTA action — " + activeView(), "").catch(fail);
     window.sendMail = (to, subject, body) =>
       compose(to, subject, body).catch(fail);
     window.emailSpoc = (unit, subject, body) =>
@@ -1207,22 +1397,32 @@
         subject,
         body,
       ).catch(fail);
-    window.OCTA.sendLeads = () =>
-      compose("", "OCTA follow-up", "", true).catch(fail);
-    [
-      "downloadConvReport",
-      "downloadCustomReport",
-      "exportReportXLS",
-      "exportMomXLS",
-      "downloadOppReport",
-    ].forEach((fn) => (window[fn] = () => exportView().catch(fail)));
+    window.OCTA.sendLeads = (segment) =>
+      composeAction("sendLeads", {
+        kind: "pipeline",
+        scope: /surg/i.test(segment)
+          ? { casemix: "Surgical" }
+          : /med/i.test(segment)
+            ? { casemix: "Medical" }
+            : {},
+      }).catch(fail);
+    Object.entries({
+      downloadConvReport: "conversion",
+      downloadCustomReport: "custom",
+      exportReportXLS: "flash",
+      exportMomXLS: "mom",
+      downloadOppReport: "opportunity",
+    }).forEach(
+      ([fn, kind]) => (window[fn] = () => exportView(kind).catch(fail)),
+    );
     window.downloadPipeUhid = (scope = {}) =>
       exportView("pipeline", scope).catch(fail);
     window.downloadOlderOpen = (scope = {}) =>
       exportView("olderOpen", scope).catch(fail);
     window.downloadLostList = (scope = {}) =>
       exportView("lost", scope).catch(fail);
-    window.downloadCustomPDF = () => exportView("pdf").catch(fail);
+    window.downloadCustomPDF = () =>
+      exportView("custom", {}, "pdf").catch(fail);
     const oldSet = window.setPersona;
     window.setPersona = (p) => {
       if (p !== persona()) return;
@@ -1307,6 +1507,7 @@
     refetch,
     drill,
     compose,
+    composeAction,
     exportView,
     reports,
   };
