@@ -213,6 +213,8 @@ describe("OCTA metric engine", () => {
             {
               department: "Cardiology",
               doctor: "Doctor A",
+              bi_department: "Cardiology",
+              bi_doctor: "Doctor A",
               captured: 80,
               advised: 40,
               admitted: 30,

@@ -27,6 +27,13 @@ function fixture() {
       ? null
       : String(value).search(new RegExp(String(pattern))) + 1,
   );
+  db.function("initcap", (value) =>
+    value === null
+      ? null
+      : String(value)
+          .toLowerCase()
+          .replace(/(^|[^a-z0-9])([a-z])/g, (_, a, b) => a + b.toUpperCase()),
+  );
   db.exec(`ATTACH DATABASE ':memory:' AS care;
     CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,octa_dep,op_dep,department_bi);
     CREATE TABLE care.arpd(unit,odep,arpd);

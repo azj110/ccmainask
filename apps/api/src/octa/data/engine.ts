@@ -297,6 +297,11 @@ const coreSql = (historical = false) => `${CTES},
  (SELECT SUM(ar.price)/1e5 FROM p LEFT JOIN price_doc d ON d.k=LOWER(p.doctor) LEFT JOIN ar ON ar.dept=d.dept) pipeline_value_l,
  (SELECT COUNT(*) FROM p LEFT JOIN price_doc d ON d.k=LOWER(p.doctor) LEFT JOIN ar ON ar.dept=d.dept WHERE ar.price IS NULL) unpriced`;
 
+// U12 is sliced by doc[department_bi] and doc[bi_Doc]: physical bi_doc and department_bi, each through
+// Text.Proper (doc.tmdl:127-130). octa_doc is non-unique, so one row per doctor keeps totals additive;
+// a doctor without a single value goes to the blank row. Raw columns still group the G8/C11 heatmap.
+const MATRIX_DOC = `matrix_doc AS (SELECT LOWER(octa_doc) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END bi_department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END bi_doctor FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY LOWER(octa_doc))`;
+const MATRIX_COLUMNS = "department,doctor,bi_department,bi_doctor";
 const LEAD_PAGE_FACTS = [
   "leadCaptured",
   "advised",
@@ -374,7 +379,7 @@ function periodSql(kind: QueryKind, count: number): string {
   if (kind === "reasons")
     return `${ctes} SELECT period_id,CASE WHEN lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(lead_lost_reason,'(blank)') END reason,COUNT(*) n FROM c WHERE lead_page=1 AND ${LOST} GROUP BY 1,2 ORDER BY period_id,n DESC`;
   if (kind === "matrix")
-    return `${ctes} SELECT period_id,department,doctor,COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c GROUP BY period_id,department,doctor ORDER BY period_id,department,doctor`;
+    return `${ctes}, ${MATRIX_DOC} SELECT period_id,${MATRIX_COLUMNS},COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c LEFT JOIN matrix_doc md ON md.k=LOWER(c.doctor) GROUP BY period_id,${MATRIX_COLUMNS} ORDER BY period_id,${MATRIX_COLUMNS}`;
   if (kind === "core")
     return `${ctes},
  ${headlineCtes(`SELECT w.period_id,a.* FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t ${ADMISSION_SCOPE}`)},
@@ -765,18 +770,17 @@ export function createMetricsLoader(source: AggregateSource) {
         try {
           const matrix = await query(
             "matrix",
-            `${CTES} SELECT department,doctor,COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c GROUP BY department,doctor ORDER BY department,doctor`,
+            `${CTES}, ${MATRIX_DOC} SELECT ${MATRIX_COLUMNS},COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c LEFT JOIN matrix_doc md ON md.k=LOWER(c.doctor) GROUP BY ${MATRIX_COLUMNS} ORDER BY ${MATRIX_COLUMNS}`,
             values,
           );
           const doctors = matrix.map((r) => ({
             department: r.department ?? "(blank)",
-            doctor: r.doctor ?? "(unmapped)",
+            biDepartment: r.bi_department ?? "(blank)",
+            biDoctor: r.bi_doctor ?? "(unmapped)",
             captured: number(r, "captured"),
             advised: number(r, "advised"),
             admitted: number(r, "admitted"),
             lost: number(r, "lost"),
-            conversionPct: rate(number(r, "admitted"), number(r, "advised"))
-              .value,
           }));
           if (
             facts.captured === null ||
@@ -791,7 +795,41 @@ export function createMetricsLoader(source: AggregateSource) {
             )
           )
             throw new Error("Incomplete matrix");
-          metrics.U12 = available(doctors);
+          const mapped = new Map<
+            string,
+            {
+              department: unknown;
+              doctor: unknown;
+              captured: number;
+              advised: number;
+              admitted: number;
+              lost: number;
+            }
+          >();
+          for (const r of doctors) {
+            const key = JSON.stringify([r.biDepartment, r.biDoctor]);
+            const row = mapped.get(key) ?? {
+              department: r.biDepartment,
+              doctor: r.biDoctor,
+              captured: 0,
+              advised: 0,
+              admitted: 0,
+              lost: 0,
+            };
+            row.captured += r.captured!;
+            row.advised += r.advised!;
+            row.admitted += r.admitted!;
+            row.lost += r.lost!;
+            mapped.set(key, row);
+          }
+          metrics.U12 = available(
+            [...mapped.entries()]
+              .sort(([a], [b]) => (a < b ? -1 : 1))
+              .map(([, row]) => ({
+                ...row,
+                conversionPct: rate(row.admitted, row.advised).value,
+              })),
+          );
           const departments = new Map<
             unknown,
             {

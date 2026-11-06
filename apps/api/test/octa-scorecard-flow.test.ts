@@ -45,6 +45,8 @@ const source: AggregateSource = async (sql, p) => {
       {
         department: "Cardiology",
         doctor: "Synthetic",
+        bi_department: "Cardiology",
+        bi_doctor: "Synthetic",
         captured: advised,
         advised,
         admitted,
@@ -287,6 +289,8 @@ it("renders unequal doctor denominators and zero safely using admitted counts, n
           {
             department: "Cardiology",
             doctor: "<img src=x onerror=alert(1)>",
+            bi_department: "Cardiology",
+            bi_doctor: "<img src=x onerror=alert(1)>",
             captured: 10,
             advised: 10,
             admitted: 10,
@@ -295,6 +299,8 @@ it("renders unequal doctor denominators and zero safely using admitted counts, n
           {
             department: "Cardiology",
             doctor: "Second",
+            bi_department: "Cardiology",
+            bi_doctor: "Second",
             captured: 30,
             advised: 30,
             admitted: 0,
@@ -303,6 +309,8 @@ it("renders unequal doctor denominators and zero safely using admitted counts, n
           {
             department: "Cardiology",
             doctor: "Zero",
+            bi_department: "Cardiology",
+            bi_doctor: "Zero",
             captured: 0,
             advised: 0,
             admitted: 0,

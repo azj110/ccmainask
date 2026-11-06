@@ -596,3 +596,75 @@ it("has no value to report when no lead is priced", async () => {
     value: { volume: 1, valueL: null, unpriced: 1 },
   });
 });
+
+const matrixFixture = () => {
+  const f = fixture();
+  f.insert("doc", [
+    ["HITECH", "OP A", "A", "CARDIOLOGY", "DR A KUMAR", "Raw A", "CARDIO"],
+    ["HITECH", "OP D", "D", "dental", "dr d rao", "Raw D", "DENTAL"],
+    ["HITECH", "OP N", "N", null, null, "Raw N", "BLANK"],
+  ]);
+  const secondDepartment = lead("A", "9");
+  secondDepartment[13] = "Interventional";
+  f.insert("opd_captured_ultimate", [
+    lead("A", "1", { converted: 1 }),
+    lead("A", "2", { lost: 1, reason: "LAMA" }),
+    secondDepartment,
+    lead("D", "3"),
+    lead("N", "4"),
+    lead("Not In Doc", "5"),
+  ]);
+  return f;
+};
+
+it("groups U12 by the doc mapping, in PBI's proper case, with the same totals", async () => {
+  const load = createMetricsLoader(matrixFixture().source);
+  const { metrics } = (await load({ ...filter, base: "advised" })).units[0];
+  expect(metrics.U12.value).toEqual([
+    {
+      department: "(blank)",
+      doctor: "(unmapped)",
+      captured: 2,
+      advised: 2,
+      admitted: 0,
+      lost: 0,
+      conversionPct: 0,
+    },
+    {
+      department: "Cardiology",
+      doctor: "Dr A Kumar",
+      captured: 3,
+      advised: 3,
+      admitted: 1,
+      lost: 1,
+      conversionPct: 33.33,
+    },
+    {
+      department: "Dental",
+      doctor: "Dr D Rao",
+      captured: 1,
+      advised: 1,
+      admitted: 0,
+      lost: 0,
+      conversionPct: 0,
+    },
+  ]);
+});
+
+it("leaves the G8/C11 heatmap on raw captured departments, which have no PBI measure", async () => {
+  const load = createMetricsLoader(matrixFixture().source);
+  const { metrics } = (await load({ ...filter, base: "advised" })).units[0];
+  const names = (metrics.G8.value as { department: string }[]).map(
+    (d) => d.department,
+  );
+  expect(names).toEqual(
+    expect.arrayContaining(["Raw A", "Interventional", "Raw D"]),
+  );
+});
+
+it("gives grouped history the same U12 mapping", async () => {
+  const load = createMetricsLoader(matrixFixture().source);
+  const history = await load({ ...filter, base: "advised" }, true);
+  const march = history.periods!.months.at(-1)!.units[0];
+  expect(march.metrics.U12).toEqual(history.units[0].metrics.U12);
+});
