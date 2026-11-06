@@ -109,6 +109,27 @@ export function loadGroups(unitKeys: string[]): string[][] {
   }
   return groups;
 }
+/**
+ * Banjara plus COPC OPD volume, less Banjara's own, would reveal COPC's. For a user
+ * without COPC, drop that combined count wherever it is displayed. Rates stay.
+ */
+function hideCombinedOpdVolume(
+  payload: ReturnType<typeof buildPagePayload>,
+): void {
+  payload.db.conversion.cards.billed = null;
+  payload.db.compliance.coordTotal.billed = null;
+  for (const scorecard of [
+    payload,
+    ...Object.values(payload.units),
+    ...Object.values(payload.scopes),
+  ])
+    for (const card of scorecard.cmdKpis ?? []) {
+      card.numerator = null;
+      card.denominator = null;
+    }
+  for (const unit of Object.values(payload.units))
+    if (unit.ruleInput) unit.ruleInput.billed = null;
+}
 const LOAD_CONCURRENCY = 4;
 /**
  * Each group runs on its own connection and database budget, so eleven units do
@@ -335,15 +356,17 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             return;
           }
         }
-        // COPC conversion is part of Banjara (2026-11-01 decision 2). Load it with
-        // Banjara only when this user is authorized for COPC; never widen scope.
+        // COPC conversion is part of Banjara, so every Banjara user gets it (owner
+        // decision 2026-11-06). That grants conversion aggregates only: without COPC
+        // in the profile there is no COPC selection, OPD volume or patient row.
         const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
         const sourceUnits =
-          selected.includes("banjara") &&
-          !selected.includes(copc) &&
-          allowed.includes(copc)
+          selected.includes("banjara") && !selected.includes(copc)
             ? [...selected, copc]
             : selected;
+        const conversionOnlyCopc =
+          sourceUnits.includes(copc) && !allowed.includes(copc);
+        const patientUnits = sourceUnits.filter((key) => allowed.includes(key));
         const filter: DrillFilter = {
           from,
           to,
@@ -373,6 +396,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           doctorScoped: !!doctor,
           departmentScoped: filter.department !== undefined,
           ...(filter.ageSubset ? { ageSubset: filter.ageSubset } : {}),
+          ...(conversionOnlyCopc ? { copcConversionOnly: true } : {}),
           ...(mode === "drill"
             ? { kind, page, pageSize, patientDetail: profile.patientDetail }
             : {}),
@@ -388,10 +412,18 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           let body;
           try {
             body = await requestWait(() =>
-              loadSection(section as SectionPage, {
-                ...filter,
-                unitKeys: sourceUnits,
-              }),
+              loadSection(
+                section as SectionPage,
+                {
+                  ...filter,
+                  // Compliance reads OPD volume by doctor: own units only here.
+                  unitKeys:
+                    section === "compliance" && conversionOnlyCopc
+                      ? selected
+                      : sourceUnits,
+                },
+                { maskOpdVolume: conversionOnlyCopc },
+              ),
             );
           } catch {
             res.json({
@@ -414,7 +446,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               {
                 ...filter,
                 unitKeys:
-                  filter.department === undefined ? sourceUnits : selected,
+                  filter.department === undefined ? patientUnits : selected,
               },
               kind,
               page,
@@ -441,7 +473,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           if (
             current.principal.userId !== session.principal.userId ||
             fresh.role !== profile.role ||
-            sourceUnits.some((key) => !fresh.unitKeys.includes(key)) ||
+            patientUnits.some((key) => !fresh.unitKeys.includes(key)) ||
             !payloadPages(fresh).includes(requiredPage!) ||
             (fresh.role === "doctor" && fresh.doctorName !== doctor) ||
             (profile.patientDetail && !fresh.patientDetail)
@@ -560,6 +592,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           today,
           configuration,
         );
+        if (conversionOnlyCopc) hideCombinedOpdVolume(payload);
         res.json({
           ...payload,
           meta: {

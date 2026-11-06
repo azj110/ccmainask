@@ -314,6 +314,23 @@ describe("SLM, Reports and Advised", () => {
   });
 });
 
+describe("COPC held for conversion only", () => {
+  it("shows no OPD count in the conversion or Flash tables", async () => {
+    const options = { maskOpdVolume: true };
+    const conversion = await loader().load("conversion", filter, options);
+    const depts = (
+      conversion.patch.db as { conversion: { depts: unknown[][] } }
+    ).conversion.depts;
+    expect(depts[0]![1]).toBeNull();
+    expect(depts[0]![6]).toBeNull();
+    expect(depts[0]![7]).toBe(10);
+    const reports = await loader().load("reports", filter, options);
+    const flash = (reports.patch.reports as { flash: unknown[][] }).flash;
+    expect(flash[0]![2]).toBeNull();
+    expect(flash[0]![3]).toBe(10);
+  });
+});
+
 describe("one failed query blanks only its own tables (item 8)", () => {
   it("keeps compliance departments when coordinators fail", async () => {
     const { load } = loader((sql) => sql.includes(" coordinator,"));
