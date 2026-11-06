@@ -7,11 +7,11 @@ import {
   ageSubsetSchema,
   departmentSchema,
   pipelineAgeBounds,
+  reasonGroupSchema,
   type DrillFilter,
 } from "./drill-filter.js";
 import { UNIT_BY_KEY } from "../units.js";
 
-export type DrillResult = {
 /** Oct 16 sign-off, every popup and export; labels are what the user reads. */
 export const PATIENT_COLUMNS = [
   { key: "uhid", label: "UHID" },
@@ -31,8 +31,9 @@ export const PATIENT_COLUMNS = [
   { key: "nextFollowUp", label: "Next follow-up date" },
 ] as const;
 
-  rows: unknown[];
+export type DrillResult = {
   columns?: typeof PATIENT_COLUMNS;
+  rows: unknown[];
   page: number;
   pageSize: number;
   hasMore: boolean;
@@ -82,8 +83,12 @@ function validate(
           "doctor",
           "ageSubset",
           "department",
+          "reasonGroup",
         ].includes(key),
     ) ||
+    (filter.reasonGroup !== undefined &&
+      (kind !== "lost" ||
+        !reasonGroupSchema.safeParse(filter.reasonGroup).success)) ||
     (filter.ageSubset !== undefined &&
       (kind !== "pipeline" ||
         !ageSubsetSchema.safeParse(filter.ageSubset).success)) ||
@@ -147,12 +152,12 @@ export function createDrillLoader(source: AggregateSource) {
     );
     return {
       ...result,
+      columns: PATIENT_COLUMNS,
       rows: result.rows.slice(0, pageSize),
       page,
       pageSize,
       hasMore: result.rows.length > pageSize,
     };
-      columns: PATIENT_COLUMNS,
   };
 }
 
@@ -244,7 +249,11 @@ async function readRows(
       AND ${capturedImport("c.")}
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
-      AND ${dates}${age}${department} AND c.admission=1 AND c."admission converted"=0 AND ${population}
+      AND ${dates}${age}${department}${
+        filter.reasonGroup
+          ? " AND c.lead_lost_reason LIKE 'Chose another hospital%'"
+          : ""
+      } AND c.admission=1 AND c."admission converted"=0 AND ${population}
       ORDER BY c.cons_date::date DESC, c.location, c.uhid, c.department, c.doctor, c.assigned, c.admissiontype, ${reason}
       LIMIT ${bind(limit)}${offset === undefined ? "" : ` OFFSET ${bind(offset)}`}`;
   try {
@@ -253,13 +262,35 @@ async function readRows(
     const safeRows = rows.map((row) => ({
       ...Object.fromEntries(
         Object.entries(row).filter(([key]) =>
-          ["date", "unit", "department", "doctor", "slm", "casemix"].includes(
-            key,
-          ),
+          [
+            "date",
+            "unit",
+            "department",
+            "doctor",
+            "slm",
+            "casemix",
+            "payor",
+            "estimate",
+            "status",
+          ].includes(key),
         ),
       ),
-      name: null,
+      // Parsed pg DATE is local midnight; a JSON Date would shift IST dates.
+      ...(row.date instanceof Date
+        ? {
+            date: [
+              row.date.getFullYear(),
+              String(row.date.getMonth() + 1).padStart(2, "0"),
+              String(row.date.getDate()).padStart(2, "0"),
+            ].join("-"),
+          }
+        : {}),
+      name: patientDetail ? (row.name ?? null) : null,
       uhid: patientDetail ? (row.uhid ?? null) : null,
+      leadAge: row.lead_age ?? null,
+      lastActivity: row.last_activity ?? null,
+      remarks: patientDetail ? (row.remarks ?? null) : null,
+      nextFollowUp: row.next_follow_up ?? null,
       ...(Object.hasOwn(row, "reason")
         ? {
             reason:
@@ -278,10 +309,6 @@ async function readRows(
         : {}),
     }));
     return { rows: safeRows, status: "available" };
-      leadAge: row.lead_age ?? null,
-      lastActivity: row.last_activity ?? null,
-      remarks: patientDetail ? (row.remarks ?? null) : null,
-      nextFollowUp: row.next_follow_up ?? null,
   } catch {
     return unavailable("Drill source unavailable");
   }

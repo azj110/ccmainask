@@ -21,6 +21,7 @@ import { loadDrill } from "./data/drill.js";
 import { buildPagePayload, payloadPages } from "./data/projection.js";
 
 const date = z
+  reasonGroupSchema,
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .refine(
@@ -60,6 +61,7 @@ const drillQuery = common
       .regex(/^[1-9]\d{0,2}$/)
       .refine((s) => Number(s) <= 500)
       .default("100"),
+    reasonGroup: reasonGroupSchema.optional(),
   })
   .strict();
 const kinds = new Set([
@@ -154,7 +156,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                 !["pipeline", "olderOpen", "lost"].includes(kind))) ||
             ("ageSubset" in q &&
               q.ageSubset !== undefined &&
-              kind !== "pipeline"))
+              kind !== "pipeline") ||
+            ("reasonGroup" in q &&
+              q.reasonGroup !== undefined &&
+              kind !== "lost"))
         ) {
           res.status(400).json({ error: "invalid_drill_kind" });
           return;
@@ -325,34 +330,43 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             )
               ? "partial"
               : "source_unavailable",
-            units: result.units.map((u) => ({
-              key: u.key,
-              name: u.label,
-              metrics: Object.fromEntries(
-                Object.entries(u.metrics)
-                  .filter(([id]) => id.startsWith("D"))
-                  .map(([id, m]) => [
-                    id,
-                    {
-                      ...m,
-                      status: [
-                        "available",
-                        "partial",
-                        "no-data",
-                        "dropped",
-                        "rolled-up",
-                      ].includes(m.status)
-                        ? m.status
-                        : "source_unavailable",
-                    },
-                  ]),
-              ),
-            })),
+            units: result.units
+              .filter((u) => selected.includes(u.key))
+              .map((u) => ({
+                key: u.key,
+                name: u.label,
+                metrics: Object.fromEntries(
+                  Object.entries(u.metrics)
+                    .filter(
+                      ([id]) =>
+                        id.startsWith("D") &&
+                        (id !== "D9" || offersPet.get(u.key)),
+                    )
+                    .map(([id, m]) => [
+                      id,
+                      {
+                        ...m,
+                        status: [
+                          "available",
+                          "partial",
+                          "no-data",
+                          "dropped",
+                          "rolled-up",
+                        ].includes(m.status)
+                          ? m.status
+                          : "source_unavailable",
+                      },
+                    ]),
+                ),
+              })),
             procedureMix: null,
             comparison: null,
           });
           return;
         }
+          ...("reasonGroup" in q && q.reasonGroup !== undefined
+            ? { reasonGroup: reasonGroupSchema.parse(q.reasonGroup) }
+            : {}),
         // Role ceilings apply even without explicit page ticks (including doctors).
         res.json(
           buildPagePayload(
@@ -391,3 +405,19 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           res.json(body);
           return;
         }
+          const offersPet = new Map<string, boolean>();
+          for (const unit of result.units) {
+            try {
+              const config = await requestWait(() =>
+                resolveEffectiveConfiguration({
+                  actor: session.principal,
+                  unitKey: unit.key,
+                  page: "doctor",
+                }),
+              );
+              offersPet.set(unit.key, config.capabilities.pet?.value === true);
+            } catch {
+              offersPet.set(unit.key, false);
+            }
+          }
+            base: q.base,

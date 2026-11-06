@@ -461,7 +461,7 @@
       throw new Error(
         "Invalid pipeline age subset. No broader rows requested.",
       );
-    supported.push("ageSubset", "doctor", "department");
+    supported.push("ageSubset", "doctor", "department", "reasonGroup");
     if (
       Object.hasOwn(filters, "department") &&
       (typeof filters.department !== "string" ||
@@ -505,8 +505,10 @@
     )
       throw new Error("Drill kind unavailable");
     const filters = actionFilters(kind, scope);
-    if (!filterQuery(filters).has("unit"))
-      throw new Error("Choose one authorized unit for patient detail");
+    if (filters.department !== undefined && !filterQuery(filters).has("unit"))
+      throw new Error("Choose one authorized unit for department detail");
+    // "All units" is every unit in this user's scope; the server enforces it and
+    // audits the unit list. Each row names its unit.
     if (
       filters.department !== undefined &&
       !["pipeline", "olderOpen", "lost"].includes(kind)
@@ -571,6 +573,7 @@
         table(body, r.columns, r.rows);
         pageNo++;
         next.hidden = !r.hasMore;
+        if (filters.reasonGroup) q.set("reasonGroup", filters.reasonGroup);
         element("p", r.rows.length + " rows loaded", body);
       } catch (e) {
         element("p", e.message, body);
@@ -669,6 +672,18 @@
             if (me.profile.role === "doctor")
               element("button", "View older open leads →", card, {
                 type: "button",
+      const NA = "Source not available";
+      const percent = (m) =>
+        m?.value == null ? NA : Number(m.value).toFixed(1) + "%";
+      const count = (m) =>
+        m?.value == null ? NA : Number(m.value).toLocaleString("en-IN");
+      const card = (parent, label, value, note) => {
+        const c = element("div", null, parent, { className: "ucard neutral" });
+        element("div", label, c, { className: "u-lbl" });
+        element("div", value, c, { className: "u-val" });
+        if (note) element("div", note, c, { className: "u-sub" });
+        return c;
+      };
                 onclick: () =>
                   drill("olderOpen", { unit: unit.name }).catch(fail),
               });
@@ -1084,10 +1099,16 @@
         slmconv: "converted",
         pipefull: "pipeline",
       }[key];
-      return drill(
-        kind || "recon",
-        kind ? {} : { unsupportedSelection: key || "Unknown selection" },
-      ).catch(fail);
+      if (kind) return drill(kind).catch(fail);
+      if (key === "movehosp")
+        return drill("lost", { reasonGroup: "Move to Another Hospital" }).catch(
+          fail,
+        );
+      if (key === "stalehot")
+        return drill("pipeline", { ageSubset: "stale" }).catch(fail);
+      const d = modal(MODAL_SOURCE_GAPS[key] || "Patient detail");
+      element("p", "Source not available", d);
+      return Promise.resolve();
     };
     [
       "emailOwner",
@@ -1127,6 +1148,13 @@
     window.downloadPipeUhid = (scope = {}) =>
       exportView("pipeline", scope).catch(fail);
     window.downloadOlderOpen = (scope = {}) =>
+    // Every modal key resolves: a patient list where the server has one, and a
+    // plain unavailable message where the source is not validated. A key never
+    // silently opens a broader list.
+    const MODAL_SOURCE_GAPS = {
+      leadsource: "Lead source",
+      oppleak: "OPP leakage",
+    };
       exportView("olderOpen", scope).catch(fail);
     window.downloadLostList = (scope = {}) =>
       exportView("lost", scope).catch(fail);

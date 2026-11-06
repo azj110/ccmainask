@@ -319,3 +319,158 @@ describe("role landing (item 1)", () => {
   });
 });
 
+describe("modal drills (item 6)", () => {
+  const start = () =>
+    boot({
+      role: "unit-head",
+      pages: ["command-center", "compliance", "conversion", "pipeline", "slm"],
+      landing: "command-center",
+      tabRow: false,
+    });
+  const lastDrill = (calls: string[]) =>
+    calls.filter((c) => c.includes("/drill/")).at(-1) ?? "";
+  it.each([
+    ["reconcile", "recon"],
+    ["capnotbilled", "recon"],
+    ["billednotcap", "recon"],
+    ["leadlost", "lost"],
+    ["slmcalls", "calls"],
+    ["notattempted", "calls"],
+    ["slmconv", "converted"],
+    ["pipefull", "pipeline"],
+    ["movehosp", "lost"],
+    ["stalehot", "pipeline"],
+  ])("%s requests the %s list", async (key, kind) => {
+    const ui = await start();
+    await (ui.context.openModal as (k: string) => Promise<void>)(key);
+    expect(lastDrill(ui.calls)).toContain("/drill/" + kind + "?");
+    expect(ui.page.children[0]!.textContent).not.toMatch(/Selected list/);
+  });
+  it("narrows the two subset drills instead of broadening them", async () => {
+    const ui = await start();
+    const open = ui.context.openModal as (k: string) => Promise<void>;
+    await open("movehosp");
+    expect(lastDrill(ui.calls)).toContain(
+      "reasonGroup=Move+to+Another+Hospital",
+    );
+    await open("stalehot");
+    expect(lastDrill(ui.calls)).toContain("ageSubset=stale");
+  });
+  it.each(["leadsource", "oppleak", "not-a-modal"])(
+    "%s says Source not available without any request",
+    async (key) => {
+      const ui = await start();
+      const before = ui.calls.length;
+      await (ui.context.openModal as (k: string) => Promise<void>)(key);
+      expect(ui.calls).toHaveLength(before);
+      expect(allText(ui.body)).toContain("Source not available");
+    },
+  );
+  it("opens a drill across the whole scope without naming a unit", async () => {
+    const ui = await start();
+    (ui.context.OCTA_RENDER as { filters: () => object }).filters = () => ({
+      unit: "All units",
+      basis: "adv",
+    });
+    await (ui.context.openModal as (k: string) => Promise<void>)("pipefull");
+    expect(lastDrill(ui.calls)).not.toContain("unit=");
+  });
+  it("shows a missing patient field as Source not available, never a blank or zero", async () => {
+    const ui = await boot({
+      role: "unit-head",
+      pages: ["pipeline"],
+      landing: "pipeline",
+      tabRow: false,
+      fetch: (path) =>
+        path.includes("/drill/")
+          ? {
+              body: {
+                status: "available",
+                columns: [
+                  { key: "uhid", label: "UHID" },
+                  { key: "remarks", label: "Remarks" },
+                ],
+                rows: [{ uhid: "SYNTHETIC-1", remarks: null }],
+                page: 1,
+                pageSize: 100,
+                hasMore: false,
+              },
+            }
+          : undefined,
+    });
+    await (ui.context.openModal as (k: string) => Promise<void>)("pipefull");
+    const text = allText(ui.body);
+    expect(text).toContain("SYNTHETIC-1");
+    expect(text).toContain("Source not available");
+    expect(text).toContain("Remarks");
+  });
+});
+
+describe("Doctor page (item 6)", () => {
+  const metrics = {
+    D1: { value: 120, status: "available" },
+    D2: { value: 12.5, status: "available" },
+    D3: { value: 25, status: "available" },
+    D4: {
+      value: { volume: 3, olderOpen: 2 },
+      status: "available",
+    },
+    D5: { value: null, status: "unsupported", reason: "Mapping not validated" },
+    D6: { value: 4, status: "available" },
+    D7: { value: null, status: "unsupported", reason: "Cohort unvalidated" },
+    D8: { value: null, status: "unavailable", reason: "No billing feed" },
+    D10: { value: 9.5, status: "available" },
+    D11: { value: 0, status: "available" },
+  };
+  const open = async () => {
+    const ui = await boot({
+      role: "doctor",
+      pages: ["doctor"],
+      landing: "doctor",
+      tabRow: false,
+      fetch: (path) =>
+        path.includes("/api/octa/doctor?")
+          ? {
+              body: {
+                name: "Synthetic Doctor",
+                base: "advised",
+                status: "partial",
+                units: [{ key: "hitech", name: "Hitech City", metrics }],
+              },
+            }
+          : undefined,
+    });
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("/api/octa/doctor?"))).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return allText(ui.views.get("view-doctor")!);
+  };
+  it("labels cards in words, never raw metric IDs or object text", async () => {
+    const text = await open();
+    expect(text).not.toMatch(/\bD\d+\b/);
+    expect(text).not.toContain("[object Object]");
+    for (const label of [
+      "OP consults",
+      "Advised to IP",
+      "Advised to CT",
+      "Advised to MRI",
+      "Advised to Pharmacy",
+      "Lost leads",
+      "Open pipeline, as on today",
+      "Procedure Mix",
+      "How You Compare",
+    ])
+      expect(text).toContain(label);
+  });
+  it("formats figures and keeps a real zero distinct from missing", async () => {
+    const text = await open();
+    expect(text).toContain("12.5%");
+    expect(text).toContain("0.0%");
+    expect(text).toContain("Source not available");
+    expect(text).toContain("No billing feed");
+  });
+  it("hides PET when the server omits it for that unit", async () => {
+    expect(await open()).not.toContain("to PET");
+  });
+});
