@@ -50,14 +50,14 @@
         ),
         { status: r.status },
       );
-      if (r.status === 401) {
+      if (r.status === 401 && path !== "/auth/login") {
         generation++;
         controller?.abort();
         document.querySelectorAll(".view").forEach((v) => v.replaceChildren());
         document.querySelectorAll("dialog").forEach((d) => d.remove());
         document.getElementById("modal")?.classList.remove("open");
         settings.clear();
-        login("Session expired. Sign in again.");
+        login(me ? "Session expired. Sign in again." : undefined);
       }
       if (raw) {
         const detail = await r.json().catch(() => ({}));
