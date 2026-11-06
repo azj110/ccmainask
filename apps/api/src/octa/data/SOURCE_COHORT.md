@@ -20,15 +20,24 @@ Historical `D:/Arete/AWS python_jobs/audit/redshift_catalog.json`, **schema=care
 - **Conflicting care.doc mappings no longer block** G1/C1/U1/D2/C2/U2/X4 on the OP base. They are counted (`facts.headlineConflicts`, a metric `note`, `meta.notes`) and the pairs are logged as `octa_doc_mapping_conflicts` with labels only. An ER admission resting on one stays out of the numerator: Hitech March 2026 is 957/8555 with 38 such rows. The Power BI check decides if this is right.
 - **Page cards:** conversion cards read `headlineBilled` and `leadCaptured`, the page-filtered cohort; a selected doctor reads the unfiltered base, as C5 does. Compliance stays unfiltered.
 - **Drills reconcile with the counts:** lost, pipeline and olderOpen apply the same page filter through `care.doc`; a selected doctor bypasses it.
-- **Lead source:** lead reads use `care.mv_captured_leads` when the catalog shows it, falling back to the live view. The drill stays live. Create it with every column below, keeping `rank_in_concat`, because the statements are unchanged apart from the table name:
+- **Lead source:** lead reads use `care.captured_leads_summary` when it exists and holds rows, otherwise the live view. The drill stays live. Redshift refuses a materialized view on a regular view, so this is a plain table rebuilt from the live view, which means it can't drift from the view's definition. Keep every column below, including `rank_in_concat`, because the statements are unchanged apart from the table name. The footer shows the refresh time, and "refresh overdue" after 3 hours:
 
 ```sql
-CREATE MATERIALIZED VIEW care.mv_captured_leads DISTKEY (uhid) SORTKEY (cons_date) AS
-SELECT location, rank_in_concat, cons_date, uhid, doctor, department, admissiontype, admission,
-       "admission converted", "admission lost", lead_lost_reason, admission_rev, assigned,
-       admission_payor, "captured by", petct, ctscan, mri, pharmacy, lab,
-       challenge, estimate, servicename
-FROM care.opd_captured_ultimate WHERE rank_in_concat = 1;
+CREATE OR REPLACE PROCEDURE care.refresh_captured_leads_summary() AS $$
+BEGIN
+  DROP TABLE IF EXISTS care.captured_leads_summary_next;
+  CREATE TABLE care.captured_leads_summary_next DISTKEY (uhid) SORTKEY (cons_date) AS
+  SELECT location, rank_in_concat, cons_date, uhid, doctor, department, admissiontype, admission,
+         "admission converted", "admission lost", lead_lost_reason, admission_rev, assigned,
+         admission_payor, "captured by", petct, ctscan, mri, pharmacy, lab,
+         challenge, estimate, servicename, GETDATE() AS refreshed_at
+  FROM care.opd_captured_ultimate WHERE rank_in_concat = 1;
+  DROP TABLE IF EXISTS care.captured_leads_summary;
+  ALTER TABLE care.captured_leads_summary_next RENAME TO captured_leads_summary;
+END;
+$$ LANGUAGE plpgsql;
+
+CALL care.refresh_captured_leads_summary();
 ```
 
 ## Conservative availability / remaining blockers

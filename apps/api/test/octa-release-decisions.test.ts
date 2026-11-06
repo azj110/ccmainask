@@ -8,6 +8,9 @@ import {
 import {
   LEAD_SOURCE_EXISTS_SQL,
   LEAD_SOURCE_SQL,
+  LIVE_LEADS,
+  SUMMARY_LEADS,
+  SUMMARY_STALE_MS,
   withLeadSource,
 } from "../src/octa/data/lead-source.js";
 import { buildPayload } from "../src/octa/data/payload.js";
@@ -24,7 +27,7 @@ const filter: DataFilter = {
 afterEach(() => vi.restoreAllMocks());
 
 const LEAD_SQL = "SELECT COUNT(*) n FROM care.opd_captured_ultimate";
-it("stays on the live view when the materialized view does not exist", async () => {
+it("stays on the live view when the summary table does not exist", async () => {
   const seen: string[] = [];
   const { query, info } = withLeadSource(async (sql) => {
     seen.push(sql);
@@ -52,38 +55,51 @@ it("stays live on an unreadable catalog, without a failing lead read", async () 
   expect(seen).toEqual([LEAD_SOURCE_EXISTS_SQL, LEAD_SQL]);
   expect(info.kind).toBe("live");
 });
-it("reads the materialized view with its refresh time when it exists", async () => {
+it("stays live when the summary table is empty, so it can't show zero leads", async () => {
+  const { query, info } = withLeadSource(async (sql) => {
+    if (sql === LEAD_SOURCE_EXISTS_SQL) return [{ present: 1 }];
+    if (sql === LEAD_SOURCE_SQL) return [{ refreshed_at: null }];
+    return sql.includes(LIVE_LEADS) ? [{ n: 5 }] : [{ n: 0 }];
+  });
+  expect(await query(LEAD_SQL, [])).toEqual([{ n: 5 }]);
+  expect(info.kind).toBe("live");
+});
+it("reads the summary table with a fresh refresh time", async () => {
   const seen: string[] = [];
+  const recent = new Date(Date.now() - SUMMARY_STALE_MS + 60000).toISOString();
   const { query, info } = withLeadSource(async (sql) => {
     seen.push(sql);
-    return sql === LEAD_SOURCE_SQL
-      ? [{ is_stale: "t", refreshed_at: new Date("2026-11-06T05:00:00Z") }]
-      : [{ n: 1 }];
+    return sql === LEAD_SOURCE_SQL ? [{ refreshed_at: recent }] : [{ n: 1 }];
   });
   await query(LEAD_SQL, []);
-  expect(seen[2]).toBe("SELECT COUNT(*) n FROM care.mv_captured_leads");
-  expect(info).toEqual({
-    kind: "materialized",
-    refreshedAt: "2026-11-06T05:00:00.000Z",
-    stale: true,
-  });
+  expect(seen[2]).toBe("SELECT COUNT(*) n FROM care.captured_leads_summary");
+  expect(info).toEqual({ kind: "summary", refreshedAt: recent, stale: false });
 });
-it("falls back to the live view in the same load when the materialized view fails", async () => {
+it("flags the summary as overdue once refreshes have been missed", async () => {
+  const old = new Date(Date.now() - SUMMARY_STALE_MS - 60000).toISOString();
+  const { query, info } = withLeadSource(async (sql) =>
+    sql === LEAD_SOURCE_SQL ? [{ refreshed_at: old }] : [{ n: 1 }],
+  );
+  await query(LEAD_SQL, []);
+  expect(info).toEqual({ kind: "summary", refreshedAt: old, stale: true });
+});
+it("falls back to the live view in the same load when the summary read fails", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   const seen: string[] = [];
   const { query, info } = withLeadSource(async (sql) => {
     seen.push(sql);
     if (sql === LEAD_SOURCE_EXISTS_SQL) return [{ present: 1 }];
-    if (sql === LEAD_SOURCE_SQL) return [{ is_stale: "f", refreshed_at: null }];
-    if (sql.includes("mv_captured_leads")) throw new Error("column missing");
+    if (sql === LEAD_SOURCE_SQL)
+      return [{ refreshed_at: new Date().toISOString() }];
+    if (sql.includes(SUMMARY_LEADS)) throw new Error("column missing");
     return [{ n: 2 }];
   });
   expect(await query(LEAD_SQL, [])).toEqual([{ n: 2 }]);
   expect(info.kind).toBe("live");
   await query(LEAD_SQL, []);
-  expect(seen.filter((s) => s.includes("care.mv_captured_leads"))).toHaveLength(
-    1,
-  );
+  expect(
+    seen.filter((s) => s.includes(SUMMARY_LEADS) && s !== LEAD_SOURCE_SQL),
+  ).toHaveLength(1);
 });
 
 it("logs conflicting doctor mappings as labels only", async () => {

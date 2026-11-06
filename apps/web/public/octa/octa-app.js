@@ -9086,10 +9086,10 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
     const leads = P.meta.leadSource;
     stamp.textContent = [
       "As of " + P.meta.asOf,
-      leads && leads.kind === "materialized"
+      leads && leads.kind === "summary"
         ? "Lead figures refreshed " +
           (leads.refreshedAt || "at an unknown time") +
-          (leads.stale ? " (newer source data exists)" : "")
+          (leads.stale ? " (refresh overdue)" : "")
         : "",
       ...(P.meta.notes || []),
     ]
