@@ -3663,7 +3663,7 @@ function askFollowUp(department, doctor) {
 let WORK_NOW = { selected: new Set(), filter: "" };
 function workNowGroups() {
   const groups = new Map();
-  (DB.pipeline.staleHot || []).forEach(
+  (DB.pipeline.staleBySlm || DB.pipeline.staleHot || []).forEach(
     ([slm, doctor, dept, stale, valueL, age]) => {
       if (!groups.has(slm)) groups.set(slm, { slm, count: 0, rows: [] });
       const g = groups.get(slm);

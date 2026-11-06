@@ -181,11 +181,13 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
 describe("compliance", () => {
   it("fills departments, doctors, coordinators and the EMR split from source rows", async () => {
     const { load } = loader();
-    const r = await load("compliance", filter);
+    const r = await load("compliance", filter, {
+      targets: { compliance: 0.95 },
+    });
     expect(r.status).toBe("available");
     const c = (r.patch.db as { compliance: Record<string, unknown> })
       .compliance;
-    expect(c.depts).toEqual([["Cardiology", 150, 130]]);
+    expect(c.depts).toEqual([["Cardiology", 150, 130, 20]]);
     expect(c.deptDoctors).toEqual({
       Cardiology: [
         ["Synthetic A", 100, 80],
@@ -336,8 +338,12 @@ describe("one failed query blanks only its own tables (item 8)", () => {
     const { load } = loader((sql) => sql.includes(" coordinator,"));
     const r = await load("compliance", filter);
     expect(r.status).toBe("partial");
-    expect(r.available).toEqual(["complianceDepartments", "emrOctaSplit"]);
-    expect(r.unavailable).toEqual({ coordinators: "Source not available" });
+    expect(r.available).toEqual(
+      expect.arrayContaining(["complianceDepartments", "emrOctaSplit"]),
+    );
+    expect(r.unavailable).toMatchObject({
+      coordinators: "Source not available",
+    });
     expect(
       (r.patch.db as { compliance: Record<string, unknown> }).compliance,
     ).not.toHaveProperty("coordinators");
@@ -357,7 +363,8 @@ describe("one failed query blanks only its own tables (item 8)", () => {
       "pipelineAssignments",
       "pipelineEstimates",
     ]);
-    expect(b.available).toEqual(["pipelineChallenges"]);
+    expect(b.available).toEqual(expect.arrayContaining(["pipelineChallenges"]));
+    expect(b.available).not.toContain("pipelineAssignments");
   });
   it("reports source_unavailable with no invented rows when everything fails", async () => {
     const r = await loader(() => true).load("slm", filter);

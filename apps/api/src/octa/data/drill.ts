@@ -5,7 +5,9 @@ import { withRedshift } from "../../redshift-source.js";
 import type { AggregateSource } from "./engine.js";
 import {
   ageSubsetSchema,
+  challengeSchema,
   departmentSchema,
+  procedureSchema,
   pipelineAgeBounds,
   reasonGroupSchema,
   type DrillFilter,
@@ -53,6 +55,7 @@ const UNVERIFIED: Record<string, string> = {
   calls: "SLM call-status source mapping and activity joins are not validated",
   converted:
     "SLM organic/inorganic converted-lead source semantics are not validated",
+  opp: "OPP service IDs are not loaded; OPP stays unavailable for launch",
 };
 
 function validate(
@@ -84,8 +87,16 @@ function validate(
           "ageSubset",
           "department",
           "reasonGroup",
+          "challenge",
+          "procedure",
         ].includes(key),
     ) ||
+    (filter.challenge !== undefined &&
+      (!["pipeline", "olderOpen"].includes(kind) ||
+        !challengeSchema.safeParse(filter.challenge).success)) ||
+    (filter.procedure !== undefined &&
+      (kind !== "opp" ||
+        !procedureSchema.safeParse(filter.procedure).success)) ||
     (filter.reasonGroup !== undefined &&
       (kind !== "lost" ||
         !reasonGroupSchema.safeParse(filter.reasonGroup).success)) ||
@@ -114,6 +125,7 @@ function validate(
       "olderOpen",
       "calls",
       "converted",
+      "opp",
     ].includes(kind) ||
     typeof patientDetail !== "boolean"
   )
@@ -219,6 +231,10 @@ async function readRows(
           const value = bind(filter.department);
           return ` AND COLLATE(c.department, 'case_sensitive')=COLLATE(${value}::varchar(800), 'case_sensitive') AND OCTET_LENGTH(c.department)=OCTET_LENGTH(${value}::varchar(800))`;
         })();
+  const challenge =
+    filter.challenge === undefined
+      ? ""
+      : ` AND COALESCE(NULLIF(TRIM(c.challenge),''),'(blank)')=${bind(filter.challenge)}::varchar`;
   const bucket = open
     ? "NULL::varchar"
     : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Hospital lost' END`;
@@ -251,7 +267,7 @@ async function readRows(
       AND ${capturedImport("c.")}
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
-      AND ${dates}${age}${department}${
+      AND ${dates}${age}${department}${challenge}${
         filter.reasonGroup
           ? " AND c.lead_lost_reason LIKE 'Chose another hospital%'"
           : ""

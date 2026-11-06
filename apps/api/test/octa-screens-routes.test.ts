@@ -205,7 +205,7 @@ describe("Banjara alone (item 7)", () => {
       expect(vi.mocked(loadSection).mock.calls[0]![1].unitKeys).toEqual([
         "banjara",
       ]);
-      expect(vi.mocked(loadSection).mock.calls[0]![2]).toEqual({
+      expect(vi.mocked(loadSection).mock.calls[0]![2]).toMatchObject({
         maskOpdVolume: true,
       });
       await get("section/conversion").expect(200);
@@ -223,7 +223,7 @@ describe("Banjara alone (item 7)", () => {
   });
   it("leaves OPD counts visible to a user who also holds COPC", async () => {
     await get("section/conversion?unit=banjara").expect(200);
-    expect(vi.mocked(loadSection).mock.calls[0]![2]).toEqual({
+    expect(vi.mocked(loadSection).mock.calls[0]![2]).toMatchObject({
       maskOpdVolume: false,
     });
     await get("drill/lost?unit=banjara").expect(200);

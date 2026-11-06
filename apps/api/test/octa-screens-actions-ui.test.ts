@@ -142,7 +142,19 @@ function harness(role = "unit-head", exportAndEmail = true) {
   const forms = () => walk(dialog()).filter((n) => n.tag === "form");
   const form = (i = 0) => forms()[i]!;
   const submit = (f: El) => f.onsubmit!({ preventDefault() {} });
-  return { context, octa, posts, replies, texts, forms, form, submit, walk };
+  const dialogNodes = () => walk(dialog());
+  return {
+    context,
+    octa,
+    posts,
+    replies,
+    texts,
+    forms,
+    form,
+    submit,
+    walk,
+    dialogNodes,
+  };
 }
 const message = (name: string, extra = {}) => ({
   recipient: { userId: name.toLowerCase(), displayName: name, email: "x@test" },
@@ -204,6 +216,58 @@ it.each([
   const ui = harness();
   await (ui.context[fn] as () => Promise<void>)();
   expect(ui.posts[0]!.body).toMatchObject({ format: "xlsx", kind });
+});
+it("forwards ticked departments to the composer", async () => {
+  const ui = harness();
+  ui.replies.set("/actions/compose", { body: draft() });
+  await ui.octa.composeAction("workNow", {
+    kind: "pipeline",
+    scope: { ageSubset: "stale" },
+    departments: ["Cardiology", "Urology"],
+  });
+  expect(ui.posts[0]!.body.departments).toEqual(["Cardiology", "Urology"]);
+});
+it("exposes page permission as a strict boolean", () => {
+  const permitted = (ui: ReturnType<typeof harness>, view: string) =>
+    (ui.context.OCTA as { permitted: (v: string) => boolean }).permitted(view);
+  const ui = harness();
+  expect(permitted(ui, "reports")).toBe(true);
+  expect(permitted(ui, "settings")).toBe(false);
+});
+it.each(["challenge", "reasonGroup", "procedure"])(
+  "refuses to download a list narrowed by %s rather than export the broader list",
+  async (key) => {
+    const ui = harness();
+    await expect(
+      ui.octa.exportView("pipeline", { [key]: "Synthetic" }),
+    ).rejects.toThrow("narrowed list");
+    expect(ui.posts).toEqual([]);
+  },
+);
+it("offers Ask for follow-up on open patient rows only", async () => {
+  const ui = harness();
+  const ask = vi.fn(async () => {});
+  ui.context.askFollowUp = ask;
+  ui.replies.set("/drill/", {
+    body: {
+      status: "available",
+      columns: [{ key: "uhid", label: "UHID" }],
+      rows: [{ uhid: "SYNTHETIC-1", department: "Dept", doctor: "Doc" }],
+      page: 1,
+      pageSize: 100,
+      hasMore: false,
+    },
+  });
+  const drill = (ui.context.OCTA as { drill: (k: string) => Promise<void> })
+    .drill;
+  const buttons = () =>
+    ui.dialogNodes().filter((n) => n.textContent === "Ask for follow-up");
+  await drill("pipeline");
+  expect(buttons()).toHaveLength(1);
+  await buttons()[0]!.onclick!();
+  expect(ask).toHaveBeenCalledWith("Dept", "Doc");
+  await drill("lost");
+  expect(buttons()).toHaveLength(0);
 });
 it("requests the custom report as PDF", async () => {
   const ui = harness();

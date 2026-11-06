@@ -20,7 +20,9 @@ import {
 } from "./data/engine.js";
 import {
   ageSubsetSchema,
+  challengeSchema,
   departmentSchema,
+  procedureSchema,
   reasonGroupSchema,
   type DrillFilter,
 } from "./data/drill-filter.js";
@@ -29,6 +31,7 @@ import { buildPagePayload, payloadPages } from "./data/projection.js";
 import {
   loadSection,
   SECTION_PAGES,
+  type SectionOptions,
   type SectionPage,
 } from "./data/sections.js";
 
@@ -62,6 +65,8 @@ const drillQuery = common
   .extend({
     ageSubset: ageSubsetSchema.optional(),
     reasonGroup: reasonGroupSchema.optional(),
+    challenge: challengeSchema.optional(),
+    procedure: procedureSchema.optional(),
     department: departmentSchema.optional(),
     doctor: z.string().trim().min(1).max(200).optional(),
     page: z
@@ -83,6 +88,7 @@ const kinds = new Set([
   "olderOpen",
   "calls",
   "converted",
+  "opp",
 ]);
 
 const unavailableUnit = (key: string): MetricsUnit => ({
@@ -199,6 +205,8 @@ export async function loadScopedMetrics(
   };
 }
 
+type EffectiveTarget = { approval?: string; value?: unknown } | undefined;
+
 /** All source reads are session scoped and audit-gated; query values never grant access. */
 export function mountOctaData(app: express.Express, ctx: OctaContext): void {
   for (const mode of ["payload", "doctor", "drill", "section"] as const) {
@@ -293,6 +301,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             ("ageSubset" in q &&
               q.ageSubset !== undefined &&
               kind !== "pipeline") ||
+            ("challenge" in q &&
+              q.challenge !== undefined &&
+              !["pipeline", "olderOpen"].includes(kind)) ||
+            ("procedure" in q && q.procedure !== undefined && kind !== "opp") ||
             ("reasonGroup" in q &&
               q.reasonGroup !== undefined &&
               kind !== "lost"))
@@ -310,6 +322,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           neverCalled: "slm",
           calls: "slm",
           converted: "slm",
+          opp: "conversion",
         };
         const requiredPage =
           profile.role === "doctor" || mode === "doctor"
@@ -317,7 +330,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             : mode === "drill"
               ? drillPage[kind]!
               : mode === "section"
-                ? section
+                ? section === "command"
+                  ? "command-center"
+                  : section
                 : undefined;
         if (!pages.length || (requiredPage && !pages.includes(requiredPage))) {
           res.status(403).json({ error: "page_scope_denied" });
@@ -381,6 +396,12 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           ...("ageSubset" in q && q.ageSubset !== undefined
             ? { ageSubset: ageSubsetSchema.parse(q.ageSubset) }
             : {}),
+          ...("challenge" in q && q.challenge !== undefined
+            ? { challenge: challengeSchema.parse(q.challenge) }
+            : {}),
+          ...("procedure" in q && q.procedure !== undefined
+            ? { procedure: procedureSchema.parse(q.procedure) }
+            : {}),
           ...("reasonGroup" in q && q.reasonGroup !== undefined
             ? { reasonGroup: reasonGroupSchema.parse(q.reasonGroup) }
             : {}),
@@ -409,6 +430,45 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           }),
         );
         if (mode === "section") {
+          // Only an Admin-approved value, the same for every selected unit, is a target.
+          const approved = (name: string, rows: EffectiveConfiguration[]) => {
+            const values = rows.map(
+              (c) => (c.targets as Record<string, EffectiveTarget>)[name],
+            );
+            return values.length &&
+              values.every(
+                (v) =>
+                  v?.approval === "approved" &&
+                  typeof v.value === "number" &&
+                  v.value === values[0]!.value,
+              )
+              ? (values[0]!.value as number)
+              : null;
+          };
+          const sectionTargets: SectionOptions["targets"] = {};
+          if (["compliance", "command"].includes(section)) {
+            try {
+              const rows = [];
+              for (const unitKey of selected)
+                rows.push(
+                  await requestWait(() =>
+                    resolveEffectiveConfiguration({
+                      actor: session.principal,
+                      unitKey,
+                      page: section === "command" ? "command-center" : section,
+                    }),
+                  ),
+                );
+              sectionTargets.compliance = approved("COMPLIANCE_TARGET", rows);
+              sectionTargets.advised = approved("ADVISED_TARGET", rows);
+              sectionTargets.advisedToIp = approved(
+                "ADVISED_TO_IP_TARGET",
+                rows,
+              );
+            } catch {
+              // Unreadable targets leave focus and diagnostics unavailable, never guessed.
+            }
+          }
           let body;
           try {
             body = await requestWait(() =>
@@ -422,7 +482,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                       ? selected
                       : sourceUnits,
                 },
-                { maskOpdVolume: conversionOnlyCopc },
+                { maskOpdVolume: conversionOnlyCopc, targets: sectionTargets },
               ),
             );
           } catch {

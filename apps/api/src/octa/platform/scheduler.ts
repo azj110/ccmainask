@@ -83,7 +83,7 @@ export const reportRenderer: {
 /** Durable occurrence claims are separate from success markers and survive report edits.
  * ponytail: uncertain/failed occurrences require operator reconciliation, never automatic resend.
  */
-async function deliver(
+export async function deliver(
   item: Item,
   occurrence: string,
   actor: string,
@@ -263,6 +263,7 @@ export async function runScheduledWork(
     escalations: 0,
     failures: 0,
     deferred: 0,
+    alerts: 0,
   };
   const count = (
     outcome: "sent" | "failed" | "uncertain" | "skipped",
@@ -392,6 +393,11 @@ export async function runScheduledWork(
       escalation ? "escalations" : "nudges",
     );
   }
+  const { runAlerts } = await import("./alerts.js");
+  const alerts = await runAlerts(now, hasTime, deliver);
+  result.alerts = alerts.sent;
+  result.failures += alerts.failures;
+  result.deferred += alerts.deferred;
   return result;
 }
 

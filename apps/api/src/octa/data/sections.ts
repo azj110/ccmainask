@@ -24,6 +24,7 @@ export const SECTION_PAGES = [
   "pipeline",
   "slm",
   "reports",
+  "command",
 ] as const;
 export type SectionPage = (typeof SECTION_PAGES)[number];
 export type SectionResult = {
@@ -142,6 +143,16 @@ function challengeSql(filter: DataFilter) {
   };
 }
 
+// Both segments always, so one page's Case Mix filter cannot read as a real zero.
+function caseMixSql(filter: DataFilter) {
+  const values: unknown[] = [];
+  const { ctes } = scopeCtes({ ...filter, casemix: "All" }, values);
+  return {
+    values,
+    sql: `${ctes} SELECT SUM(CASE WHEN admissiontype IN ('Surgery','DC') THEN 1 ELSE 0 END) surgical,SUM(CASE WHEN admissiontype='MM' THEN 1 ELSE 0 END) medical FROM leads WHERE ${OPEN}`,
+  };
+}
+
 function coordinatorSql(filter: DataFilter) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
@@ -219,13 +230,109 @@ const by = (rows: Row[], key: string) => {
 const doctorKey = (row: Row) =>
   `${text(row, "department")}|${text(row, "doctor")}`;
 
-/** maskOpdVolume: the selection holds COPC for conversion only; no OPD count may show. */
-export type SectionOptions = { maskOpdVolume?: boolean };
+const one = (n: number | null) => (n === null ? null : Math.round(n * 10) / 10);
+type FocusTab = {
+  metric: string;
+  baseKey: string;
+  outKey: string;
+  base: string;
+  short: string;
+};
+/**
+ * Top 3 departments by unit points on offer against an approved target, each with
+ * the two doctors carrying most of the gap. Only departments below target appear.
+ */
+function focusTab(rows: Row[], tab: FocusTab, target: number) {
+  const bench = target * 100;
+  const total = sum(rows, tab.baseKey);
+  const gap = (rowBase: number, out: number) =>
+    Math.max(0, Math.round(rowBase * target - out));
+  return {
+    metric: tab.metric,
+    bench,
+    unit: "%",
+    base: tab.base,
+    short: tab.short,
+    note: "",
+    now: one(pct(sum(rows, tab.outKey), total)),
+    rows: total
+      ? [...by(rows, "department")]
+          .map(([dept, group]) => {
+            const b = sum(group, tab.baseKey) ?? 0;
+            const out = sum(group, tab.outKey) ?? 0;
+            const gapN = gap(b, out);
+            return {
+              dept,
+              val: one(pct(out, b)),
+              base: b,
+              share: one(pct(b, total)),
+              gapN,
+              pts: one(pct(gapN, total)),
+              docs: group
+                .map((r) => ({
+                  name: text(r, "doctor"),
+                  val: one(pct(num(r, tab.outKey), num(r, tab.baseKey))),
+                  base: num(r, tab.baseKey) ?? 0,
+                  gapN: gap(num(r, tab.baseKey) ?? 0, num(r, tab.outKey) ?? 0),
+                }))
+                .filter((d) => d.gapN > 0)
+                .sort((a, b2) => b2.gapN - a.gapN)
+                .slice(0, 2),
+            };
+          })
+          .filter((row) => row.gapN > 0)
+          .sort((a, b2) => (b2.pts ?? 0) - (a.pts ?? 0))
+          .slice(0, 3)
+      : [],
+  };
+}
+/** Compliance only: the other panels need SLM call coverage, which has no validated source. */
+function complianceDiag(current: Row[], prior: Row[], target: number) {
+  const billedTotal = sum(current, "billed");
+  const capturedTotal = sum(current, "captured");
+  return {
+    metric: "Capture compliance",
+    unit: "%",
+    now: one(pct(capturedTotal, billedTotal)),
+    prev: one(pct(sum(prior, "captured"), sum(prior, "billed"))),
+    benchmark: one(target * 100),
+    target: one(target * 100),
+    billedTotal,
+    capturedTotal,
+    capGaps: [...by(current, "department")]
+      .map(([name, rows]) => {
+        const billed = sum(rows, "billed") ?? 0;
+        const captured = sum(rows, "captured") ?? 0;
+        return [
+          name,
+          one(pct(billed, billedTotal)),
+          one(pct(captured, billed)),
+          billed,
+          captured,
+        ] as const;
+      })
+      .filter((row) => row[3] > 0)
+      .sort((a, b) => b[3] - a[3]),
+  };
+}
+
+/**
+ * maskOpdVolume: the selection holds COPC for conversion only; no OPD count may show.
+ * targets: Admin-approved fractions; a missing one leaves its table unavailable.
+ */
+export type SectionOptions = {
+  maskOpdVolume?: boolean;
+  targets?: {
+    compliance?: number | null;
+    advised?: number | null;
+    advisedToIp?: number | null;
+  };
+};
 export function createSectionLoader(source: AggregateSource) {
   return async (
     section: SectionPage,
     filter: DataFilter,
-    { maskOpdVolume = false }: SectionOptions = {},
+    { maskOpdVolume = false, targets = {} }: SectionOptions = {},
   ): Promise<SectionResult> => {
     const available: string[] = [];
     const unavailable: Record<string, string> = {};
@@ -256,13 +363,14 @@ export function createSectionLoader(source: AggregateSource) {
       ],
       slm: ["slmReport"],
       reports: ["reportsFlash"],
+      command: ["focus", "diagCompliance", "pipelineCaseMix"],
     };
     if (filter.payor !== "All")
       return blocked(
         tables[section],
         "CTI/Non-CTI payor source-column mapping is not validated",
       );
-    if (section !== "compliance") {
+    if (section !== "compliance" && section !== "command") {
       const gap = conversionGap(filter);
       if (gap) return blocked(tables[section], gap);
     }
@@ -281,6 +389,85 @@ export function createSectionLoader(source: AggregateSource) {
       }
     };
     const lostOpBase = filter.casemix !== "All";
+    const caseMixPatch = async () => {
+      const row = (await read(caseMixSql(filter)))?.[0];
+      if (!row) {
+        unavailable.pipelineCaseMix = FAILED;
+        return {};
+      }
+      available.push("pipelineCaseMix");
+      return {
+        caseMix: {
+          surgical: { leads: num(row, "surgical") },
+          medical: { leads: num(row, "medical") },
+        },
+      };
+    };
+    const NO_TARGET = "No approved target";
+    if (section === "command") {
+      const gap = conversionGap(filter);
+      const current = await read(matrixSql(filter, filter.from, filter.to));
+      const prior = await read(
+        matrixSql(filter, previousMonth(filter.from), previousMonth(filter.to)),
+      );
+      const focus: Record<string, unknown> = {};
+      const tabs: [string, number | null | undefined, FocusTab, boolean][] = [
+        [
+          "compliance",
+          targets.compliance,
+          {
+            metric: "Compliance",
+            baseKey: "billed",
+            outKey: "captured",
+            base: "OPD Billed",
+            short: "prescriptions",
+          },
+          !maskOpdVolume,
+        ],
+        [
+          "admission",
+          targets.advisedToIp,
+          {
+            metric: "Admission",
+            baseKey: "advised",
+            outKey: "admitted",
+            base: "Advised",
+            short: "admissions",
+          },
+          !gap,
+        ],
+        [
+          "advise",
+          targets.advised,
+          {
+            metric: "Advise",
+            baseKey: "captured",
+            outKey: "advised",
+            base: "OPD Captured",
+            short: "advices",
+          },
+          !gap,
+        ],
+      ];
+      if (current)
+        for (const [key, target, tab, allowed] of tabs)
+          if (allowed && typeof target === "number")
+            focus[key] = focusTab(current, tab, target);
+      if (Object.keys(focus).length) available.push("focus");
+      else unavailable.focus = current ? NO_TARGET : FAILED;
+      const diag: Record<string, unknown> = {};
+      if (
+        current &&
+        prior &&
+        typeof targets.compliance === "number" &&
+        !maskOpdVolume
+      ) {
+        diag.compliance = complianceDiag(current, prior, targets.compliance);
+        available.push("diagCompliance");
+      } else unavailable.diagCompliance = current && prior ? NO_TARGET : FAILED;
+      const pipeline = gap ? {} : await caseMixPatch();
+      return finish({ focus, diag, db: { pipeline } });
+    }
     if (section === "compliance") {
       const matrix = await read(matrixSql(filter, filter.from, filter.to));
       const coordinators = await read(coordinatorSql(filter));
@@ -291,6 +478,7 @@ export function createSectionLoader(source: AggregateSource) {
           name,
           sum(rows, "billed"),
           sum(rows, "captured"),
+          sum(rows, "emr"),
         ]);
         compliance.deptDoctors = Object.fromEntries(
           departments.map(([name, rows]) => [
@@ -324,14 +512,30 @@ export function createSectionLoader(source: AggregateSource) {
         ]);
         available.push("coordinators");
       } else unavailable.coordinators = FAILED;
-      return finish({ db: { compliance } });
+      const diag: Record<string, unknown> = {};
+      if (typeof targets.compliance === "number" && matrix) {
+        const prior = await read(
+          matrixSql(
+            filter,
+            previousMonth(filter.from),
+            previousMonth(filter.to),
+          ),
+        );
+        if (prior) {
+          diag.compliance = complianceDiag(matrix, prior, targets.compliance);
+          available.push("diagCompliance");
+        } else unavailable.diagCompliance = FAILED;
+      } else unavailable.diagCompliance = matrix ? NO_TARGET : FAILED;
+      return finish({ db: { compliance }, diag });
     }
     if (section === "conversion") {
       const matrix = await read(matrixSql(filter, filter.from, filter.to));
       if (!matrix) return blocked(tables.conversion, FAILED);
       available.push("departmentTables");
+      const pipeline = await caseMixPatch();
       return finish({
         db: {
+          pipeline,
           conversion: {
             depts: [...by(matrix, "department")].map(([name, rows]) => {
               const billed =
@@ -418,7 +622,7 @@ export function createSectionLoader(source: AggregateSource) {
     if (section === "pipeline") {
       const rows = await read(pipelineSql(filter));
       const challenges = await read(challengeSql(filter));
-      const pipeline: Record<string, unknown> = {};
+      const pipeline: Record<string, unknown> = await caseMixPatch();
       if (rows) {
         const leads = sum(rows, "leads");
         const value = sum(rows, "value_l");
@@ -437,8 +641,8 @@ export function createSectionLoader(source: AggregateSource) {
           yes,
           no: leads === null || yes === null ? null : leads - yes,
         };
-        // "Stale & valuable": the five most valuable stale pockets.
-        pipeline.staleHot = rows
+        // Every stale pocket, most valuable first; "Stale & valuable" shows the top 5.
+        pipeline.staleBySlm = rows
           .filter((r) => (num(r, "stale") ?? 0) > 0)
           .sort(
             (a, b) =>
@@ -446,7 +650,6 @@ export function createSectionLoader(source: AggregateSource) {
                 (num(a, "stale_value_l") ?? -1) ||
               (num(b, "stale") ?? 0) - (num(a, "stale") ?? 0),
           )
-          .slice(0, 5)
           .map((r) => [
             text(r, "slm"),
             text(r, "doctor"),
@@ -455,6 +658,7 @@ export function createSectionLoader(source: AggregateSource) {
             num(r, "stale_value_l"),
             num(r, "stale_avg_age"),
           ]);
+        pipeline.staleHot = (pipeline.staleBySlm as unknown[]).slice(0, 5);
         available.push("pipelineAssignments", "pipelineEstimates");
       } else
         unavailable.pipelineAssignments = unavailable.pipelineEstimates =

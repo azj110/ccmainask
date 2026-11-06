@@ -939,6 +939,14 @@ it("keeps the missing EMR/OCTA split unavailable without NaN widths", async () =
 // Real authenticated Express export -> actual runtime -> Blob; only URL/browser click is modeled.
 async function exportUI() {
   const ui = await boot("unit-head");
+  // Landing loads its own page tables; these tests count the export's reads only.
+  for (const mock of [
+    source.drill,
+    source.credentials,
+    source.connect,
+    source.end,
+  ])
+    mock.mockClear();
   runInContext(
     "ACTIVE_UNIT='hitech';gstate.dateFrom='2026-03-01';gstate.dateTo='2026-03-31';BASIS='op'",
     ui.context,
@@ -998,6 +1006,7 @@ it.each([
 );
 it("exports the full bounded result rather than just the displayed drill page", async () => {
   const ui = await boot("unit-head");
+  source.drill.mockClear();
   runInContext("ACTIVE_UNIT='hitech'", ui.context);
   await ui.context.OCTA.drill("pipeline");
   expect(ui.calls.at(-1)!.body.rows).toHaveLength(100);
@@ -1324,30 +1333,43 @@ it("queries the actual stale-age preset independently of zero or unavailable dis
   }
 });
 
-it.each([
-  "pipe-age",
-  "pipe-dept",
-  "pipe-payor",
-  "pipe-chal",
-  "pf-age",
-  "pf-est",
-  "pf-chal",
-  "slm-slm",
-])("blocks selected %s in list and export", async (id) => {
-  const ui = await exportUI();
-  const select = ui.document.createElement("select");
-  select.id = id;
-  select.value = "Selected subset";
-  ui.document.body.append(select);
-  const before = ui.calls.length;
-  await expect(ui.context.OCTA.drill("pipeline")).rejects.toThrow(
-    "No broader rows requested",
-  );
-  await expect(ui.context.OCTA.exportView("pipeline")).rejects.toThrow(
-    "No broader rows requested",
-  );
-  expect(ui.calls).toHaveLength(before);
-});
+it.each(["pipe-age", "pipe-dept", "pipe-payor", "pf-age", "pf-est", "slm-slm"])(
+  "blocks selected %s in list and export",
+  async (id) => {
+    const ui = await exportUI();
+    const select = ui.document.createElement("select");
+    select.id = id;
+    select.value = "Selected subset";
+    ui.document.body.append(select);
+    const before = ui.calls.length;
+    await expect(ui.context.OCTA.drill("pipeline")).rejects.toThrow(
+      "No broader rows requested",
+    );
+    await expect(ui.context.OCTA.exportView("pipeline")).rejects.toThrow(
+      "No broader rows requested",
+    );
+    expect(ui.calls).toHaveLength(before);
+  },
+);
+it.each(["pipe-chal", "pf-chal"])(
+  "narrows the list by %s and refuses a broader export",
+  async (id) => {
+    const ui = await exportUI();
+    const select = ui.document.createElement("select");
+    select.id = id;
+    select.value = "Selected challenge";
+    ui.document.body.append(select);
+    await ui.context.OCTA.drill("pipeline");
+    expect(ui.calls.at(-1)!.url.searchParams.get("challenge")).toBe(
+      "Selected challenge",
+    );
+    const before = ui.calls.length;
+    await expect(ui.context.OCTA.exportView("pipeline")).rejects.toThrow(
+      "No broader rows requested",
+    );
+    expect(ui.calls).toHaveLength(before);
+  },
+);
 it("does not broaden named subset modals or lost selections", async () => {
   const ui = await exportUI();
   const before = ui.calls.length;
@@ -1411,7 +1433,18 @@ it("preserves doctor scope in lists and exports", async () => {
   ]);
 });
 
-it.each(["Estimate coverage", "By challenge"])(
+it("opens By challenge as the full open list, which carries each lead's challenge", async () => {
+  const ui = await exportUI();
+  runInContext("renderPipeline()", ui.context);
+  const html = ui.document.getElementById("view-pipeline")!.innerHTML;
+  const action = [...html.matchAll(/onclick="([^"]+)"/g)]
+    .map((m) => m[1]!)
+    .find((s) => s.includes("label:'By challenge'"))!;
+  await runInContext(action, ui.context);
+  expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/pipeline");
+  expect(ui.calls.at(-1)!.url.searchParams.has("challenge")).toBe(false);
+});
+it.each(["Estimate coverage"])(
   "labels %s detail as pending rather than a broader list",
   async (label) => {
     const ui = await exportUI();

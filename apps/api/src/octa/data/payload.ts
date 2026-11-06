@@ -907,6 +907,11 @@ export function buildPayload(
         },
         fullDetail: [],
         staleHot: [],
+        staleBySlm: [],
+        caseMix: {
+          surgical: { leads: null as number | null },
+          medical: { leads: null as number | null },
+        },
       },
       slm: {
         window: window.label,
@@ -1066,7 +1071,15 @@ export function buildPayload(
     // Launch scope: OPP stays visibly unavailable, so its grid stays empty.
     opp: {
       leakHeaders: [] as string[],
+      procedures: [] as (string | number | null)[][],
+      status: "source_unavailable",
+      reason:
+        "OPP service IDs are not loaded; OPP stays unavailable for launch",
       cards: {
+        advised: null,
+        converted: null,
+        lost: null,
+        notConverted: null,
         billed: null,
         rxIssued: null,
         rxIn: null,

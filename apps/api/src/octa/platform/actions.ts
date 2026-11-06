@@ -57,6 +57,8 @@ export const selectionFiltersSchema = z
     ageSubset: ageSubsetSchema.optional(),
     /** Only rows whose department the Settings mapping routes to the To recipient. */
     ownItems: z.literal(true).optional(),
+    /** Ticked departments (Work now). Only narrows the re-query. */
+    departments: z.array(departmentSchema).min(1).max(200).optional(),
     /** Ticked rows. Only narrows the re-query; never grants or adds a row. */
     uhids: z.array(z.string().min(1).max(64)).min(1).max(10000).optional(),
     columns: z.array(z.string().min(1).max(100)).min(1).max(64).optional(),
@@ -187,12 +189,16 @@ async function readCached(
 }
 
 const narrow = (read: PatientRead, selection: Selection): PatientRead => {
-  const { uhids } = selection.filters;
-  if (!uhids) return read;
-  const ticked = new Set(uhids);
+  const { uhids, departments } = selection.filters;
+  if (!uhids && !departments) return read;
+  const ticked = uhids && new Set(uhids);
   return {
     ...read,
-    rows: read.rows.filter((row) => ticked.has(String(row.uhid))),
+    rows: read.rows.filter(
+      (row) =>
+        (!ticked || ticked.has(String(row.uhid))) &&
+        (!departments || departments.includes(String(row.department))),
+    ),
   };
 };
 
@@ -405,6 +411,15 @@ export async function composeDraft(
     principal: OctaPrincipal;
   },
 ) {
+  // Work now: the ticked SLMs' departments narrow the draft and each attachment.
+  if (input.action === "workNow" && input.departments && input.selection)
+    input = {
+      ...input,
+      selection: {
+        ...input.selection,
+        filters: { ...input.selection.filters, departments: input.departments },
+      },
+    };
   const cache = newActionCache();
   const selection = input.selection
     ? await authorizeSelection({

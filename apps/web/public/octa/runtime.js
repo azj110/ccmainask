@@ -236,6 +236,7 @@
     "pipeline",
     "slm",
     "reports",
+    "command",
   ];
   function merge(target, patch) {
     for (const [key, value] of Object.entries(patch)) {
@@ -502,7 +503,16 @@
       throw new Error(
         "Invalid pipeline age subset. No broader rows requested.",
       );
-    supported.push("ageSubset", "doctor", "department", "reasonGroup");
+    supported.push(
+      "ageSubset",
+      "doctor",
+      "department",
+      "reasonGroup",
+      "challenge",
+      "procedure",
+    );
+    // The chart's "Details" lists every challenge; only a real value narrows.
+    if (filters.challenge === "breakdown") delete filters.challenge;
     if (
       Object.hasOwn(filters, "department") &&
       (typeof filters.department !== "string" ||
@@ -542,6 +552,7 @@
         "neverCalled",
         "calls",
         "converted",
+        "opp",
       ].includes(kind)
     )
       throw new Error("Drill kind unavailable");
@@ -587,6 +598,8 @@
         if (filters.department !== undefined)
           q.set("department", filters.department);
         if (filters.reasonGroup) q.set("reasonGroup", filters.reasonGroup);
+        if (filters.challenge) q.set("challenge", filters.challenge);
+        if (filters.procedure) q.set("procedure", filters.procedure);
         q.set("page", String(pageNo));
         q.set("pageSize", "100");
         const r = await request(
@@ -612,7 +625,23 @@
             body,
             { role: "status" },
           );
-        table(body, r.columns, r.rows);
+        table(
+          body,
+          r.columns,
+          r.rows,
+          me.profile.exportAndEmail &&
+            me.profile.role !== "doctor" &&
+            ["pipeline", "olderOpen"].includes(kind)
+            ? (row, cell) =>
+                element("button", "Ask for follow-up", cell, {
+                  type: "button",
+                  onclick: () =>
+                    Promise.resolve(
+                      window.askFollowUp(row.department, row.doctor),
+                    ).catch(fail),
+                })
+            : undefined,
+        );
         pageNo++;
         next.hidden = !r.hasMore;
         element("p", r.rows.length + " rows loaded", body);
@@ -626,7 +655,7 @@
     next.onclick = load;
     await load();
   }
-  function table(parent, columns, rows) {
+  function table(parent, columns, rows, rowAction) {
     if (!rows.length) {
       element("p", "No rows for this selection", parent);
       return;
@@ -641,6 +670,7 @@
     t.className = "data-table";
     const h = element("tr", null, element("thead", null, t));
     keys.forEach((k) => element("th", typeof k === "string" ? k : k.label, h));
+    if (rowAction) element("th", "", h);
     const b = element("tbody", null, t);
     rows.forEach((row) => {
       const tr = element("tr", null, b);
@@ -654,6 +684,7 @@
           tr,
         ),
       );
+      if (rowAction) rowAction(row, element("td", null, tr));
     });
   }
   async function doctor(name, options) {
@@ -930,6 +961,12 @@
     if (!EXPORT_KINDS.includes(kind) || (format === "pdf" && kind !== "custom"))
       throw new Error("Download unavailable for this dataset/format.");
     const filters = actionFilters(kind, scope);
+    // These narrow the on-screen list only; the export route has no such filter,
+    // so downloading would silently hand over the broader list.
+    if (filters.challenge || filters.reasonGroup || filters.procedure)
+      throw new Error(
+        "Download unavailable for this narrowed list. No broader rows requested.",
+      );
     const q = filterQuery(filters);
     if (filters.department !== undefined && !q.has("unit"))
       throw new Error("Choose one authorized unit for department export");
@@ -1055,6 +1092,9 @@
           ? { recipients: options.recipients }
           : {}),
         ...(options.metric ? { metric: options.metric } : {}),
+        ...(options.departments?.length
+          ? { departments: options.departments }
+          : {}),
       }),
     });
     const d = modal("Email");
@@ -1504,6 +1544,7 @@
     request,
     store,
     canAccessSettings: () => !!me?.profile.admin && permitted("settings"),
+    permitted: (view) => !!permitted(view),
     refetch,
     drill,
     compose,
