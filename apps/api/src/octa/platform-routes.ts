@@ -15,6 +15,7 @@ import {
   type ActionCache,
 } from "./platform/actions.js";
 import { DatasetFailure } from "./platform/datasets.js";
+import { slmRoutingSchema, SlmUnmapped } from "./platform/mail-config.js";
 import { ReportDefinitionSchema } from "./platform/report-render.js";
 import {
   MailUnavailableError,
@@ -182,6 +183,7 @@ const SETTING_KEYS = [
   "caseMix",
   "recipientGroups",
   "emailTemplates",
+  "slmRouting",
 ] as const;
 const PER_USER = new Set(["octaConvViews"]);
 const json = z
@@ -232,6 +234,7 @@ const settingValue: Record<string, z.ZodType> = {
     z.string().max(64),
     z.array(z.string().email().max(254)).max(50),
   ),
+  slmRouting: slmRoutingSchema,
   emailTemplates: z.record(
     z.string().max(64),
     z
@@ -334,6 +337,7 @@ export const actionData: {
     rows: Record<string, unknown>[];
     header: string[];
     columns?: string[];
+    departments?: string[];
   }>;
 } = {
   resolve: (input) => resolveSelection(input),
@@ -352,7 +356,11 @@ async function toMail(
   displayName: string,
   profile: OctaProfile,
   cache: ActionCache,
-): Promise<{ mail: Mail; attachment?: AttachmentAudit }> {
+): Promise<{
+  mail: Mail;
+  attachment?: AttachmentAudit;
+  departments?: string[];
+}> {
   const data = m.selection
     ? await actionData.resolve({
         actor,
@@ -402,6 +410,7 @@ async function toMail(
             rowCount: data.rows.length,
             patientDetail: true as const,
           },
+          ...(data.departments ? { departments: data.departments } : {}),
         }
       : {}),
   };
@@ -441,6 +450,10 @@ async function resolveAddressees(
 }
 
 const mailFailure = (res: express.Response, error: unknown) => {
+  if (error instanceof SlmUnmapped)
+    return void res
+      .status(422)
+      .json({ error: "recipient_missing", missing: error.missing });
   if (error instanceof SelectionRefused)
     return void res.status(error.status).json({ error: error.code });
   res.status(503).json({
@@ -1185,6 +1198,12 @@ export function mountOctaPlatform(
         ...parsed,
         to: addressed.ok[0]!.to,
       };
+      // Follow-up rows reach only the SLM the Settings mapping names.
+      const filters = input.selection?.filters as
+        | { ownItems?: unknown }
+        | undefined;
+      if (input.selection && filters?.ownItems !== true)
+        return bad(res, "followup_requires_mapped_slm");
       const cache = newActionCache();
       if (
         !w.profile.unitKeys.includes(input.unitKey) ||
@@ -1262,6 +1281,8 @@ export function mountOctaPlatform(
         unitKey: input.unitKey,
         subject: input.subject,
         page: input.page,
+        ...(prepared.departments ? { departments: prepared.departments } : {}),
+        ...(prepared.attachment ? { count: prepared.attachment.rowCount } : {}),
         createdAt: deps.now().toISOString(),
         deliveryStatus: "pending",
       };

@@ -53,7 +53,9 @@ const followup = (days: number, extra: Partial<FollowUp> = {}): FollowUp => ({
   slmHeadEmails: [],
   unitKey: "hitech",
   page: "pipeline",
-  subject: "Synthetic follow-up",
+  subject: "Call UHID SYN-0001",
+  departments: ["Synthetic Dept"],
+  count: 3,
   createdAt: new Date(now.getTime() - days * 86_400_000).toISOString(),
   deliveryStatus: "sent",
   ...extra,
@@ -115,6 +117,13 @@ beforeEach(() => {
   deps.db = db;
   deps.tables.config = "config";
   deps.now = () => now;
+  deps.appUrl = "https://synthetic.test/uat/";
+  put({
+    pk: "OCTA#SETTING#slmRouting",
+    sk: "CURRENT",
+    version: 1,
+    value: { hitech: { "Synthetic Dept": "peer@synthetic.test" } },
+  });
   deps.sendMail = async (m) => void sent.push(m);
   reportRenderer.render = defaultRender;
   seed("owner", {
@@ -301,6 +310,13 @@ describe("Lambda entry", () => {
     expect(sent[0]!.to).toEqual(["owner@synthetic.test"]);
     expect(sent[0]!.cc).toEqual([]);
     expect(sent[0]!.fromName).toBe("Synthetic Owner via Command Center");
+    expect(sent[0]!.subject).toBe(
+      "Reminder (2 days): follow-up pending for Hitech City Synthetic Dept",
+    );
+    expect(sent[0]!.html).toContain(
+      "A follow-up requested on 2026-10-31 by Synthetic Owner is still open for 3 leads. Please review them in the Command Center: https://synthetic.test/uat/",
+    );
+    expect(JSON.stringify(sent[0])).not.toContain("SYN-0001");
 
     const later = new Date(now.getTime() + 2 * 86_400_000).toISOString();
     deps.now = () => new Date(later);
@@ -308,13 +324,53 @@ describe("Lambda entry", () => {
     expect(second).toMatchObject({ nudges: 0, escalations: 1 });
     expect(sent[1]!.to).toEqual(["owner@synthetic.test"]);
     expect(sent[1]!.cc).toEqual(["head@synthetic.test"]);
+    expect(sent[1]!.subject).toBe(
+      "Reminder (4 days): follow-up pending for Hitech City Synthetic Dept",
+    );
+    expect(JSON.stringify(sent[1])).not.toContain("SYN-0001");
 
     await entry()({ ...event, time: later }, context);
     expect(sent).toHaveLength(2);
     const logged = lines.join("\n");
     expect(logged).toContain("octa_scheduled_work");
-    for (const secret of ["synthetic.test", "Synthetic follow-up"])
+    for (const secret of ["synthetic.test", "SYN-0001"])
       expect(logged).not.toContain(secret);
+  });
+
+  it("uses the nudge template from Settings", async () => {
+    put({
+      pk: "OCTA#SETTING#emailTemplates",
+      sk: "CURRENT",
+      version: 1,
+      value: {
+        nudge: { subject: "Chase {days} {department}", body: "By {sender}" },
+      },
+    });
+    putFollowUp(followup(2));
+    await entry()(event, context);
+    expect(sent[0]!.subject).toBe("Chase 2 Synthetic Dept");
+    expect(sent[0]!.html).toContain("By Synthetic Owner");
+  });
+
+  it("sends nothing and names the SLM when a department is no longer mapped", async () => {
+    put({
+      pk: "OCTA#SETTING#slmRouting",
+      sk: "CURRENT",
+      version: 2,
+      value: { hitech: {} },
+    });
+    putFollowUp(followup(2));
+    const result = await entry()(event, context);
+    expect(result).toMatchObject({ nudges: 0, failures: 1 });
+    expect(sent).toHaveLength(0);
+    const outcome = [...items.values()].find(
+      (i) =>
+        i.action === "scheduler.outcome" &&
+        (i.detail as { status: string }).status === "failed",
+    )!;
+    expect(outcome.detail).toMatchObject({
+      missing: [{ name: "SLM for Synthetic Dept", reason: "slm_not_mapped" }],
+    });
   });
 
   it("sends no nudge for closed, failed or uncertain follow-ups", async () => {
