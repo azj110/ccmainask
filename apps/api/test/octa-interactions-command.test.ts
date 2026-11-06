@@ -7,7 +7,7 @@ describe("Command Center sections (PRD D.1)", () => {
     run("renderCommand()");
     const html = node("view-command").innerHTML as string;
     const at = [
-      'class="kgrid"',
+      'class="kgrid kgrid-4"',
       'id="pri-queue"',
       'id="cmd-insights"',
       'id="cmd-diag"',
@@ -49,9 +49,10 @@ describe("Command Center sections (PRD D.1)", () => {
     expect(queue).toMatch(/sev-red|sev-amber/);
     expect(queue).toMatch(/stale/i);
     expect(queue).toContain("go(&#39;compliance&#39;)");
-    const insights = node("cmd-insights").innerHTML as string;
     // No approved advised norm in this payload, so that family does not speak.
-    expect(queue + insights).not.toMatch(/advisory marking/i);
+    expect(run("unitRuleResult(ACTIVE_UNIT).states.advisory.band")).toBe(
+      "NEUTRAL",
+    );
   });
 
   it("lists every rule family's state in the diagnostic panel", () => {

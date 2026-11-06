@@ -5554,3 +5554,40 @@ tbody tr.drill-row td:first-child {
   background: #fbfcfe;
   margin-bottom: 16px;
 }
+
+.kgrid-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+/* PRD: on a phone KPI cards stack one per row; every table scrolls in its own frame. */
+@media (max-width: 700px) {
+  .kgrid-4 {
+    grid-template-columns: 1fr;
+  }
+  .tbl-wrap {
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  body {
+    overflow-x: hidden;
+  }
+}
+/* PRD: print gives the KPI cards and the month-on-month table on one A4 landscape page. */
+@page {
+  size: A4 landscape;
+  margin: 10mm;
+}
+@media print {
+  .tabs,
+  #gfilters,
+  .cmd-routes,
+  #view-command > :not(.kgrid):not(.cmd-mom-wrap) {
+    display: none !important;
+  }
+  .kgrid-4 {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .kcard,
+  .cmd-mom-wrap {
+    break-inside: avoid;
+  }
+}

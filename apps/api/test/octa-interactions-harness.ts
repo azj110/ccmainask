@@ -70,7 +70,7 @@ export function bootApp(
     document: {
       addEventListener() {},
       dispatchEvent() {},
-      querySelector: () => null,
+      querySelector: (selector: string) => node(selector),
       querySelectorAll: () => [],
       createElement: () => makeNode("created"),
       getElementById: node,

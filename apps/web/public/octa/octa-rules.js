@@ -1298,7 +1298,8 @@
         for (const [name, v] of Object.entries(value))
           if (isCount(v)) svc[name] = v;
       } else if (isCount(value)) {
-        if (key.startsWith(SVC_PREFIX)) svc[key.slice(SVC_PREFIX.length)] = value;
+        if (key.startsWith(SVC_PREFIX))
+          svc[key.slice(SVC_PREFIX.length)] = value;
         else cfg[key] = value;
       }
     }
@@ -1384,7 +1385,8 @@
         rule: null,
       };
     const below = value < target;
-    const critical = below && isCount(cfg.COMPLIANCE_RED) && value < cfg.COMPLIANCE_RED;
+    const critical =
+      below && isCount(cfg.COMPLIANCE_RED) && value < cfg.COMPLIANCE_RED;
     const trend =
       cfg.TREND_EPS != null
         ? trendOf(
@@ -1445,7 +1447,9 @@
         band: "MISSING",
         severity: "DQ",
         surface: f.surface,
-        headline: f.label + ": Not available — insight suppressed until the source is available.",
+        headline:
+          f.label +
+          ": Not available — insight suppressed until the source is available.",
         detail: "",
         actions: [],
       },
@@ -1520,8 +1524,7 @@
     // Severity first: compliance carries no rupee risk, so scores alone would bury it.
     const priorities = Object.values(byFamily)
       .sort(
-        (a, b) =>
-          SEV_W[b.severity] - SEV_W[a.severity] || b.score - a.score,
+        (a, b) => SEV_W[b.severity] - SEV_W[a.severity] || b.score - a.score,
       )
       .slice(0, cfg.PRIORITY_MAX_ITEMS);
     return {
@@ -1539,7 +1542,8 @@
   /* ---------------- evaluate (§5,§7) ---------------- */
   function evaluate(data, overrides, prevStates) {
     // Production evaluation must never inherit illustrative defaults.
-    if (overrides?.approvedOnly === true) return evaluateApproved(data, overrides);
+    if (overrides?.approvedOnly === true)
+      return evaluateApproved(data, overrides);
     const cfg = Object.assign({}, DEFAULT_CONFIG, overrides || {});
     const m = computeMetrics(data, cfg);
     const states = {},
@@ -2111,7 +2115,10 @@
               below.map((u) => u.name).join(", ") +
               ". " +
               fmtIN(
-                below.reduce((a, u) => a + (u.data.billed - u.data.captured), 0),
+                below.reduce(
+                  (a, u) => a + (u.data.billed - u.data.captured),
+                  0,
+                ),
               ) +
               " OPD consultations not captured this window.",
             actions: [],

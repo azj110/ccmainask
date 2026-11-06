@@ -24,9 +24,7 @@
       <div style="display: flex; gap: 12px; align-items: center">
         <div class="window-chip">
           <span class="dot"></span
-          ><span id="window-label"
-            ><b>1–4 Jul 2026</b>&nbsp;· Point in time</span
-          >
+          ><span id="window-label"><b>Loading…</b>&nbsp;· Point in time</span>
         </div>
       </div>
     </div>
@@ -116,20 +114,15 @@
       <div class="gfilter dp-wrap">
         <span class="gf-lbl">Date</span>
         <button class="dp-trigger" id="dp-trigger" onclick="toggleDatePicker()">
-          <span id="dp-label">1 Jul – 4 Jul 2026</span
-          ><span class="dp-caret">▾</span>
+          <span id="dp-label">Loading…</span><span class="dp-caret">▾</span>
         </button>
         <div class="dp-panel" id="dp-panel" style="display: none">
           <div class="dp-presets" id="dp-presets"></div>
           <div class="dp-custom">
             <div class="dp-custom-hd">Custom range</div>
             <div class="dp-range">
-              <label
-                >From<input type="date" id="date-from" value="2026-07-01"
-              /></label>
-              <label
-                >To<input type="date" id="date-to" value="2026-07-04"
-              /></label>
+              <label>From<input type="date" id="date-from" value="" /></label>
+              <label>To<input type="date" id="date-to" value="" /></label>
             </div>
             <div class="dp-foot">
               <button class="mx-action" onclick="closeDatePicker()">

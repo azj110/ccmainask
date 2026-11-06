@@ -107,9 +107,9 @@ describe("approved-only rule evaluation across all families", () => {
     }
     expect(result.priorities.length).toBeGreaterThan(1);
     expect(result.priorities.length).toBeLessThanOrEqual(5);
-    expect(
-      new Set(result.priorities.map((p: Rule) => p.family)).size,
-    ).toBe(result.priorities.length);
+    expect(new Set(result.priorities.map((p: Rule) => p.family)).size).toBe(
+      result.priorities.length,
+    );
     for (const f of result.fired as Rule[]) {
       expect(f.headline + f.detail, f.family).not.toMatch(
         /NaN|undefined|Infinity|\bnull\b|\{\w+\}/,
@@ -138,32 +138,33 @@ describe("approved-only rule evaluation across all families", () => {
           "AVG_REALISATION_L",
           "ESCALATION_AGE",
           "ER_ORIGIN_DOMINANCE",
-        ].includes(
-          k,
-        ),
+        ].includes(k),
     ),
-  )("keeps the family using %s neutral when that one target is missing", (missing) => {
-    const rules = rulesEngine();
-    const overrides: Record<string, unknown> = {
-      approvedOnly: true,
-      ...allTargets,
-    };
-    delete overrides[missing];
-    const result = rules.evaluate(data, overrides);
-    const families = (rules.FAMILIES as { id: string }[]).filter(
-      (f) =>
-        result.states[f.id].missing?.includes(missing) ||
-        (missing === "COMPLIANCE_TARGET" && f.id === "compliance"),
-    );
-    expect(families.length, missing).toBeGreaterThan(0);
-    for (const f of families) {
-      expect(result.states[f.id].band).toMatch(/NEUTRAL|UNAVAILABLE/);
-      expect(result.fired.some((x: Rule) => x.family === f.id)).toBe(false);
-      expect(result.priorities.some((x: Rule) => x.family === f.id)).toBe(
-        false,
+  )(
+    "keeps the family using %s neutral when that one target is missing",
+    (missing) => {
+      const rules = rulesEngine();
+      const overrides: Record<string, unknown> = {
+        approvedOnly: true,
+        ...allTargets,
+      };
+      delete overrides[missing];
+      const result = rules.evaluate(data, overrides);
+      const families = (rules.FAMILIES as { id: string }[]).filter(
+        (f) =>
+          result.states[f.id].missing?.includes(missing) ||
+          (missing === "COMPLIANCE_TARGET" && f.id === "compliance"),
       );
-    }
-  });
+      expect(families.length, missing).toBeGreaterThan(0);
+      for (const f of families) {
+        expect(result.states[f.id].band).toMatch(/NEUTRAL|UNAVAILABLE/);
+        expect(result.fired.some((x: Rule) => x.family === f.id)).toBe(false);
+        expect(result.priorities.some((x: Rule) => x.family === f.id)).toBe(
+          false,
+        );
+      }
+    },
+  );
 
   it("never reads an illustrative default for any family", () => {
     const rules = rulesEngine();

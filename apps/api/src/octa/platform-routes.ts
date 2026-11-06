@@ -189,7 +189,11 @@ const settingValue: Record<string, z.ZodType> = {
     z.record(z.string().max(64), json),
   ]),
   octaMetricOwners: z.record(z.string().max(64), json),
-  octaConvViews: z.array(json).max(100),
+  // The column-layout UI saves { name: hiddenColumns }; older callers sent a list.
+  octaConvViews: z.union([
+    z.array(json).max(100),
+    z.record(z.string().max(64), json),
+  ]),
   capabilities: z.record(
     z.string().max(64),
     z

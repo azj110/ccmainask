@@ -1,0 +1,522 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { approve, bootApp } from "./octa-interactions-harness.js";
+
+const ADVISED_DETAIL_ROWS = [
+  ["Cardiology", "Dr A", 100, 50, 50, 20, null, 10],
+  ["Cardiology", "Dr B", 100, 50, 50, 20, null, 10],
+  ["Neurology", "Dr C", 100, 10, 10, 90, null, 9],
+  ["Orthopaedics", "Dr D", 100, 40, 40, 25, null, 10],
+];
+const withDoctors = (p: Record<string, any>) => {
+  p.advised.detail = { opip: { deptDoc: ADVISED_DETAIL_ROWS } };
+};
+
+describe("U13 Top 5 Problem Doctors (owner decision 2026-11-06)", () => {
+  it("ranks by shortfall on the approved Advised to IP target, equal ranks for ties", () => {
+    const { run } = bootApp((p) => {
+      withDoctors(p);
+      approve(p, { ADVISED_TO_IP_TARGET: 0.8 });
+    });
+    const rows = run("problemDoctorRows()");
+    // max(0, advised x 0.8 - converted): A 30, B 30, D 22, C 0
+    expect(rows.map((r: { name: string }) => r.name)).toEqual([
+      "Dr A",
+      "Dr B",
+      "Dr D",
+    ]);
+    expect(rows.map((r: { rank: number }) => r.rank)).toEqual([1, 1, 3]);
+    expect(rows[0].shortfall).toBeCloseTo(30);
+  });
+
+  it("does not rank anything without the approved target", () => {
+    const { run } = bootApp(withDoctors);
+    expect(run("problemDoctorRows()")).toEqual([]);
+    expect(run("problemDoctorsSection()")).toMatch(/Not available/);
+  });
+
+  it("shows advised, converted, rate, target, shortfall and neutral colour without bands", () => {
+    const { run } = bootApp((p) => {
+      withDoctors(p);
+      approve(p, { ADVISED_TO_IP_TARGET: 0.8 });
+      p.config.statusBands = { on: null, watch: null };
+    });
+    const html = run("problemDoctorsSection()");
+    for (const heading of [
+      "Advised",
+      "Converted",
+      "Rate",
+      "Target",
+      "Shortfall",
+    ])
+      expect(html).toContain(heading);
+    expect(html).toContain("pill neutral");
+    expect(html).not.toMatch(/pill (red|amber|green)/);
+  });
+
+  it("colours from approved target and Settings bands only", () => {
+    const { run } = bootApp((p) => {
+      withDoctors(p);
+      approve(p, { ADVISED_TO_IP_TARGET: 0.8 });
+      p.config.statusBands = { on: 1, watch: 0.5 };
+    });
+    expect(run("problemDoctorsSection()")).toMatch(/pill red/);
+  });
+});
+
+describe("Illustrative targets (D-31)", () => {
+  it.each([
+    ["compliance", "adv", "95%"],
+    ["advrate", "adv", "9%"],
+    ["opip", "adv", "80%"],
+  ])("shows %s illustrative %s %s with a grey badge", (key, basis, text) => {
+    const { run } = bootApp();
+    const html = run(`BASIS='${basis}';
+      kpiCard({label:'x',unit:'%',key:'${key}',series:[],currentValue:50,previousValue:40,goodDir:'up',targetApproved:false,target:null,illustrative:illustrativeTarget('${key}')})`);
+    expect(html).toContain("Illustrative");
+    expect(html).toContain(text);
+    expect(html).toMatch(/neutral/);
+    expect(html).not.toMatch(/k-status[^"]*(red|amber|green)/);
+  });
+
+  it("uses the approved value and drops the illustrative label once an Admin saves", () => {
+    const { run } = bootApp((p) => {
+      approve(p, { ADVISED_TARGET: 0.09 });
+      p.config.statusBands = { on: 1, watch: 0.8 };
+    });
+    const card = run(
+      "activeKpis().find((k) => k.key === 'advrate') || {key:'advrate'}",
+    );
+    if (card.currentValue !== undefined) {
+      expect(card.targetApproved).toBe(true);
+      expect(card.target).toBeCloseTo(9);
+    }
+    expect(run("cardTargetFromSettings('advrate')")).toBeCloseTo(9);
+  });
+});
+
+describe("drill chain", () => {
+  it("expands any department, not only Cardiology, to linked doctors", () => {
+    const { run } = bootApp((p) => {
+      withDoctors(p);
+      p.db.conversion.depts = [
+        ["Neurology", 10, 1, 1, 1, 5, 50, 2, 40, 1, 50, 0, 0, 1, 1, 1],
+      ];
+    });
+    run("toggleConvDept('Neurology')");
+    const html = run("conversionDoctorRows('Neurology')");
+    expect(html).toContain("Dr C");
+    expect(html).toContain("openDoctor(");
+    expect(html).toContain("toggleConvDoctor(");
+  });
+
+  it("walks Doctor to Payor to a patient list with exact server filters", async () => {
+    const drill = vi.fn(async () => {});
+    const { run } = bootApp(withDoctors, { drill });
+    run("toggleConvDept('Neurology');toggleConvDoctor('Neurology','Dr C')");
+    const html = run("conversionDoctorRows('Neurology')");
+    expect(html).toContain("CTI");
+    expect(html).toContain("Non-CTI");
+    run("convPatients('Neurology','Dr C','CTI')");
+    expect(drill).toHaveBeenCalledWith("pipeline", {
+      department: "Neurology",
+      doctor: "Dr C",
+      payor: "CTI",
+    });
+  });
+
+  it("routes a doctor name to the doctor page", () => {
+    const { run } = bootApp();
+    run("var goCalls=[];go=(v,o)=>goCalls.push([v,o]);openDoctor('Dr C')");
+    expect(run("goCalls")[0][0]).toBe("doctor");
+    expect(run("goCalls")[0][1].name).toBe("Dr C");
+  });
+
+  it("escapes a hostile doctor name in the link", () => {
+    const { run } = bootApp();
+    const html = run(`octaDoctorLink("<img src=x onerror=alert(1)>")`);
+    expect(html).not.toContain("<img");
+  });
+});
+
+describe("OPP as procedures", () => {
+  it("is a procedure view, unavailable until service IDs exist", () => {
+    const { run, node } = bootApp();
+    run("renderOpp()");
+    const html = node("svc-opp").innerHTML as string;
+    expect(html).not.toMatch(/Rx Issued|Pharmacy|Filled Outside|scripts/i);
+    expect(html).toContain("Top 5 Opportunities");
+    expect(html).toMatch(/Not available/);
+    expect(node("opp-top5-body").innerHTML).toMatch(/service IDs/i);
+    expect(html).not.toContain("NaN");
+  });
+
+  it("fills Top 5 at procedure grain with advised, converted, conversion", () => {
+    const { run, node } = bootApp((p) => {
+      p.opp.procedures = [
+        ["Angiogram", 10, 5],
+        ["Biopsy", 4, 1],
+      ];
+    });
+    run("renderOpp()");
+    const body = node("opp-top5-body").innerHTML as string;
+    expect(body).toContain("Angiogram");
+    expect(body).toContain("50.0%");
+    expect(body).toContain("openOppProcedure(");
+  });
+
+  it("marks LINAC and Radiation Oncology visibly unavailable", () => {
+    const { run, node } = bootApp((p) => {
+      p.linac = null;
+    });
+    run("renderLinac()");
+    expect(node("svc-linac").innerHTML).toMatch(
+      /Radiation Oncology.*Not available/s,
+    );
+  });
+});
+
+describe("Work now, follow-up, Send leads, Select All", () => {
+  const stale = (p: Record<string, any>) => {
+    p.db.pipeline.staleHot = [
+      ["Asha", "Dr A", "Cardiology", 5, 10, 20],
+      ["Asha", "Dr B", "Neurology", 2, 4, 16],
+      ["Ravi", "Dr C", "Orthopaedics", 3, 6, 15],
+    ];
+  };
+  it("groups stale leads by SLM", () => {
+    const { run, node } = bootApp(stale);
+    run("octaWorkNow()");
+    const html = node("m-body").innerHTML as string;
+    expect(html).toContain("Asha");
+    expect(html).toContain("Ravi");
+    expect(
+      run("workNowGroups().map((g) => g.slm + ':' + g.count).join()"),
+    ).toBe("Asha:7,Ravi:3");
+  });
+
+  it("says so when there is nothing stale", () => {
+    const { run, node } = bootApp();
+    run("octaWorkNow()");
+    expect(node("m-body").innerHTML).toContain("No stale leads");
+  });
+
+  it("Select All ticks only rows showing, and selecting sends nothing", () => {
+    const req = vi.fn(async () => ({}));
+    const { run } = bootApp(stale, { request: req });
+    run("octaWorkNow(); workNowFilter('rav'); workNowSelectAll()");
+    expect(run("[...WORK_NOW.selected].join()")).toBe("Ravi");
+    expect(req).not.toHaveBeenCalled();
+  });
+
+  it("names a missing recipient and sends nothing", async () => {
+    const req = vi.fn(async () => ({
+      recipients: [{ displayName: "Asha", email: "asha@test.example" }],
+    }));
+    const { run, node } = bootApp(stale, { request: req });
+    await run(
+      "octaWorkNow(); workNowFilter(''); workNowSelectAll(); workNowPrepare()",
+    );
+    expect(node("m-body").innerHTML).toMatch(/Missing recipient.*Ravi/s);
+    expect(req.mock.calls.flat().join()).not.toContain("/actions/email");
+  });
+
+  it("sends one personalised email per SLM with only that SLM's items", async () => {
+    const req = vi.fn(async (path: string) =>
+      path.includes("recipients")
+        ? {
+            recipients: [
+              { displayName: "Asha", email: "asha@test.example" },
+              { displayName: "Ravi", email: "ravi@test.example" },
+            ],
+          }
+        : { results: [{ status: "sent" }, { status: "sent" }] },
+    );
+    const { run } = bootApp(stale, { request: req });
+    await run(
+      "octaWorkNow(); workNowFilter(''); workNowSelectAll(); workNowPrepare()",
+    );
+    await run("workNowSend()");
+    const call = req.mock.calls.find(([path]) =>
+      String(path).includes("/actions/email"),
+    ) as unknown as [string, { body: string }];
+    const { messages } = JSON.parse(call[1].body);
+    expect(messages).toHaveLength(2);
+    expect(messages[0].to).toEqual(["asha@test.example"]);
+    expect(messages[0].body).toContain("Dr A");
+    expect(messages[0].body).not.toContain("Dr C");
+    expect(messages[1].to).toEqual(["ravi@test.example"]);
+    expect(messages[1].body).not.toContain("Dr A");
+  });
+
+  it("Send leads pre-fills the composer for the Operations Head", () => {
+    const compose = vi.fn();
+    const { run } = bootApp(
+      (p) => {
+        p.scope.units[0].opsHead = "ops@test.example";
+      },
+      { compose },
+    );
+    run("sendLeads('surgical')");
+    expect(compose).toHaveBeenCalledTimes(1);
+    const args = compose.mock.calls[0]!;
+    expect(args[0]).toBe("ops@test.example");
+    expect(args[1]).toMatch(/Surgical/i);
+    expect(args[2]).toMatch(/Contract test unit/);
+  });
+
+  it("Send leads names the missing Operations Head and opens no composer", () => {
+    const compose = vi.fn();
+    const { run, node } = bootApp(undefined, { compose });
+    run("sendLeads('medical')");
+    expect(compose).not.toHaveBeenCalled();
+    expect(node("m-body").innerHTML).toMatch(/Operations Head.*nothing sent/is);
+  });
+
+  it("Ask for follow-up addresses the patient's own SLM", async () => {
+    const compose = vi.fn();
+    const req = vi.fn(async () => ({
+      recipients: [{ displayName: "Asha", email: "asha@test.example" }],
+    }));
+    const { run } = bootApp(undefined, { compose, request: req });
+    await run("askFollowUp('Asha','Dr A')");
+    expect(compose).toHaveBeenCalled();
+    const args = compose.mock.calls[0]!;
+    expect(args[0]).toBe("asha@test.example");
+    expect(args[3]).toBe(true);
+  });
+});
+
+describe("Conversion tabs and charts", () => {
+  it("has the nine PRD service tabs, opening on Admission", () => {
+    const { run, node } = bootApp();
+    run("renderConversion()");
+    const html = node("view-conversion").innerHTML as string;
+    for (const tab of [
+      "Admission",
+      "PET-CT",
+      "CT",
+      "MRI",
+      "USG",
+      "LAB",
+      "Pharmacy",
+      "LINAC",
+      "OPP",
+    ])
+      expect(html).toContain(`svcTab(this,'${tab}')`);
+    expect(html).not.toContain("svcTab(this,'Service')");
+    expect(html).toMatch(/class="on"[^>]*svcTab\(this,'Admission'\)/);
+  });
+
+  it("shows a service tab from advised data, and unavailable without it", () => {
+    const { run, node } = bootApp((p) => {
+      p.advised.detail = {
+        ct: {
+          funnel: { captured: 100, advised: 20, fulfilled: 5 },
+          fulfilledLabel: "Billed",
+          deptDoc: [],
+        },
+      };
+    });
+    run("renderSvcOther('CT')");
+    expect(node("svc-other").innerHTML).toContain("25.0%");
+    run("renderSvcOther('USG')");
+    expect(node("svc-other").innerHTML).toMatch(/Source not available/);
+  });
+
+  it("makes bar and doughnut charts drillable, and trend points read in place", () => {
+    const openPipeDetail = vi.fn();
+    const { run, charts, context } = bootApp();
+    context.openPipeDetail = openPipeDetail;
+    run(
+      `makeChart('ch-age',{type:'bar',data:{labels:['15–30 days'],datasets:[{data:[3]}]},options:{}})`,
+    );
+    const options = charts[0]!.options as {
+      onClick: (e: unknown, els: { index: number }[]) => void;
+    };
+    options.onClick({}, [{ index: 0 }]);
+    expect(openPipeDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ age: "15–30 days" }),
+    );
+    run(
+      `makeChart('ct-cv-conv',{type:'line',data:{labels:['Jan'],datasets:[{data:[7]}]},options:{}})`,
+    );
+    expect(() =>
+      (charts[1]!.options as typeof options).onClick({}, [{ index: 0 }]),
+    ).not.toThrow();
+  });
+
+  it("does not hard-code four KPI columns, so phones can stack", () => {
+    const { run, node } = bootApp();
+    run("renderCommand()");
+    expect(node("view-command").innerHTML).not.toContain(
+      "grid-template-columns:repeat(4,1fr)",
+    );
+    const css = readFileSync(
+      new URL("../../web/public/octa/octa.css", import.meta.url),
+      "utf8",
+    );
+    expect(css).toMatch(/@media print/);
+    expect(css).toMatch(/@page\s*\{[^}]*landscape/);
+    expect(css).toMatch(/\.kgrid-4/);
+  });
+});
+
+describe("Screens stream requests", () => {
+  it("renders no null% on SLM or advised templates", () => {
+    const { run, node } = bootApp((p) => {
+      const nullify = (v: unknown): unknown =>
+        Array.isArray(v)
+          ? v.map(nullify)
+          : v && typeof v === "object"
+            ? Object.fromEntries(
+                Object.entries(v).map(([k, x]) => [k, nullify(x)]),
+              )
+            : typeof v === "number"
+              ? null
+              : v;
+      p.db.slm.cards = nullify(p.db.slm.cards);
+      p.db.slm.reportTotal = nullify(p.db.slm.reportTotal);
+      p.db.slm.callCoverage = nullify(p.db.slm.callCoverage);
+      p.db.slm.converted = nullify(p.db.slm.converted);
+    });
+    run("renderSlm()");
+    const html = node("view-slm").innerHTML as string;
+    expect(html).not.toMatch(/null%|undefined%|NaN%|Not available%/);
+  });
+
+  it("keeps PET on All units when any unit in scope runs PET", () => {
+    const { run } = bootApp((p) => {
+      p.scope.units[0].services = ["PET-CT"];
+      p.units["All units"] = p.units[p.scope.units[0].name];
+    });
+    run("ACTIVE_UNIT='All units'");
+    expect(run("activeKpis().map((k) => k.key).join()")).toContain("pet");
+  });
+
+  it("shows the LINAC card as unavailable unless capability is explicitly off", () => {
+    const { run } = bootApp();
+    expect(run("activeKpis().map((k) => k.key).join()")).toContain("linac");
+  });
+
+  it("shows a department's EMR share in the EMR cell when the row has it", () => {
+    const { run } = bootApp();
+    expect(run("splitOnlyCell(80, 'X', 20)")).toContain("20");
+    expect(run("splitOnlyCell(80, 'X')")).toContain("Not available");
+  });
+});
+
+describe("Settings", () => {
+  const settings = () => {
+    const stored: Record<string, unknown> = {};
+    const store = {
+      getItem: vi.fn(async (k: string) => stored[k] ?? null),
+      setItem: vi.fn(async (k: string, v: unknown) => {
+        stored[k] = typeof v === "string" ? JSON.parse(v) : v;
+      }),
+    };
+    return { stored, store };
+  };
+  it("offers every Settings section the PRD names", () => {
+    const { store } = settings();
+    const { run, node } = bootApp(undefined, {
+      store,
+      canAccessSettings: () => true,
+    });
+    run("renderSettings()");
+    const html = node("view-settings").innerHTML as string;
+    for (const title of [
+      "Clusters",
+      "PET and OPP capability",
+      "ARPD",
+      "Recipient groups",
+      "Email templates",
+      "Change log",
+      "Add user",
+    ])
+      expect(html).toContain(title);
+    expect(html).not.toContain("Adding staff is unavailable");
+    for (const key of ["CONVM_RED", "STALE_WARN", "ADVISED_TO_IP_TARGET"])
+      expect(
+        run("settingsThresholdRows({}).map((t) => t[0]).join()"),
+      ).toContain(key);
+  });
+
+  it("saves ARPD as numbers per unit", async () => {
+    const { store, stored } = settings();
+    const { run } = bootApp(undefined, {
+      store,
+      canAccessSettings: () => true,
+    });
+    await run(
+      `saveArpdLines('test-unit','Cardiology = 120000\\nNeurology=80000')`,
+    );
+    expect(stored.arpd).toEqual({
+      "test-unit": { Cardiology: 120000, Neurology: 80000 },
+    });
+    await expect(
+      run(`saveArpdLines('test-unit','Cardiology = lots')`),
+    ).rejects.toThrow(/ARPD/);
+  });
+
+  it("saves recipient groups and rejects a bad address", async () => {
+    const { store, stored } = settings();
+    const { run } = bootApp(undefined, {
+      store,
+      canAccessSettings: () => true,
+    });
+    await run(`saveRecipientLines('Ops: a@test.example, b@test.example')`);
+    expect(stored.recipientGroups).toEqual({
+      Ops: ["a@test.example", "b@test.example"],
+    });
+    await expect(run(`saveRecipientLines('Ops: nope')`)).rejects.toThrow(
+      /address/i,
+    );
+  });
+
+  it("alert test reports either direction against current data, and sends nothing", () => {
+    const compose = vi.fn();
+    const { run } = bootApp(undefined, { compose });
+    expect(run("alertWouldFire({dir:'below',thr:90},80)")).toBe(true);
+    expect(run("alertWouldFire({dir:'above',thr:90},95)")).toBe(true);
+    expect(run("alertWouldFire({dir:'above',thr:90},80)")).toBe(false);
+    expect(run("alertWouldFire({dir:'below',thr:90},null)")).toBe(null);
+    expect(compose).not.toHaveBeenCalled();
+  });
+
+  it("Add user posts role, unit and page ticks with a long password", async () => {
+    const req = vi.fn(async () => ({}));
+    const { run } = bootApp(undefined, {
+      request: req,
+      canAccessSettings: () => true,
+    });
+    await run(
+      `submitAddUser({userId:'new.user',password:'correct-horse-battery',displayName:'New',email:'n@test.example',role:'unit-user',unitKey:'test-unit',pages:['pipeline']})`,
+    );
+    const [path, init] = req.mock.calls[0] as unknown as [
+      string,
+      { body: string },
+    ];
+    expect(path).toBe("/api/octa/users");
+    const body = JSON.parse(init.body);
+    expect(body.userId).toBe("new.user");
+    expect(body.user.role).toBe("unit-user");
+    expect(body.user.unitKeys).toEqual(["test-unit"]);
+    expect(body.user.pages).toEqual(["pipeline"]);
+    await expect(
+      run(`submitAddUser({userId:'x',password:'short',role:'unit-user'})`),
+    ).rejects.toThrow(/12/);
+  });
+});
+
+describe("Date labels (item 7)", () => {
+  it("ships no fixed July dates in the shell", () => {
+    for (const path of [
+      "../../web/public/octa/body.html",
+      "../../web/public/assets/v21.html",
+    ]) {
+      const html = readFileSync(new URL(path, import.meta.url), "utf8");
+      expect(html).not.toMatch(/Jul 2026|2026-07-0/);
+    }
+  });
+});

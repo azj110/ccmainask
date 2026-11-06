@@ -14,6 +14,8 @@ const nonnegative = z.number().nonnegative();
 // Explicit units: settings UI already stores engine percentages as fractions.
 const TARGETS = {
   COMPLIANCE_TARGET: ["fraction", "compliance"],
+  ADVISED_TARGET: ["fraction", "conversion"],
+  ADVISED_TO_IP_TARGET: ["fraction", "conversion"],
   COMPLIANCE_RED: ["fraction", "compliance"],
   COMPLIANCE_EXCELLENT: ["fraction", "compliance"],
   ADVISED_NORM_LOW: ["fraction", "conversion"],
