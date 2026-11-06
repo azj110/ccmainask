@@ -1,3 +1,4 @@
+import { requestWait, requestSignal } from "./request-work.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
@@ -20,12 +21,14 @@ export async function loadAdmissionDigests(
   )
     throw unavailable();
   try {
-    const read = await client.send(
-      new GetParameterCommand({
-        Name: `${arn}:${version}`,
-        WithDecryption: true,
-      }),
-      { abortSignal: AbortSignal.timeout(5000) },
+    const read = await requestWait(() =>
+      client.send(
+        new GetParameterCommand({
+          Name: `${arn}:${version}`,
+          WithDecryption: true,
+        }),
+        { abortSignal: requestSignal(AbortSignal.timeout(5000)) },
+      ),
     );
     const p = read.Parameter;
     if (

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type express from "express";
 
 /** Trusted Lambda context only: never populate from event fields or headers. */
-export const invocationDeadline = new AsyncLocalStorage<number>();
+export { invocationDeadline } from "@aster/runtime";
 /** Export-owned cancellation shared with its source, isolated per async request. */
 export const exportWork = new AsyncLocalStorage<{
   deadline: number;

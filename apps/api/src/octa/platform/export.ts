@@ -1,3 +1,8 @@
+import {
+  withRequestWork,
+  requestWork,
+  RequestDeadlineError,
+} from "@aster/runtime";
 import express from "express";
 import { z } from "zod";
 import {
@@ -74,6 +79,7 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
       const expiresAt = Math.min(
         Date.now() + TIMEOUT_MS,
         invocationDeadline.getStore() ?? Infinity,
+        requestWork.getStore()?.deadline ?? Infinity,
       );
       const controller = new AbortController();
       let rejectDeadline!: (error: ExportFailure) => void;
@@ -107,7 +113,7 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
         const result = await Promise.race([
           exportWork.run(
             { deadline: expiresAt, signal: controller.signal },
-            work,
+            () => withRequestWork(expiresAt, work, controller.signal),
           ),
           deadline,
         ]);
@@ -308,7 +314,12 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
         const failure =
           error instanceof ExportFailure
             ? error
-            : new ExportFailure("export_unavailable", 503);
+            : error instanceof RequestDeadlineError
+              ? new ExportFailure(
+                  res.destroyed ? "export_cancelled" : "export_timeout",
+                  res.destroyed ? 499 : 504,
+                )
+              : new ExportFailure("export_unavailable", 503);
         // Failure auditing is best effort within the SAME budget. Never delay the
         // error beyond it or imply that a timed-out audit was durably recorded.
         if (actor) {

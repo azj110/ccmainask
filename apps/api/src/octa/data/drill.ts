@@ -1,7 +1,7 @@
-import pg from "pg";
+import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
 import { capturedImport } from "./cohort.js";
-import { loadRedshiftCredentials } from "../../redshift.js";
+import { withRedshift } from "../../redshift-source.js";
 import type { AggregateSource } from "./engine.js";
 import {
   ageSubsetSchema,
@@ -267,86 +267,9 @@ export const loadDrill: (
 
 export async function drillSource(sql: string, params: unknown[]) {
   const work = exportWork.getStore();
-  const deadline = Math.min(Date.now() + 12000, work?.deadline ?? Infinity);
-  const remaining = () => {
-    const ms = deadline - Date.now();
-    if (work?.signal.aborted || ms <= 0)
-      throw new Error("Drill source deadline exceeded");
-    return ms;
-  };
-  remaining(); // Exhausted work must not fetch credentials or create a client.
-  let client: pg.Client | undefined;
-  let closing: Promise<void> | undefined;
-  const close = () => {
-    if (client && !closing) {
-      // pg Client.end() destroys the stream for an active query. During connect
-      // it ends the connection; connectionTimeoutMillis remains the backstop.
-      closing = Promise.resolve(); // end() can itself emit an error synchronously.
-      try {
-        closing = client.end();
-      } catch (error) {
-        closing = Promise.reject(error);
-      }
-      void closing.catch(() => undefined);
-    }
-    return closing;
-  };
-  let rejectStopped!: (error: Error) => void;
-  const stopped = new Promise<never>((_resolve, reject) => {
-    rejectStopped = reject;
-  });
-  const credentialsAbort = new AbortController();
-  const stop = () => {
-    credentialsAbort.abort();
-    close(); // Start teardown synchronously, including on the route's abort.
-    rejectStopped(new Error("Drill source unavailable"));
-  };
-  const onDeadline = () => {
-    // Timers can wake before the wall-clock deadline. Do not turn that early
-    // wake into source_unavailable before the export route can classify timeout.
-    const left = deadline - Date.now();
-    if (left > 0) timer = setTimeout(onDeadline, left);
-    else stop();
-  };
-  let timer = setTimeout(onDeadline, remaining());
-  work?.signal.addEventListener("abort", stop, { once: true });
-  try {
-    const auth = await Promise.race([
-      loadRedshiftCredentials(credentialsAbort.signal),
-      stopped,
-    ]);
-    const budget = remaining();
-    client = new pg.Client({
-      host: auth.host,
-      port: auth.port,
-      database: auth.dbname,
-      user: auth.user,
-      password: auth.password,
-      ssl: { rejectUnauthorized: true },
-      connectionTimeoutMillis: Math.min(8000, budget),
-      query_timeout: budget,
-      statement_timeout: budget,
-    });
-    client.on?.("error", stop);
-    await Promise.race([client.connect(), stopped]);
-    // pg supports per-query query_timeout; @types/pg omits that option.
-    const query = { text: sql, values: params, query_timeout: remaining() };
-    const result = await Promise.race([client.query(query), stopped]);
-    remaining();
-    return result.rows;
-  } finally {
-    // Await normal teardown, but never let a stuck end() extend the deadline.
-    try {
-      await Promise.race([close(), stopped]);
-      remaining();
-    } finally {
-      clearTimeout(timer);
-      work?.signal.removeEventListener("abort", stop);
-      // Socket events can arrive after end rejects or the deadline wins. Keep a
-      // lifetime error sink without retaining the request through the stop closure.
-      client?.on?.("error", ignoreDrillClientError);
-      client?.removeListener?.("error", stop);
-    }
-  }
+  return withRequestWork(
+    work?.deadline ?? Date.now() + 12000,
+    () => withRedshift((query) => query(sql, params)),
+    work?.signal,
+  );
 }
-function ignoreDrillClientError() {}

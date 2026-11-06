@@ -1,3 +1,8 @@
+import {
+  requestWait,
+  withRequestWork,
+  invocationDeadline,
+} from "@aster/runtime";
 import { createHmac } from "node:crypto";
 import express from "express";
 import { mountOctaData } from "./octa/data-routes.js";
@@ -150,11 +155,23 @@ export function createNonclinicalApp(
   const guarded =
     (handler: express.RequestHandler): express.RequestHandler =>
     async (request, response, next) => {
+      const controller = new AbortController();
+      const disconnect = () => {
+        if (!response.writableFinished) controller.abort();
+      };
+      response.once("close", disconnect);
       try {
-        await handler(request, response, next);
+        await withRequestWork(
+          invocationDeadline.getStore() ?? Infinity,
+          () => Promise.resolve(handler(request, response, next)),
+          controller.signal,
+        );
       } catch {
-        if (!response.headersSent)
+        if (!response.headersSent && !response.destroyed)
           response.status(503).json({ error: "service_unavailable" });
+      } finally {
+        response.off("close", disconnect);
+        controller.abort();
       }
     };
   const cookie = (request: express.Request) =>
@@ -167,7 +184,9 @@ export function createNonclinicalApp(
     request: express.Request,
     response: express.Response,
   ) => {
-    const restored = await restoreSession(cookie(request), auth);
+    const restored = await requestWait(() =>
+      restoreSession(cookie(request), auth),
+    );
     if (!restored) response.status(401).json({ error: "unauthenticated" });
     return restored;
   };
@@ -429,7 +448,9 @@ export function createNonclinicalApp(
       }
       let live: OperationalSummaryData | undefined;
       try {
-        live = await summary({ from: scope.from, to: scope.to });
+        live = await requestWait(() =>
+          summary({ from: scope.from, to: scope.to }),
+        );
       } catch {
         live = undefined; // any source failure is unavailable, never invented metrics
       }

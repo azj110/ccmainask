@@ -1,3 +1,4 @@
+import { requestWork, requestWait } from "@aster/runtime";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { isIP, type Socket } from "node:net";
 import { Duplex } from "node:stream";
@@ -283,6 +284,13 @@ export function createNonclinicalLambdaHandler(
             resolve(jsonResponse(503, "service_unavailable"));
         });
       });
+      const signal = requestWork.getStore()?.signal;
+      const cancel = () => {
+        response.destroy();
+        socket.destroy();
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (signal?.aborted) cancel();
       request.push(body);
       request.push(null);
       try {
@@ -290,7 +298,11 @@ export function createNonclinicalLambdaHandler(
       } catch {
         return jsonResponse(503, "service_unavailable");
       }
-      return await finished;
+      try {
+        return await requestWait(() => finished);
+      } finally {
+        signal?.removeEventListener("abort", cancel);
+      }
     } catch {
       return jsonResponse(503, "service_unavailable");
     }

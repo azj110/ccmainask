@@ -1,3 +1,4 @@
+import { requestWait, requestSignal } from "./request-work.js";
 import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
 export const NONCLINICAL_SESSION_PARAMETER_NAME =
@@ -58,17 +59,19 @@ export async function loadNonclinicalSessionSecret(
         reject(new Error(UNAVAILABLE));
       }, timeoutMs);
     });
-    const result: unknown = await Promise.race([
-      client.send(
-        new GetParameterCommand({
-          // Bind the lookup to the account and region, not a same-name local parameter.
-          Name: arn,
-          WithDecryption: true,
-        }),
-        { abortSignal: controller.signal },
-      ),
-      timeout,
-    ]);
+    const result: unknown = await requestWait(() =>
+      Promise.race([
+        client.send(
+          new GetParameterCommand({
+            // Bind the lookup to the account and region, not a same-name local parameter.
+            Name: arn,
+            WithDecryption: true,
+          }),
+          { abortSignal: requestSignal(controller.signal) },
+        ),
+        timeout,
+      ]),
+    );
     if (
       typeof result !== "object" ||
       result === null ||

@@ -1,11 +1,15 @@
-import pg from "pg";
 import {
   capturedImport,
   headlineCtes,
   hasHeadlineProfile,
   HEADLINE_MAPPING_BLOCKER,
 } from "./cohort.js";
-import { loadRedshiftCredentials } from "../../redshift.js";
+import { withRedshift } from "../../redshift-source.js";
+import {
+  loadRedshiftCredentials,
+  type RedshiftCredentials,
+} from "../../redshift.js";
+import { checkRequest } from "@aster/runtime";
 import { UNITS, UNIT_BY_KEY, type UnitDef } from "../units.js";
 
 export type DataFilter = {
@@ -430,6 +434,7 @@ export function createMetricsLoader(source: AggregateSource) {
     validate(filter);
     const units: MetricsUnit[] = [];
     for (const key of filter.unitKeys) {
+      checkRequest();
       const unit = UNIT_BY_KEY.get(key)!;
       const metrics: Record<string, MetricValue> = Object.fromEntries(
         METRIC_IDS.map((id) => [
@@ -942,6 +947,7 @@ export function createMetricsLoader(source: AggregateSource) {
     >();
     if (filter.payor === "All")
       for (const key of filter.unitKeys) {
+        checkRequest();
         const unit = UNIT_BY_KEY.get(key)!;
         const batches = new Map<QueryKind, Record<string, unknown>[] | Error>();
         grouped.set(key, batches);
@@ -953,6 +959,7 @@ export function createMetricsLoader(source: AggregateSource) {
         if (filter.base === "advised") kinds.push("matrix");
         if (unit.master) kinds.push("service");
         for (const kind of kinds) {
+          checkRequest();
           try {
             batches.set(
               kind,
@@ -966,6 +973,7 @@ export function createMetricsLoader(source: AggregateSource) {
       }
     const periods: MetricsPeriod[] = [];
     for (const [index, window] of windows.entries()) {
+      checkRequest();
       const query: WindowSource = async (kind, _, values) => {
         const unit = filter.unitKeys.find(
           (key) => UNIT_BY_KEY.get(key)!.captured === values[3],
@@ -1010,42 +1018,24 @@ function shiftMonth(value: string, offset: number, preserveEnd = true): string {
   return date.toISOString().slice(0, 10);
 }
 
-let credentials: ReturnType<typeof loadRedshiftCredentials> | undefined;
-/** Lazy connection; merely importing this module never loads credentials or queries patient data. */
+// Cache only a completed value: pending/abandoned SDK work is invocation-local.
+let credentials: RedshiftCredentials | undefined;
+/** Lazy connection; importing never loads credentials or source data. */
 export async function loadMetrics(
   filter: DataFilter,
   includePeriods = false,
 ): Promise<MetricsResult> {
+  checkRequest();
   validate(filter);
   if (filter.payor !== "All")
     return createMetricsLoader(async () => [])(filter, includePeriods);
-  credentials ??= loadRedshiftCredentials();
-  let auth;
-  try {
-    auth = await credentials;
-  } catch {
-    credentials = undefined;
-    throw new Error("Metric source credentials unavailable");
-  }
-  const client = new pg.Client({
-    host: auth.host,
-    port: auth.port,
-    database: auth.dbname,
-    user: auth.user,
-    password: auth.password,
-    ssl: { rejectUnauthorized: true },
-    connectionTimeoutMillis: 8000,
-    query_timeout: 12000,
-    statement_timeout: 12000,
-  });
-  try {
-    await client.connect();
-    return await createMetricsLoader(
-      async (sql, params) => (await client.query(sql, params)).rows,
-    )(filter, includePeriods);
-  } catch {
-    throw new Error("Metric source unavailable");
-  } finally {
-    await client.end().catch(() => undefined);
-  }
+  return withRedshift(
+    (query) => createMetricsLoader(query)(filter, includePeriods),
+    async (signal) => {
+      const value = credentials ?? (await loadRedshiftCredentials(signal));
+      checkRequest();
+      credentials = value;
+      return value;
+    },
+  );
 }

@@ -5,6 +5,9 @@ import {
   loadAdmissionDigests,
   REST_ADMISSION_ARN,
   validateNonclinicalApiEnv,
+  withRequestWork,
+  requestWait,
+  RequestDeadlineError,
 } from "@aster/runtime";
 import { createNonclinicalApp } from "./nonclinical-app.js";
 import { createNonclinicalLambdaHandler } from "./nonclinical-lambda.js";
@@ -22,12 +25,12 @@ export function createRestEntry(
   assetFile = new URL("./web-assets.json", import.meta.url),
 ) {
   let initialized:
-    | Promise<{
+    | {
         invoke: ReturnType<typeof createNonclinicalLambdaHandler>;
         assets: ReturnType<typeof checkedAssets>;
         digests: readonly [Buffer, Buffer];
         apiId: string;
-      }>
+      }
     | undefined;
   return async (
     event: unknown,
@@ -43,79 +46,70 @@ export function createRestEntry(
             ? Math.max(0, remaining - RESPONSE_MARGIN_MS)
             : 0);
     return invocationDeadline.run(deadline, async () => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const expired = () => Date.now() >= deadline;
+      // Reserve teardown/serialization headroom inside (not instead of) the 1000ms response margin.
+      const stopAt =
+        deadline - Math.min(100, Math.max(0, deadline - Date.now()) / 2);
+      const expired = () => Date.now() >= stopAt;
       const check = () => {
         if (expired()) throw new Error("Invocation deadline");
       };
       try {
         check();
-        initialized ??= (async () => {
-          const config = validateNonclinicalApiEnv(env);
-          const apiId = env.REST_API_ID;
-          if (
-            !apiId ||
-            !/^[a-z0-9]{10}$/.test(apiId) ||
-            config.apiGatewayHost !==
-              `${apiId}.execute-api.ap-south-1.amazonaws.com` ||
-            config.allowedOrigin !== `https://${config.apiGatewayHost}` ||
-            !/^[1-9][0-9]*$/.test(env.ADMISSION_PARAMETER_VERSION ?? "")
-          )
-            throw new Error("REST configuration unavailable");
-          const digests = await load(
-            new SSMClient({ region: "ap-south-1" }),
-            Number(env.ADMISSION_PARAMETER_VERSION),
-            REST_ADMISSION_ARN,
-          );
-          check();
-          const assets = checkedAssets(
-            JSON.parse(readFileSync(assetFile, "utf8")),
-          );
-          const dependencies = await deps({ env });
-          check();
-          return {
-            invoke: createNonclinicalLambdaHandler(
-              () => createNonclinicalApp(config, dependencies),
-              {
-                allowedHost: config.allowedHost,
-                apiGatewayHost: config.apiGatewayHost,
-              },
-            ),
-            assets,
-            digests,
-            apiId,
-          };
-        })();
-        // Initialization consumes this invocation's budget too; a late initializer
-        // cannot dispatch the request. Its rejection remains observed by race.
-        const ready = await Promise.race([
-          initialized,
-          new Promise<never>((_, reject) => {
-            if (Number.isFinite(deadline))
-              timer = setTimeout(
-                () => reject(new Error("Invocation deadline")),
-                Math.max(0, deadline - Date.now()),
-              );
-          }),
-        ]);
-        clearTimeout(timer);
-        check();
-        return await adaptRest(event, ready.invoke, ready);
-      } catch {
-        initialized = undefined;
+        return await withRequestWork(stopAt, async () => {
+          if (!initialized) {
+            const config = validateNonclinicalApiEnv(env);
+            const apiId = env.REST_API_ID;
+            if (
+              !apiId ||
+              !/^[a-z0-9]{10}$/.test(apiId) ||
+              config.apiGatewayHost !==
+                `${apiId}.execute-api.ap-south-1.amazonaws.com` ||
+              config.allowedOrigin !== `https://${config.apiGatewayHost}` ||
+              !/^[1-9][0-9]*$/.test(env.ADMISSION_PARAMETER_VERSION ?? "")
+            )
+              throw new Error("REST configuration unavailable");
+            const digests = await requestWait(() =>
+              load(
+                new SSMClient({ region: "ap-south-1" }),
+                Number(env.ADMISSION_PARAMETER_VERSION),
+                REST_ADMISSION_ARN,
+              ),
+            );
+            check();
+            const assets = checkedAssets(
+              JSON.parse(readFileSync(assetFile, "utf8")),
+            );
+            const dependencies = await requestWait(() => deps({ env }));
+            check();
+            initialized = {
+              invoke: createNonclinicalLambdaHandler(
+                () => createNonclinicalApp(config, dependencies),
+                {
+                  allowedHost: config.allowedHost,
+                  apiGatewayHost: config.apiGatewayHost,
+                },
+              ),
+              assets,
+              digests,
+              apiId,
+            };
+          }
+          const ready = initialized;
+          return requestWait(() => adaptRest(event, ready.invoke, ready));
+        });
+      } catch (error) {
+        const timeout = error instanceof RequestDeadlineError || expired();
         return {
-          statusCode: expired() ? 504 : 403,
+          statusCode: timeout ? 504 : 403,
           multiValueHeaders: {
             "content-type": ["application/json; charset=utf-8"],
             "cache-control": ["no-store"],
           },
           body: JSON.stringify({
-            error: expired() ? "invocation_timeout" : "forbidden",
+            error: timeout ? "invocation_timeout" : "forbidden",
           }),
           isBase64Encoded: false,
         };
-      } finally {
-        clearTimeout(timer);
       }
     });
   };

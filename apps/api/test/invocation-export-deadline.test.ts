@@ -1,3 +1,4 @@
+import { mountOctaData } from "../src/octa/data-routes.js";
 import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,24 +18,25 @@ const fixture = vi.hoisted(() => ({
   app: undefined as unknown as express.Express,
   source: vi.fn(),
   audit: vi.fn(),
+  profile: vi.fn(),
+  config: vi.fn(),
+  metrics: vi.fn(),
 }));
 vi.mock("../src/nonclinical-app.js", () => ({
   createNonclinicalApp: () => fixture.app,
 }));
 vi.mock("../src/octa/data/drill.js", () => ({
   loadExport: fixture.source,
+  loadDrill: fixture.source,
   EXPORT_MAX_ROWS: 10000,
 }));
 vi.mock("../src/octa/platform-routes.js", () => ({
   audit: fixture.audit,
-  octaProfile: async () => ({
-    role: "unit-head",
-    unitKeys: ["hitech"],
-    pages: ["pipeline"],
-    exportAndEmail: true,
-    patientDetail: false,
-  }),
+  octaProfile: fixture.profile,
+  resolveEffectiveConfiguration: fixture.config,
+  ConfigurationForbiddenError: class extends Error {},
 }));
+vi.mock("../src/octa/data/engine.js", () => ({ loadMetrics: fixture.metrics }));
 const host = "abcdefghij.execute-api.ap-south-1.amazonaws.com";
 const authorization = `Basic ${Buffer.from(`aster-uat:${"A".repeat(43)}`).toString("base64")}`;
 const digest = createHash("sha256").update(authorization).digest();
@@ -122,6 +124,17 @@ beforeEach(() => {
   load.mockReset().mockResolvedValue([digest, Buffer.alloc(32)]);
   deps.mockReset().mockResolvedValue({});
   fixture.audit.mockReset().mockResolvedValue(undefined);
+  fixture.profile.mockReset().mockResolvedValue({
+    role: "unit-head",
+    unitKeys: ["hitech"],
+    pages: ["pipeline", "doctor"],
+    exportAndEmail: true,
+    patientDetail: false,
+  });
+  fixture.config.mockReset().mockResolvedValue({});
+  fixture.metrics
+    .mockReset()
+    .mockResolvedValue({ units: [], generatedAt: "fixture" });
   fixture.source.mockReset().mockResolvedValue({
     rows: [],
 
@@ -138,6 +151,30 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   rmSync(dir, { recursive: true, force: true });
+});
+it("bounds dispatched work before the response reserve and suppresses late disclosure", async () => {
+  let release!: () => void;
+  const late = vi.fn();
+  fixture.app = express();
+  fixture.app.post("/api/octa/actions/export", async (_req, res) => {
+    await new Promise<void>((ok) => {
+      release = ok;
+    });
+    late();
+    res.json({ latePayload: "must not be disclosed" });
+  });
+  let settled: unknown;
+  const promise = entry()(event(), {
+    getRemainingTimeInMillis: () => 3000,
+  }).then((r) => {
+    settled = r;
+    return r;
+  });
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(settled).toMatchObject({ statusCode: 504 });
+  release();
+  await vi.advanceTimersByTimeAsync(1);
+  expect((await promise).body).not.toContain("must not be disclosed");
 });
 it("rejects exhausted platform time before initialization or source, ignoring spoofed deadlines", async () => {
   const r = await entry()(
@@ -186,20 +223,20 @@ it("subtracts cold initialization and response margin across real REST and Expre
   let signal!: AbortSignal;
   fixture.source.mockImplementation(() => {
     const work = exportWork.getStore()!;
-    expect(work.deadline).toBe(started + 14000);
-    expect(work.deadline - Date.now()).toBe(2000);
+    expect(work.deadline).toBe(started + 13900);
+    expect(work.deadline - Date.now()).toBe(1900);
     signal = work.signal;
     return new Promise(() => {});
   });
   const promise = entry()(event({ "x-export-deadline": "0" }), {
     getRemainingTimeInMillis: () => 15000,
   });
-  await vi.advanceTimersByTimeAsync(13999);
+  await vi.advanceTimersByTimeAsync(13899);
   expect(signal.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   const r = await promise;
   expect(r.statusCode).toBe(504);
-  expect(JSON.parse(r.body).error).toBe("export_timeout");
+  expect(JSON.parse(r.body).error).toBe("invocation_timeout");
   expect(signal.aborted).toBe(true);
   expect(
     fixture.audit.mock.calls.some(([v]) => v.action === "octa.export.release"),
@@ -259,4 +296,114 @@ it("fails before source when authorization consumes the remaining invocation", a
   const r = await entry()(event(), { getRemainingTimeInMillis: () => 1100 });
   expect(r.statusCode).toBe(504);
   expect(fixture.source).not.toHaveBeenCalled();
+});
+
+it.each(["session", "profile", "configuration", "audit"])(
+  "stalled %s cannot continue to a source after request cancellation",
+  async (phase) => {
+    fixture.app = express();
+    mountOctaData(fixture.app, {
+      session,
+      protectedMutation: () => true,
+      guarded: (h) => async (req, res, next) => {
+        try {
+          await h(req, res, next);
+        } catch {
+          if (!res.destroyed) res.status(503).end();
+        }
+      },
+    });
+    const stalled = {
+      session,
+      profile: fixture.profile,
+      configuration: fixture.config,
+      audit: fixture.audit,
+    }[phase]!;
+    let release!: (value: unknown) => void;
+    stalled.mockImplementation(
+      () =>
+        new Promise((ok) => {
+          release = ok;
+        }),
+    );
+    const e = event();
+    const request = {
+      ...e,
+      httpMethod: "GET",
+      path: "/api/octa/payload",
+      body: undefined,
+      requestContext: { ...e.requestContext, httpMethod: "GET" },
+      multiValueQueryStringParameters: {
+        from: ["2026-01-01"],
+        to: ["2026-01-31"],
+      },
+    };
+    const promise = entry()(request, { getRemainingTimeInMillis: () => 3000 });
+    await vi.advanceTimersByTimeAsync(1900);
+    expect((await promise).statusCode).toBe(504);
+    expect(stalled).toHaveBeenCalledTimes(1);
+    release(
+      phase === "session"
+        ? { principal }
+        : phase === "profile"
+          ? { role: "unit-head", unitKeys: ["hitech"], pages: ["pipeline"] }
+          : {},
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fixture.metrics).not.toHaveBeenCalled();
+    expect(fixture.source).not.toHaveBeenCalled();
+    expect(stalled).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+it("late initialization cannot overwrite a recovered warm initializer", async () => {
+  let first!: (value: unknown) => void;
+  load.mockImplementationOnce(
+    () =>
+      new Promise((ok) => {
+        first = ok;
+      }),
+  );
+  const handler = entry();
+  const abandoned = handler(event(), { getRemainingTimeInMillis: () => 1100 });
+  await vi.advanceTimersByTimeAsync(50);
+  expect((await abandoned).statusCode).toBe(504);
+  expect(
+    (await handler(event(), { getRemainingTimeInMillis: () => 3000 }))
+      .statusCode,
+  ).toBe(200);
+  first([digest, Buffer.alloc(32)]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(
+    (await handler(event(), { getRemainingTimeInMillis: () => 3000 }))
+      .statusCode,
+  ).toBe(200);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(deps).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the full response reserve with an actual 15000ms platform budget", async () => {
+  vi.useRealTimers();
+  fixture.app = express();
+  fixture.app.post("/api/octa/actions/export", () => {});
+  const started = performance.now();
+  const response = await entry()(event(), {
+    getRemainingTimeInMillis: () => 15000,
+  });
+  const elapsed = performance.now() - started;
+  expect(response.statusCode).toBe(504);
+  expect(elapsed).toBeLessThan(14000);
+  expect(elapsed).toBeGreaterThanOrEqual(13800);
+}, 16000);
+
+it("classifies a shared deadline winning before the export timer as export_timeout", async () => {
+  fixture.source.mockImplementation(async () => {
+    vi.setSystemTime(Date.now() + 10001);
+    return { rows: [], status: "available" };
+  });
+  const response = await entry()(event());
+  expect(response.statusCode).toBe(504);
+  expect(JSON.parse(response.body).error).toBe("export_timeout");
+  expect(response.multiValueHeaders["content-disposition"]).toBeUndefined();
+  expect(vi.getTimerCount()).toBe(0);
 });

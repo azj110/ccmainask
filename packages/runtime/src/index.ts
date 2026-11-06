@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
 export {
+  invocationDeadline,
+  requestWork,
+  checkRequest,
+  requestSignal,
+  requestWait,
+  withRequestWork,
+  RequestDeadlineError,
+} from "./request-work.js";
+export {
   NONCLINICAL_SCOPE,
   NONCLINICAL_TABLES,
   REST_NONCLINICAL_TABLES,

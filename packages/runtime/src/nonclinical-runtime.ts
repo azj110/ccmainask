@@ -1,3 +1,4 @@
+import { requestWait, requestSignal } from "./request-work.js";
 import { randomUUID } from "node:crypto";
 import {
   DynamoDBClient,
@@ -226,12 +227,22 @@ export async function createNonclinicalRuntimeDependencies(input: {
   const config = validateNonclinicalRuntimeEnv(input.env);
   if (Boolean(input.clients) !== Boolean(input.commands))
     throw new Error(UNAVAILABLE);
-  const control =
+  const bounded = (client: AwsCommandClient): AwsCommandClient => ({
+    send: (command, options) =>
+      requestWait(() =>
+        client.send(command, {
+          abortSignal: requestSignal(options?.abortSignal),
+        }),
+      ),
+  });
+  const rawControl =
     input.clients?.dynamoControlClient ??
     new DynamoDBClient({ region: config.region });
-  const document: AwsCommandClient =
+  const control = bounded(rawControl);
+  const document = bounded(
     input.clients?.dynamoDocumentClient ??
-    DynamoDBDocumentClient.from(control as DynamoDBClient);
+      DynamoDBDocumentClient.from(rawControl as DynamoDBClient),
+  );
   const ssm =
     input.clients?.ssmClient ?? new SSMClient({ region: config.region });
   const commands: DynamoCommandConstructors =

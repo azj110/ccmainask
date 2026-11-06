@@ -1,5 +1,11 @@
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
-import pg from "pg";
+import { withRedshift } from "./redshift-source.js";
+import {
+  checkRequest,
+  requestSignal,
+  requestWait,
+  withRequestWork,
+} from "@aster/runtime";
 
 export type OperationalSummaryData = {
   opdBilled: number;
@@ -65,7 +71,7 @@ function checkedCredentials(value: unknown): RedshiftCredentials {
   };
 }
 
-/** Lazy Redshift-backed operational summary; creds from SSM (cached), bounded response wait, callers treat rejection as unavailable. */
+/** Lazy summary; only completed credential values can be reused by another request. */
 export function createRedshiftSummarySource(overrides?: {
   loadCredentials?: () => Promise<RedshiftCredentials>;
   query?: (
@@ -75,97 +81,54 @@ export function createRedshiftSummarySource(overrides?: {
   ) => Promise<Record<string, unknown>>;
   timeoutMs?: number;
 }): OperationalSummarySource {
-  let cached: Promise<RedshiftCredentials> | undefined;
-  const loadCredentials =
-    overrides?.loadCredentials ??
-    (async () => {
-      const parameter = await new SSMClient({ region: "ap-south-1" }).send(
-        new GetParameterCommand({ Name: PARAMETER_NAME, WithDecryption: true }),
-      );
-      return checkedCredentials(JSON.parse(parameter.Parameter?.Value ?? "{}"));
-    });
-  const query =
-    overrides?.query ??
-    (async (credentials, from, to) => {
-      // ponytail: fresh connection per request keeps frozen-Lambda sockets harmless; pool if latency matters.
-      const client = new pg.Client({
-        host: credentials.host,
-        port: credentials.port,
-        database: credentials.dbname,
-        user: credentials.user,
-        password: credentials.password,
-        ssl: { rejectUnauthorized: true },
-        connectionTimeoutMillis: 8000,
-        query_timeout: 8000,
-      });
-      await client.connect();
-      try {
-        const result = await client.query(SUMMARY_SQL, [from, to]);
-        return result.rows[0] ?? {};
-      } finally {
-        await client.end().catch(() => undefined);
-      }
-    });
-  const timeoutMs = overrides?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  return async (range) => {
-    const run = async (): Promise<OperationalSummaryData> => {
-      cached ??= loadCredentials();
-      let credentials: RedshiftCredentials;
-      try {
-        credentials = await cached;
-      } catch (error) {
-        cached = undefined;
-        throw error;
-      }
-      const row = await query(credentials, range.from, range.to);
-      const count = (key: string) => {
-        const raw = row[key];
-        if (
-          typeof raw !== "number" &&
-          (typeof raw !== "string" || raw.trim() === "")
-        )
-          throw new Error(`Redshift summary missing ${key}`);
-        const value = Number(raw);
-        if (!Number.isFinite(value))
-          throw new Error(`Redshift summary missing ${key}`);
-        return value;
-      };
-      return {
-        opdBilled: count("opd_billed"),
-        admissions: count("admissions"),
-        advised: count("advised"),
-        admittedFromAdvised: count("admitted_from_advised"),
-      };
-    };
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      return await Promise.race([
-        run(),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("Redshift summary timeout")),
-            timeoutMs,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  let cached: RedshiftCredentials | undefined;
+  const load = overrides?.loadCredentials ?? loadRedshiftCredentials;
+  return (range) =>
+    withRequestWork(
+      Date.now() + (overrides?.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      async () => {
+        const credentials = cached ?? (await requestWait(() => load()));
+        checkRequest();
+        cached = credentials;
+        const row = overrides?.query
+          ? await requestWait(() =>
+              overrides.query!(credentials, range.from, range.to),
+            )
+          : await withRedshift(
+              async (query) =>
+                (await query(SUMMARY_SQL, [range.from, range.to]))[0] ?? {},
+              async () => credentials,
+            );
+        const count = (key: string) => {
+          const raw = row[key];
+          if (
+            typeof raw !== "number" &&
+            (typeof raw !== "string" || raw.trim() === "")
+          )
+            throw new Error(`Redshift summary missing ${key}`);
+          const value = Number(raw);
+          if (!Number.isFinite(value))
+            throw new Error(`Redshift summary missing ${key}`);
+          return value;
+        };
+        return {
+          opdBilled: count("opd_billed"),
+          admissions: count("admissions"),
+          advised: count("advised"),
+          admittedFromAdvised: count("admitted_from_advised"),
+        };
+      },
+    );
 }
-export const loadRedshiftCredentials = async (
+
+export async function loadRedshiftCredentials(
   abortSignal?: AbortSignal,
-): Promise<RedshiftCredentials> =>
-  checkedCredentials(
-    JSON.parse(
-      (
-        await new SSMClient({ region: "ap-south-1" }).send(
-          new GetParameterCommand({
-            Name: PARAMETER_NAME,
-            WithDecryption: true,
-          }),
-          { abortSignal },
-        )
-      ).Parameter?.Value ?? "{}",
+): Promise<RedshiftCredentials> {
+  const result = await requestWait(() =>
+    new SSMClient({ region: "ap-south-1" }).send(
+      new GetParameterCommand({ Name: PARAMETER_NAME, WithDecryption: true }),
+      { abortSignal: requestSignal(abortSignal) },
     ),
   );
+  return checkedCredentials(JSON.parse(result.Parameter?.Value ?? "{}"));
+}

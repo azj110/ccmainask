@@ -1,3 +1,4 @@
+import { requestWait, requestSignal } from "@aster/runtime";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand,
@@ -61,9 +62,15 @@ export function dynamoDb(
     new DynamoDBClient({ region: "ap-south-1" }),
   ),
 ): Db {
+  const send: typeof client.send = ((
+    command: Parameters<typeof client.send>[0],
+  ) =>
+    requestWait(() =>
+      client.send(command, { abortSignal: requestSignal() }),
+    )) as typeof client.send;
   return {
     async get(table, pk, sk) {
-      const r = await client.send(
+      const r = await send(
         new GetCommand({
           TableName: table,
           Key: { pk, sk },
@@ -73,7 +80,7 @@ export function dynamoDb(
       return r.Item as Item | undefined;
     },
     async query(table, pk, opts = {}) {
-      const r = await client.send(
+      const r = await send(
         new QueryCommand({
           TableName: table,
           KeyConditionExpression: opts.prefix
@@ -100,7 +107,7 @@ export function dynamoDb(
     async transact(puts) {
       try {
         if (puts.length === 1) {
-          await client.send(
+          await send(
             new PutCommand({
               TableName: puts[0]!.table,
               Item: puts[0]!.item,
@@ -108,7 +115,7 @@ export function dynamoDb(
             }),
           );
         } else {
-          await client.send(
+          await send(
             new TransactWriteCommand({
               TransactItems: puts.map((p) => ({
                 Put: { TableName: p.table, Item: p.item, ...condition(p) },
@@ -123,14 +130,12 @@ export function dynamoDb(
       }
     },
     async delete(table, pk, sk) {
-      await client.send(
-        new DeleteCommand({ TableName: table, Key: { pk, sk } }),
-      );
+      await send(new DeleteCommand({ TableName: table, Key: { pk, sk } }));
     },
     async bump(table, pk, sk, n, max, ttl) {
       if (!Number.isSafeInteger(n) || n < 1 || n > max) return false;
       try {
-        await client.send(
+        await send(
           new UpdateCommand({
             TableName: table,
             Key: { pk, sk },

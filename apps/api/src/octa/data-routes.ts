@@ -1,3 +1,4 @@
+import { requestWait } from "@aster/runtime";
 import type express from "express";
 import { z } from "zod";
 import type { OctaContext } from "./context.js";
@@ -75,9 +76,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
       path,
       ctx.guarded(async (req, res) => {
         res.set("Cache-Control", "private, no-store");
-        const session = await ctx.session(req, res);
+        const session = await requestWait(() => ctx.session(req, res));
         if (!session) return;
-        const resolved = await octaProfile(session.principal);
+        const resolved = await requestWait(() =>
+          octaProfile(session.principal),
+        );
         const profile = {
           ...resolved,
           patientDetail:
@@ -178,9 +181,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             for (const unitKey of selected)
               for (const page of pages)
                 configuration.push(
-                  await resolveEffectiveConfiguration(
-                    { actor: session.principal, unitKey, page },
-                    recordsRead,
+                  await requestWait(() =>
+                    resolveEffectiveConfiguration(
+                      { actor: session.principal, unitKey, page },
+                      recordsRead,
+                    ),
                   ),
                 );
           } catch (error) {
@@ -225,33 +230,33 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             ? { kind, page, pageSize, patientDetail: profile.patientDetail }
             : {}),
         };
-        await audit({
-          actor: session.principal.userId,
-          action: `octa.${mode}.read`,
-          detail,
-        });
-        if (mode === "drill") {
-          const result = await loadDrill(
-            filter,
-            kind,
-            page,
-            pageSize,
-            profile.patientDetail,
-          );
-          await audit({
+        await requestWait(() =>
+          audit({
             actor: session.principal.userId,
-            action: "octa.drill.result",
-            detail: {
-              ...detail,
-              rows: result.rows.length,
-              status: result.status,
-            },
-          });
+            action: `octa.${mode}.read`,
+            detail,
+          }),
+        );
+        if (mode === "drill") {
+          const result = await requestWait(() =>
+            loadDrill(filter, kind, page, pageSize, profile.patientDetail),
+          );
+          await requestWait(() =>
+            audit({
+              actor: session.principal.userId,
+              action: "octa.drill.result",
+              detail: {
+                ...detail,
+                rows: result.rows.length,
+                status: result.status,
+              },
+            }),
+          );
           // Storage/source awaits can outlive a unit/page/PHI revocation.
           // Recheck after the result audit, immediately before disclosure.
-          const current = await ctx.session(req, res);
+          const current = await requestWait(() => ctx.session(req, res));
           if (!current) return;
-          const fresh = await octaProfile(current.principal);
+          const fresh = await requestWait(() => octaProfile(current.principal));
           if (
             current.principal.userId !== session.principal.userId ||
             fresh.role !== profile.role ||
@@ -275,7 +280,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         }
         let result: Awaited<ReturnType<typeof loadMetrics>>;
         try {
-          result = await loadMetrics(filter, mode === "payload");
+          result = await requestWait(() =>
+            loadMetrics(filter, mode === "payload"),
+          );
         } catch {
           res.status(503).json({ error: "source_unavailable" });
           return;
