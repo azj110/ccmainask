@@ -628,11 +628,6 @@ if (typeof Chart !== "undefined") {
   Chart.defaults.color = "#5D5A4E";
 }
 
-const compBar = (p) => {
-  const cls = "neutral";
-  return `<span class="bar-cell"><span class="mini-bar"><i class="${cls}" style="width:${Math.min(p, 100)}%"></i></span>${p}%${p > 100 ? '<span class="flag">OVER-CAPTURE</span>' : ""}</span>`;
-};
-
 /* Reference-only: exact stored units, not approved targets, eligibility or query windows. */
 function configurationReferences(units) {
   const rows = units.flatMap((u) => {
@@ -737,89 +732,51 @@ function renderCommand() {
   buildDiagnostics();
   buildInsightCharts();
 }
-/* U13 (owner decision 2026-11-06): shortfall = max(0, advised x target - converted).
-   Prefers the server rows; advised detail carries the same per-doctor counts. */
-function problemDoctorSource() {
-  const served = P.units[ACTIVE_UNIT]?.problemDoctors ?? DB.problemDoctors;
-  if (Array.isArray(served)) return served;
-  return (ADVISED_DETAIL?.opip?.deptDoc || []).map((r) => ({
-    name: r[1],
-    department: r[0],
-    advised: r[3],
-    converted: r[7],
-  }));
-}
-function problemDoctorRows() {
-  const target = approvedRuleConfig(ACTIVE_UNIT).ADVISED_TO_IP_TARGET;
-  if (!Number.isFinite(target)) return [];
-  const rows = problemDoctorSource()
-    .filter((r) => Number.isFinite(r.advised) && Number.isFinite(r.converted))
-    .map((r) => ({
-      ...r,
-      target,
-      rate: r.advised > 0 ? r.converted / r.advised : null,
-      shortfall: Math.max(0, r.advised * target - r.converted),
-    }))
-    .filter((r) => r.shortfall > 0)
-    .sort((a, b) => b.shortfall - a.shortfall);
-  let rank = 0;
-  return rows
-    .map((r, i) => {
-      if (i === 0 || r.shortfall !== rows[i - 1].shortfall) rank = i + 1;
-      return { ...r, rank };
-    })
-    .filter((r) => r.rank <= 5);
-}
+/* U13 is ranked on the server from the approved Advised to IP target. Rows carry
+   rank, advised, converted, rate, target, shortfall and a band status. */
 function problemDoctorPill(row) {
-  const bands = P.config.statusBands || {};
-  const attainment =
-    row.rate == null || !row.target ? null : row.rate / row.target;
   const cls =
-    attainment == null ||
-    !Number.isFinite(bands.on) ||
-    !Number.isFinite(bands.watch)
-      ? "neutral"
-      : attainment >= bands.on
-        ? "green"
-        : attainment >= bands.watch
-          ? "amber"
-          : "red";
+    { on: "green", watch: "amber", off: "red" }[row.status] || "neutral";
   return (
     '<span class="pill ' +
     cls +
     '">' +
-    (row.rate == null ? "Not available" : octaFixed(row.rate * 100, 1) + "%") +
+    (row.rate == null ? "Source not available" : octaFixed(row.rate, 1) + "%") +
     "</span>"
   );
 }
 function problemDoctorsSection() {
-  const target = approvedRuleConfig(ACTIVE_UNIT).ADVISED_TO_IP_TARGET;
-  if (!Number.isFinite(target))
-    return '<div class="note">Not available — needs an approved Advised to IP target in Settings.</div>';
-  const rows = problemDoctorRows();
-  if (!rows.length)
+  const data = P.units[ACTIVE_UNIT]?.problemDoctors;
+  if (data?.status !== "available")
+    return (
+      '<div class="note">Not available — ' +
+      octaText(data?.reason || "Source not available") +
+      "</div>"
+    );
+  if (!data.rows.length)
     return '<div class="note">No doctor is short of the approved target on the current data.</div>';
+  const na = (v, text) => (v == null ? "Source not available" : text);
   return (
     '<div class="tbl-wrap"><table><thead><tr><th>Rank</th><th style="text-align:left">Doctor</th><th style="text-align:left">Department</th><th>Advised</th><th>Converted</th><th>Rate</th><th>Target</th><th>Shortfall</th></tr></thead><tbody>' +
-    rows
+    data.rows
       .map(
         (r) =>
           "<tr><td>" +
-          r.rank +
+          (r.rank == null ? "—" : r.rank) +
           '</td><td style="text-align:left">' +
-          octaDoctorLink(r.name) +
+          octaDoctorLink(r.doctor) +
           '</td><td style="text-align:left">' +
           octaText(r.department) +
           "</td><td>" +
-          fmtIN(r.advised) +
+          na(r.advised, fmtIN(r.advised)) +
           "</td><td>" +
-          fmtIN(r.converted) +
+          na(r.converted, fmtIN(r.converted)) +
           "</td><td>" +
           problemDoctorPill(r) +
           "</td><td>" +
-          octaFixed(r.target * 100, 1) +
+          octaFixed(r.target, 1) +
           "%</td><td>" +
-          octaFixed(r.shortfall, 1) +
+          na(r.shortfall, octaFixed(r.shortfall, 1)) +
           "</td></tr>",
       )
       .join("") +
@@ -3668,6 +3625,7 @@ function activeUnitDefinition() {
 }
 /* Composer pre-filled for the Ops Head; nothing goes until the user presses send. */
 function sendLeads(kind) {
+  if (window.OCTA?.sendLeads) return window.OCTA.sendLeads(kind);
   const unit = activeUnitDefinition();
   const label = kind === "surgical" ? "Surgical" : "Medical";
   if (!unit?.opsHead) {
@@ -7328,7 +7286,7 @@ function fillOppTable() {
     : '<tr><td colspan="4" class="note">Not available — OPP service IDs not loaded for this unit.</td></tr>';
 }
 function downloadOppReport() {
-  return window.OCTA.exportView("opp");
+  return window.OCTA.exportView("opportunity");
 }
 
 /* ==========================================================================

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { approve, bootApp } from "./octa-interactions-harness.js";
+import { approve, bootApp, type Payload } from "./octa-interactions-harness.js";
 
 const ADVISED_DETAIL_ROWS = [
   ["Cardiology", "Dr A", 100, 50, 50, 20, null, 10],
@@ -8,39 +8,39 @@ const ADVISED_DETAIL_ROWS = [
   ["Neurology", "Dr C", 100, 10, 10, 90, null, 9],
   ["Orthopaedics", "Dr D", 100, 40, 40, 25, null, 10],
 ];
-const withDoctors = (p: Record<string, any>) => {
+const withDoctors = (p: Payload) => {
   p.advised.detail = { opip: { deptDoc: ADVISED_DETAIL_ROWS } };
 };
 
 describe("U13 Top 5 Problem Doctors (owner decision 2026-11-06)", () => {
-  it("ranks by shortfall on the approved Advised to IP target, equal ranks for ties", () => {
-    const { run } = bootApp((p) => {
-      withDoctors(p);
-      approve(p, { ADVISED_TO_IP_TARGET: 0.8 });
-    });
-    const rows = run("problemDoctorRows()");
-    // max(0, advised x 0.8 - converted): A 30, B 30, D 22, C 0
-    expect(rows.map((r: { name: string }) => r.name)).toEqual([
-      "Dr A",
-      "Dr B",
-      "Dr D",
-    ]);
-    expect(rows.map((r: { rank: number }) => r.rank)).toEqual([1, 1, 3]);
-    expect(rows[0].shortfall).toBeCloseTo(30);
+  const row = (over: Record<string, unknown>) => ({
+    department: "Cardiology",
+    doctor: "Dr A",
+    advised: 50,
+    converted: 10,
+    rate: 20,
+    target: 80,
+    shortfall: 30,
+    status: "neutral",
+    rank: 1,
+    ...over,
   });
-
-  it("does not rank anything without the approved target", () => {
-    const { run } = bootApp(withDoctors);
-    expect(run("problemDoctorRows()")).toEqual([]);
-    expect(run("problemDoctorsSection()")).toMatch(/Not available/);
-  });
-
-  it("shows advised, converted, rate, target, shortfall and neutral colour without bands", () => {
-    const { run } = bootApp((p) => {
-      withDoctors(p);
-      approve(p, { ADVISED_TO_IP_TARGET: 0.8 });
-      p.config.statusBands = { on: null, watch: null };
-    });
+  const served = (rows: unknown[]) => (p: Payload) => {
+    p.units[p.scope.homeUnit].problemDoctors = {
+      status: "available",
+      reason: null,
+      target: 80,
+      rows,
+    };
+  };
+  it("renders the served rows with shared ranks and every column", () => {
+    const { run } = bootApp(
+      served([
+        row({}),
+        row({ doctor: "Dr B" }),
+        row({ doctor: "Dr D", rank: 3 }),
+      ]),
+    );
     const html = run("problemDoctorsSection()");
     for (const heading of [
       "Advised",
@@ -50,17 +50,37 @@ describe("U13 Top 5 Problem Doctors (owner decision 2026-11-06)", () => {
       "Shortfall",
     ])
       expect(html).toContain(heading);
-    expect(html).toContain("pill neutral");
-    expect(html).not.toMatch(/pill (red|amber|green)/);
+    expect(html.match(/<tr><td>1<\/td>/g)).toHaveLength(2);
+    expect(html).toContain("<tr><td>3</td>");
+    expect(html).toContain("openDoctor(");
   });
-
-  it("colours from approved target and Settings bands only", () => {
+  it("shows the server's reason and no rows when unavailable", () => {
     const { run } = bootApp((p) => {
-      withDoctors(p);
-      approve(p, { ADVISED_TO_IP_TARGET: 0.8 });
-      p.config.statusBands = { on: 1, watch: 0.5 };
+      p.units[p.scope.homeUnit].problemDoctors = {
+        status: "source_unavailable",
+        reason: "No approved Advised to IP target",
+        target: null,
+        rows: [],
+      };
     });
-    expect(run("problemDoctorsSection()")).toMatch(/pill red/);
+    expect(run("problemDoctorsSection()")).toMatch(
+      /Not available.*No approved Advised to IP target/,
+    );
+  });
+  it("says Source not available for a doctor with a missing input", () => {
+    const { run } = bootApp(
+      served([row({ advised: null, rate: null, shortfall: null, rank: null })]),
+    );
+    expect(run("problemDoctorsSection()")).toContain("Source not available");
+  });
+  it.each([
+    ["neutral", "neutral"],
+    ["on", "green"],
+    ["watch", "amber"],
+    ["off", "red"],
+  ])("colours status %s as %s, only from the server band", (status, cls) => {
+    const { run } = bootApp(served([row({ status })]));
+    expect(run("problemDoctorsSection()")).toContain("pill " + cls);
   });
 });
 
@@ -177,7 +197,7 @@ describe("OPP as procedures", () => {
 });
 
 describe("Work now, follow-up, Send leads, Select All", () => {
-  const stale = (p: Record<string, any>) => {
+  const stale = (p: Payload) => {
     p.db.pipeline.staleHot = [
       ["Asha", "Dr A", "Cardiology", 5, 10, 20],
       ["Asha", "Dr B", "Neurology", 2, 4, 16],
@@ -247,6 +267,13 @@ describe("Work now, follow-up, Send leads, Select All", () => {
     expect(messages[0].body).not.toContain("Dr C");
     expect(messages[1].to).toEqual(["ravi@test.example"]);
     expect(messages[1].body).not.toContain("Dr A");
+  });
+
+  it("Send leads uses the composer action when the runtime provides it", () => {
+    const sendLeads = vi.fn();
+    const { run } = bootApp(undefined, { sendLeads });
+    run("sendLeads('surgical')");
+    expect(sendLeads).toHaveBeenCalledWith("surgical");
   });
 
   it("Send leads pre-fills the composer for the Operations Head", () => {

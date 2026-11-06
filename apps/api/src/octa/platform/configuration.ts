@@ -20,7 +20,6 @@ const TARGETS = {
   COMPLIANCE_EXCELLENT: ["fraction", "compliance"],
   ADVISED_NORM_LOW: ["fraction", "conversion"],
   ADVISED_NORM_HIGH: ["fraction", "conversion"],
-  ADVISED_TO_IP_TARGET: ["fraction", "conversion"],
   T_STALE: ["days", "pipeline"],
   ESTIMATE_SLA_H: ["hours", "pipeline"],
   TAGGING_SLA_H: ["hours", "pipeline"],
