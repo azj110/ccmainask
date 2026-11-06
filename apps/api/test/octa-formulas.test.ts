@@ -218,8 +218,11 @@ it("logs one line per failed grouped batch rather than one per replayed window",
     return [];
   };
   await createMetricsLoader(source)(filter, true);
-  expect(spy).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(String(spy.mock.calls[0][0])).kind).toBe("core");
+  // The empty current-window stub separately trips the incomplete-reasons check.
+  const failed = spy.mock.calls
+    .map(([line]) => JSON.parse(String(line)))
+    .filter((line) => line.message === "period failed");
+  expect(failed.map((line) => line.kind)).toEqual(["core"]);
 });
 
 const headlineFixture = () => {
@@ -682,7 +685,10 @@ it.each([
     };
     await createMetricsLoader(source)({ ...filter, base: "advised" });
     expect(
-      spy.mock.calls.map(([line]) => JSON.parse(String(line)).kind),
+      spy.mock.calls
+        .map(([line]) => JSON.parse(String(line)))
+        .filter((line) => line.message === "not supported")
+        .map((line) => line.kind),
     ).toEqual([kind]);
   },
 );
