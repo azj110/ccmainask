@@ -6546,7 +6546,7 @@ function renderExceptionRows() {
 const MOVEMENT_RULES = ["compliance", "ipadvised", "advip"];
 const MOVEMENT_FIELDS = [
   ["lookbackWeeks", "Earlier complete weeks that make up the usual range", 12, 12, 26, "weeks", true],
-  ["minUsableWeeks", "Fewest of those weeks that must be usable; with fewer it says insufficient history and sends nothing", 10, 1, 26, "weeks", true],
+  ["minUsableWeeks", "Fewest of those weeks that must be usable; with fewer it says insufficient history and sends nothing", 10, 8, 26, "weeks", true],
   ["sensitivity", "How far outside the week-to-week spread counts as unusual (higher means fewer alerts)", 3, 1, 10, "times the spread", false],
   ["minMovePoints", "A smaller move is never unusual", 3, 0, 50, "points", false],
   ["minBase", "A week with fewer patients is not compared", 30, 1, 10000, "patients", true],
@@ -10946,7 +10946,8 @@ if (typeof MutationObserver !== "undefined") {
 /* Browser or phone Back: one step inside the app while there is one to take, then it leaves. */
 if (window.history?.pushState && window.addEventListener) {
   history.pushState({ octa: true }, "");
-  window.addEventListener("popstate", () => {
+  window.addEventListener("popstate", (event) => {
+    if (window.OCTA_POPUP_BACK?.(event)) return;
     const inside =
       NAV_STACK.length ||
       document.querySelector("dialog[open]") ||

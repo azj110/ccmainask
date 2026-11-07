@@ -73,7 +73,7 @@ export type MovementSettings = {
   /** Earlier closed weeks the usual range is drawn from. Floor 12 (PRD). */
   lookbackWeeks: number;
   /** Usable weeks needed among those. Never above the lookback. */
-  minHistoryWeeks: number;
+  minUsableWeeks: number;
   /** How many robust standard deviations from the median count as unusual. */
   sensitivity: number;
   /** A move smaller than this many percentage points is never unusual. */
@@ -89,7 +89,7 @@ export type MovementSettings = {
 };
 export const MOVEMENT_DEFAULTS: MovementSettings = {
   lookbackWeeks: 12,
-  minHistoryWeeks: 10,
+  minUsableWeeks: 10,
   sensitivity: 3,
   minMovePoints: 3,
   minBase: 30,
@@ -97,19 +97,21 @@ export const MOVEMENT_DEFAULTS: MovementSettings = {
   settlingWeeks: 4,
   admissionMaturityWeeks: 4,
 };
-const BOUNDS: Record<keyof MovementSettings, [number, number]> = {
-  lookbackWeeks: [12, 26],
-  minHistoryWeeks: [8, 26],
-  sensitivity: [1, 10],
-  minMovePoints: [0, 50],
-  minBase: [1, 10000],
-  minBaseShare: [0, 1],
-  settlingWeeks: [0, 26],
-  admissionMaturityWeeks: [0, 13],
-};
+/** Settings' MOVEMENT_FIELDS in octa-app.js shows and refuses by these same numbers; a test holds them equal. */
+export const MOVEMENT_BOUNDS: Record<keyof MovementSettings, [number, number]> =
+  {
+    lookbackWeeks: [12, 26],
+    minUsableWeeks: [8, 26],
+    sensitivity: [1, 10],
+    minMovePoints: [0, 50],
+    minBase: [1, 10000],
+    minBaseShare: [0, 1],
+    settlingWeeks: [0, 26],
+    admissionMaturityWeeks: [0, 13],
+  };
 const WHOLE = new Set<keyof MovementSettings>([
   "lookbackWeeks",
-  "minHistoryWeeks",
+  "minUsableWeeks",
   "minBase",
   "settlingWeeks",
   "admissionMaturityWeeks",
@@ -118,9 +120,11 @@ const WHOLE = new Set<keyof MovementSettings>([
 export function movementSettings(saved: unknown): MovementSettings {
   const given = (saved ?? {}) as Record<string, unknown>;
   const settings = { ...MOVEMENT_DEFAULTS };
-  for (const key of Object.keys(BOUNDS) as (keyof MovementSettings)[]) {
+  for (const key of Object.keys(
+    MOVEMENT_BOUNDS,
+  ) as (keyof MovementSettings)[]) {
     const value = given[key];
-    const [min, max] = BOUNDS[key];
+    const [min, max] = MOVEMENT_BOUNDS[key];
     if (
       typeof value === "number" &&
       value >= min &&
@@ -129,8 +133,8 @@ export function movementSettings(saved: unknown): MovementSettings {
     )
       settings[key] = value;
   }
-  settings.minHistoryWeeks = Math.min(
-    settings.minHistoryWeeks,
+  settings.minUsableWeeks = Math.min(
+    settings.minUsableWeeks,
     settings.lookbackWeeks,
   );
   return settings;
@@ -237,10 +241,10 @@ export function assessMovement(
   const whole = large.filter(
     (w) => w.denominator >= usualBase * settings.minBaseShare,
   );
-  if (whole.length < settings.minHistoryWeeks)
+  if (whole.length < settings.minUsableWeeks)
     return notCompared(
       "insufficient-history",
-      `insufficient history for trend, ${whole.length} of the last ${settings.lookbackWeeks} complete weeks usable, ${settings.minHistoryWeeks} needed`,
+      `insufficient history for trend, ${whole.length} of the last ${settings.lookbackWeeks} complete weeks usable, ${settings.minUsableWeeks} needed`,
     );
   if (current.denominator < usualBase * settings.minBaseShare)
     return notCompared(
@@ -322,6 +326,227 @@ async function readWeek(week: string, read: Load): Promise<Figures> {
   );
 }
 
+/**
+ * Each week is kept once read, so a run out of time resumes, and a normal week costs one read. These
+ * rows hold aggregate figures only, never a verdict. A failed read stops the pass: the next one tries again.
+ */
+async function weekFigures(
+  needed: string[],
+  closed: string,
+  hasGap: (week: string, figures: Figures) => boolean,
+  hasTime: () => boolean,
+  read: Load,
+): Promise<{ weeks: Map<string, Figures>; failed: boolean }> {
+  const weeks = new Map<string, Figures>();
+  let reading = true;
+  let failed = false;
+  for (const week of [...needed].sort((a, b) => (a < b ? 1 : -1))) {
+    const stored = await deps.db.get(
+      deps.tables.config,
+      ALERTS_PK,
+      `WEEK#${week}`,
+    );
+    const figures = stored?.figures as Figures | undefined;
+    // A gap may have been backfilled since, so it is read again, once for each newly closed week.
+    if (figures && !(stored!.readFor !== closed && hasGap(week, figures))) {
+      weeks.set(week, figures);
+      continue;
+    }
+    if (!reading || !hasTime()) {
+      reading = false;
+      continue;
+    }
+    let fresh: Figures;
+    try {
+      fresh = await readWeek(week, read);
+    } catch {
+      failed = true;
+      reading = false;
+      continue;
+    }
+    weeks.set(week, fresh);
+    await deps.db.transact([
+      {
+        table: deps.tables.config,
+        item: {
+          pk: ALERTS_PK,
+          sk: `WEEK#${week}`,
+          readFor: closed,
+          at: deps.now().toISOString(),
+          figures: fresh,
+        },
+      },
+    ]);
+  }
+  return { weeks, failed };
+}
+
+const weekRead: Load = async (filter) =>
+  (await import("../data/engine.js")).loadMetrics(filter, false, "leads");
+
+/** What the rule finds for one unit, from weeks already held. The scheduled run and the Test button share it. */
+function judgeUnit(
+  unitKey: string,
+  key: string,
+  week: string,
+  weeks: Map<string, Figures>,
+  settings: MovementSettings,
+  settled: (unitKey: string, week: string) => boolean,
+  history: string[],
+): Verdict {
+  const definition = ALERTS[key]!;
+  const metric = definition.metric;
+  return assessMovement(
+    { metric: definition.label, unit: UNIT_BY_KEY.get(unitKey)!.label },
+    weeks.get(week)![unitKey]?.[metric] ?? {
+      week,
+      value: null,
+      status: "unavailable",
+    },
+    history.map((w) =>
+      settled(unitKey, w)
+        ? (weeks.get(w)![unitKey]?.[metric] ?? {
+            week: w,
+            value: null,
+            status: "unavailable",
+          })
+        : { week: w, value: null, status: "settling" },
+    ),
+    settings,
+  );
+}
+
+export const ALERT_RULES = Object.keys(ALERTS);
+export type AlertPreview = {
+  rule: string;
+  week: string;
+  /** Weeks this finding needs and how many are held: a read that ran out of time resumes on the next Test. */
+  weeks: { held: number; needed: number };
+  units: {
+    unitKey: string;
+    label: string;
+    outcome: Verdict["outcome"];
+    reason?: string;
+    line: string;
+  }[];
+};
+
+/**
+ * The Settings Test button: what the rule finds now, unit by unit. It sends nothing and writes no
+ * verdict, so it cannot use up or change the real week's alert. Scheduled reads stop while automatic
+ * emails are off, so this reads weeks it does not hold while time allows, into the same aggregate rows.
+ */
+export async function previewAlert(
+  key: string,
+  now: Date,
+  hasTime: () => boolean,
+  load: Load = weekRead,
+): Promise<AlertPreview> {
+  const definition = ALERTS[key]!;
+  const saved = ((await setting("octaExceptions"))?.value ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const targets = await setting("targets");
+  const clusters = await clusterAssignments();
+  const settings = movementSettings(saved.movement);
+  const closed = lastClosedWeek(now);
+  const week = addDays(
+    closed,
+    definition.matures ? -7 * settings.admissionMaturityWeeks : 0,
+  );
+  const history = Array.from({ length: settings.lookbackWeeks }, (_, i) =>
+    addDays(week, -7 * (i + 1)),
+  );
+  const span = [week, ...history];
+  const settled = (unitKey: string, w: string) => {
+    const start = capturedFeedStart(unitKey);
+    return (
+      !start || addDays(w, -6) >= addDays(start, 7 * settings.settlingWeeks)
+    );
+  };
+  const units = UNITS.filter((unit) => !unit.conversionInto);
+  const { weeks, failed } = await weekFigures(
+    span,
+    closed,
+    (w, figures) =>
+      units.some(
+        (unit) =>
+          settled(unit.key, w) &&
+          figures[unit.key]?.[definition.metric]?.status !== "available",
+      ),
+    hasTime,
+    load,
+  );
+  const held = span.filter((w) => weeks.has(w)).length;
+  return {
+    rule: key,
+    week,
+    weeks: { held, needed: span.length },
+    units: units.map((unit) => {
+      const base = { unitKey: unit.key, label: unit.label };
+      const name = `${definition.label} at ${unit.label}`;
+      if (!unitTargetApproved(targets, clusters, unit.key, definition.target))
+        return {
+          ...base,
+          outcome: "not-compared" as const,
+          reason: "no-target",
+          line: `${name} is not checked: it has no approved target.`,
+        };
+      if (held < span.length)
+        return {
+          ...base,
+          outcome: "not-compared" as const,
+          reason: "not-read-yet",
+          line: failed
+            ? `${name} not compared: the source could not be read, ${held} of ${span.length} weeks are held. Test again later.`
+            : `${name} not compared yet: ${held} of ${span.length} weeks are read. Test again to read more.`,
+        };
+      const verdict = judgeUnit(
+        unit.key,
+        key,
+        week,
+        weeks,
+        settings,
+        settled,
+        history,
+      );
+      return {
+        ...base,
+        outcome: verdict.outcome,
+        ...(verdict.outcome === "not-compared"
+          ? { reason: verdict.reason }
+          : {}),
+        line: verdict.line,
+      };
+    }),
+  };
+}
+
+const unitTargetApproved = (
+  targets: Item | undefined,
+  clusters: Record<string, string>,
+  unitKey: string,
+  name: string,
+) => {
+  if (!targets) return false;
+  const clusterKey = clusters[unitKey] ?? CLUSTERS[0]!.key;
+  try {
+    const target = (
+      normalizeConfiguration(
+        { targets },
+        { page: "command-center", unitKey, clusterKey },
+      ).targets as Record<
+        string,
+        { approval?: string; value?: unknown } | undefined
+      >
+    )[name];
+    return target?.approval === "approved" && target.value !== null;
+  } catch {
+    return false;
+  }
+};
+
 export async function runAlerts(
   now: Date,
   hasTime: () => boolean,
@@ -349,23 +574,8 @@ export async function runAlerts(
   const targets = await setting("targets");
   if (!targets) return result;
   const clusters = await clusterAssignments();
-  const approved = (unitKey: string, name: string) => {
-    const clusterKey = clusters[unitKey] ?? CLUSTERS[0]!.key;
-    try {
-      const target = (
-        normalizeConfiguration(
-          { targets },
-          { page: "command-center", unitKey, clusterKey },
-        ).targets as Record<
-          string,
-          { approval?: string; value?: unknown } | undefined
-        >
-      )[name];
-      return target?.approval === "approved" && target.value !== null;
-    } catch {
-      return false;
-    }
-  };
+  const approved = (unitKey: string, name: string) =>
+    unitTargetApproved(targets, clusters, unitKey, name);
   const settings = movementSettings(saved.movement);
   const closed = lastClosedWeek(now);
   const weekOf = (key: string) =>
@@ -404,57 +614,20 @@ export async function runAlerts(
     );
   if (!pending.length) return result;
 
-  const read: Load =
-    load ??
-    (async (filter) =>
-      (await import("../data/engine.js")).loadMetrics(filter, false, "leads"));
-  // Each week is kept once read, so a run out of time resumes, and a normal week costs one read.
-  const weeks = new Map<string, Figures>();
-  const needed = [
-    ...new Set(pending.flatMap((p) => [p.week, ...historyOf(p.week)])),
-  ].sort((a, b) => (a < b ? 1 : -1));
-  for (const week of needed) {
-    const stored = await deps.db.get(
-      deps.tables.config,
-      ALERTS_PK,
-      `WEEK#${week}`,
-    );
-    const figures = stored?.figures as Figures | undefined;
-    // A gap may have been backfilled since, so it is read again, once for each newly closed week.
-    const gap =
-      figures &&
-      stored!.readFor !== closed &&
+  const read: Load = load ?? weekRead;
+  const { weeks, failed } = await weekFigures(
+    [...new Set(pending.flatMap((p) => [p.week, ...historyOf(p.week)]))],
+    closed,
+    (week, figures) =>
       pending.some(
         (p) =>
           settled(p.unit.key, week) &&
           figures[p.unit.key]?.[ALERTS[p.key]!.metric]?.status !== "available",
-      );
-    if (figures && !gap) {
-      weeks.set(week, figures);
-      continue;
-    }
-    if (!hasTime()) break;
-    let fresh: Figures;
-    try {
-      fresh = await readWeek(week, read);
-    } catch {
-      result.failures++;
-      break; // The source is down or slow: the next run tries again.
-    }
-    weeks.set(week, fresh);
-    await deps.db.transact([
-      {
-        table: deps.tables.config,
-        item: {
-          pk: ALERTS_PK,
-          sk: `WEEK#${week}`,
-          readFor: closed,
-          at: deps.now().toISOString(),
-          figures: fresh,
-        },
-      },
-    ]);
-  }
+      ),
+    hasTime,
+    read,
+  );
+  if (failed) result.failures++;
 
   const today = istDate(now);
   // Every alert of this run fell due when its week closed. Due before the newest switch-on: skipped,
@@ -465,30 +638,20 @@ export async function runAlerts(
   const staff = await listUsers();
   for (const { unit, key, rule, week } of pending) {
     const definition = ALERTS[key]!;
-    const metric = definition.metric;
     const label = UNIT_BY_KEY.get(unit.key)!.label;
     const span = [week, ...historyOf(week)];
     if (!span.every((w) => weeks.has(w)) || !hasTime()) {
       result.deferred++;
       continue;
     }
-    const verdict = assessMovement(
-      { metric: definition.label, unit: label },
-      weeks.get(week)![unit.key]?.[metric] ?? {
-        week,
-        value: null,
-        status: "unavailable",
-      },
-      historyOf(week).map((w) =>
-        settled(unit.key, w)
-          ? (weeks.get(w)![unit.key]?.[metric] ?? {
-              week: w,
-              value: null,
-              status: "unavailable",
-            })
-          : { week: w, value: null, status: "settling" },
-      ),
+    const verdict = judgeUnit(
+      unit.key,
+      key,
+      week,
+      weeks,
       settings,
+      settled,
+      historyOf(week),
     );
     let outcome: string = verdict.outcome;
     if (verdict.outcome === "noise") result.noise++;

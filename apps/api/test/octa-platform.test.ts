@@ -1370,3 +1370,101 @@ describe("octa platform", () => {
     ).toMatchObject({ reports: 1 });
   });
 });
+
+describe("Settings alert Test button", () => {
+  const closedWeek = "2026-11-01";
+  const addDays = (date: string, days: number) =>
+    new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+  const weekly = (value: (i: number) => number) =>
+    Array.from({ length: 13 }, (_, i) => ({
+      table: deps.tables.config,
+      item: {
+        pk: "OCTA#ALERTS",
+        sk: `WEEK#${addDays(closedWeek, -7 * i)}`,
+        readFor: closedWeek,
+        figures: {
+          hitech: {
+            U4: {
+              week: addDays(closedWeek, -7 * i),
+              value: value(i),
+              status: "available",
+              denominator: 500,
+            },
+          },
+        },
+      },
+    }));
+  const approveTarget = async () => {
+    const at = "2026-03-01T00:00:00.000Z";
+    await mem.db.transact([
+      {
+        table: deps.tables.config,
+        item: {
+          pk: "OCTA#SETTING#targets",
+          sk: "CURRENT",
+          version: 1,
+          value: { COMPLIANCE_TARGET: 0.95 },
+          updatedBy: "boss",
+          updatedAt: at,
+          approval: { state: "approved", version: 1, actor: "boss", at },
+        },
+      },
+    ]);
+  };
+  it("is Admin only and takes only a real rule", async () => {
+    const path = "/api/octa/alerts/preview";
+    await request(app())
+      .get(path + "?rule=compliance")
+      .expect(401);
+    await request(app())
+      .get(path + "?rule=compliance")
+      .set(as("uh"))
+      .expect(403);
+    await request(app())
+      .get(path + "?rule=stale")
+      .set(as("boss"))
+      .expect(400);
+    await request(app()).get(path).set(as("boss")).expect(400);
+  });
+  it("tells what the rule finds from the stored weeks, and sends and stores no verdict", async () => {
+    await approveTarget();
+    await mem.db.transact(weekly((i) => (i === 0 ? 50 : 80 + (i % 2))));
+    const before = mem.items(deps.tables.config).length;
+    const r = await request(app())
+      .get("/api/octa/alerts/preview?rule=compliance")
+      .set(as("boss"))
+      .expect(200);
+    expect(r.body).toMatchObject({
+      rule: "compliance",
+      week: closedWeek,
+      weeks: { held: 13, needed: 13 },
+    });
+    const hitech = r.body.units.find(
+      (u: { unitKey: string }) => u.unitKey === "hitech",
+    );
+    expect(hitech.outcome).toBe("unusual");
+    expect(hitech.label).toBe("Hitech City");
+    expect(hitech.line).toContain("fell");
+    // COPC conversion belongs to Banjara, as in the scheduled run.
+    expect(
+      r.body.units.map((u: { unitKey: string }) => u.unitKey),
+    ).not.toContain("copc");
+    expect(sent).toEqual([]);
+    const after = mem.items(deps.tables.config);
+    expect(after.filter((i) => i.sk.startsWith("EVAL#"))).toEqual([]);
+    expect(after.filter((i) => i.sk.startsWith("ALERT#"))).toEqual([]);
+    const audits = after.filter((i) => i.action === "octa.alerts.preview");
+    expect(audits).toHaveLength(1);
+    expect(JSON.stringify(audits[0]!.detail)).toBe('{"rule":"compliance"}');
+    expect(after.length).toBe(before + 1);
+  });
+  it("says a unit with no approved target is not checked", async () => {
+    await mem.db.transact(weekly(() => 80));
+    const r = await request(app())
+      .get("/api/octa/alerts/preview?rule=compliance")
+      .set(as("boss"))
+      .expect(200);
+    for (const u of r.body.units)
+      expect(u).toMatchObject({ outcome: "not-compared", reason: "no-target" });
+  });
+});

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createMetricsLoader,
@@ -9,8 +10,10 @@ import {
   ALERTS_PK,
   assessMovement,
   lastClosedWeek,
+  MOVEMENT_BOUNDS,
   MOVEMENT_DEFAULTS,
   movementSettings,
+  previewAlert,
   runAlerts,
   type Week,
 } from "../src/octa/platform/alerts.js";
@@ -176,10 +179,10 @@ describe("what is never compared", () => {
     });
   });
   it("takes the minimum from the Admin", () => {
-    expect(judge(week(40), missing(1), { minHistoryWeeks: 12 })).toMatchObject({
+    expect(judge(week(40), missing(1), { minUsableWeeks: 12 })).toMatchObject({
       reason: "insufficient-history",
     });
-    expect(judge(week(40), missing(4), { minHistoryWeeks: 8 }).outcome).toBe(
+    expect(judge(week(40), missing(4), { minUsableWeeks: 8 }).outcome).toBe(
       "unusual",
     );
   });
@@ -215,20 +218,42 @@ describe("settings and windows", () => {
     expect(
       movementSettings({ sensitivity: 4, minMovePoints: 5, lookbackWeeks: 16 }),
     ).toMatchObject({ sensitivity: 4, minMovePoints: 5, lookbackWeeks: 16 });
-    expect(MOVEMENT_DEFAULTS.minHistoryWeeks).toBe(10);
-    expect(movementSettings({ minHistoryWeeks: 11 }).minHistoryWeeks).toBe(11);
+    expect(MOVEMENT_DEFAULTS.minUsableWeeks).toBe(10);
+    expect(movementSettings({ minUsableWeeks: 11 }).minUsableWeeks).toBe(11);
     // Above the lookback it could never be met, which would silence every rule.
-    expect(movementSettings({ minHistoryWeeks: 20 }).minHistoryWeeks).toBe(12);
+    expect(movementSettings({ minUsableWeeks: 20 }).minUsableWeeks).toBe(12);
     expect(
       movementSettings({
         sensitivity: 0,
         lookbackWeeks: 4,
-        minHistoryWeeks: 3,
+        minUsableWeeks: 3,
         minBase: 1.5,
         minBaseShare: "x",
         settlingWeeks: -1,
       }),
     ).toEqual(MOVEMENT_DEFAULTS);
+  });
+  it("has one name, default and range for each value, on Settings and here", () => {
+    const app = readFileSync(
+      new URL("../../web/public/octa/octa-app.js", import.meta.url),
+      "utf8",
+    );
+    const block = /const MOVEMENT_FIELDS = (\[[\s\S]*?\n\]);/.exec(app)![1]!;
+    const fields = new Function(`return ${block}`)() as [
+      string,
+      string,
+      number,
+      number,
+      number,
+    ][];
+    expect(fields.map(([key]) => key).sort()).toEqual(
+      Object.keys(MOVEMENT_DEFAULTS).sort(),
+    );
+    for (const [key, , def, min, max] of fields) {
+      const name = key as keyof typeof MOVEMENT_DEFAULTS;
+      expect([key, def]).toEqual([key, MOVEMENT_DEFAULTS[name]]);
+      expect([key, min, max]).toEqual([key, ...MOVEMENT_BOUNDS[name]]);
+    }
   });
   it("closes a week only when its Sunday is final, at 06:00 IST on Monday", () => {
     const ist = (s: string) => new Date(`${s}:00+05:30`);
@@ -398,6 +423,60 @@ describe("scheduled alerts", () => {
     );
   /** Settled long before these dates: the Aug 2026 units have too little history until December. */
   const SETTLED_UNITS = 5;
+  describe("the Settings Test button", () => {
+    it("matches the scheduled verdict and leaves the real week's alert to run", async () => {
+      seed(rule());
+      const read = fallsIn(LAST_WEEK);
+      const preview = await previewAlert(
+        "compliance",
+        monday,
+        () => true,
+        read,
+      );
+      expect(preview.weeks).toEqual({ held: 13, needed: 13 });
+      const unusual = preview.units.filter((u) => u.outcome === "unusual");
+      expect(unusual.length).toBe(SETTLED_UNITS);
+      expect(mail).toEqual([]);
+      expect(verdicts()).toEqual([]);
+      const reads = read.mock.calls.length;
+      // A second press reads nothing new, and the real run still judges and sends.
+      await previewAlert("compliance", monday, () => true, read);
+      expect(read.mock.calls.length).toBe(reads);
+      switchOn(new Date("2026-10-01T00:00:00+05:30"));
+      const real = await runAlerts(monday, () => true, deliver, read);
+      expect(real.sent + real.failures).toBe(unusual.length);
+      expect(verdicts().length).toBeGreaterThan(0);
+    });
+    it("resumes a read that ran out of time, and says how far it got", async () => {
+      seed(rule());
+      const read = fallsIn(LAST_WEEK);
+      let left = 3;
+      const first = await previewAlert(
+        "compliance",
+        monday,
+        () => left-- > 0,
+        read,
+      );
+      expect(first.weeks).toEqual({ held: 3, needed: 13 });
+      expect(first.units[0]).toMatchObject({
+        outcome: "not-compared",
+        reason: "not-read-yet",
+      });
+      expect(first.units[0]!.line).toContain("3 of 13 weeks");
+      const second = await previewAlert("compliance", monday, () => true, read);
+      expect(second.weeks).toEqual({ held: 13, needed: 13 });
+      expect(read.mock.calls.length).toBe(13);
+    });
+    it("says when the source could not be read", async () => {
+      seed(rule());
+      const failing = vi.fn(async () => {
+        throw new Error("source down");
+      });
+      const r = await previewAlert("compliance", monday, () => true, failing);
+      expect(r.units[0]!.line).toContain("could not be read");
+      expect(failing).toHaveBeenCalledTimes(1);
+    });
+  });
   beforeEach(() => {
     rows = new Map();
     mail = [];
@@ -621,7 +700,7 @@ describe("scheduled alerts", () => {
     expect(mail).toEqual([]);
   });
   it("reads the Admin's minimum from the saved settings", async () => {
-    seed({ ...rule(), movement: { minHistoryWeeks: 12 } });
+    seed({ ...rule(), movement: { minUsableWeeks: 12 } });
     const read = reader((_, to) =>
       to === LAST_WEEK
         ? { U4: rate(50) }

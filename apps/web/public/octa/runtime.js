@@ -147,6 +147,10 @@
   let backEntry = false;
   let leavingEntry = false;
   let backWatched = false;
+  let ownPopstate = null;
+  // The page's own Back (octa-app.js) must leave this step alone: closing a pop-up is not a page move.
+  window.OCTA_POPUP_BACK = (event) =>
+    leavingEntry || backEntry || ownPopstate === event;
   function addBackEntry() {
     window.history.pushState({ octaPopup: true }, "");
     backEntry = true;
@@ -155,7 +159,8 @@
     if (!window.history?.pushState || !window.addEventListener) return;
     if (!backWatched) {
       backWatched = true;
-      window.addEventListener("popstate", () => {
+      window.addEventListener("popstate", (event) => {
+        ownPopstate = event;
         // Our own step back after a pop-up closed; one may have opened since.
         if (leavingEntry) {
           leavingEntry = false;

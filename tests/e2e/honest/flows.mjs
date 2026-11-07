@@ -726,7 +726,7 @@ export const flows = {
     );
     await sel("Doctor").selectOption("");
     await page.idle();
-    await sel("Lead age").selectOption("31-60");
+    await sel("Lead Age").selectOption("31-60");
     list = await listOf(page);
     check(
       "G9",
@@ -735,9 +735,9 @@ export const flows = {
       list.uhids.join(","),
       LISTS,
     );
-    await sel("Lead age").selectOption("");
+    await sel("Lead Age").selectOption("");
     await page.idle();
-    await sel("Department").selectOption("Neurology");
+    await sel("Dept").selectOption("Neurology");
     list = await listOf(page);
     check(
       "G9",
@@ -755,7 +755,7 @@ export const flows = {
       "G9",
       "Filters inside a popup clear on close",
       list.uhids.length === e.pipeline &&
-        (await sel("Department").inputValue()) === "",
+        (await sel("Dept").inputValue()) === "",
       "",
       LISTS,
     );
@@ -764,7 +764,7 @@ export const flows = {
     for (const kind of ["captured", "advised", "admitted"]) {
       await go(page, "conversion");
       await openList(page, kind);
-      const dep = sel("Department");
+      const dep = sel("Dept");
       if (await dep.count()) {
         await dep.selectOption("Cardiology");
         const after = await listOf(page);

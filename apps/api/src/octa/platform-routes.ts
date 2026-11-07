@@ -1,3 +1,4 @@
+import { checkRequest } from "@aster/runtime";
 import { mountOctaExport } from "./platform/export.js";
 import {
   configurationKeys,
@@ -193,6 +194,7 @@ const SETTING_KEYS = [
   "typedEmailDomains",
 ] as const;
 const PER_USER = new Set(["octaConvViews"]);
+const PREVIEW_READ_RESERVE_MS = 3000;
 const json = z
   .json()
   .refine(
@@ -843,6 +845,40 @@ export function mountOctaPlatform(
         updatedAt: item?.updatedAt ?? null,
         approval: item?.approval ?? null,
       });
+    }),
+  );
+  // Settings' Test button. Reads and tells; sends nothing and stores no verdict (alerts.ts previewAlert).
+  app.get(
+    "/api/octa/alerts/preview",
+    ctx.guarded(async (req, res) => {
+      res.set("Cache-Control", "private, no-store");
+      const w = await who(req, res, { admin: true, page: "settings" });
+      if (!w) return;
+      const { ALERT_RULES, previewAlert } = await import(
+        "./platform/alerts.js"
+      );
+      const q = parse(
+        z
+          .object({ rule: z.enum(ALERT_RULES as [string, ...string[]]) })
+          .strict(),
+        req.query,
+        res,
+      );
+      if (!q) return;
+      await audit({
+        actor: w.userId,
+        action: "octa.alerts.preview",
+        detail: { rule: q.rule },
+      });
+      // One more week fits only with room for its read, which has a 12 s budget of its own.
+      const hasTime = () => {
+        try {
+          return checkRequest() > PREVIEW_READ_RESERVE_MS;
+        } catch {
+          return false;
+        }
+      };
+      res.json(await previewAlert(q.rule, deps.now(), hasTime));
     }),
   );
   app.get(
