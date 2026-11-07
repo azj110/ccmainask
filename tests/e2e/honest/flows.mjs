@@ -108,16 +108,6 @@ const listFile = async (page) => {
   );
   return { ...patientFile(f.bytes), name: f.name };
 };
-// The month box a trend point opens (CHART/trend popup); it is the shared v21 modal.
-const TIP = async (page) => {
-  await page.waitForTimeout(100);
-  const shown = await page.locator("#modal-veil.on").count();
-  const text = shown
-    ? squeeze(await page.locator("#modal-veil.on").innerText())
-    : "";
-  if (shown) await page.evaluate(() => window.closeModal?.());
-  return text;
-};
 /** A real mouse press on one drawn point, bar or segment of a chart. Null when the chart has none. */
 const pressChart = async (page, id, index) => {
   await page.waitForTimeout(1100); // Chart.js animates in; a press mid-animation hits nothing.
@@ -809,6 +799,22 @@ export const flows = {
       LISTS,
     );
     if (await page.locator(DLG).count()) await closeList(page);
+    // Audit N-3: under All units, the default for anyone with more than one unit.
+    const cxo = await open("cxo");
+    await go(cxo, "pipeline");
+    await openList(cxo, "pipeline");
+    await cxo.locator(`${DLG} button:has-text("Email")`).click();
+    await cxo.idle();
+    const allUnits = await inner(cxo, DLG);
+    check(
+      "G13",
+      "Email from a popup under All units opens the composer",
+      (await cxo.locator(`${DLG} form`).count()) >= 1 &&
+        !/Choose one authorized unit/.test(allUnits),
+      allUnits.slice(0, 200),
+      LISTS,
+    );
+    await cxo.done();
     // Ticks.
     await openList(page, "lost");
     const boxes = page.locator(`${DLG} tbody input[type=checkbox]`);
@@ -1301,7 +1307,7 @@ export const flows = {
     await route("ct", "CC6", "advised");
     await go(page, "command");
     const info = page.locator("#view-command .info[data-tip]").first();
-    let body = "";
+    let body;
     if (await info.count()) {
       await info.click();
       await page.idle();

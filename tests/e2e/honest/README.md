@@ -6,7 +6,7 @@ Real headless Chrome with a throwaway profile, on loopback, against the tree's o
 npm run test:honest -- --tree "D:\path\to\built\worktree"
 ```
 
-`--tree` defaults to this repo. The tree needs `npm ci` and `npx tsc -b packages/runtime apps/api`. Options: `--out <dir>` (default a new temp folder), `--only numbers,doctor` (flow names in `flows.mjs`), `--chrome <path>`. A run takes about ten minutes. Exit code 1 when any check fails. `report.md` in the out folder lists failures with owners and every Interaction Spec row as driven, not reachable, or without a check; screenshots and the print PDF sit beside it.
+`--tree` defaults to this repo. The tree needs `npm ci` and `npx tsc -b packages/runtime apps/api`. Options: `--out <dir>` (default a new temp folder), `--only numbers,doctor` (flow names in `flows.mjs`), `--chrome <path>`. A run takes about five minutes. Exit code 1 when any check fails. `report.md` in the out folder lists failures with owners and every Interaction Spec row as driven, not reachable, or without a check; screenshots and the print PDF sit beside it.
 
 **What is real.** Payload, section, drill, doctor and export routes; the app's emitted SQL; the xlsx writer, read back by `xlsx-read.mjs`; mail attachments; the browser's clicks, including real presses on drawn chart points.
 
