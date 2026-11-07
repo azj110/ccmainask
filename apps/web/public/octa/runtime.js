@@ -638,9 +638,14 @@
     if (
       me.profile.exportAndEmail &&
       me.profile.role !== "doctor" &&
-      ["pipeline", "olderOpen", "lost", "captured", "advised", "admitted"].includes(
-        kind,
-      )
+      [
+        "pipeline",
+        "olderOpen",
+        "lost",
+        "captured",
+        "advised",
+        "admitted",
+      ].includes(kind)
     ) {
       const exportStatus = element("p", "", d, { role: "alert" });
       element("button", "Download Excel", d, {
@@ -886,6 +891,9 @@
       element("p", e.message, v);
     }
   }
+  // Every level of Command Center is the one server page.
+  const commandPage = (view) =>
+    ["command", "cluster", "group"].includes(view) ? "command-center" : view;
   async function compose(to = "", subject = "", body = "", followup = false) {
     if (!me.profile.exportAndEmail)
       throw new Error("Messaging is not authorized");
@@ -893,7 +901,7 @@
     if (!permitted(view)) throw new Error("This page is not authorized");
     const context = {
       unitKey: unitKey(),
-      page: view === "command" ? "command-center" : view,
+      page: commandPage(view),
     };
     const d = modal(followup ? "Request follow-up" : "Email composer"),
       f = element("form", null, d);
@@ -1178,7 +1186,7 @@
           ?.key
       : unitKey();
     if (!key) throw new Error("Choose one authorized unit");
-    const page = view === "command" ? "command-center" : view;
+    const page = commandPage(view);
     let selection;
     if (options.kind) {
       const filters = actionFilters(options.kind, options.scope || {});
@@ -1209,7 +1217,7 @@
         page,
         ...(selection ? { selection } : {}),
         ...(options.recipients?.length
-          ? { recipients: options.recipients }
+          ? { recipientUserIds: options.recipients }
           : {}),
         ...(options.metric ? { metric: options.metric } : {}),
         ...(options.departments?.length
@@ -1434,7 +1442,9 @@
     dataset.setAttribute("aria-label", "Report");
     const customColumns = window.OCTA_RENDER.customColumns?.();
     [
-      ...(customColumns?.length ? [["custom", "Custom report (chosen columns)"]] : []),
+      ...(customColumns?.length
+        ? [["custom", "Custom report (chosen columns)"]]
+        : []),
       ["flash", "Flash report"],
       ["mom", "Month-on-month"],
       ["conversion", "Conversion report"],
@@ -1660,7 +1670,10 @@
       ],
       emailReconList: () => ["reconList", { kind: "recon" }],
       emailLostList: () => ["lostList", { kind: "lost" }],
-      emailMissedCaptures: () => ["rowEmail", { rowRecipient: "Operations Head" }],
+      emailMissedCaptures: () => [
+        "rowEmail",
+        { rowRecipient: "Operations Head" },
+      ],
       emailAdvDoctor: () => ["rowEmail", { rowRecipient: "Doctor" }],
       emailNeverCalled: () => ["rowEmail", { kind: "neverCalled" }],
     };

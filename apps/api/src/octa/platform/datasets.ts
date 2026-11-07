@@ -20,7 +20,11 @@ export const DATASETS = {
   billed: { label: "OPD billed", page: "conversion", shape: "patient" },
   captured: { label: "OPD captured", page: "conversion", shape: "patient" },
   advised: { label: "Advised patients", page: "advised", shape: "patient" },
-  admitted: { label: "Converted patients", page: "conversion", shape: "patient" },
+  admitted: {
+    label: "Converted patients",
+    page: "conversion",
+    shape: "patient",
+  },
   conversion: {
     label: "Conversion report",
     page: "conversion",
@@ -198,7 +202,8 @@ async function doctorTable(filter: DrillFilter): Promise<Table> {
       );
     for (const raw of metric.value as Record<string, unknown>[]) {
       if (
-        (filter.deptLabel !== undefined && raw.department !== filter.deptLabel) ||
+        (filter.deptLabel !== undefined &&
+          raw.department !== filter.deptLabel) ||
         (filter.doctorLabel !== undefined && raw.doctor !== filter.doctorLabel)
       )
         continue;

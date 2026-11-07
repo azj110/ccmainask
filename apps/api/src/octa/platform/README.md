@@ -64,6 +64,8 @@ Absent or malformed parameter, or a refused login, returns the existing 503. Cre
 - EventBridge rule: `rate(1 hour)`, target that function, input left as the default event, async `MaximumRetryAttempts` 0. Grant invoke to that rule only.
 - Reports go out at or after their IST hour; nudges at 2 days and the SLM Head copy at 4. Occurrence claims make a rerun safe. Work that does not fit in one run stays due for the next one.
 
+- Automatic emails are off until an Admin saves Settings > Automatic emails on (setting `automaticEmails`, audited as `settings.update`). While off a run claims nothing and returns `switchedOff: true`, so reports and reminders stay due, and a target change audits `email.target_change_held`. When switched on, whatever is due goes on the next run. Emails from a button always wait for Send.
+
 ## Operating ceilings
 
 Settings/users/report mutations/follow-up close/delete have atomic audit writes. SMTP cannot be atomic with Dynamo: durable attempts expose uncertainty. Direct interactive email retries are not idempotent; clients must not auto-retry `uncertain` results. Partition reads fully paginate with strong consistency; in-memory aggregation suits pilot volumes. Add indexed per-user paging when volume requires it.

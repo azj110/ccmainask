@@ -16,7 +16,7 @@ import {
   handleScheduledEvent,
   REPORTS_PK,
 } from "../src/octa/platform/scheduler.js";
-import type { Mail } from "../src/octa/platform/smtp.js";
+import { buildMessage, type Mail } from "../src/octa/platform/smtp.js";
 import { deps, type Db, type Item } from "../src/octa/platform/store.js";
 import { clusterAssignments, userUnits } from "../src/octa/platform/users.js";
 import { bootApp } from "./octa-interactions-harness.js";
@@ -192,7 +192,11 @@ beforeEach(() => {
     unitKeys: ["hitech"],
     email: "doc@synthetic.test",
   });
-  seed("root", { role: "admin", displayName: "Admin", email: "r@synthetic.test" });
+  seed("root", {
+    role: "admin",
+    displayName: "Admin",
+    email: "r@synthetic.test",
+  });
   seed("far", {
     ...staff("Elsewhere", "slm", "far@synthetic.test"),
     unitKeys: ["nampally"],
@@ -201,7 +205,9 @@ beforeEach(() => {
     ...staff("Disabled", "slm", "off@synthetic.test"),
     disabled: true,
   });
-  setSetting("slmRouting", { hitech: { "Synthetic Dept": "a@synthetic.test" } });
+  setSetting("slmRouting", {
+    hitech: { "Synthetic Dept": "a@synthetic.test" },
+  });
 });
 
 describe("#7 alerts and row emails", () => {
@@ -209,7 +215,10 @@ describe("#7 alerts and row emails", () => {
     const r = await compose({
       action: "alertDepartment",
       items: [
-        { department: "Synthetic Dept", line: "Synthetic Dept: 40% compliance" },
+        {
+          department: "Synthetic Dept",
+          line: "Synthetic Dept: 40% compliance",
+        },
         { department: "Open Dept", line: "Open Dept: 30% compliance" },
       ],
     }).expect(200);
@@ -282,9 +291,10 @@ describe("#7 alerts and row emails", () => {
     }).expect(400);
   });
   it("still denies a doctor every composer", async () => {
-    await compose({ action: "alertDepartment", departments: ["x"] }, "doc").expect(
-      403,
-    );
+    await compose(
+      { action: "alertDepartment", departments: ["x"] },
+      "doc",
+    ).expect(403);
     await email({ to: ["x@y.test"], typedRecipient: true }, "doc").expect(403);
   });
   it("sends a typed address only when asked, audited as typed, with CC and BCC", async () => {
@@ -319,8 +329,12 @@ describe("#7 alerts and row emails", () => {
     expect(sent).toHaveLength(0);
   });
   it("keeps a known person's limits when typed", async () => {
-    await email({ to: ["far@synthetic.test"], typedRecipient: true }).expect(403);
-    await email({ to: ["off@synthetic.test"], typedRecipient: true }).expect(403);
+    await email({ to: ["far@synthetic.test"], typedRecipient: true }).expect(
+      403,
+    );
+    await email({ to: ["off@synthetic.test"], typedRecipient: true }).expect(
+      403,
+    );
     await email({
       to: ["outside@else.test"],
       cc: ["far@synthetic.test"],
@@ -378,6 +392,7 @@ describe("#8 a schedule saves and runs", () => {
     expect(events().some((e) => e.action === "report.create")).toBe(true);
   });
   it("delivers it through the scheduled handler, month to date, with chosen columns", async () => {
+    setSetting("automaticEmails", { enabled: true });
     const r = await post("/api/octa/reports", {
       name: "Picked columns",
       unitKey: "hitech",
@@ -397,6 +412,131 @@ describe("#8 a schedule saves and runs", () => {
     expect((stored.report as { lastSentDate?: string }).lastSentDate).toBe(
       "2026-11-02",
     );
+  });
+});
+
+describe("automatic emails switch (owner decision)", () => {
+  const due = async () =>
+    post("/api/octa/reports", {
+      name: "Daily",
+      unitKey: "hitech",
+      definition: {
+        dataset: "conversion",
+        filters: { payor: "All", casemix: "All", base: "advised" },
+      },
+      schedule: {
+        cadence: "daily",
+        hour: 8,
+        recipients: ["uh@synthetic.test"],
+      },
+    }).expect(201);
+  const put = (value: unknown, user: string, expectedVersion: number) =>
+    request(app())
+      .put("/api/octa/settings/automaticEmails")
+      .set("x-user", user)
+      .send({ value, expectedVersion });
+  it("is off by default: nothing sends and the work stays due", async () => {
+    await due();
+    const run = await handleScheduledEvent({ octaScheduled: true });
+    expect(run).toMatchObject({ switchedOff: true, reports: 0 });
+    expect(sent).toHaveLength(0);
+    setSetting("automaticEmails", { enabled: true });
+    expect((await handleScheduledEvent({ octaScheduled: true })).reports).toBe(
+      1,
+    );
+    expect(sent).toHaveLength(1);
+  });
+  it("reads a malformed value as off", async () => {
+    setSetting("automaticEmails", { enabled: "yes" });
+    await due();
+    await handleScheduledEvent({ octaScheduled: true });
+    expect(sent).toHaveLength(0);
+  });
+  it("only an Admin can switch it, and each change is audited with who", async () => {
+    await put({ enabled: true }, "uh", 0).expect(403);
+    await put({ enabled: "on" }, "root", 0).expect(400);
+    await put({ enabled: true }, "root", 0).expect(200);
+    const change = events().find(
+      (e) =>
+        e.action === "settings.update" &&
+        (e.detail as { key: string }).key === "automaticEmails",
+    )!;
+    expect(change.actor).toBe("root");
+    expect(change.detail).toMatchObject({
+      before: null,
+      after: { enabled: true },
+    });
+  });
+  it("holds a target-change notice while off, audited, and sends it once on", async () => {
+    seed("cxo", {
+      role: "cxo",
+      displayName: "CEO",
+      email: "ceo@synthetic.test",
+    });
+    const save = (expectedVersion: number, value: number) =>
+      request(app())
+        .put("/api/octa/settings/targets")
+        .set("x-user", "root")
+        .send({ value: { COMPLIANCE_TARGET: value }, expectedVersion })
+        .expect(200);
+    const off = await save(0, 0.9);
+    expect(off.body.notification).toBe("switched_off");
+    expect(sent).toHaveLength(0);
+    expect(events().some((e) => e.action === "email.target_change_held")).toBe(
+      true,
+    );
+    setSetting("automaticEmails", { enabled: true });
+    const on = await save(1, 0.95);
+    expect(on.body.notification).toBe("sent");
+    expect(sent[0]!.to).toEqual(["ceo@synthetic.test"]);
+    expect(
+      events().some((e) => e.action === "email.target_change_notice"),
+    ).toBe(true);
+  });
+  it("audits a failure notice, and sends it only while on", async () => {
+    setSetting("automaticEmails", { enabled: true });
+    const r = await due();
+    deps.sendMail = async (m) => {
+      if (m.subject.startsWith("OCTA report")) throw new Error("uncertain");
+      sent.push(m);
+    };
+    await handleScheduledEvent({ octaScheduled: true });
+    expect(sent[0]!.subject).toContain(r.body.report.name);
+    expect(
+      events()
+        .filter((e) => e.action === "scheduler.failure_notice")
+        .map((e) => (e.detail as { status: string }).status),
+    ).toEqual(expect.arrayContaining(["attempt", "sent"]));
+  });
+  it("leaves a button email waiting only for Send, whatever the switch says", async () => {
+    await email({ to: ["uh@synthetic.test"] }).expect(200);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("Reply-To", () => {
+  it("replies to the person the email was sent for", async () => {
+    await email({ to: ["a@synthetic.test"] }).expect(200);
+    expect(sent[0]!.replyTo).toBe("uh@synthetic.test");
+    expect(sent[0]!.html).toContain("via Command Center");
+  });
+  it("writes one plain header, and never one that could add another", () => {
+    const text = (replyTo: string) =>
+      buildMessage({
+        to: ["a@b.test"],
+        subject: "S",
+        html: "x",
+        replyTo,
+      }).toString("latin1");
+    expect(text("uh@synthetic.test")).toContain(
+      "Reply-To: uh@synthetic.test\r\n",
+    );
+    expect(text("a@b.test\r\nBcc: x@y.test")).not.toContain("Reply-To");
+    expect(
+      buildMessage({ to: ["a@b.test"], subject: "S", html: "x" }).toString(
+        "latin1",
+      ),
+    ).not.toContain("Reply-To");
   });
 });
 
@@ -423,7 +563,9 @@ describe("#14 metric owners", () => {
       })
       .expect(400);
     setSetting("octaMetricOwners", {
-      hitech: { ct: { name: "CT Owner", role: "Lead", email: "ct@synthetic.test" } },
+      hitech: {
+        ct: { name: "CT Owner", role: "Lead", email: "ct@synthetic.test" },
+      },
       nampally: { ct: { name: "Other", role: "Lead", email: "" } },
     });
     const principal = {
@@ -443,7 +585,9 @@ describe("#14 metric owners", () => {
     const payload = buildPayload(
       {
         generatedAt: "x",
-        units: [{ key: "hitech", label: "Hitech City", facts: {}, metrics: {} }],
+        units: [
+          { key: "hitech", label: "Hitech City", facts: {}, metrics: {} },
+        ],
       } as never,
       {
         unitKeys: ["hitech"],
@@ -538,7 +682,10 @@ describe("#18 add user and clusters", () => {
     await request(app())
       .put("/api/octa/settings/clusters")
       .set("x-user", "root")
-      .send({ value: { hitech: "odisha", nampally: "none" }, expectedVersion: 0 })
+      .send({
+        value: { hitech: "odisha", nampally: "none" },
+        expectedVersion: 0,
+      })
       .expect(200);
     expect(await userUnits(head)).toContain("hitech");
     expect((await clusterAssignments()).nampally).toBe("none");
@@ -622,7 +769,12 @@ describe("#9 trends read the monthly history", () => {
     casemix: "All",
     base: "advised",
   } as never;
-  const month = (billed: number, advised: number, admitted: number, lost: number) => ({
+  const month = (
+    billed: number,
+    advised: number,
+    admitted: number,
+    lost: number,
+  ) => ({
     from: "x",
     to: "y",
     units: [
@@ -647,9 +799,7 @@ describe("#9 trends read the monthly history", () => {
       },
     ],
   });
-  const months = Array.from({ length: 13 }, (_, i) =>
-    month(100 + i, 20, 5, 2),
-  );
+  const months = Array.from({ length: 13 }, (_, i) => month(100 + i, 20, 5, 2));
   const result = {
     generatedAt: "x",
     units: months[12]!.units,
@@ -685,7 +835,14 @@ describe("#9 trends read the monthly history", () => {
     const p = buildPagePayload(result, filter, profile, "MoM", "2026-11-02");
     const rows = p.units["Hitech City"]!.momRows;
     expect(Object.keys(rows)).toEqual(
-      expect.arrayContaining(["Admission", "CT", "MRI", "LAB", "USG", "Pharmacy"]),
+      expect.arrayContaining([
+        "Admission",
+        "CT",
+        "MRI",
+        "LAB",
+        "USG",
+        "Pharmacy",
+      ]),
     );
     expect(rows.LAB![1]![1]![3]).toBe(12);
     expect(rows.CT![1]![1]![3]).toBe(30);
@@ -748,7 +905,9 @@ describe("#10 #11 list and section reads", () => {
       deptLabel: "Cardiology",
       doctorLabel: "Synthetic A",
     });
-    expect(values).toEqual(expect.arrayContaining(["Cardiology", "Synthetic A"]));
+    expect(values).toEqual(
+      expect.arrayContaining(["Cardiology", "Synthetic A"]),
+    );
     expect(sql).toContain("COALESCE(lm.department,'(unmapped)')=");
     expect(sql).toContain("COALESCE(lm.doctor,'(unmapped)')=");
     expect(sql).not.toContain("ld.pipeline_page=1");
@@ -799,7 +958,9 @@ describe("#10 #11 list and section reads", () => {
     const r = await createSectionLoader(source)("pipeline", filter as never);
     const pipeline = (r.patch.db as { pipeline: Record<string, unknown> })
       .pipeline;
-    expect(pipeline.cube).toEqual([["S", "D", "Dr", "C", "14", 1, 3, 1.5, 42, 1]]);
+    expect(pipeline.cube).toEqual([
+      ["S", "D", "Dr", "C", "14", 1, 3, 1.5, 42, 1],
+    ]);
     expect(pipeline.challenges).toEqual([["C", 3]]);
     expect(rows.length).toBeLessThanOrEqual(3);
   });
@@ -889,7 +1050,12 @@ const compliancePayload = (p: Record<string, never>) => {
       ["Asha", "Neurology", "Dr C", 100, 30],
       ["Ravi", "Cardiology", "Dr A", 150, 40],
     ],
-    trend: { labels: ["Jan", "Feb"], capture: [40, 50], billed: [9, 10], captured: [3, 5] },
+    trend: {
+      labels: ["Jan", "Feb"],
+      capture: [40, 50],
+      billed: [9, 10],
+      captured: [3, 5],
+    },
   });
 };
 const bootWith = (mutate: (p: never) => void, octa = {}) => {
@@ -907,7 +1073,10 @@ const setFilter = (
   ui: ReturnType<typeof bootWith>,
   view: string,
   value: Record<string, string>,
-) => ui.run(`state.view='${view}';PAGE_FILTER_STATE['${view}']=${JSON.stringify(value)}`);
+) =>
+  ui.run(
+    `state.view='${view}';PAGE_FILTER_STATE['${view}']=${JSON.stringify(value)}`,
+  );
 
 describe("#11 Compliance filters recount the page", () => {
   it.each([
@@ -942,11 +1111,52 @@ describe("#11 Compliance filters recount the page", () => {
 });
 
 const conversionPayload = (p: never) => {
-  const db = (p as { db: { conversion: Record<string, unknown>; pipeline: Record<string, unknown> } }).db;
+  const db = (
+    p as {
+      db: {
+        conversion: Record<string, unknown>;
+        pipeline: Record<string, unknown>;
+      };
+    }
+  ).db;
   Object.assign(db.conversion, {
     depts: [
-      ["Cardiology", 200, null, null, null, 120, 60, 30, 25, 10, 33.3, 5, 16.7, null, null, null],
-      ["Neurology", 100, null, null, null, 30, 30, 10, 33.3, 2, 20, 1, 10, null, null, null],
+      [
+        "Cardiology",
+        200,
+        null,
+        null,
+        null,
+        120,
+        60,
+        30,
+        25,
+        10,
+        33.3,
+        5,
+        16.7,
+        null,
+        null,
+        null,
+      ],
+      [
+        "Neurology",
+        100,
+        null,
+        null,
+        null,
+        30,
+        30,
+        10,
+        33.3,
+        2,
+        20,
+        1,
+        10,
+        null,
+        null,
+        null,
+      ],
     ],
     deptDoctors: {
       Cardiology: [
@@ -976,9 +1186,16 @@ describe("#11 Conversion filters", () => {
     expect(v.cards.pipeline).toBe(5);
     setFilter(ui, "conversion", { "conv-doctor": "Dr A" });
     v = ui.run("conversionView()");
-    expect(v.cards).toMatchObject({ billed: 150, captured: 100, admitted: 9, pipeline: 10 });
+    expect(v.cards).toMatchObject({
+      billed: 150,
+      captured: 100,
+      admitted: 9,
+      pipeline: 10,
+    });
     expect(v.leadLost.vol).toBe(4);
-    expect(ui.run("conversionDoctorList('Cardiology').map(r=>r[0])")).toEqual(["Dr A"]);
+    expect(ui.run("conversionDoctorList('Cardiology').map(r=>r[0])")).toEqual([
+      "Dr A",
+    ]);
   });
   it("says Not available, not a zero, where HIS has no department row", () => {
     const ui = bootWith(conversionPayload);
@@ -1019,7 +1236,10 @@ describe("#11 Pipeline filters", () => {
     setFilter(ui, "pipeline", { "pipe-dept": "Neurology" });
     const p = ui.run("pipelineView()");
     expect(p.ageBuckets.map((b: unknown[]) => b[1])).toEqual([2, 0, 0, 3]);
-    expect(p.challenges).toEqual([["Estimate", 3], ["Not marked", 2]]);
+    expect(p.challenges).toEqual([
+      ["Estimate", 3],
+      ["Not marked", 2],
+    ]);
     expect(p.slmRows.map((r: unknown[]) => r[3])).toEqual([5]);
     expect(p.estimate).toEqual({ yes: 1, no: 4 });
     expect(p.avgAge).toBeCloseTo(47.6, 1);
@@ -1070,7 +1290,10 @@ const slmPayload = (p: never) => {
   conversionPayload(p);
   const db = (p as { db: { slm: Record<string, unknown> } }).db;
   Object.assign(db.slm, {
-    report: [["S1", 30, 10, 4, 40, 2, 20, 6, null, null], ["S2", 20, 5, 1, 20, 1, 20, 5, null, null]],
+    report: [
+      ["S1", 30, 10, 4, 40, 2, 20, 6, null, null],
+      ["S2", 20, 5, 1, 20, 1, 20, 5, null, null],
+    ],
     reportDetail: [
       ["S1", "Cardiology", "Dr A", 30, 10, 4, 2, 6],
       ["S2", "Neurology", "Dr C", 20, 5, 1, 1, 5],
@@ -1104,7 +1327,9 @@ describe("#11 SLM filters and #10 SLM rows", () => {
     const drill = vi.fn(async () => {});
     const ui = bootWith(slmPayload, { drill });
     ui.run("state.view='slm';renderSlm()");
-    ui.run("SLM_OPEN.slms['S1']=true;SLM_OPEN.depts['S1\\u0000Cardiology']=true;SLM_OPEN.doctors['S1\\u0000Cardiology\\u0000Dr A']=true");
+    ui.run(
+      "SLM_OPEN.slms['S1']=true;SLM_OPEN.depts['S1\\u0000Cardiology']=true;SLM_OPEN.doctors['S1\\u0000Cardiology\\u0000Dr A']=true",
+    );
     ui.run("fillSlmReport()");
     const tbody = String(ui.node("#tbl-slm-rep tbody").innerHTML);
     expect(tbody).toContain("Cardiology");
@@ -1123,7 +1348,9 @@ describe("#11 SLM filters and #10 SLM rows", () => {
 describe("#10 Compliance rows, Top 5 and funnel", () => {
   it("opens missed prescriptions from a doctor row, keeping the name link to the doctor page", () => {
     const ui = bootWith(compliancePayload as never);
-    ui.run("state.view='compliance';compExpanded={Cardiology:true};renderCompliance()");
+    ui.run(
+      "state.view='compliance';compExpanded={Cardiology:true};renderCompliance()",
+    );
     const rows = String(ui.node("#tbl-comp-dept tbody").innerHTML);
     expect(rows).toContain("openMissedPrescriptions('Dr A')");
     expect(rows).toContain("openDoctor('Dr A')");
@@ -1147,7 +1374,9 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
   });
   it("gives every row its own ✉ with the row's figures and recipient", () => {
     const ui = bootWith(compliancePayload as never);
-    ui.run("state.view='compliance';compExpanded={Cardiology:true};renderCompliance()");
+    ui.run(
+      "state.view='compliance';compExpanded={Cardiology:true};renderCompliance()",
+    );
     const rows = String(ui.node("#tbl-comp-dept tbody").innerHTML);
     expect(rows).toContain("octaRowEmail('SLM for Cardiology'");
     expect(rows).toContain("120 captured of 200 billed, 60% compliance");
@@ -1155,7 +1384,9 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
   });
   it("hides the row ✉ from an account without email", () => {
     const ui = bootWith(compliancePayload as never);
-    (ui.context as Record<string, unknown>).OCTA_PROFILE = { exportAndEmail: false };
+    (ui.context as Record<string, unknown>).OCTA_PROFILE = {
+      exportAndEmail: false,
+    };
     expect(ui.run("rowEmailButton('x','y','z','l')")).toBe("");
   });
   it("makes every funnel stage open its list", () => {
@@ -1176,17 +1407,25 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
   });
   it("makes a Top 5 row open its patients, and names what has no source", () => {
     const ui = bootWith((() => {}) as never);
-    const list = ui.run("advTopList([['Angioplasty','Advised leads',4]],'x','adv',true)");
-    expect(list).toContain("octaList('advised',{service:'Angioplasty'");
-    expect(ui.run("advTopList([],'x','adv',false,'no diagnosis source')")).toContain(
-      "Not available: no diagnosis source",
+    const list = ui.run(
+      "advTopList([['Angioplasty','Advised leads',4]],'x','adv',true)",
     );
+    expect(list).toContain("octaList('advised',{service:'Angioplasty'");
+    expect(
+      ui.run("advTopList([],'x','adv',false,'no diagnosis source')"),
+    ).toContain("Not available: no diagnosis source");
   });
   it("adds Payor below Doctor on Advised, for the selected service's advice", () => {
-    const ui = bootWith(((p: { advised: { detail: Record<string, unknown> } }) => {
-      p.advised.detail.ct = { deptDoc: [["Cardiology", "Dr A", 10, 2, 20, null, null, null]] };
+    const ui = bootWith(((p: {
+      advised: { detail: Record<string, unknown> };
+    }) => {
+      p.advised.detail.ct = {
+        deptDoc: [["Cardiology", "Dr A", 10, 2, 20, null, null, null]],
+      };
     }) as never);
-    ui.run("ADVISED_STATE.service='ct';advDeptExpanded={Cardiology:true};advDoctorExpanded={'Cardiology\\u0000Dr A':true}");
+    ui.run(
+      "ADVISED_STATE.service='ct';advDeptExpanded={Cardiology:true};advDoctorExpanded={'Cardiology\\u0000Dr A':true}",
+    );
     ui.run("fillAdvDeptTable('ct')");
     const rows = String(ui.node("#tbl-adv-dept tbody").innerHTML);
     expect(rows).toContain("advPatients('Cardiology','Dr A','CTI')");
@@ -1215,7 +1454,9 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
 describe("#7 tick several", () => {
   const withTarget = (p: never) => {
     compliancePayload(p);
-    const q = p as { cmdKpis: { key: string; targetApproved?: boolean; target?: number }[] };
+    const q = p as {
+      cmdKpis: { key: string; targetApproved?: boolean; target?: number }[];
+    };
     q.cmdKpis = [{ key: "compliance", targetApproved: true, target: 50 }];
   };
   it("lists those below target only, and Select All ticks what is showing", () => {
@@ -1255,7 +1496,9 @@ describe("#7 tick several", () => {
   });
   it("sends nothing with nothing ticked", () => {
     const ui = bootWith(compliancePayload as never);
-    ui.run("state.view='compliance';openComplianceAction('dept');alertPrepare()");
+    ui.run(
+      "state.view='compliance';openComplianceAction('dept');alertPrepare()",
+    );
     expect(ui.calls).toEqual([]);
   });
 });
@@ -1287,19 +1530,18 @@ describe("#12 Reports", () => {
   });
   it("wires the Unit and date controls to a fresh read", () => {
     const ui = bootWith(flash);
-    ui.run("renderReports();var refreshes=0;refreshForFilters=async()=>{refreshes++}");
+    ui.run(
+      "renderReports();var refreshes=0;refreshForFilters=async()=>{refreshes++}",
+    );
     const page = String(ui.node("view-reports").innerHTML);
     expect(page).toContain('onchange="onUnitFilterChange(this.value)"');
     expect(page).toContain('id="rep-from"');
     ui.node("rep-from").value = "2026-10-01";
     ui.node("rep-to").value = "2026-10-05";
     ui.run("applyReportDates()");
-    expect(ui.run("[gstate.dateFrom,gstate.dateTo,gstate.period,refreshes]")).toEqual([
-      "2026-10-01",
-      "2026-10-05",
-      "",
-      1,
-    ]);
+    expect(
+      ui.run("[gstate.dateFrom,gstate.dateTo,gstate.period,refreshes]"),
+    ).toEqual(["2026-10-01", "2026-10-05", "", 1]);
     ui.node("rep-from").value = "2026-10-09";
     ui.run("applyReportDates()");
     expect(ui.run("refreshes")).toBe(1);
@@ -1337,7 +1579,9 @@ describe("#14 owner tags", () => {
       scope: { units: { name: string; unitId: string }[]; homeUnit: string };
     };
     const id = q.scope.units[0]!.unitId;
-    q.metricOwners = { [id]: { capture: { name: "Anu", role: "Head", email: "a@x.test" } } };
+    q.metricOwners = {
+      [id]: { capture: { name: "Anu", role: "Head", email: "a@x.test" } },
+    };
   };
   it("shows the owner, and not configured for the rest, per metric", () => {
     const ui = bootWith(owners);
@@ -1345,7 +1589,9 @@ describe("#14 owner tags", () => {
     expect(ui.run("ownerTag('ct')")).toContain("not configured");
     expect(ui.run("ownerTag('ct')")).toContain("stopPropagation");
     ui.run("openOwnerModal('ct')");
-    expect(String(ui.node("m-body").innerHTML)).toContain("Owner not configured");
+    expect(String(ui.node("m-body").innerHTML)).toContain(
+      "Owner not configured",
+    );
   });
   it("shows the tag on each KPI card", () => {
     const ui = bootWith(owners);
@@ -1354,7 +1600,16 @@ describe("#14 owner tags", () => {
     );
     expect(card).toContain("Anu");
     expect(ui.run("Object.keys(OWNER_OF_CARD)")).toEqual(
-      expect.arrayContaining(["compliance", "advrate", "opip", "ct", "mri", "pet", "pharm", "lab"]),
+      expect.arrayContaining([
+        "compliance",
+        "advrate",
+        "opip",
+        "ct",
+        "mri",
+        "pet",
+        "pharm",
+        "lab",
+      ]),
     );
   });
   it("saves per unit, merging other units, and shows it without a reload", async () => {
@@ -1450,7 +1705,9 @@ describe("#18 Add user form and cluster save", () => {
     const ui = bootWith((() => {}) as never, {
       store: { setItem: async (k: string, v: unknown) => saved.push([k, v]) },
     });
-    ui.run("SETTINGS_LOADED.add('clusters');var refreshes=0;refreshForFilters=async()=>{refreshes++}");
+    ui.run(
+      "SETTINGS_LOADED.add('clusters');var refreshes=0;refreshForFilters=async()=>{refreshes++}",
+    );
     const id = ui.run("P.scope.units[0].unitId");
     ui.node("cl-" + id).value = "";
     await ui.run("saveClusters()");
@@ -1466,7 +1723,8 @@ describe("#9 charts and tables name what has no source", () => {
     ui.run("state.view='compliance';renderCompliance()");
     const cfg = (id: string) =>
       ui.charts.find((c) => {
-        const d = (c.data as { datasets: { data: unknown[] }[] }).datasets[0]!.data;
+        const d = (c.data as { datasets: { data: unknown[] }[] }).datasets[0]!
+          .data;
         return JSON.stringify(d) === id;
       });
     expect(cfg("[9,10]")).toBeTruthy();
@@ -1486,9 +1744,15 @@ describe("#9 charts and tables name what has no source", () => {
     );
   });
   it("puts Trendline on Advised, with a chart per service", () => {
-    const ui = bootWith(((p: { advised: { services: object[]; detail: Record<string, object> } }) => {
-      p.advised.services = [{ id: "ct", label: "CT", series: [1, 2], unit: "%" }];
-      p.advised.detail = { opip: { deptDoc: [], status: "available", breakup: {} } };
+    const ui = bootWith(((p: {
+      advised: { services: object[]; detail: Record<string, object> };
+    }) => {
+      p.advised.services = [
+        { id: "ct", label: "CT", series: [1, 2], unit: "%" },
+      ];
+      p.advised.detail = {
+        opip: { deptDoc: [], status: "available", breakup: {} },
+      };
     }) as never);
     expect(ui.run("VIEWMETA.advised.toggle")).toBe(true);
     ui.run("ADVISED_STATE.service='ct';renderAdvised()");
@@ -1498,11 +1762,19 @@ describe("#9 charts and tables name what has no source", () => {
     expect(page).toContain('id="adv-t-advrate"');
   });
   it("reads LAB from history and says Not available for USG on the MoM table", () => {
-    const ui = bootWith(((p: { units: Record<string, { momRows?: object }> }) => {
+    const ui = bootWith(((p: {
+      units: Record<string, { momRows?: object }>;
+    }) => {
       const name = Object.keys(p.units)[0]!;
       p.units[name]!.momRows = {
         LAB: [["Advised To LAB Conversion", [1, 2], "pct"]],
-        USG: [["Advised To USG Conversion", null, "Not available: no USG billing source is mapped"]],
+        USG: [
+          [
+            "Advised To USG Conversion",
+            null,
+            "Not available: no USG billing source is mapped",
+          ],
+        ],
       };
     }) as never);
     ui.run("CMD_MOM_SERVICE='LAB'");

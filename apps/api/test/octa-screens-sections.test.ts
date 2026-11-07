@@ -192,8 +192,8 @@ describe("compliance", () => {
     expect(c.depts).toEqual([["Cardiology", 150, 130, 20]]);
     expect(c.deptDoctors).toEqual({
       Cardiology: [
-        ["Synthetic A", 100, 80, 10],
-        ["Synthetic B", 50, 50, 10],
+        ["Synthetic A", 100, 80, 20],
+        ["Synthetic B", 50, 50, 0],
       ],
     });
     expect(c.emrOctaSplit).toEqual({ octa: 110, emr: 20 });

@@ -394,8 +394,9 @@ export function buildPayload(
       ]),
     );
     // Trend history, one point per month, from the same pooled monthly units as the KPI series.
-    const factSeries = (read: (unit: Result["units"][number]) => number | null) =>
-      monthly.map((units) => (units.length ? read(aggregate(units)) : null));
+    const factSeries = (
+      read: (unit: Result["units"][number]) => number | null,
+    ) => monthly.map((units) => (units.length ? read(aggregate(units)) : null));
     const history = {
       billed: factSeries((u) => u.facts.billed ?? null),
       captured: factSeries((u) => u.facts.captured ?? null),
@@ -415,7 +416,10 @@ export function buildPayload(
     };
     const baseWord = filter.base === "op" ? "OP" : "Advised";
     const otherBase = filter.base === "op" ? "Advised" : "OP";
-    const momRows: Record<string, [string, (number | null)[] | null, string][]> = {
+    const momRows: Record<
+      string,
+      [string, (number | null)[] | null, string][]
+    > = {
       Admission: [
         ["Prescription Capture Compliance", kpiSeries.compliance!, "pct"],
         ["Advised To IP Conversion", history.convPct, "pct"],
@@ -895,8 +899,8 @@ export function buildPayload(
     scope: {
       homeUnit: home.label,
       homeCluster:
-        CLUSTERS.find((c) => c.key === clusterOf(filter.unitKeys[0]!))
-          ?.label ?? null,
+        CLUSTERS.find((c) => c.key === clusterOf(filter.unitKeys[0]!))?.label ??
+        null,
       clusters,
       units: result.units.map((u) => ({
         name: u.label,

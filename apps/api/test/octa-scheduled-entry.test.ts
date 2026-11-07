@@ -118,6 +118,13 @@ beforeEach(() => {
   deps.tables.config = "config";
   deps.now = () => now;
   deps.appUrl = "https://synthetic.test/uat/";
+  // The go-live switch is off by default (owner decision); these exercise the work behind it.
+  put({
+    pk: "OCTA#SETTING#automaticEmails",
+    sk: "CURRENT",
+    version: 1,
+    value: { enabled: true },
+  });
   put({
     pk: "OCTA#SETTING#slmRouting",
     sk: "CURRENT",

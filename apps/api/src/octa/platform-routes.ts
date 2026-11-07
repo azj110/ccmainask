@@ -52,6 +52,7 @@ import {
   type OctaUser,
 } from "./platform/users.js";
 import {
+  automaticEmailsOn,
   FOLLOWUPS_PK,
   REPORTS_PK,
   ScheduleSchema,
@@ -187,6 +188,7 @@ const SETTING_KEYS = [
   "recipientGroups",
   "emailTemplates",
   "slmRouting",
+  "automaticEmails",
 ] as const;
 const PER_USER = new Set(["octaConvViews"]);
 const json = z
@@ -246,6 +248,7 @@ const settingValue: Record<string, z.ZodType> = {
     z.array(z.string().email().max(254)).max(50),
   ),
   slmRouting: slmRoutingSchema,
+  automaticEmails: z.object({ enabled: z.boolean() }).strict(),
   emailTemplates: z.record(
     z.string().max(64),
     z
@@ -393,6 +396,7 @@ async function toMail(
       })
     : undefined;
   const sender = `${displayName} via Command Center`;
+  const replyTo = (await octaUser(actor))?.user.email;
   const columns = data
     ? (data.columns ?? [...new Set(data.rows.flatMap((r) => Object.keys(r)))])
     : [];
@@ -403,6 +407,7 @@ async function toMail(
       bcc: m.bcc,
       subject: m.subject,
       fromName: sender,
+      ...(replyTo ? { replyTo } : {}),
       html: `<p>${escapeHtml(sender)}</p><p>${escapeHtml(m.body).replace(/\n/g, "<br>")}</p>`,
       ...(data
         ? {
@@ -513,6 +518,14 @@ async function notifyTargetChange(
       JSON.stringify((after as Record<string, unknown>)?.[k]),
   );
   if (!changed.length) return "not_required" as const;
+  if (!(await automaticEmailsOn())) {
+    await audit({
+      actor,
+      action: "email.target_change_held",
+      detail: { metrics: changed, reason: "automatic_emails_off" },
+    });
+    return "switched_off" as const;
+  }
   const ceos = (await listUsers())
     .filter((u) => u.role === "cxo" && u.email && !u.disabled)
     .map((u) => u.email!);
@@ -911,7 +924,8 @@ export function mountOctaPlatform(
         },
       ]);
       if (!ok) return void res.status(409).json({ error: "version_conflict" });
-      let notification: "sent" | "failed" | "not_required" = "not_required";
+      let notification: "sent" | "failed" | "not_required" | "switched_off" =
+        "not_required";
       if (key === "targets") {
         try {
           notification = await notifyTargetChange(

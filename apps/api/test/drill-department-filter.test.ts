@@ -246,10 +246,7 @@ it("rejects repeated selectors, raw assigned, arbitrary predicates and ambiguous
       "/api/octa/drill/pipeline?unit=hitech&department=Dept&department=Other",
     )
     .expect(400);
-  for (const extra of [
-    { assigned: "raw-assignee" },
-    { predicate: "true" },
-  ]) {
+  for (const extra of [{ assigned: "raw-assignee" }, { predicate: "true" }]) {
     await get("Dept", extra).expect(400);
     await send(extra).expect(400);
     await expect(

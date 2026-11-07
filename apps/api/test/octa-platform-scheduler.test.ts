@@ -28,6 +28,13 @@ const put = (item: Item) =>
 beforeEach(() => {
   rows = new Map();
   sends = 0;
+  // The go-live switch is off by default (owner decision); these exercise the work behind it.
+  put({
+    pk: "OCTA#SETTING#automaticEmails",
+    sk: "CURRENT",
+    version: 1,
+    value: { enabled: true },
+  });
   reportRenderer.render = defaultRenderer;
   deps.now = () => now;
   deps.sendMail = async (m) => {

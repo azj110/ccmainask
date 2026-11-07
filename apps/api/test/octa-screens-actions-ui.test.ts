@@ -403,10 +403,14 @@ it("#7 #17 a typed recipient, with CC and BCC, goes out only on Send, flagged as
   expect(ui.texts()).toContain("SLM for Cardiology: no contact configured yet");
   expect(ui.texts()).toContain("To: SLM for Cardiology");
   // Nothing has gone: only the draft request so far.
-  expect(ui.posts.filter((p) => p.path.includes("/actions/email"))).toHaveLength(0);
+  expect(
+    ui.posts.filter((p) => p.path.includes("/actions/email")),
+  ).toHaveLength(0);
   const form = ui.form(0);
   await ui.submit(form);
-  expect(ui.posts.filter((p) => p.path.includes("/actions/email"))).toHaveLength(0);
+  expect(
+    ui.posts.filter((p) => p.path.includes("/actions/email")),
+  ).toHaveLength(0);
   expect(ui.texts()).toContain("Choose a recipient.");
   const inputs = ui.walk(form).filter((n) => n.tag === "input");
   // To, Subject, CC, BCC, in the order the sender reads them.
@@ -425,6 +429,21 @@ it("#7 #17 a typed recipient, with CC and BCC, goes out only on Send, flagged as
     body: "Row figures",
   });
   expect(ui.texts()).toContain("Sent.");
+});
+it("sends a chosen recipient under the field the strict compose schema reads", async () => {
+  const ui = harness();
+  ui.replies.set("/actions/compose", { body: draft({}) });
+  await ui.octa.composeAction("rowEmail", { recipients: ["asha"] });
+  expect(ui.posts[0]!.body.recipientUserIds).toEqual(["asha"]);
+  expect(ui.posts[0]!.body).not.toHaveProperty("recipients");
+});
+it("#7 a Cluster or Group page composes as Command Center, the page the server knows", async () => {
+  const ui = harness("cxo");
+  ui.replies.set("/actions/compose", { body: draft({}) });
+  (ui.context.OCTA_RENDER as Record<string, unknown>).currentView = () =>
+    "cluster";
+  await ui.octa.composeAction("hco", {});
+  expect(ui.posts[0]!.body.page).toBe("command-center");
 });
 it("#7 no longer shows the raw not_configured reason", async () => {
   const ui = harness();
@@ -445,7 +464,10 @@ it("#17 explains a refused address instead of a bare failure", async () => {
       messages: [message("Asha")],
     }),
   });
-  ui.replies.set("/actions/email", { status: 403, body: { error: "forbidden" } });
+  ui.replies.set("/actions/email", {
+    status: 403,
+    body: { error: "forbidden" },
+  });
   await ui.octa.composeAction("alertDepartment", {});
   await ui.submit(ui.form(0));
   expect(ui.texts()).toContain("that address is not allowed for this unit");
@@ -455,10 +477,9 @@ it("#7 opens several units' drafts in one window, each on its own unit", async (
   ui.replies.set("/actions/compose", {
     body: draft({ messages: [message("Hco")] }),
   });
-  await (ui.context as { emailAllHco: (u: string[]) => Promise<void> }).emailAllHco([
-    "hitech",
-    "Hitech City",
-  ]);
+  await (
+    ui.context as { emailAllHco: (u: string[]) => Promise<void> }
+  ).emailAllHco(["hitech", "Hitech City"]);
   expect(
     ui.posts
       .filter((p) => p.path.includes("/actions/compose"))
@@ -469,7 +490,10 @@ it("#7 opens several units' drafts in one window, each on its own unit", async (
 it("#8 saves a schedule with the dataset the server needs, month to date", async () => {
   const ui = harness();
   ui.replies.set("/reports", {
-    body: { report: { id: "r1" }, reports: [{ id: "r1", name: "N", unitKey: "hitech", shared: false }] },
+    body: {
+      report: { id: "r1" },
+      reports: [{ id: "r1", name: "N", unitKey: "hitech", shared: false }],
+    },
   });
   ui.replies.set("/recipients", { body: { recipients: [] } });
   await (ui.octa as unknown as { reports: () => Promise<void> }).reports();
@@ -514,24 +538,43 @@ it("#12 sends the builder's columns with a custom download", async () => {
 it("#10 opens a list under its own title, and an overlap with nothing in it needs no read", async () => {
   const ui = harness();
   ui.replies.set("/drill/", {
-    body: { rows: [], columns: [], page: 1, pageSize: 100, hasMore: false, status: "available" },
+    body: {
+      rows: [],
+      columns: [],
+      page: 1,
+      pageSize: 100,
+      hasMore: false,
+      status: "available",
+    },
   });
-  const drill = (ui.octa as unknown as { drill: (k: string, s?: object) => Promise<void> }).drill;
-  const fetches = () => (ui.context.fetch as { mock: { calls: unknown[][] } }).mock.calls;
-  await drill("admitted", { title: "Converted", deptLabel: "D", doctorLabel: "Dr", service: undefined });
+  const drill = (
+    ui.octa as unknown as { drill: (k: string, s?: object) => Promise<void> }
+  ).drill;
+  const fetches = () =>
+    (ui.context.fetch as { mock: { calls: unknown[][] } }).mock.calls;
+  await drill("admitted", {
+    title: "Converted",
+    deptLabel: "D",
+    doctorLabel: "Dr",
+    service: undefined,
+  });
   expect(ui.texts()).toContain("Converted");
   const url = String(fetches().at(-1)![0]);
   expect(url).toContain("/drill/admitted?");
   expect(url).toContain("deptLabel=D");
   expect(url).toContain("doctorLabel=Dr");
   // Page filter 31-60 with a tile for 0-14: nothing can be in both.
-  (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({ age: "31–60 days" });
+  (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({
+    age: "31–60 days",
+  });
   const before = fetches().length;
   await drill("pipeline", { ageSubset: "0-14" });
   expect(fetches()).toHaveLength(before);
   expect(ui.texts()).toContain("No records for this selection");
   // Page filter 0-14 with the stale tile: day 14 alone.
-  (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({ age: "0–14 days" });
+  (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({
+    age: "0–14 days",
+  });
   await drill("pipeline", { ageSubset: "stale" });
   expect(String(fetches().at(-1)![0])).toContain("ageSubset=14");
 });
