@@ -135,20 +135,19 @@ function tasksFor(
 }
 
 /**
- * Current month first, whole, as that is what people open. The last completed month follows, starting
- * half way round the list every other hour, so a run that stops at its time limit still reaches every
- * unit within two runs, inside the three-hour freshness limit.
+ * Current month first, whole, as that is what people open: about 11 of the 15 minutes, measured quiet.
+ * The last completed month follows, starting a third of the way further round the list each hour, so
+ * runs that stop at their time limit still reach every unit in turn, about once in three hours.
  */
 export function warmPlan(now: Date): WarmTask[] {
   const today = istToday(now);
   const lists = selections();
   const current = { from: `${today.slice(0, 8)}01`, to: today };
   const last = lastCompletedMonth(today);
-  const half = Math.floor(lists.length / 2);
-  const odd = Math.floor(now.getTime() / 3_600_000) % 2 === 1;
-  const lastLists = odd
-    ? [...lists.slice(half), ...lists.slice(0, half)]
-    : lists;
+  const turn =
+    (Math.floor(now.getTime() / 3_600_000) % 3) *
+    Math.floor(lists.length / 3);
+  const lastLists = [...lists.slice(turn), ...lists.slice(0, turn)];
   // Compliance reads OPD by doctor for the units actually held, so a Banjara-only user has its own.
   const banjaraOnly = (window: { from: string; to: string }): WarmTask => ({
     name: `banjara-own ${window.from} compliance`,
