@@ -4,7 +4,7 @@ import type { DrillFilter } from "../data/drill-filter.js";
 import {
   ageSubsetSchema,
   departmentSchema,
-  narrowingFields,
+  mailNarrowingFields,
   narrowingFits,
   narrowingOf,
 } from "../data/drill-filter.js";
@@ -61,7 +61,7 @@ export const selectionFiltersSchema = z
     doctor: z.string().trim().min(1).max(200).optional(),
     department: departmentSchema.optional(),
     ageSubset: ageSubsetSchema.optional(),
-    ...narrowingFields,
+    ...mailNarrowingFields,
     /** Only rows whose department the Settings mapping routes to the To recipient. */
     ownItems: z.literal(true).optional(),
     /** Ticked departments (Work now). Only narrows the re-query. */
@@ -353,14 +353,35 @@ export const composeSchema = z
       .optional(),
     /** Ticked departments for alertDepartment, routed through the Settings mapping. */
     departments: z.array(z.string().max(200)).min(1).max(200).optional(),
+    /**
+     * Ticked rows or the row the ✉ sits on. Names and on-screen aggregates only: the line goes in
+     * the draft for the sender to read, and no patient value is accepted here.
+     */
+    items: z
+      .array(
+        z
+          .object({
+            department: z.string().max(200).optional(),
+            line: z
+              .string()
+              .max(400)
+              .regex(/^[^\r\n]*$/),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(200)
+      .optional(),
+    /** Whose row the ✉ sits on: "SLM for X" routes through the mapping; others are typed. */
+    rowRecipient: z.string().min(1).max(200).optional(),
     metric: z.string().min(1).max(64).optional(),
   })
   .strict();
 
 /**
  * Default wording is taken from the v21 prototype's mail actions with unbacked figures
- * removed. Follow-up wording is an owner-review draft. Department and coordinator alerts
- * need figures this server does not hold, so those start blank for an admin template.
+ * removed. Follow-up wording is an owner-review draft. Alerts carry the on-screen figures of the
+ * ticked rows through {context}, so a draft never states a figure this server did not get shown.
  */
 const DEFAULT_TEMPLATES: Partial<
   Record<ComposeAction, { subject: string; body: string }>
@@ -382,9 +403,21 @@ const DEFAULT_TEMPLATES: Partial<
     subject: "Admitted without OPD advice — {unit} ({count} cases)",
     body: "These HIS admissions have no matching OPD advice in OCTA. Please investigate how these admissions are occurring without an advice being logged.\n\n{summary}\n\n— OCTA Command Center",
   },
+  alertDepartment: {
+    subject: "Compliance action — {department}",
+    body: "Hi {recipient},\n\nOCTA shows capture compliance at {unit}:\n\n{context}\n\nPlease ensure a coordinator covers every OPD session and that prescriptions are digitised on OCTA at the point of consult. Share a recovery plan by EOD.\n\n— OCTA Command Center",
+  },
+  alertCoordinator: {
+    subject: "Compliance action — coordinators, {department}",
+    body: "Hi {recipient},\n\nOCTA shows these coordinators' capture at {unit}:\n\n{context}\n\nPlease review the desk workflow and lift capture to target. Confirm by EOD.\n\n— OCTA Command Center",
+  },
+  rowEmail: {
+    subject: "OCTA action — {unit}",
+    body: "Hi {recipient},\n\n{context}\n\nPlease review and confirm by EOD.\n\n— OCTA Command Center",
+  },
   hco: {
     subject: "Performance gaps — {unit}",
-    body: "Hi {recipient},\n\nPlease review your unit's OCTA performance: capture, advisory marking, OP to IP and stale pipeline. Recovery plans requested by EOD.\n\n— OCTA Command Center",
+    body: "Hi {recipient},\n\nPlease review your unit's OCTA performance: capture, advisory marking, OP to IP and stale pipeline. Recovery plans requested by EOD.\n\n{context}\n\n— OCTA Command Center",
   },
   metricOwner: {
     subject: "[OCTA] Action needed — {metric} metric",
@@ -476,6 +509,12 @@ export async function composeDraft(
     if (!missing.some((m) => m.name === name)) missing.push({ name, reason });
   };
 
+  /** No configured contact yet: a draft the sender addresses by typing, never sent on its own. */
+  const typed: { label: string; to?: string; departments: string[] }[] = [];
+  const typeFor = (label: string, departments: string[] = [], to?: string) => {
+    if (!typed.some((t) => t.label === label))
+      typed.push({ label, departments, ...(to ? { to } : {}) });
+  };
   /** One target per message. departments marks rows routed through the Settings mapping. */
   const targets: {
     user: StaffUser;
@@ -507,12 +546,38 @@ export async function composeDraft(
     }
     for (const [user, count] of counts)
       targets.push({ user, departments: [...routedTo.get(user)!], count });
-  } else if (input.action === "alertDepartment" && input.departments) {
+  } else if (
+    ["alertDepartment", "alertCoordinator"].includes(input.action) &&
+    (input.departments || input.items)
+  ) {
     const routing = await loadSlmRouting(input.unitKey);
-    for (const department of input.departments)
-      routeDepartment(routing, department);
+    const names = [
+      ...(input.departments ?? []),
+      ...(input.items ?? []).flatMap((item) =>
+        item.department === undefined ? [] : [item.department],
+      ),
+    ];
+    for (const department of new Set(names))
+      if (!routeDepartment(routing, department))
+        typeFor(slmLabel(department), [department]);
     for (const [user, owned] of routedTo)
       targets.push({ user, departments: [...owned], count: rowCount });
+  } else if (input.action === "rowEmail" && input.rowRecipient) {
+    // A row names its person. Only an SLM has a contact mapping; never match staff by a name.
+    const department = input.items?.[0]?.department;
+    const routing = await loadSlmRouting(input.unitKey);
+    const user =
+      input.rowRecipient === slmLabel(department) && department !== undefined
+        ? routeDepartment(routing, department)
+        : undefined;
+    if (user)
+      targets.push({ user, departments: [department!], count: rowCount });
+    else typeFor(input.rowRecipient, department ? [department] : []);
+  } else if (input.action === "hco" && !input.recipientUserIds?.length) {
+    // The HCO is the unit's Unit Head on the staff list; until one has an email, the sender types it.
+    const heads = staff.filter((u) => u.role === "unit-head" && u.email);
+    for (const user of heads) targets.push({ user, count: rowCount });
+    if (!heads.length) typeFor("HCO");
   } else if (input.action === "sendLeads") {
     const heads = staff.filter((u) => u.role === "ops-head");
     if (!heads.length) addMissing("Operations Head", "not_configured");
@@ -542,6 +607,7 @@ export async function composeDraft(
         )
       : undefined;
     if (user) targets.push({ user, count: null });
+    else if (owner?.email) typeFor(owner.name || metric, [], owner.email);
     else addMissing(metric, "owner_not_configured");
   } else
     for (const id of input.recipientUserIds ?? []) {
@@ -550,13 +616,14 @@ export async function composeDraft(
       else if (!user.email) addMissing(user.displayName, "no_email");
       else targets.push({ user, count: rowCount });
     }
-  // HCO and coordinator SLMs have no mapping: the caller chooses them from the staff list.
+  // An alert with nothing ticked has nobody to go to; the sender types one rather than being blocked.
   if (
-    (["hco", "alertCoordinator"].includes(input.action) &&
-      !input.recipientUserIds?.length) ||
-    (input.action === "alertDepartment" && !input.departments?.length)
+    ["alertDepartment", "alertCoordinator"].includes(input.action) &&
+    !input.departments?.length &&
+    !input.items?.length &&
+    !input.recipientUserIds?.length
   )
-    addMissing(input.action === "hco" ? "HCO" : "Recipient", "not_configured");
+    typeFor("Recipient");
 
   const unit = UNIT_BY_KEY.get(input.unitKey)!.label;
   const narrowedRows = read?.rows ?? [];
@@ -568,7 +635,16 @@ export async function composeDraft(
     // Aggregate datasets have a table but no patient rows to group.
     const count = read ? rows.length : (rowCount ?? 0);
     const summary = !selection ? "" : read ? summaryOf(rows) : countLine(count);
+    const lines = (input.items ?? [])
+      .filter(
+        (item) =>
+          !departments.length ||
+          item.department === undefined ||
+          departments.includes(item.department),
+      )
+      .map((item) => item.line);
     const tokens = {
+      context: lines.join("\n"),
       unit,
       count: selection ? String(count) : "",
       segment: selection?.filters.casemix ?? "",
@@ -639,9 +715,24 @@ export async function composeDraft(
     action: input.action,
     from: `${who.displayName} via Command Center`,
     template: { source: template.source },
-    blocked: missing.length > 0,
+    // A missing contact the sender can type does not block; one with no way to address it does.
+    blocked: missing.some((m) => !typed.some((t) => t.label === m.name)),
     missing,
     messages,
+    /** No contact configured for these: the sender types To, then presses Send on each. */
+    typed: typed.map((t) => ({
+      label: t.label,
+      ...(t.to ? { to: t.to } : {}),
+      send: {
+        unitKey: input.unitKey,
+        page: input.page,
+        ...draftFor(
+          t.departments.length ? `${t.departments[0]} SLM` : t.label,
+          [],
+          t.departments,
+        ),
+      },
+    })),
     /** For list actions the sender picks To from the staff list, then sends this draft. */
     draft: {
       unitKey: input.unitKey,

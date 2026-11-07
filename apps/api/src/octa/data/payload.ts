@@ -272,6 +272,14 @@ export function rankProblemDoctors(
       .map((row) => ({ ...row, rank: null })),
   ];
 }
+/** The Command Center's month-on-month rows per service: [label, series, "pct" | "count" | reason]. */
+const MOM_SERVICE_CARD: Record<string, string> = {
+  "PET-CT": "pet",
+  CT: "ct",
+  MRI: "mri",
+  LAB: "lab",
+  Pharmacy: "pharm",
+};
 const FLASH_HEADERS = [
   "Department",
   "Doctor",
@@ -313,6 +321,10 @@ export function buildPayload(
   result = { ...result, units: select(result.units, filter.unitKeys) };
   const configFor = (key: string) =>
     configuration.find((c) => c.unitKey === key && c.page === "command-center");
+  // Settings' cluster assignment wins; the constant is the default until one is saved.
+  const clusterOf = (key: string) =>
+    configuration.find((c) => c.unitKey === key)?.clusterKey ??
+    UNIT_BY_KEY.get(key)?.cluster;
   const approvedTarget = (keys: string[], name = "COMPLIANCE_TARGET") => {
     const values = keys.map((key) => configFor(key)?.targets[name]);
     return values.length &&
@@ -381,6 +393,66 @@ export function buildPayload(
         ),
       ]),
     );
+    // Trend history, one point per month, from the same pooled monthly units as the KPI series.
+    const factSeries = (read: (unit: Result["units"][number]) => number | null) =>
+      monthly.map((units) => (units.length ? read(aggregate(units)) : null));
+    const history = {
+      billed: factSeries((u) => u.facts.billed ?? null),
+      captured: factSeries((u) => u.facts.captured ?? null),
+      pageBilled: factSeries((u) =>
+        filter.doctor
+          ? (u.facts.conversionBilled ?? null)
+          : (u.facts.headlineBilled ?? null),
+      ),
+      capturePct: kpiSeries.compliance!,
+      advisedPct: kpiSeries.advrate!,
+      convPct: factSeries((u) =>
+        pct(u.facts.admitted ?? null, u.facts.advised ?? null),
+      ),
+      lostPct: factSeries((u) =>
+        pct(u.facts.lost ?? null, u.facts.advised ?? null),
+      ),
+    };
+    const baseWord = filter.base === "op" ? "OP" : "Advised";
+    const otherBase = filter.base === "op" ? "Advised" : "OP";
+    const momRows: Record<string, [string, (number | null)[] | null, string][]> = {
+      Admission: [
+        ["Prescription Capture Compliance", kpiSeries.compliance!, "pct"],
+        ["Advised To IP Conversion", history.convPct, "pct"],
+        [
+          "OP To IP Conversion % (w/o ER)",
+          filter.base === "op" ? kpiSeries.opip! : null,
+          "Not available on Advised base: switch Base to OP",
+        ],
+        [
+          "OP To IP Conversion % (with ER)",
+          null,
+          "Not available: ER admissions have no validated monthly OP to IP series",
+        ],
+      ],
+      ...Object.fromEntries(
+        Object.entries(MOM_SERVICE_CARD).map(([service, key]) => [
+          service,
+          [
+            ["Prescription Capture Compliance", kpiSeries.compliance!, "pct"],
+            [`${baseWord} To ${service} Conversion`, kpiSeries[key]!, "pct"],
+            [
+              `${otherBase} To ${service} Conversion`,
+              null,
+              `Not available on ${baseWord} base: switch Base to ${otherBase}`,
+            ],
+          ],
+        ]),
+      ),
+      USG: [
+        ["Prescription Capture Compliance", kpiSeries.compliance!, "pct"],
+        [
+          `${baseWord} To USG Conversion`,
+          null,
+          "Not available: no USG billing source is mapped",
+        ],
+      ],
+    };
     const cmdKpis = SCORECARDS.map((card) => {
       const now = aggregate(result.units, eligible(card));
       const metric = card.id ? now.metrics[card.id] : undefined;
@@ -430,6 +502,8 @@ export function buildPayload(
       cmdKpis,
       matrix,
       kpiSeries,
+      history,
+      momRows,
       metrics: current.metrics,
       totals: {
         billed: val(current, "U3"),
@@ -597,10 +671,11 @@ export function buildPayload(
     monthLabels.map(() => null);
   const trend = {
     labels: monthLabels,
-    advIP:
-      filter.base === "advised"
-        ? homeScorecard.kpiSeries.opip
-        : unavailableSeries(),
+    billed: homeScorecard.history.pageBilled,
+    capPct: homeScorecard.history.capturePct,
+    advPct: homeScorecard.history.advisedPct,
+    lostPct: homeScorecard.history.lostPct,
+    advIP: homeScorecard.history.convPct,
     opipER:
       filter.base === "op" ? homeScorecard.kpiSeries.opip : unavailableSeries(),
     opipNoER: unavailableSeries(),
@@ -615,7 +690,7 @@ export function buildPayload(
   const clusters = CLUSTERS.map((c) => ({
     name: c.label,
     units: result.units
-      .filter((u) => UNIT_BY_KEY.get(u.key)?.cluster === c.key)
+      .filter((u) => clusterOf(u.key) === c.key)
       .map((u) => u.label),
   })).filter((c) => c.units.length);
   const unavailable = {
@@ -638,7 +713,6 @@ export function buildPayload(
     "opp",
     "linac",
     "deptEcon",
-    "metricOwners",
     "metricInsights",
     ...(momData.length ? [] : ["reportsMom"]),
     ...(flash.length ? [] : ["reportsFlash"]),
@@ -821,9 +895,8 @@ export function buildPayload(
     scope: {
       homeUnit: home.label,
       homeCluster:
-        CLUSTERS.find(
-          (c) => c.key === UNIT_BY_KEY.get(filter.unitKeys[0]!)?.cluster,
-        )?.label ?? null,
+        CLUSTERS.find((c) => c.key === clusterOf(filter.unitKeys[0]!))
+          ?.label ?? null,
       clusters,
       units: result.units.map((u) => ({
         name: u.label,
@@ -855,6 +928,8 @@ export function buildPayload(
         trend: {
           labels: monthLabels,
           capture: homeScorecard.kpiSeries.compliance,
+          billed: homeScorecard.history.billed,
+          captured: homeScorecard.history.captured,
         },
         recon: {
           capNotBilled: { vol: null, leak: null, rows: [] },
@@ -956,10 +1031,7 @@ export function buildPayload(
         monthly: {
           labels: monthLabels,
           rxCapture: homeScorecard.kpiSeries.compliance!,
-          advIP:
-            filter.base === "advised"
-              ? homeScorecard.kpiSeries.opip!
-              : unavailableSeries(),
+          advIP: homeScorecard.history.convPct,
           opipER: unavailableSeries(),
           // U1 on OP base excludes ER-only admissions (PBI page filter).
           opipNoER:
@@ -1126,7 +1198,17 @@ export function buildPayload(
     },
     linac: null,
     deptEcon: {},
-    metricOwners: {},
+    // Unit -> metric -> owner, configured entries only; an absent one reads "not configured".
+    metricOwners: Object.fromEntries(
+      filter.unitKeys.map((key) => [
+        key,
+        Object.fromEntries(
+          Object.entries(configFor(key)?.owners ?? {}).flatMap(([metric, v]) =>
+            v.value ? [[metric, v.value]] : [],
+          ),
+        ),
+      ]),
+    ),
     metricInsights: {},
     reports: {
       momHeaders,

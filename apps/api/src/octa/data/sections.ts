@@ -1,6 +1,6 @@
 import { withRedshift } from "../../redshift-source.js";
 import { UNIT_BY_KEY, UNITS } from "../units.js";
-import { capturedImport, payorIs } from "./cohort.js";
+import { capturedImport, LEAD_DOC_SELECT, payorIs } from "./cohort.js";
 import { withLeadSource } from "./lead-source.js";
 import type { AggregateSource, DataFilter } from "./engine.js";
 
@@ -149,12 +149,22 @@ function pipelineSql(filter: DataFilter) {
   };
 }
 
-function challengeSql(filter: DataFilter) {
+/**
+ * The open pipeline by every page filter dimension, so the tiles, charts and table recount from one
+ * place when a filter narrows them. No patient identifiers. on_page marks the Pipeline page's own
+ * cohort: the headline counts it; a selected department or doctor reads all rows, as its table row does.
+ */
+function pipelineCubeSql(filter: DataFilter) {
   const values: unknown[] = [];
   const { ctes } = scopeCtes(filter, values);
+  const age = "current_date-l.cons_date::date";
   return {
     values,
-    sql: `${ctes} SELECT COALESCE(NULLIF(TRIM(challenge),''),'(blank)') challenge,COUNT(*) leads FROM leads WHERE ${OPEN} GROUP BY 1 ORDER BY 2 DESC,1`,
+    sql: `${ctes},
+ p AS (SELECT * FROM leads WHERE ${OPEN}),
+ price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
+ ar AS (SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY 1,2)
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<14 THEN '0-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
   };
 }
 
@@ -184,13 +194,14 @@ function slmSql(filter: DataFilter) {
   const { bind, ctes } = scopeCtes(filter, values);
   const f = bind(filter.from),
     t = bind(filter.to);
-  const name = "COALESCE(NULLIF(TRIM(assigned),''),'(unassigned)')";
+  const name = "COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)')";
   return {
     values,
-    // One reference to leads: a second would evaluate the captured view again.
+    // One reference to leads: a second would evaluate the captured view again. Grouped to
+    // department and doctor so the page filters and each row's expansion read the same counts.
     sql: `${ctes},
  l AS (SELECT *,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} THEN 1 ELSE 0 END is_open FROM leads)
- SELECT ${name} slm,COUNT(CASE WHEN in_window=1 THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline FROM l WHERE in_window=1 OR is_open=1 GROUP BY 1 ORDER BY 1`,
+ SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -497,6 +508,7 @@ export function createSectionLoader(source: AggregateSource) {
               text(r, "doctor"),
               num(r, "billed"),
               num(r, "captured"),
+              num(r, "emr"),
             ]),
           ]),
         );
@@ -547,6 +559,30 @@ export function createSectionLoader(source: AggregateSource) {
         db: {
           pipeline,
           conversion: {
+            // Same row shape conversionDoctorList reads, plus lost and its share.
+            deptDoctors: Object.fromEntries(
+              [...by(matrix, "department")].map(([name, rows]) => [
+                name,
+                rows.map((r) => {
+                  const billed =
+                    lostOpBase || maskOpdVolume ? null : num(r, "billed");
+                  return [
+                    text(r, "doctor"),
+                    billed,
+                    null,
+                    null,
+                    num(r, "captured"),
+                    pct(num(r, "captured"), billed),
+                    num(r, "advised"),
+                    pct(num(r, "advised"), num(r, "captured")),
+                    num(r, "admitted"),
+                    pct(num(r, "admitted"), num(r, "advised")),
+                    num(r, "lost"),
+                    pct(num(r, "lost"), num(r, "advised")),
+                  ];
+                }),
+              ]),
+            ),
             depts: [...by(matrix, "department")].map(([name, rows]) => {
               const billed =
                 lostOpBase || maskOpdVolume ? null : sum(rows, "billed");
@@ -631,8 +667,23 @@ export function createSectionLoader(source: AggregateSource) {
     }
     if (section === "pipeline") {
       const rows = await read(pipelineSql(filter));
-      const challenges = await read(challengeSql(filter));
+      const cube = await read(pipelineCubeSql(filter));
       const pipeline: Record<string, unknown> = await caseMixPatch();
+      // Null, not empty: a failed read must not read as a filter that matched nothing.
+      pipeline.cube = cube
+        ? cube.map((r) => [
+            text(r, "slm"),
+            text(r, "department"),
+            text(r, "doctor"),
+            text(r, "challenge"),
+            text(r, "band"),
+            num(r, "on_page"),
+            num(r, "leads"),
+            num(r, "value_l"),
+            num(r, "age_days"),
+            num(r, "estimate_yes"),
+          ])
+        : null;
       if (rows) {
         const leads = sum(rows, "leads");
         const value = sum(rows, "value_l");
@@ -673,11 +724,12 @@ export function createSectionLoader(source: AggregateSource) {
       } else
         unavailable.pipelineAssignments = unavailable.pipelineEstimates =
           FAILED;
-      if (challenges) {
-        pipeline.challenges = challenges.map((r) => [
-          text(r, "challenge"),
-          num(r, "leads"),
-        ]);
+      if (cube) {
+        pipeline.challenges = [...by(cube, "challenge")]
+          .map(([name, group]) => [name, sum(group, "leads")] as const)
+          .sort(
+            (a, b) => (b[1] ?? 0) - (a[1] ?? 0) || a[0].localeCompare(b[0]),
+          );
         available.push("pipelineChallenges");
       } else unavailable.pipelineChallenges = FAILED;
       return finish({ db: { pipeline } });
@@ -690,17 +742,28 @@ export function createSectionLoader(source: AggregateSource) {
       return finish({
         db: {
           slm: {
-            report: rows.map((r) => [
+            report: [...by(rows, "slm")].map(([name, group]) => [
+              name,
+              sum(group, "captured"),
+              sum(group, "advised"),
+              sum(group, "won"),
+              pct(sum(group, "won"), sum(group, "advised")),
+              sum(group, "lost"),
+              pct(sum(group, "lost"), sum(group, "advised")),
+              sum(group, "pipeline"),
+              null,
+              null,
+            ]),
+            // The rows the page filters narrow and each SLM row expands to.
+            reportDetail: rows.map((r) => [
               text(r, "slm"),
+              text(r, "department"),
+              text(r, "doctor"),
               num(r, "captured"),
               num(r, "advised"),
               num(r, "won"),
-              pct(num(r, "won"), num(r, "advised")),
               num(r, "lost"),
-              pct(num(r, "lost"), num(r, "advised")),
               num(r, "pipeline"),
-              null,
-              null,
             ]),
             reportTotal: {
               captured: total("captured"),

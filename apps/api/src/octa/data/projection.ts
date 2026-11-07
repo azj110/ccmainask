@@ -161,6 +161,11 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
   shell.config = full.config;
   // Capability labels only, governed by configuration; cards hide on these.
   shell.scope.units = full.scope.units;
+  // Settings' cluster assignment, also read from configuration.
+  shell.scope.clusters = full.scope.clusters;
+  shell.scope.homeCluster = full.scope.homeCluster;
+  if (pages.includes("command-center") || pages.includes("settings"))
+    shell.metricOwners = full.metricOwners;
   shell.meta.metrics = {};
   shell.focus = {} as typeof shell.focus;
   let available = false;
@@ -221,9 +226,12 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     target: (typeof full.scopes)[string],
   ) => {
     target.metrics = {};
+    // Read through db.*.trend on the pages allowed them, not per scorecard.
+    Reflect.deleteProperty(target, "history");
     if (!pages.includes("command-center")) {
       Reflect.deleteProperty(target, "cmdKpis");
       Reflect.deleteProperty(target, "kpiSeries");
+      Reflect.deleteProperty(target, "momRows");
       target.matrix = {};
       Reflect.deleteProperty(target, "totals");
       Reflect.deleteProperty(target, "reasons");
@@ -268,11 +276,35 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       );
       target.kpiSeries[card.key] = card.series;
     }
+    // Labels and numeric series only, generated above.
+    target.momRows = Object.fromEntries(
+      Object.entries(source.momRows).map(([service, rows]) => [
+        service,
+        rows.map(
+          ([label, values, kind]) =>
+            [
+              label,
+              values &&
+                values.map((n) =>
+                  typeof n === "number" && Number.isFinite(n) ? n : null,
+                ),
+              kind,
+            ] as (typeof rows)[number],
+        ),
+      ]),
+    );
     for (const key of Object.keys(target.matrix))
       for (const basis of ["op", "adv"])
         available =
           copyNumber(source, target, `matrix.${key}.${basis}`) || available;
   };
+  // The shell was built without configuration, so a saved cluster may be a new scope name.
+  shell.scopes = Object.fromEntries(
+    Object.keys(full.scopes).map((name) => [
+      name,
+      shell.scopes[name] ?? structuredClone(shell.scopes.Group!),
+    ]),
+  );
   for (const [name, target] of Object.entries(shell.scopes))
     copyScorecard(full.scopes[name]!, target);
   for (const [name, target] of Object.entries(shell.units))
@@ -325,15 +357,28 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
           typeof n === "number" && Number.isFinite(n) ? n : null,
         )
       : [];
-  if (pages.includes("compliance"))
+  if (pages.includes("compliance")) {
     shell.db.compliance.trend.capture = series(
       full.db.compliance.trend.capture,
     );
+    shell.db.compliance.trend.billed = series(full.db.compliance.trend.billed);
+    shell.db.compliance.trend.captured = series(
+      full.db.compliance.trend.captured,
+    );
+  }
   if (pages.includes("slm"))
     for (const key of ["rxCapture", "advIP", "opipER", "opipNoER"] as const)
       shell.db.slm.monthly[key] = series(full.db.slm.monthly[key]);
   if (pages.includes("conversion")) {
-    for (const key of ["advIP", "opipER", "opipNoER"] as const)
+    for (const key of [
+      "advIP",
+      "opipER",
+      "opipNoER",
+      "billed",
+      "capPct",
+      "advPct",
+      "lostPct",
+    ] as const)
       shell.db.conversion.trend[key] = series(full.db.conversion.trend[key]);
   }
   if (pages.includes("advised")) {

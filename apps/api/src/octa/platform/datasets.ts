@@ -17,6 +17,10 @@ export const DATASETS = {
   calls: { label: "SLM calls", page: "slm", shape: "patient" },
   converted: { label: "SLM converted", page: "slm", shape: "patient" },
   opp: { label: "OPP patient list", page: "conversion", shape: "patient" },
+  billed: { label: "OPD billed", page: "conversion", shape: "patient" },
+  captured: { label: "OPD captured", page: "conversion", shape: "patient" },
+  advised: { label: "Advised patients", page: "advised", shape: "patient" },
+  admitted: { label: "Converted patients", page: "conversion", shape: "patient" },
   conversion: {
     label: "Conversion report",
     page: "conversion",
@@ -193,6 +197,11 @@ async function doctorTable(filter: DrillFilter): Promise<Table> {
           "Department and doctor conversion is unavailable for this selection",
       );
     for (const raw of metric.value as Record<string, unknown>[]) {
+      if (
+        (filter.deptLabel !== undefined && raw.department !== filter.deptLabel) ||
+        (filter.doctorLabel !== undefined && raw.doctor !== filter.doctorLabel)
+      )
+        continue;
       const count = (name: string) => {
         const value = raw[name];
         if (typeof value !== "number" || !Number.isFinite(value))
@@ -255,7 +264,17 @@ async function reportTable(
   } catch {
     throw gap();
   }
-  const { headers, rows } = grid;
+  const { headers } = grid;
+  const rows =
+    Array.isArray(grid.rows) && dataset !== "opportunity"
+      ? (grid.rows as unknown[][]).filter(
+          (row) =>
+            !Array.isArray(row) ||
+            ((filter.deptLabel === undefined || row[0] === filter.deptLabel) &&
+              (filter.doctorLabel === undefined ||
+                row[1] === filter.doctorLabel)),
+        )
+      : grid.rows;
   if (
     !Array.isArray(headers) ||
     !headers.length ||
@@ -341,6 +360,11 @@ export function exportMeta(input: {
     ...(f.challenge !== undefined ? [`Challenge=${f.challenge}`] : []),
     ...(f.reasonGroup !== undefined ? [`Lost reason=${f.reasonGroup}`] : []),
     ...(f.procedure !== undefined ? [`Procedure=${f.procedure}`] : []),
+    ...(f.deptLabel !== undefined ? [`Department=${f.deptLabel}`] : []),
+    ...(f.doctorLabel !== undefined ? [`Doctor=${f.doctorLabel}`] : []),
+    ...(f.slm !== undefined ? [`SLM=${f.slm}`] : []),
+    ...(f.service !== undefined ? [`Service=${f.service}`] : []),
+    ...(f.adviceFlag !== undefined ? [`Advised for=${f.adviceFlag}`] : []),
   ];
   return [
     `Command Center: ${input.title}`,

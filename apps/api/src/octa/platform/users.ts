@@ -27,6 +27,8 @@ export type Role = (typeof ROLES)[number];
 
 const unitKey = z.enum(UNITS.map((u) => u.key) as [string, ...string[]]);
 const clusterKey = z.enum(CLUSTERS.map((c) => c.key) as [string, ...string[]]);
+/** Settings value for a unit an admin placed outside every cluster (spec D.11). */
+export const NO_CLUSTER = "none";
 export const userIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 
 /** OCTA access record (config table). Auth-layer principal stays nonclinical-viewer/admin. */
@@ -108,7 +110,9 @@ export async function clusterAssignments(): Promise<Record<string, string>> {
     "OCTA#SETTING#clusters",
     "CURRENT",
   );
-  const parsed = z.partialRecord(unitKey, clusterKey).safeParse(setting?.value);
+  const parsed = z
+    .partialRecord(unitKey, z.union([clusterKey, z.literal(NO_CLUSTER)]))
+    .safeParse(setting?.value);
   if (setting && !parsed.success)
     throw new Error("invalid cluster configuration");
   return parsed.success
@@ -195,6 +199,29 @@ export async function userUnits(user: OctaUser): Promise<string[]> {
       .filter(([, cluster]) => cluster === user.clusterKey)
       .map(([key]) => key);
   return user.unitKeys ?? [];
+}
+
+/**
+ * A recipient the sender typed, on an email with no patient list attached. An address outside the
+ * staff list is allowed; the caller audits it. A person the staff list knows keeps their own limits.
+ */
+export async function typedRecipientsAllowed(
+  unitKey: string,
+  recipients: string[],
+): Promise<boolean> {
+  if (!recipients.length || recipients.length > 50) return false;
+  const users = await listUsers();
+  for (const email of recipients) {
+    const known = users.find(
+      (user) => user.email?.toLowerCase() === email.toLowerCase(),
+    );
+    if (
+      known &&
+      (known.disabled || !(await userUnits(known)).includes(unitKey))
+    )
+      return false;
+  }
+  return true;
 }
 
 /** Recipients must be active staff authorized for the unit, never a doctor-only account. */

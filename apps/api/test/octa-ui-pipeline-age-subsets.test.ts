@@ -413,7 +413,6 @@ it.each([
   { age: "toString" },
   { ageSubset: "stale", age: "0–14 days" },
   { dept: "Synthetic" },
-  { slm: "Synthetic" },
   { predicate: () => true },
   { age: () => true },
   { ageSubset: ["stale"] },

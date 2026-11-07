@@ -225,7 +225,6 @@ it("rejects wrong kind, arbitrary predicates and unsupported filters without bro
   }
   for (const extra of [
     { specialtyAlias: "Dept" },
-    { slm: "SLM" },
     { predicate: "x => true" },
   ]) {
     await request(a)

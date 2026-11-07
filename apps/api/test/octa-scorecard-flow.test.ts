@@ -240,10 +240,13 @@ it("projects scoped history only onto authorized command consumers, not hidden p
   expect(detail.db.conversion.trend.advIP).toEqual(Array(13).fill(20));
   expect(detail.advised.detail.opip.trend).toEqual(Array(13).fill(20));
   const { context } = render(p);
-  expect(runInContext("cmdMomRows('MRI')[0][1]", context)).toEqual(
+  // Row 0 is Compliance on every service; row 1 is that service's own conversion.
+  expect(runInContext("cmdMomRows('MRI')[1][1]", context)).toEqual(
     Array(13).fill(null),
   );
-  expect(runInContext("cmdMomRows('LAB')[0][1]", context)).toEqual([]);
+  expect(runInContext("cmdMomRows('LAB')[1][1]", context)).toEqual(
+    Array(13).fill(null),
+  );
 });
 it("does not turn an absent source into confirmed empty matrix/reasons, but preserves successful zero", async () => {
   const missing = await createMetricsLoader(async () => [])(filter);

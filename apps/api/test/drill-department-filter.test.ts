@@ -240,14 +240,13 @@ it.each([null, 17, {}, ["Dept"], "x".repeat(201), "x\u0000", "x\n"])(
     expect(f.source).not.toHaveBeenCalled();
   },
 );
-it("rejects repeated selectors, unproven SLM/assigned, arbitrary predicates and ambiguous units", async () => {
+it("rejects repeated selectors, raw assigned, arbitrary predicates and ambiguous units", async () => {
   await request(app())
     .get(
       "/api/octa/drill/pipeline?unit=hitech&department=Dept&department=Other",
     )
     .expect(400);
   for (const extra of [
-    { slm: "raw-assignee" },
     { assigned: "raw-assignee" },
     { predicate: "true" },
   ]) {

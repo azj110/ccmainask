@@ -341,7 +341,7 @@ it("shows the sender and missing names and offers no send while blocked", async 
     selection: { kind: "pipeline" },
   });
   expect(ui.texts()).toContain("Synthetic via Command Center");
-  expect(ui.texts()).toContain("Synthetic SLM: no_email");
+  expect(ui.texts()).toContain("Synthetic SLM: no email on file");
   expect(ui.forms()).toHaveLength(0);
   expect(ui.texts()).toContain("Nothing can be sent");
 });
@@ -373,6 +373,167 @@ it("sends each recipient its own edited message, one request each", async () => 
   expect(
     ui.posts.filter((p) => p.path.includes("/actions/email")),
   ).toHaveLength(2);
+});
+it("#7 #17 a typed recipient, with CC and BCC, goes out only on Send, flagged as typed", async () => {
+  const ui = harness();
+  ui.replies.set("/actions/compose", {
+    body: draft({
+      missing: [{ name: "SLM for Cardiology", reason: "slm_not_mapped" }],
+      typed: [
+        {
+          label: "SLM for Cardiology",
+          send: {
+            unitKey: "hitech",
+            page: "pipeline",
+            subject: "Compliance action",
+            body: "Row figures",
+          },
+        },
+      ],
+    }),
+  });
+  ui.replies.set("/actions/email", { body: { results: [{ status: "sent" }] } });
+  await ui.octa.composeAction("alertDepartment", {
+    items: [{ department: "Cardiology", line: "Row figures" }],
+  });
+  expect(ui.posts[0]!.body).toMatchObject({
+    action: "alertDepartment",
+    items: [{ department: "Cardiology", line: "Row figures" }],
+  });
+  expect(ui.texts()).toContain("SLM for Cardiology: no contact configured yet");
+  expect(ui.texts()).toContain("To: SLM for Cardiology");
+  // Nothing has gone: only the draft request so far.
+  expect(ui.posts.filter((p) => p.path.includes("/actions/email"))).toHaveLength(0);
+  const form = ui.form(0);
+  await ui.submit(form);
+  expect(ui.posts.filter((p) => p.path.includes("/actions/email"))).toHaveLength(0);
+  expect(ui.texts()).toContain("Choose a recipient.");
+  const inputs = ui.walk(form).filter((n) => n.tag === "input");
+  // To, Subject, CC, BCC, in the order the sender reads them.
+  inputs[0]!.value = "Typed@Else.test";
+  inputs[2]!.value = "cc@else.test; cc2@else.test";
+  inputs[3]!.value = "bcc@else.test";
+  await ui.submit(form);
+  const sends = ui.posts.filter((p) => p.path.includes("/actions/email"));
+  expect(sends).toHaveLength(1);
+  expect(sends[0]!.body).toMatchObject({
+    to: ["typed@else.test"],
+    typedRecipient: true,
+    cc: ["cc@else.test", "cc2@else.test"],
+    bcc: ["bcc@else.test"],
+    subject: "Compliance action",
+    body: "Row figures",
+  });
+  expect(ui.texts()).toContain("Sent.");
+});
+it("#7 no longer shows the raw not_configured reason", async () => {
+  const ui = harness();
+  ui.replies.set("/actions/compose", {
+    body: draft({
+      blocked: true,
+      missing: [{ name: "Operations Head", reason: "not_configured" }],
+    }),
+  });
+  await ui.octa.composeAction("sendLeads", { kind: "pipeline" });
+  expect(ui.texts()).toContain("Operations Head: no contact configured yet");
+  expect(ui.texts()).not.toContain("not_configured");
+});
+it("#17 explains a refused address instead of a bare failure", async () => {
+  const ui = harness();
+  ui.replies.set("/actions/compose", {
+    body: draft({
+      messages: [message("Asha")],
+    }),
+  });
+  ui.replies.set("/actions/email", { status: 403, body: { error: "forbidden" } });
+  await ui.octa.composeAction("alertDepartment", {});
+  await ui.submit(ui.form(0));
+  expect(ui.texts()).toContain("that address is not allowed for this unit");
+});
+it("#7 opens several units' drafts in one window, each on its own unit", async () => {
+  const ui = harness();
+  ui.replies.set("/actions/compose", {
+    body: draft({ messages: [message("Hco")] }),
+  });
+  await (ui.context as { emailAllHco: (u: string[]) => Promise<void> }).emailAllHco([
+    "hitech",
+    "Hitech City",
+  ]);
+  expect(
+    ui.posts
+      .filter((p) => p.path.includes("/actions/compose"))
+      .map((p) => p.body.action),
+  ).toEqual(["hco", "hco"]);
+  expect(ui.forms().length).toBe(2);
+});
+it("#8 saves a schedule with the dataset the server needs, month to date", async () => {
+  const ui = harness();
+  ui.replies.set("/reports", {
+    body: { report: { id: "r1" }, reports: [{ id: "r1", name: "N", unitKey: "hitech", shared: false }] },
+  });
+  ui.replies.set("/recipients", { body: { recipients: [] } });
+  await (ui.octa as unknown as { reports: () => Promise<void> }).reports();
+  const nodes = ui.dialogNodes();
+  const form = nodes.find((n) => n.tag === "form")!;
+  const inputs = ui.walk(form).filter((n) => n.tag === "input");
+  const selects = ui.walk(form).filter((n) => n.tag === "select");
+  inputs[0]!.value = "Weekly";
+  selects[0]!.value = "conversion";
+  selects[1]!.value = "weekly";
+  const recipients = inputs.at(-1)!;
+  recipients.value = "uh@synthetic.test";
+  await ui.submit(form);
+  const save = ui.posts.find((p) => p.path.endsWith("/reports"))!;
+  expect(save.body).toMatchObject({
+    name: "Weekly",
+    definition: {
+      dataset: "conversion",
+      filters: { payor: "All", casemix: "All", base: "advised" },
+    },
+    schedule: { cadence: "weekly", recipients: ["uh@synthetic.test"] },
+  });
+  const filters = (save.body.definition as { filters: object }).filters;
+  expect(filters).not.toHaveProperty("from");
+  expect(filters).not.toHaveProperty("unit");
+  expect(ui.texts()).toContain("Saved and verified");
+});
+it("#12 sends the builder's columns with a custom download", async () => {
+  const ui = harness();
+  (ui.context.OCTA_RENDER as Record<string, unknown>).customColumns = () => [
+    "Department",
+    "Doctor",
+    "Lost Leads",
+  ];
+  await ui.octa.exportView("custom");
+  expect(ui.posts[0]!.body).toMatchObject({
+    kind: "custom",
+    customSource: "mom",
+    columns: ["Department", "Doctor", "Lost Leads"],
+  });
+});
+it("#10 opens a list under its own title, and an overlap with nothing in it needs no read", async () => {
+  const ui = harness();
+  ui.replies.set("/drill/", {
+    body: { rows: [], columns: [], page: 1, pageSize: 100, hasMore: false, status: "available" },
+  });
+  const drill = (ui.octa as unknown as { drill: (k: string, s?: object) => Promise<void> }).drill;
+  const fetches = () => (ui.context.fetch as { mock: { calls: unknown[][] } }).mock.calls;
+  await drill("admitted", { title: "Converted", deptLabel: "D", doctorLabel: "Dr", service: undefined });
+  expect(ui.texts()).toContain("Converted");
+  const url = String(fetches().at(-1)![0]);
+  expect(url).toContain("/drill/admitted?");
+  expect(url).toContain("deptLabel=D");
+  expect(url).toContain("doctorLabel=Dr");
+  // Page filter 31-60 with a tile for 0-14: nothing can be in both.
+  (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({ age: "31–60 days" });
+  const before = fetches().length;
+  await drill("pipeline", { ageSubset: "0-14" });
+  expect(fetches()).toHaveLength(before);
+  expect(ui.texts()).toContain("No records for this selection");
+  // Page filter 0-14 with the stale tile: day 14 alone.
+  (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({ age: "0–14 days" });
+  await drill("pipeline", { ageSubset: "stale" });
+  expect(String(fetches().at(-1)![0])).toContain("ageSubset=14");
 });
 it("posts a follow-up with its stable requestId and refuses to resend when uncertain", async () => {
   const ui = harness();

@@ -14,6 +14,7 @@ import {
   SelectionRefused,
   type ActionCache,
 } from "./platform/actions.js";
+import { ownerSchema } from "./platform/configuration.js";
 import { DatasetFailure } from "./platform/datasets.js";
 import { slmRoutingSchema, SlmUnmapped } from "./platform/mail-config.js";
 import { ReportDefinitionSchema } from "./platform/report-render.js";
@@ -39,6 +40,8 @@ import {
 import {
   clusterAssignments,
   authorizedRecipients,
+  NO_CLUSTER,
+  typedRecipientsAllowed,
   userUnits,
   createOctaUser,
   listUsers,
@@ -206,7 +209,11 @@ const settingValue: Record<string, z.ZodType> = {
     z.array(json).max(100),
     z.record(z.string().max(64), json),
   ]),
-  octaMetricOwners: z.record(z.string().max(64), json),
+  // Per unit, per metric; a flat metric entry is the group default (older saves).
+  octaMetricOwners: z.record(
+    z.string().max(64),
+    z.union([ownerSchema, z.record(z.string().max(64), ownerSchema)]),
+  ),
   // The column-layout UI saves { name: hiddenColumns }; older callers sent a list.
   octaConvViews: z.union([
     z.array(json).max(100),
@@ -247,7 +254,10 @@ const settingValue: Record<string, z.ZodType> = {
   ),
   clusters: z.partialRecord(
     z.enum(ALL as [string, ...string[]]),
-    z.enum(CLUSTERS.map((c) => c.key) as [string, ...string[]]),
+    z.enum([...CLUSTERS.map((c) => c.key as string), NO_CLUSTER] as unknown as [
+      string,
+      ...string[],
+    ]),
   ),
 };
 const putSettingSchema = z
@@ -273,6 +283,11 @@ const messageSchema = z
     /** Exactly one of to or toUserId. toUserId names a person with no address on file. */
     to: z.array(email).min(1).max(1).optional(),
     toUserId: userIdSchema.optional(),
+    /**
+     * The sender typed this address, because no contact is configured yet. Only without a patient
+     * list: a selection always keeps its recipients to authorized staff. Audited as typed.
+     */
+    typedRecipient: z.literal(true).optional(),
     cc: z.array(email).max(50).default([]),
     bcc: z.array(email).max(50).default([]),
     subject: z
@@ -301,6 +316,7 @@ const emailSchema = z.union([
   messageSchema,
 ]);
 const followupSchema = messageSchema
+  .omit({ typedRecipient: true })
   .extend({
     requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
     slmHeadEmails: z.array(email).max(10).default([]),
@@ -1032,10 +1048,14 @@ export function mountOctaPlatform(
       const messages = addressed.ok;
       const cache = newActionCache();
       for (const m of messages) {
+        if (m.typedRecipient && m.selection) return bad(res);
+        const everyone = [...m.to, ...m.cc, ...m.bcc];
         if (
           !w.profile.unitKeys.includes(m.unitKey) ||
           !navigation(w.profile, w.profile.pages).pages.includes(m.page) ||
-          !(await authorizedRecipients(m.unitKey, [...m.to, ...m.cc, ...m.bcc]))
+          !(m.typedRecipient
+            ? await typedRecipientsAllowed(m.unitKey, everyone)
+            : await authorizedRecipients(m.unitKey, everyone))
         )
           return forbid(res);
         if (m.selection)
@@ -1090,6 +1110,7 @@ export function mountOctaPlatform(
           to: m.to,
           cc: m.cc,
           bcc: m.bcc,
+          ...(m.typedRecipient ? { typedRecipient: true } : {}),
           ...(attachment ? { attachment } : {}),
         };
         try {

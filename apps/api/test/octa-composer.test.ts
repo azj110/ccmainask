@@ -284,7 +284,12 @@ describe("POST /actions/compose", () => {
     expect(r.body.missing).toEqual([
       { name: "SLM for Unmapped Dept", reason: "slm_not_mapped" },
     ]);
-    expect(r.body.blocked).toBe(true);
+    // No contact yet: named, and the sender types one. Nothing is sent by the draft.
+    expect(r.body.blocked).toBe(false);
+    expect(r.body.typed.map((t: { label: string }) => t.label)).toEqual([
+      "SLM for Unmapped Dept",
+    ]);
+    expect(sent).toHaveLength(0);
   });
 
   it("pre-fills Send leads to the Operations Head with the prototype wording", async () => {

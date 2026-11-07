@@ -58,6 +58,8 @@ const route = (sql: string): Rows => {
         pipeline: 4,
       },
     ];
+  if (sql.includes(" on_page,"))
+    return [{ challenge: "Synthetic challenge", leads: 10 }];
   if (sql.includes(") slm,") && !sql.includes("SUM(is_open)"))
     return [
       {
@@ -190,8 +192,8 @@ describe("compliance", () => {
     expect(c.depts).toEqual([["Cardiology", 150, 130, 20]]);
     expect(c.deptDoctors).toEqual({
       Cardiology: [
-        ["Synthetic A", 100, 80],
-        ["Synthetic B", 50, 50],
+        ["Synthetic A", 100, 80, 10],
+        ["Synthetic B", 50, 50, 10],
       ],
     });
     expect(c.emrOctaSplit).toEqual({ octa: 110, emr: 20 });
@@ -357,7 +359,10 @@ describe("one failed query blanks only its own tables (item 8)", () => {
       pipelineChallenges: "Source not available",
     });
     const b = await loader(
-      (sql) => sql.includes(") slm,") && !sql.includes("SUM(is_open)"),
+      (sql) =>
+        sql.includes(") slm,") &&
+        !sql.includes("SUM(is_open)") &&
+        !sql.includes(" on_page,"),
     ).load("pipeline", filter);
     expect(Object.keys(b.unavailable).sort()).toEqual([
       "pipelineAssignments",
