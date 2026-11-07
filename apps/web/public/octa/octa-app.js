@@ -697,6 +697,8 @@ function renderCommand() {
         accent: k.accent,
         onclick: k.nav,
         info: k.info,
+        note: k.note,
+        reason: k.reason,
       }),
     )
     .join("");
@@ -1745,7 +1747,7 @@ function fillComplianceTables() {
   const tb = document.querySelector("#tbl-comp-dept tbody");
   let html = "";
   rows.forEach(([d, b, c, emr]) => {
-    const p = b ? Math.round((c / b) * 100) : 0;
+    const p = b ? Math.round((c / b) * 100) : null;
     const hasDocs = r.deptDoctors[d];
     const caret = hasDocs
       ? `<span class="mx-caret" onclick="event.stopPropagation();toggleCompDept('${octaArg(d)}')">${compExpanded[d] ? "▾" : "▸"}</span> `
@@ -1754,7 +1756,7 @@ function fillComplianceTables() {
     if (hasDocs && compExpanded[d]) {
       html += r.deptDoctors[d]
         .map(([doc, db, dc]) => {
-          const dp = db ? Math.round((dc / db) * 100) : 0;
+          const dp = db ? Math.round((dc / db) * 100) : null;
           return `<tr class="drill-row comp-drill"><td style="text-align:left;padding-left:34px">${octaDoctorLink(doc)}</td><td>${fmtIN(db)}</td><td>${fmtIN(dc)}</td><td>${db ? compPctText(dp) : "—"}</td><td>${db ? splitOnlyCell(dc, doc) : "—"}</td><td>—</td></tr>`;
         })
         .join("");
@@ -1769,7 +1771,7 @@ function fillComplianceTables() {
   const crows = r.coordinators.filter((x) => !fdept || x[1] === fdept);
   tc.innerHTML = crows
     .map(([co, d, doc, b, c]) => {
-      const p = b ? Math.round((c / b) * 100) : 0;
+      const p = b ? Math.round((c / b) * 100) : null;
       return `<tr class="matrix-row"><td style="text-align:left">${octaText(co)}</td><td>${octaText(d)}</td><td>${octaText(doc)}</td><td>${b}</td><td>${octaCell(c)}</td><td>${compPctText(p)}</td></tr>`;
     })
     .join("");
@@ -1798,9 +1800,9 @@ function openComplianceAction(kind) {
         doc,
         b,
         c,
-        p: b ? Math.round((c / b) * 100) : 0,
+        p: b ? Math.round((c / b) * 100) : null,
       }))
-      .sort((a, b) => a.p - b.p);
+      .sort((a, b) => (a.p ?? Infinity) - (b.p ?? Infinity));
     body =
       '<div class="ca-list">' +
       rows
@@ -1900,7 +1902,7 @@ function renderConversion() {
           <div class="ha-head"><span class="ha-title">Hospital Actuals</span><span class="ha-tag">HIS</span></div>
           <div class="ha-metrics">
             <div class="ha-m"><span class="ha-k">Actual Admissions</span><span class="ha-v">${fmtIN(k.hisAdm)}</span></div>
-            <div class="ha-m"><span class="ha-k">OP → IP %</span><span class="ha-v">${octaPctText(k.opip)}</span></div>
+            <div class="ha-m"><span class="ha-k">OP → IP %</span><span class="ha-v">${octaPctText(k.opip)}${octaCaveat(P.meta.opipNote)}</span></div>
             <div class="ha-m"><span class="ha-k">Revenue</span><span class="ha-v">₹${fmtIN(k.revenue)} L</span></div>
           </div>
           <button class="ha-recon" onclick="openModal('reconcile')">⇄ Reconcile admission data</button>
@@ -2882,7 +2884,7 @@ function fillSlmReport() {
       .map((r) => {
         const [n, cap, adv, won, wonp, lost, lostp, pipe, pipep, rx] = r;
         const isJeth = false;
-        let html = `<tr><td>${isJeth ? `<button class="expand-btn" onclick="toggleJeth()" aria-label="Expand drill">${jethOpen ? "−" : "+"}</button>` : ""}<b>${n}</b></td><td>${fmtIN(cap)}</td><td>${adv}</td><td>${won}</td><td>${octaFixed(wonp, 2)}%</td><td>${lost == null ? "" : lost}</td><td>${lostp == null ? "" : lostp + "%"}</td><td>${pipe}</td><td>${octaPctText(pipep)}</td><td>${octaPctText(rx)}</td><td>${octaFixed(wonp, 2)}%</td></tr>`;
+        let html = `<tr><td>${isJeth ? `<button class="expand-btn" onclick="toggleJeth()" aria-label="Expand drill">${jethOpen ? "−" : "+"}</button>` : ""}<b>${n}</b></td><td>${fmtIN(cap)}</td><td>${adv}</td><td>${won}</td><td>${octaFixed(wonp, 2)}%</td><td>${fmtIN(lost)}</td><td>${octaPctText(lostp)}</td><td>${pipe}</td><td>${octaPctText(pipep)}</td><td>${octaPctText(rx)}</td><td>${octaPctText(null)}</td></tr>`;
         if (isJeth && jethOpen) {
           html += s.jethulaLDrill
             .map((d, i) => {
@@ -2894,7 +2896,7 @@ function fillSlmReport() {
         return html;
       })
       .join("") +
-    `<tr class="total-row"><td>Total</td><td>${fmtIN(s.reportTotal.captured)}</td><td>${fmtIN(s.reportTotal.advised)}</td><td>${fmtIN(s.reportTotal.won)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td><td>${fmtIN(s.reportTotal.lost)}</td><td>${octaPctText(s.reportTotal.lostPct)}</td><td>${fmtIN(s.reportTotal.pipe)}</td><td>${octaPctText(s.reportTotal.pipePct)}</td><td>${octaPctText(s.reportTotal.rxCap)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td></tr>`;
+    `<tr class="total-row"><td>Total</td><td>${fmtIN(s.reportTotal.captured)}</td><td>${fmtIN(s.reportTotal.advised)}</td><td>${fmtIN(s.reportTotal.won)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td><td>${fmtIN(s.reportTotal.lost)}</td><td>${octaPctText(s.reportTotal.lostPct)}</td><td>${fmtIN(s.reportTotal.pipe)}</td><td>${octaPctText(s.reportTotal.pipePct)}</td><td>${octaPctText(s.reportTotal.rxCap)}</td><td>${octaPctText(null)}</td></tr>`;
 }
 /* ---------------- MODALS ---------------- */
 const tableHTML = (heads, rows) =>
@@ -3505,7 +3507,7 @@ function openModal(key) {
       ${selHTML("sc-status", "Status", ["Followup Completed", "Never Attempted", "Attempted But Not Completed"])}
       <span class="m-count" id="sc-count"></span>
     </div><div id="sc-table"></div>
-    <div class="ch-sub" style="margin-top:10px">ER-origin leads dominate the never-attempted list; consider excluding ER physicians from SLM assignment rules.</div>`;
+    `;
     fillSlmCalls();
     if (key === "notattempted") {
       document.getElementById("sc-status").value = "Never Attempted";
@@ -4047,6 +4049,19 @@ function statusTipOf(key, curr, target, unit, att) {
     ? "No approved target or status bands configured"
     : statusLabelOf(key) + ": " + curr + unit + " against " + target + unit;
 }
+// A warning that belongs beside the number, in the reader's sight rather than a footer.
+function octaCaveat(note) {
+  return note
+    ? '<span class="octa-caveat" style="display:block;margin-top:3px;font-size:11px;font-weight:400;line-height:1.3;color:#92400e">⚠ ' +
+        octaText(note) +
+        "</span>"
+    : "";
+}
+function opipNoteOf(unitName) {
+  return (
+    P.units[unitName]?.cmdKpis?.find((c) => c.key === "opip")?.note ?? null
+  );
+}
 // cfg: {label, value, series, unit, goodDir:'up'|'down', target, targetLabel, bestName, bestValue, status, accent, onclick}
 function kpiCard(cfg) {
   if (P.config.targetApproved !== true || cfg.targetApproved !== true)
@@ -4184,8 +4199,11 @@ function kpiCard(cfg) {
         ? curr + u
         : cfg.value != null
           ? cfg.value + u
-          : "Not available") +
+          : cfg.reason === "Loading…"
+            ? "Loading…"
+            : "Not available") +
     "</div>" +
+    octaCaveat(cfg.note) +
     deltaHTML +
     sparkline(s, {
       color: accentCol,
@@ -4485,23 +4503,24 @@ function openMissedDrill() {
     compPct = DB.conversion.cards.capPct;
   T.textContent = "Missed OPD captures — " + currentUnit();
   S.textContent =
-    "Billed in HIS · never digitised on OCTA · compliance " + compPct + "%";
+    "Billed in HIS · never digitised on OCTA · compliance " +
+    octaPctText(compPct);
   B.innerHTML =
     '<div class="m-kpis"><div class="mk hot"><div class="v">' +
-    total +
+    fmtIN(total) +
     '</div><div class="l">Missed captures</div></div><div class="mk hot"><div class="v">' +
-    compPct +
-    '%</div><div class="l">Compliance</div></div></div>' +
+    octaPctText(compPct) +
+    '</div><div class="l">Compliance</div></div></div>' +
     '<div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button class="btn-primary" onclick="emailMissedCaptures()">✉ Take action — email list to Ops Head</button></div>' +
     tableHTML(
       ["Date", "UHID", "Patient", "Doctor", "Department"],
       rows.map((x) => [x[0], mono(x[1]), x[2], x[3] || "—", x[4] || "—"]),
     ) +
-    '<div class="ch-sub" style="margin-top:10px">Showing first ' +
-    rows.length +
-    " of " +
-    total +
-    ".</div>";
+    '<div class="ch-sub" style="margin-top:10px">' +
+    (total == null
+      ? "Missed captures: source not available."
+      : "Showing first " + rows.length + " of " + total + ".") +
+    "</div>";
   document.getElementById("modal-veil").classList.add("on");
 }
 
@@ -4567,13 +4586,17 @@ function renderNeverCalledModal() {
       )
       .join("") +
     "</select></label>";
-  const filtVal = rows.reduce((a, e) => a + e.est, 0);
+  // An unknown estimate has no value to add: the total is unknown, not lower.
+  const filtVal =
+    rows.length && rows.every((e) => Number.isFinite(e.est))
+      ? rows.reduce((a, e) => a + e.est, 0)
+      : null;
   B.innerHTML =
     '<div class="m-kpis"><div class="mk hot"><div class="v">' +
-    total +
-    '</div><div class="l">Never called</div></div><div class="mk"><div class="v">Not available</div><div class="l">Open pipeline</div></div><div class="mk"><div class="v">₹' +
-    octaFixed(filtVal, 1) +
-    'L</div><div class="l">Value shown</div></div></div>' +
+    fmtIN(total) +
+    '</div><div class="l">Never called</div></div><div class="mk"><div class="v">Not available</div><div class="l">Open pipeline</div></div><div class="mk"><div class="v">' +
+    (filtVal == null ? "Not available" : "₹" + octaFixed(filtVal, 1) + "L") +
+    '</div><div class="l">Value shown</div></div></div>' +
     '<div class="stale-filters">' +
     sel("payor", "Payor", payorOpts, f.payor) +
     '<label class="sf">Lead Age<select onchange="setNcFilter(\'age\',this.value)"><option value="">All</option>' +
@@ -4608,7 +4631,7 @@ function renderNeverCalledModal() {
           x[3],
           x[4],
           octaMarkup("<b>" + octaText(x[5]) + "</b>"),
-          "₹" + e.est + "L",
+          e.est == null ? "Not available" : "₹" + e.est + "L",
           e.payor,
           e.age == null ? "—" : e.age + " d",
         ];
@@ -4619,7 +4642,7 @@ function renderNeverCalledModal() {
     " of " +
     all.length +
     " loaded (" +
-    total +
+    fmtIN(total) +
     " total never-attempted).</div>";
 }
 function setNcFilter(k, v) {
@@ -6107,7 +6130,7 @@ function renderSettings() {
   <div class="tbl-wrap"><table><thead><tr><th style="width:46%">Logic</th><th>Threshold</th><th>Fires when</th></tr></thead><tbody>
     <tr><td><b>1 · Specialty volume</b> — minimum share of monthly volume for a specialty to count as material</td><td><input id="dg-share" value="${octaText(DIAG_CFG.share)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% share</span></td><td style="font-size:11.5px;color:var(--slate2)">specialty is above this share <i>and</i> its own volume fell more than the drop below</td></tr>
     <tr><td><b>1 · Specialty volume</b> — month-on-month drop that triggers the flag</td><td><input id="dg-drop" value="${octaText(DIAG_CFG.drop)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% fall</span></td><td style="font-size:11.5px;color:var(--slate2)">applied to that specialty's own volume</td></tr>
-    <tr><td><b>4 · Stale pipeline</b> — follow-up-not-attempted level that breaks the normal band</td><td><input id="dg-fuAlert" value="${octaText(DIAG_CFG.fuAlert)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">%</span></td><td style="font-size:11.5px;color:var(--slate2)">normal band runs 5–7%; crossing this routes to SLM performance</td></tr>
+    <tr><td><b>4 · Stale pipeline</b> — follow-up-not-attempted level that breaks the normal band</td><td><input id="dg-fuAlert" value="${octaText(DIAG_CFG.fuAlert)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">%</span></td><td style="font-size:11.5px;color:var(--slate2)">crossing this routes to SLM performance</td></tr>
     <tr><td><b>4 · Stale pipeline</b> — rise in stale share of open leads that counts as disproportionate</td><td><input id="dg-staleJump" value="${octaText(DIAG_CFG.staleJump)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">pts</span></td><td style="font-size:11.5px;color:var(--slate2)">month-on-month change in stale share</td></tr>
   </tbody></table></div>
   <button class="btn" style="margin-top:10px" onclick="saveStatusBands()">Save status bands &amp; diagnostics</button>
@@ -6427,6 +6450,7 @@ function buildKpiMatrix(unitList, scopeLabel) {
         "</td>" +
         '<td class="mx-metric">' +
         pctStr(rk.v) +
+        (kpi.key === "opip" ? octaCaveat(opipNoteOf(rk.u.name)) : "") +
         "</td>" +
         "<td>" +
         pctStr(uLanding) +
@@ -6583,7 +6607,13 @@ function leagueBody(unitList, scopeLabel) {
         bestBasis == null || (adv ? admPct : opip) == null
           ? null
           : bestBasis - (adv ? admPct : opip),
-      staleN: P.meta.unavailable?.pipelineEstimates ? null : stale.length,
+      // The undated pipeline's stale count, read for admission leads; a list that never loaded is no count.
+      staleN:
+        !P.meta.unavailable?.pipelineEstimates && stale.length
+          ? stale.length
+          : svc === LEAGUE_SERVICES[0]
+            ? (P.units[u.name]?.ruleInput?.staleN ?? null)
+            : null,
       staleVal,
       admAch: null,
     };
@@ -6670,7 +6700,12 @@ function leagueBody(unitList, scopeLabel) {
       "</td>" +
       "<td>" +
       pctStr(r.basisVal) +
-      (adv ? "" : ' <span class="sub-pct">' + fmtIN(r.hisAdmits) + "</span>") +
+      (adv
+        ? ""
+        : ' <span class="sub-pct">' +
+          fmtIN(r.hisAdmits) +
+          "</span>" +
+          octaCaveat(opipNoteOf(r.name))) +
       "</td>" +
       "<td>" +
       (isBestOpip
@@ -6687,9 +6722,9 @@ function leagueBody(unitList, scopeLabel) {
       octaArg(r.name) +
       "')\">" +
       fmtIN(r.staleN) +
-      " · ₹" +
-      octaFixed(r.staleVal, 1) +
-      "L →</span></td>" +
+      (r.staleVal == null ? "" : " · ₹" + octaFixed(r.staleVal, 1) + "L") +
+      (r.staleN == null ? "" : " →") +
+      "</span></td>" +
       "<td>" +
       achBar(r.admAch) +
       "</td></tr>";
@@ -8540,7 +8575,7 @@ const SERVICE_TO_MATRIX = {
   linac: "oplinac",
   pharm: "oppharm",
   lab: "oplab",
-  opp: "advised",
+  opp: "opopp",
 };
 /* cluster / group card click — open that KPI's row in the performance matrix */
 function openMatrixKpi(key) {
@@ -8583,6 +8618,8 @@ function scopedKpiCards(scope, label, units) {
           accent: k.accent,
           onclick: nav,
           info: k.info,
+          note: k.note,
+          reason: k.reason,
         });
       })
       .join("") +

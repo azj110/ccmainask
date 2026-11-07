@@ -245,7 +245,10 @@ it("keeps doctor identity binding and page revocation", async () => {
   expect((await get()).status).toBe(200);
   expect(
     source.aggregate.mock.calls
-      .filter(([sql]) => !sql.includes("label_profile"))
+      .filter(
+        ([sql]) =>
+          !sql.includes("label_profile") && !sql.includes("first_billing"),
+      )
       .every(([, params]) => params.includes("SYNTHETIC DOCTOR")),
   ).toBe(true);
   expect((await get("doctor?name=OTHER")).status).toBe(403);

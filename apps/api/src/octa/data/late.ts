@@ -1,0 +1,225 @@
+import type { buildPagePayload } from "./projection.js";
+
+/**
+ * What a page reads after first paint, one request at a time, each with its own budget. A failed
+ * request costs only its own figures: the browser merges these answers and never swaps its payload.
+ * Measured on arete1 (16 windows, all units): visits and service 6.9 s, leads 5.7 s, headline 4.8 s,
+ * so they fit a 12 s budget apart and not together. Parallel measured barely better on this cluster.
+ */
+export type LatePart = "leads" | "headline" | "service" | "mom";
+export type LateRequest = { detail: "service" | "history"; part?: LatePart };
+
+export function lateRequests(
+  base: "op" | "advised",
+  role: string,
+): LateRequest[] {
+  // A doctor's page reads its own figures, with its services, and has no trends here.
+  if (role === "doctor") return [];
+  return [
+    { detail: "service" },
+    { detail: "history", part: "leads" },
+    // On the Advised base no trend reads the admission statement.
+    ...(base === "op"
+      ? ([{ detail: "history", part: "headline" }] as LateRequest[])
+      : []),
+    { detail: "history", part: "service" },
+    { detail: "history", part: "mom" },
+  ];
+}
+
+const SERVICE_CARDS = ["pet", "ct", "mri", "pharm", "lab"];
+const CURRENT_FIELDS = [
+  "currentValue",
+  "status",
+  "reason",
+  "numerator",
+  "denominator",
+];
+const HISTORY_FIELDS = ["series", "previousValue", "comparisonLabel"];
+
+type Payload = ReturnType<typeof buildPagePayload>;
+type Card = Record<string, unknown> & { key: string };
+type Scorecard = {
+  cmdKpis?: Card[];
+  kpiSeries?: Record<string, unknown>;
+  matrix?: Record<string, unknown>;
+};
+export type LateResult = {
+  schemaVersion: "v21.1";
+  detail: LateRequest["detail"];
+  part?: LatePart;
+  status: "available" | "source_unavailable";
+  /** Card fields by card key, on the page's own card row. */
+  home: Record<string, Record<string, unknown>>;
+  scorecards: {
+    scope: "units" | "scopes";
+    name: string;
+    cards: Record<string, Record<string, unknown>>;
+    patch: Record<string, unknown>;
+  }[];
+  services: Record<string, Record<string, unknown>>;
+  /** Plain objects, merged into the payload. Never holds a current-window figure of another part. */
+  patch: Record<string, unknown>;
+  available: string[];
+  unavailable: Record<string, string>;
+};
+
+export const lateUnavailable = (
+  detail: LateRequest["detail"],
+  part?: LatePart,
+): LateResult => ({
+  schemaVersion: "v21.1",
+  detail,
+  ...(part ? { part } : {}),
+  status: "source_unavailable",
+  home: {},
+  scorecards: [],
+  services: {},
+  patch: {},
+  available: [],
+  unavailable: {},
+});
+
+const pick = (source: Record<string, unknown>, keys: string[]) =>
+  Object.fromEntries(keys.map((key) => [key, source[key] ?? null]));
+const cardFields = (
+  rows: Card[] | undefined,
+  keys: string[],
+  fields: string[],
+) =>
+  Object.fromEntries(
+    (rows ?? [])
+      .filter((card) => keys.includes(card.key))
+      .map((card) => [card.key, pick(card, fields)]),
+  );
+const someKeys = (
+  source: Record<string, unknown> | undefined,
+  keys: string[],
+) =>
+  Object.fromEntries(
+    Object.entries(source ?? {}).filter(([key]) => keys.includes(key)),
+  );
+
+/** The cards one history part fully answers: a card needing another part's statement stays out. */
+function historyCards(part: LatePart, base: "op" | "advised"): string[] {
+  if (part === "mom") return [];
+  if (part === "service") return SERVICE_CARDS;
+  if (part === "headline") return ["opip"];
+  return base === "advised"
+    ? ["compliance", "advrate", "opip"]
+    : ["compliance", "advrate"];
+}
+const MATRIX_KEY: Record<string, string> = {
+  pet: "oppet",
+  ct: "opct",
+  mri: "opmri",
+  pharm: "oppharm",
+  lab: "oplab",
+};
+
+/** Only the figures this read owns, taken from a payload built on nothing else. */
+export function latePatch(
+  payload: Payload,
+  request: LateRequest,
+  base: "op" | "advised",
+): LateResult {
+  const current = request.detail === "service";
+  const cards = current ? SERVICE_CARDS : historyCards(request.part!, base);
+  const fields = current ? CURRENT_FIELDS : HISTORY_FIELDS;
+  const scorecardPatch = (card: Scorecard) =>
+    current
+      ? {
+          matrix: someKeys(
+            card.matrix as Record<string, unknown> | undefined,
+            cards.map((key) => MATRIX_KEY[key]!),
+          ),
+        }
+      : card.kpiSeries
+        ? { kpiSeries: someKeys(card.kpiSeries, cards) }
+        : {};
+  const scorecards: LateResult["scorecards"] = (
+    [
+      ["units", payload.units],
+      ["scopes", payload.scopes],
+    ] as ["units" | "scopes", Record<string, Scorecard>][]
+  ).flatMap(([scope, group]) =>
+    Object.entries(group).map(([name, card]) => ({
+      scope,
+      name,
+      cards: cardFields(card.cmdKpis, cards, fields),
+      patch: scorecardPatch(card),
+    })),
+  );
+  const services = Object.fromEntries(
+    (payload.advised.services as unknown as Card[])
+      .filter((service) => cards.includes(String(service.id)))
+      .map((service) => [
+        String(service.id),
+        pick(service, current ? ["status", "sub"] : ["series"]),
+      ]),
+  );
+  // This read holds the billing dates too, so it can state them when core ran out of time first.
+  const patch: Record<string, unknown> = current
+    ? { meta: { freshness: payload.meta.freshness } }
+    : {};
+  const available: string[] = [];
+  if (!current) {
+    const db = payload.db;
+    const part = request.part!;
+    const opipHere = cards.includes("opip");
+    if (part !== "mom") available.push("trends", "cmdMom");
+    if (part === "mom") {
+      const reports = payload.reports as {
+        momHeaders: unknown[];
+        momData: unknown[];
+      };
+      if (reports.momData.length) {
+        patch.reports = {
+          momHeaders: reports.momHeaders,
+          momData: reports.momData,
+        };
+        available.push("reportsMom");
+      }
+    } else if (part === "leads") {
+      Object.assign(patch, {
+        db: {
+          compliance: { trend: { capture: db.compliance.trend.capture } },
+          slm: {
+            monthly: {
+              rxCapture: db.slm.monthly.rxCapture,
+              ...(opipHere ? { advIP: db.slm.monthly.advIP } : {}),
+            },
+          },
+          ...(opipHere
+            ? { conversion: { trend: { advIP: db.conversion.trend.advIP } } }
+            : {}),
+        },
+      });
+    } else if (part === "headline") {
+      Object.assign(patch, {
+        db: {
+          conversion: { trend: { opipER: db.conversion.trend.opipER } },
+          slm: { monthly: { opipNoER: db.slm.monthly.opipNoER } },
+        },
+      });
+    }
+    if (opipHere) {
+      patch.advised = {
+        detail: { opip: { trend: payload.advised.detail.opip.trend } },
+      };
+      patch.cmdMom = { Admission: payload.cmdMom.Admission };
+    } else if (part === "service") patch.cmdMom = { CT: payload.cmdMom.CT };
+  }
+  return {
+    schemaVersion: "v21.1",
+    detail: request.detail,
+    ...(request.part ? { part: request.part } : {}),
+    status: "available",
+    home: cardFields(payload.cmdKpis as unknown as Card[], cards, fields),
+    scorecards,
+    services,
+    patch,
+    available,
+    unavailable: {},
+  };
+}

@@ -885,7 +885,7 @@
       }),
       missingText: {
         h: "OP → " + svc + " — binds to the " + svc + " service dataset",
-        d: "Rendered from sample config until the feed connects; excluded from priorities.",
+        d: "Not available until the feed connects; excluded from priorities.",
         a: [],
       },
       text: {

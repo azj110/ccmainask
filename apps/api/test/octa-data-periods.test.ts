@@ -1,9 +1,13 @@
 import { expect, it } from "vitest";
 import {
-  createMetricsLoader,
+  createMetricsLoader as billedLoader,
   type DataFilter,
   type AggregateSource,
 } from "../src/octa/data/engine.js";
+import { coveredBilling } from "./fixtures/metric-sqlite.js";
+
+const createMetricsLoader = (source: Parameters<typeof billedLoader>[0]) =>
+  billedLoader(coveredBilling(source));
 // The injected runner returns the same aggregate fixture for each bound window. Window binds are
 // read from the emitted windows relation; statements without one (labels) pass through.
 const periodSource =

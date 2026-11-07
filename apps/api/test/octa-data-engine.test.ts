@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { UNITS } from "../src/octa/units.js";
 import {
-  createMetricsLoader,
+  createMetricsLoader as billedLoader,
   METRIC_IDS,
   type DataFilter,
 } from "../src/octa/data/engine.js";
+import { coveredBilling } from "./fixtures/metric-sqlite.js";
+
+const createMetricsLoader = (source: Parameters<typeof billedLoader>[0]) =>
+  billedLoader(coveredBilling(source));
 const filter: DataFilter = {
   from: "2026-03-01",
   to: "2026-03-31",

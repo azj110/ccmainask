@@ -1,10 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  createMetricsLoader,
+  createMetricsLoader as billedLoader,
   type AggregateSource,
   type DataFilter,
 } from "../src/octa/data/engine.js";
 import { metricFixture, leadRow } from "./fixtures/metric-sqlite.js";
+import { coveredBilling } from "./fixtures/metric-sqlite.js";
+
+const createMetricsLoader = (source: Parameters<typeof billedLoader>[0]) =>
+  billedLoader(coveredBilling(source));
 
 const FACILITY = "CARE Hospital Hi-Tech City";
 const filter: DataFilter = {

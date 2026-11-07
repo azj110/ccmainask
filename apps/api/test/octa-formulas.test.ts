@@ -1,10 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  createMetricsLoader,
+  createMetricsLoader as billedLoader,
   type AggregateSource,
   type DataFilter,
 } from "../src/octa/data/engine.js";
+import { coveredBilling } from "./fixtures/metric-sqlite.js";
+
+const createMetricsLoader = (source: Parameters<typeof billedLoader>[0]) =>
+  billedLoader(coveredBilling(source));
 
 // Runs the emitted SQL over synthetic rows, adapting only Redshift casts and date arithmetic.
 // This proves cohort logic, NOT that Redshift accepts the statements.

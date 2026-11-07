@@ -162,6 +162,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
   // Capability labels only, governed by configuration; cards hide on these.
   shell.scope.units = full.scope.units;
   shell.meta.metrics = {};
+  shell.meta.opipNote = full.meta.opipNote;
   shell.focus = {} as typeof shell.focus;
   let available = false;
   for (const page of pages) {
@@ -246,6 +247,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       card.statusBands = original.statusBands;
       card.reason =
         typeof original.reason === "string" ? original.reason : null;
+      card.note = typeof original.note === "string" ? original.note : null;
       card.status = ["available", "no-data", "partial", "rolled-up"].includes(
         original.status,
       )

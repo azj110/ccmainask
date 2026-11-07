@@ -1,7 +1,10 @@
 import { CLUSTERS, UNIT_BY_KEY } from "../units.js";
 import type { OctaProfile } from "../platform-routes.js";
 import type { EffectiveConfiguration } from "../platform/configuration.js";
+import { billingLine, loadingLines } from "./freshness.js";
+import { lateRequests } from "./late.js";
 import {
+  LATE_LOADING,
   pipelineAgeBuckets,
   type DataFilter,
   type loadMetrics,
@@ -51,11 +54,26 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
       status: "source_unavailable",
       reason: "One or more eligible units lack source aggregates",
     };
-    if (
-      !rows.length ||
-      rows.some((m) => !m || !["available", "no-data"].includes(m.status))
-    ) {
-      metrics[id] = missing;
+    const backed = rows.filter(
+      (m) => m && ["available", "no-data"].includes(m.status),
+    ).length;
+    // Named on the card: a sum over the units that answered is not the total for all of them.
+    const flagged = children
+      .filter((u) => u.metrics[id]?.note)
+      .map((u) => u.label);
+    const caveat = flagged.length
+      ? {
+          note: `Not comparable across all units: see ${flagged.join(", ")}. Open the unit for the reason.`,
+        }
+      : {};
+    if (rows.some((m) => m?.status === "pending")) {
+      metrics[id] = { value: null, status: "pending", reason: LATE_LOADING };
+    } else if (!rows.length || backed < rows.length) {
+      metrics[id] = {
+        value: null,
+        status: "no-source",
+        reason: `Data from ${backed} of ${rows.length} units, so no total is shown`,
+      };
     } else if (
       id !== "U6" &&
       rows.every(
@@ -70,6 +88,7 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
         denominator,
         value: pct(numerator, denominator),
         status: denominator ? "available" : "no-data",
+        ...caveat,
       };
     } else if (
       ["C2", "U2", "C3", "U3", "D1", "C7", "U8", "D6", "C8", "U9"].includes(
@@ -387,6 +406,7 @@ export function buildPayload(
       const value = cardValue(now, card);
       return {
         key: card.key,
+        note: metric?.note ?? null,
         label: card.label(filter.base === "op"),
         series: kpiSeries[card.key]!,
         currentValue: value,
@@ -777,6 +797,12 @@ export function buildPayload(
       schemaVersion: "v21.1",
       asOf: result.generatedAt,
       leadSource: result.leadSource ?? null,
+      freshness: [
+        billingLine(result.units.map((u) => u.billing)),
+        ...loadingLines(),
+      ],
+      late: lateRequests(filter.base, profile.role),
+      opipNote: home.metrics.U1?.note ?? null,
       notes: [
         ...((get("headlineConflicts") ?? 0) > 0
           ? [
