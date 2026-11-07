@@ -18,11 +18,18 @@ export const DEFAULT_SERVICE_DAYS = 7;
 type Saved = { version: number | null; scope: string | null };
 export type SavedInputs = {
   arpd: Record<string, Record<string, Saved & { price: number }>>;
-  windows: Record<string, Partial<Record<ServiceFlag, Saved & { days: number }>>>;
+  windows: Record<
+    string,
+    Partial<Record<ServiceFlag, Saved & { days: number }>>
+  >;
 };
 /** Which value each figure used. Labels only: never a saved amount. */
 export type InputSource = {
-  arpd: { source: "saved" | "database"; departments?: number; version?: number };
+  arpd: {
+    source: "saved" | "database";
+    departments?: number;
+    version?: number;
+  };
   serviceWindows: Record<
     ServiceFlag,
     { source: "saved" | "default"; days: number; version?: number }
@@ -75,10 +82,7 @@ export async function savedInputs(
   return inputs;
 }
 
-export function inputSource(
-  inputs: SavedInputs,
-  unitKey: string,
-): InputSource {
+export function inputSource(inputs: SavedInputs, unitKey: string): InputSource {
   const saved = Object.values(inputs.arpd[owner(unitKey)] ?? {});
   const windows = inputs.windows[owner(unitKey)] ?? {};
   return {

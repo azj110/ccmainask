@@ -43,7 +43,22 @@ const TASK_BUDGET_MS = 120_000;
 const STOP_BEFORE_END_MS = 20_000;
 /** In a row. The cluster is busy and adding to it helps nobody: the next run tries again. */
 const BUSY_AFTER_FAILED_TASKS = 3;
+/**
+ * The refresh swaps its finished table in by drop and rename, so the summary can be missing for a
+ * moment. Worth a short wait, not a lost hour.
+ */
+const STAMP_ATTEMPTS = 3;
+export const warmTiming = { stampRetryMs: 15_000 };
+/** How often a run checks the refresh has not landed under it. */
+const STAMP_CHECK_EVERY_TASKS = 10;
 
+const timeLeft = () => {
+  try {
+    return checkRequest();
+  } catch {
+    return 0;
+  }
+};
 const istToday = (now: Date) =>
   new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
 
@@ -63,7 +78,10 @@ function selections(): string[][] {
     all,
     ...all.map((key) =>
       UNITS.some((u) => u.conversionInto === key)
-        ? [key, ...UNITS.filter((u) => u.conversionInto === key).map((u) => u.key)]
+        ? [
+            key,
+            ...UNITS.filter((u) => u.conversionInto === key).map((u) => u.key),
+          ]
         : [key],
     ),
   ];
@@ -128,7 +146,9 @@ export function warmPlan(now: Date): WarmTask[] {
   const last = lastCompletedMonth(today);
   const half = Math.floor(lists.length / 2);
   const odd = Math.floor(now.getTime() / 3_600_000) % 2 === 1;
-  const lastLists = odd ? [...lists.slice(half), ...lists.slice(0, half)] : lists;
+  const lastLists = odd
+    ? [...lists.slice(half), ...lists.slice(0, half)]
+    : lists;
   // Compliance reads OPD by doctor for the units actually held, so a Banjara-only user has its own.
   const banjaraOnly = (window: { from: string; to: string }): WarmTask => ({
     name: `banjara-own ${window.from} compliance`,
@@ -157,7 +177,14 @@ export type WarmResult = {
   failed: number;
   notReached: number;
   statements: { read: number; reused: number; failed: number };
-  stopped: "finished" | "time" | "busy" | "no_stamp" | "no_table";
+  /** data_moved: a new load landed during the run. What was read stays under the old stamp's limits. */
+  stopped:
+    | "finished"
+    | "time"
+    | "busy"
+    | "no_stamp"
+    | "no_table"
+    | "data_moved";
   ms: number;
 };
 
@@ -201,14 +228,20 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
     result.stopped = "no_table";
     return finish();
   }
+  const readStamp = () =>
+    warmSource
+      .connect(readDataStamp, {
+        budgetMs: TASK_BUDGET_MS,
+        statementMs: STATEMENT_MS,
+      })
+      .catch(() => null);
   let stamp: string | null = null;
-  try {
-    stamp = await warmSource.connect(readDataStamp, {
-      budgetMs: TASK_BUDGET_MS,
-      statementMs: STATEMENT_MS,
-    });
-  } catch {
-    stamp = null;
+  for (let attempt = 1; attempt <= STAMP_ATTEMPTS && !stamp; attempt++) {
+    stamp = await readStamp();
+    if (!stamp && attempt < STAMP_ATTEMPTS)
+      await new Promise((resolve) =>
+        setTimeout(resolve, warmTiming.stampRetryMs),
+      );
   }
   if (!stamp) {
     result.stopped = "no_stamp";
@@ -222,9 +255,17 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   let failedInARow = 0;
   let index = 0;
   for (; index < plan.length; index++) {
-    if (checkRequest() < STOP_BEFORE_END_MS) {
+    if (timeLeft() < STOP_BEFORE_END_MS) {
       result.stopped = "time";
       break;
+    }
+    // Reads under a stamp must be that stamp's data. An unchanged stamp simply finds its reads done.
+    if (index && index % STAMP_CHECK_EVERY_TASKS === 0) {
+      const latest = await readStamp();
+      if (latest && latest !== stamp) {
+        result.stopped = "data_moved";
+        break;
+      }
     }
     const task = plan[index]!;
     const inputs = await savedInputs(task.filter.unitKeys);

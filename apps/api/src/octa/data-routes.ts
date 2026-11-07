@@ -200,10 +200,9 @@ function ageAndSource(
       ...payload.meta.freshness,
     ];
   const sources = ownSources(metrics.inputSources, selected);
-  if (sources)
-    (payload.meta as Record<string, unknown>).inputSources = sources;
+  if (sources) (payload.meta as Record<string, unknown>).inputSources = sources;
 }
-const ownSources = <T,>(
+const ownSources = <T>(
   sources: Record<string, T> | undefined,
   selected: string[],
 ) =>
@@ -742,6 +741,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         ageAndSource(payload, result, selected);
         res.json({
           ...payload,
+          ...ageFields(result.figures),
           meta: {
             ...payload.meta,
             detail: detailLevel,

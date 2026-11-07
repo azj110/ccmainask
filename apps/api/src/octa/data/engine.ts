@@ -1843,16 +1843,7 @@ export function createMetricsLoader(source: AggregateSource) {
     ];
     const serviceRead: [QueryKind, Statement | null] = ["service", service];
     const statements: [QueryKind, Statement | null][] =
-      part === "doctor"
-        ? [
-            labels,
-            ["coverage", coverageSql(filter, true)],
-            visits,
-            ["leads", leadsSql(filter, periods, snapshot, false, inputs)],
-            ["headline", headlineSql(filter, periods)],
-            serviceRead,
-          ]
-        : part === "service"
+      part === "service"
         ? [
             ["coverage", coverageSql(filter, true)],
             // Only the OP base divides by visits.
@@ -1892,7 +1883,19 @@ export function createMetricsLoader(source: AggregateSource) {
                     : []),
                   ...(!op && part !== "core" ? [serviceRead] : []),
                 ];
-    for (const [kind, statement] of statements) {
+    // The Doctor page: no doctor-by-doctor grain, since its figures are one doctor's, and its headline
+    // ahead of its services, so a slow month costs the services, which say so, and not the headline.
+    const doctorPage: [QueryKind, Statement | null][] = [
+      labels,
+      ["coverage", coverageSql(filter, true)],
+      visits,
+      ["leads", leadsSql(filter, periods, snapshot, false, inputs)],
+      ["headline", headlineSql(filter, periods)],
+      serviceRead,
+    ];
+    for (const [kind, statement] of part === "doctor"
+      ? doctorPage
+      : statements) {
       if (!statement) continue;
       checkRequest();
       try {

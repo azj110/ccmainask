@@ -204,11 +204,7 @@ export async function readDataStamp(
     if (!refreshed) return null;
     const feeds = await query(FEED_STAMP_SQL, []);
     return sha(
-      JSON.stringify([
-        refreshed,
-        feeds,
-        new Date().toISOString().slice(0, 10),
-      ]),
+      JSON.stringify([refreshed, feeds, new Date().toISOString().slice(0, 10)]),
     ).slice(0, 32);
   } catch {
     return null;
@@ -227,7 +223,12 @@ async function currentStamp(query: AggregateSource) {
   return stamp;
 }
 
-export type Tally = { hits: number; reads: number; failures: number; oldest: number };
+export type Tally = {
+  hits: number;
+  reads: number;
+  failures: number;
+  oldest: number;
+};
 export const newTally = (): Tally => ({
   hits: 0,
   reads: 0,
@@ -317,9 +318,7 @@ export async function readFromStamp<T>(
     if (!read.missed()) logStoreProblem(error);
     return undefined;
   }
-  return read.missed()
-    ? undefined
-    : { value, oldest: tally.oldest };
+  return read.missed() ? undefined : { value, oldest: tally.oldest };
 }
 
 const IST_TIME = new Intl.DateTimeFormat("en-GB", {
@@ -404,7 +403,7 @@ export async function readFigures<T>(
   const tally = newTally();
   let thrown: unknown;
   let live: T | undefined;
-  let failedRead = false;
+  let failedRead: boolean;
   try {
     live = await options.connect(async (query) => {
       const stamp = await currentStamp(query);
@@ -422,7 +421,11 @@ export async function readFigures<T>(
   if (!failedRead)
     return {
       value: live as T,
-      figures: figuresFrom(tally.oldest, tally.reads ? "source" : "cache", false),
+      figures: figuresFrom(
+        tally.oldest,
+        tally.reads ? "source" : "cache",
+        false,
+      ),
     };
   const older = await fromCache(STALE_LIMIT_MS);
   if (older) {
