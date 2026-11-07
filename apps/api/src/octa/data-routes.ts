@@ -626,10 +626,12 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           const part = late.part ?? "service";
           let answer;
           try {
+            // OP to IP is an OP-base figure on either base's trend, so this part always reads as OP.
+            const figureBase = part === "headline" ? "op" : filter.base;
             // MoM rows list the current window's doctors, so it reads that window as well.
             const metrics = await requestWait(() =>
               loadScopedMetrics(
-                { ...filter, unitKeys: sourceUnits },
+                { ...filter, base: figureBase, unitKeys: sourceUnits },
                 detailLevel === "service"
                   ? false
                   : part === "mom"
@@ -644,7 +646,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             else {
               const payload = buildPagePayload(
                 metrics,
-                filter,
+                { ...filter, base: figureBase },
                 profile,
                 q.period,
                 today,

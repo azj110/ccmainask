@@ -10,7 +10,7 @@ export type LatePart = "leads" | "headline" | "service" | "mom";
 export type LateRequest = { detail: "service" | "history"; part?: LatePart };
 
 export function lateRequests(
-  base: "op" | "advised",
+  _base: "op" | "advised",
   role: string,
 ): LateRequest[] {
   // A doctor's page reads its own figures, with its services, and has no trends here.
@@ -18,10 +18,9 @@ export function lateRequests(
   return [
     { detail: "service" },
     { detail: "history", part: "leads" },
-    // On the Advised base no trend reads the admission statement.
-    ...(base === "op"
-      ? ([{ detail: "history", part: "headline" }] as LateRequest[])
-      : []),
+    // Both bases: OP to IP is a trend of its own on the Advised base. Its statements don't read the
+    // base, so with the cache on this is the OP base's entry, and its own 12 s request when cold.
+    { detail: "history", part: "headline" },
     { detail: "history", part: "service" },
     { detail: "history", part: "mom" },
   ];
@@ -108,7 +107,8 @@ const someKeys = (
 function historyCards(part: LatePart, base: "op" | "advised"): string[] {
   if (part === "mom") return [];
   if (part === "service") return SERVICE_CARDS;
-  if (part === "headline") return ["opip"];
+  // The Advised base's own opip card is advised to IP, read with the leads.
+  if (part === "headline") return base === "op" ? ["opip"] : [];
   return base === "advised"
     ? ["compliance", "advrate", "opip"]
     : ["compliance", "advrate"];

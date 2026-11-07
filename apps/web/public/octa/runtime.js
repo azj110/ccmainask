@@ -830,6 +830,9 @@
       "listDepartment",
       "listStatus",
       "listSource",
+      "capturedSource",
+      "converted",
+      "pageCohort",
       "emailAs",
     );
     // The chart's "Details" lists every challenge; only a real value narrows.

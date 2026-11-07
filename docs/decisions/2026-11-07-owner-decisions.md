@@ -59,4 +59,26 @@ Launch without OPP, Radiation Oncology and LINAC keeps those metrics visibly una
 
 ## Command page order
 
-v21 has cards, then month-on-month, then Top 3 specialties. The blocks only the PRD has (priorities, insights, diagnostics, compliance visual, capacity gap) keep their PRD order, between month-on-month and Top 3 specialties. v21 wins on where month-on-month sits; the PRD lists it last.
+Get the most out of both. v21's look comes first, exactly as v21 places it: cards, month-on-month, Top 3 specialties. Then every block only the PRD has (Priorities, Insights, Diagnostics, the Compliance visual, Capacity gap, Top 5 Problem Doctors) stays on the page, in PRD order, each under its own v21-styled expander. An expander starts closed and shows a count or short summary while closed, for example "Priorities (2)". Which are open is remembered per user on that browser. Expanders work from the keyboard. A deep link (`#priorities`) or a drill into a closed block opens it. This replaces the earlier reading that placed these blocks between month-on-month and Top 3.
+
+## Patient lists on the hourly table
+
+Lists read `care.captured_leads_summary`, so they are fast and reconcile with their card, and show the same refresh stamp as the cards. Until the owner has run `tools/captured-leads-summary.sql` the catalog shows the columns are absent and lists read the live view, as they also do on a read error. Patient rows never enter the figure cache. The table now holds patient name and remarks, which it did not before.
+
+A service funnel's last stage honors saved service windows on both its figure and its list. The default stays 7 days.
+
+## SLM Pipeline %
+
+SLM Pipeline % shows current pipeline ÷ advised, as v21, and its heading says "as on today". The numerator is today's open leads and the denominator is the window's advised, so it can pass 100%. This replaces the earlier choice to leave it blank.
+
+## Status colours and BIC
+
+BIC stays green, Lowest stays red, and the best pill stays, as v21. A card's own status colour still needs an approved target: with none it stays neutral, and nothing here changes that.
+
+## Target-change notice while automatic emails are off
+
+Automatic emails stay off until go-live. A target saved while they are off sends no notice to the CEO, is audited as `email.target_change_held`, and is never sent later: it is not queued. So Admin saves the launch targets before switch-on with no notice going out.
+
+## Movement alert history range
+
+The setting is `movement.minUsableWeeks`, 8 to 26, default 10, on Settings and on the server. The floor of 8 stays because with fewer weeks the usual range rests on too little to judge a move by; the screen refuses lower values in words rather than the server ignoring them.

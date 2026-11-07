@@ -1102,9 +1102,8 @@ export function buildPayload(
           lost: get("lost"),
           lostPct: pct(get("lost"), get("advised")),
           pipe: pipelineSnapshot,
-          // Pipeline is an as-on-today snapshot; a share of a dated advised
-          // cohort would mix windows, so no percentage is derived.
-          pipePct: null,
+          // Owner decision 2026-11-07: current pipeline over advised, as v21; the heading says as on today.
+          pipePct: pct(pipelineSnapshot, get("advised")),
           pipeVal: get("pipelineValueL"),
         },
         monthly: {

@@ -103,7 +103,6 @@ describe("lists read the hourly table once it carries their columns", () => {
 });
 
 describe("a service funnel's last stage reconciles with its list", () => {
-  const CT = `"sub department name"`;
   const setup = () => {
     const f = metricFixture("2026-04-30");
     f.insert("doc", [

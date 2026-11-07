@@ -85,7 +85,12 @@ const octaPctText = (v) =>
 const fmtIN = (n, suffix = "", prefix = "") =>
   n == null || (typeof n === "number" && !Number.isFinite(n))
     ? "Not available"
-    : prefix + n.toLocaleString("en-IN") + suffix;
+    : prefix +
+      (typeof n === "number" && suffix.includes("%")
+        ? Math.round(n * 10) / 10
+        : n
+      ).toLocaleString("en-IN") +
+      suffix;
 const ratioPct = (a, b) =>
   a == null || b == null || !b ? null : (a / b) * 100;
 const pct = (a, b, suffix = "") =>
@@ -907,7 +912,7 @@ function watchCmdBlocks() {
       ".cmd-block[open] .cmdx-caret::before{transform:rotate(90deg)}" +
       ".cmdx-count{font-weight:400;color:var(--slate2)}" +
       ".cmd-block>summary:focus-visible{outline:2px solid var(--teal,#3E97A1);outline-offset:2px}" +
-      "@media print{.cmd-block:not([open]){display:none}}";
+      "@media print{#view-command{zoom:.6}}";
     document.head.append(style);
   }
   document.querySelectorAll?.("#view-command .cmd-block").forEach((block) =>
@@ -2312,7 +2317,7 @@ function splitOnlyCell(captured, name, emr) {
 }
 /* compliance % as coloured text (no bar) */
 function compPctText(p) {
-  return "<span>" + (p == null ? "Not available" : p + "%") + "</span>";
+  return "<span>" + octaPctText(p) + "</span>";
 }
 function fillComplianceTables() {
   const r = complianceView();
@@ -2326,7 +2331,7 @@ function fillComplianceTables() {
     const caret = hasDocs
       ? `<span class="mx-caret" onclick="event.stopPropagation();toggleCompDept('${octaArg(d)}')">${compExpanded[d] ? "▾" : "▸"}</span> `
       : '<span style="display:inline-block;width:24px"></span>';
-    html += `<tr class="matrix-row"${hasDocs ? ` onclick="toggleCompDept('${octaArg(d)}')"` : ""}><td style="text-align:left">${caret}${octaText(d)} ${rowEmailButton("SLM", "SLM for " + d, d, d + ": " + fmtIN(c) + " captured of " + fmtIN(b) + " billed, " + (p == null ? "Not available" : p + "%") + " compliance")}</td><td>${fmtIN(b)}</td><td>${fmtIN(c)}</td><td>${compPctText(p)}</td><td>${splitOnlyCell(c, d, emr)}</td><td>${octaFixed((b / DB.compliance.billed) * 100, 1)}%</td></tr>`;
+    html += `<tr class="matrix-row"${hasDocs ? ` onclick="toggleCompDept('${octaArg(d)}')"` : ""}><td style="text-align:left">${caret}${octaText(d)} ${rowEmailButton("SLM", "SLM for " + d, d, d + ": " + fmtIN(c) + " captured of " + fmtIN(b) + " billed, " + octaPctText(p) + " compliance")}</td><td>${fmtIN(b)}</td><td>${fmtIN(c)}</td><td>${compPctText(p)}</td><td>${splitOnlyCell(c, d, emr)}</td><td>${octaFixed((b / DB.compliance.billed) * 100, 1)}%</td></tr>`;
     if (hasDocs && (compExpanded[d] || r.filtered)) {
       html += r.deptDoctors[d]
         .map(([doc, db, dc, de]) => {
@@ -2340,7 +2345,7 @@ function fillComplianceTables() {
             " captured of " +
             fmtIN(db) +
             " billed, " +
-            (dp == null ? "Not available" : dp + "%") +
+            octaPctText(dp) +
             " compliance";
           return `<tr class="drill-row comp-drill" style="cursor:pointer" onclick="openMissedPrescriptions('${octaText(octaArg(doc))}')"><td style="text-align:left;padding-left:34px"><span onclick="event.stopPropagation()">${octaDoctorLink(doc)}</span> ${rowEmailButton("SLM", "SLM for " + d, d, line)} ${rowEmailButton("Doctor", doc, d, line)}</td><td>${fmtIN(db)}</td><td>${fmtIN(dc)}</td><td>${db ? compPctText(dp) : "—"}</td><td>${db ? splitOnlyCell(dc, doc, de) : "—"}</td><td>—</td></tr>`;
         })
@@ -2367,12 +2372,12 @@ function fillComplianceTables() {
         const p = compPct(captured, billed);
         const open = !!coordExpanded[co];
         const arg = octaText(octaArg(co));
-        let html = `<tr class="matrix-row" onclick="toggleCoord('${arg}')"><td style="text-align:left"><span class="mx-caret">${open ? "▾" : "▸"}</span> ${octaText(co)} ${rowEmailButton("Coordinator", co, list[0][1], co + ": " + fmtIN(captured) + " captured of " + fmtIN(billed) + " doctors' billed, " + (p == null ? "Not available" : p + "%") + " compliance")}</td><td>${new Set(list.map((x) => x[1])).size} depts</td><td>${docs.size} doctors</td><td>${fmtIN(billed)}</td><td>${fmtIN(captured)}</td><td>${compPctText(p)}</td></tr>`;
+        let html = `<tr class="matrix-row" onclick="toggleCoord('${arg}')"><td style="text-align:left"><span class="mx-caret">${open ? "▾" : "▸"}</span> ${octaText(co)} ${rowEmailButton("Coordinator", co, list[0][1], co + ": " + fmtIN(captured) + " captured of " + fmtIN(billed) + " doctors' billed, " + octaPctText(p) + " compliance")}</td><td>${new Set(list.map((x) => x[1])).size} depts</td><td>${docs.size} doctors</td><td>${fmtIN(billed)}</td><td>${fmtIN(captured)}</td><td>${compPctText(p)}</td></tr>`;
         if (open)
           html += list
             .map(([, d, doc, b, c]) => {
               const dp = compPct(c, b);
-              return `<tr class="drill-row comp-drill"><td style="text-align:left;padding-left:34px">${rowEmailButton("SLM", "SLM for " + d, d, "Coordinator " + co + " (" + d + ", " + doc + "): " + (dp == null ? "Not available" : dp + "%") + " of the doctor's billed")}</td><td>${octaText(d)}</td><td>${octaDoctorLink(doc)}</td><td>${fmtIN(b)}</td><td>${octaCell(c)}</td><td>${compPctText(dp)}</td></tr>`;
+              return `<tr class="drill-row comp-drill"><td style="text-align:left;padding-left:34px">${rowEmailButton("SLM", "SLM for " + d, d, "Coordinator " + co + " (" + d + ", " + doc + "): " + octaPctText(dp) + " of the doctor's billed")}</td><td>${octaText(d)}</td><td>${octaDoctorLink(doc)}</td><td>${fmtIN(b)}</td><td>${octaCell(c)}</td><td>${compPctText(dp)}</td></tr>`;
             })
             .join("");
         return html;
@@ -2439,7 +2444,7 @@ function alertRows(kind) {
         line:
           x.line +
           ", " +
-          (x.p == null ? "Not available" : x.p + "%") +
+          octaPctText(x.p) +
           " compliance",
       })),
   };
@@ -3441,7 +3446,7 @@ function fillConversionTable() {
           pv,
         ] = d;
         const deptOpen = !!CONV_OPEN.depts[dept];
-        let html = `<tr><td><button class="expand-btn" onclick="toggleConvDept('${octaText(octaArg(dept))}')" aria-label="Expand department doctors">${deptOpen ? "−" : "+"}</button>${octaText(dept)}</td>${td(b)}${td(adm)}${opip == null ? "<td>—</td>" : tp(opip)}${td(rev)}${td(cap)}<td>${comp == null ? "—" : comp + "%"}</td>${td(advN)}${advP == null ? "<td>—</td>" : tp(advP)}${td(admAdv)}${conv == null ? "<td>—</td>" : tp(conv)}${td(lost)}${lostP == null ? "<td>—</td>" : tp(lostP)}${td(pipe)}${pipeP == null ? "<td>—</td>" : tp(pipeP)}${td(pv)}<td>—</td></tr>`;
+        let html = `<tr><td><button class="expand-btn" onclick="toggleConvDept('${octaText(octaArg(dept))}')" aria-label="Expand department doctors">${deptOpen ? "−" : "+"}</button>${octaText(dept)}</td>${td(b)}${td(adm)}${opip == null ? "<td>—</td>" : tp(opip)}${td(rev)}${td(cap)}<td>${comp == null ? "—" : octaPctText(comp)}</td>${td(advN)}${advP == null ? "<td>—</td>" : tp(advP)}${td(admAdv)}${conv == null ? "<td>—</td>" : tp(conv)}${td(lost)}${lostP == null ? "<td>—</td>" : tp(lostP)}${td(pipe)}${pipeP == null ? "<td>—</td>" : tp(pipeP)}${td(pv)}<td>—</td></tr>`;
         if (deptOpen) html += conversionDoctorRows(dept);
         return html;
       })
@@ -3789,7 +3794,7 @@ function renderSlm() {
   </div>
 
   <div class="tbl-wrap" style="margin-top:14px"><table class="metric-tbl"><thead><tr><th>Metrics</th>${mCols.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>
-    ${mRow("Prescription Capture Compliance", m.rxCapture, (v) => v + "%", true)}
+    ${mRow("Prescription Capture Compliance", m.rxCapture, (v) => octaPctText(v), true)}
     ${mRow("Advised To IP Conversion", m.advIP, (v) => octaFixed(v, 2) + "%", true)}
     ${mRow("OP To IP Conversion % (with ER)", m.opipER, (v) => octaFixed(v, 1) + "%", true)}
     ${mRow("OP To IP Conversion % (w/o ER)", m.opipNoER, (v) => octaFixed(v, 1) + "%", true)}
@@ -7841,7 +7846,7 @@ function mxClusterTable(kpi, unitList) {
         const id = "mxcu-" + kpi.key + "-" + i;
         const open = !!MX_CLUSTER_OPEN[kpi.key + "|" + rk.c.name];
         return (
-          '<tr class="mx-unit-row" onclick="toggleMxCluster(\'' +
+          '<tr class="mx-unit-row rank-row" onclick="toggleMxCluster(\'' +
           octaArg(kpi.key) +
           "','" +
           octaArg(rk.c.name) +
@@ -8864,7 +8869,7 @@ function selectAdvisedService(id) {
   renderAdvisedDetail(id);
   const detail = document.getElementById("adv-detail");
   if (detail?.scrollIntoView)
-    detail.scrollIntoView({ behavior: "smooth", block: "start" });
+    detail.scrollIntoView({ block: "start" });
 }
 
 function renderAdvised() {
@@ -11146,11 +11151,25 @@ if (typeof MutationObserver !== "undefined") {
       queued = false;
       refreshTableSorts();
       frameWideTables();
+      roundShownRates();
     });
   });
   sortObserver.observe(document.body, { childList: true, subtree: true });
 }
 
+/* A rate reads to one decimal wherever it is drawn: "36.36363636363637%" is never shown, from any table. */
+function roundShownRates() {
+  if (typeof document.createTreeWalker !== "function") return;
+  document.querySelectorAll?.(".view.on").forEach((root) => {
+    const walker = document.createTreeWalker(root, 4);
+    for (let node = walker.nextNode(); node; node = walker.nextNode())
+      if (/d.d{3,}s*%/.test(node.nodeValue))
+        node.nodeValue = node.nodeValue.replace(
+          /(d+.d{3,})(s*%)/g,
+          (_, n, mark) => Math.round(Number(n) * 10) / 10 + mark,
+        );
+  });
+}
 /* On a phone, a table wider than the screen scrolls inside its own frame, never the page. */
 function frameWideTables() {
   if (window.innerWidth > 760) return;

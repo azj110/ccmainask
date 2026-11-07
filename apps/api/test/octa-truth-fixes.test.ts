@@ -501,7 +501,7 @@ describe("the later reads", () => {
     expect(flag(["hitech"])).toBe(false);
     expect(flag(["hitech", "raipur"])).toBe(true);
   });
-  it("asks for the headline part only where a trend reads it", () => {
+  it("asks for the headline part on both bases, as a trend reads it on each", () => {
     const parts = (base: "op" | "advised") =>
       lateRequests(base, "admin").map((r) => r.part ?? r.detail);
     expect(parts("op")).toEqual([
@@ -511,7 +511,8 @@ describe("the later reads", () => {
       "service",
       "mom",
     ]);
-    expect(parts("advised")).not.toContain("headline");
+    // OP to IP is a trend on the Advised base too (owner: fill it when the cache makes it affordable).
+    expect(parts("advised")).toEqual(parts("op"));
     expect(lateRequests("op", "doctor")).toEqual([]);
   });
 });

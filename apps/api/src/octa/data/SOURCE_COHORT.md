@@ -20,17 +20,18 @@ Historical `D:/Arete/AWS python_jobs/audit/redshift_catalog.json`, **schema=care
 - **Conflicting care.doc mappings no longer block** G1/C1/U1/D2/C2/U2/X4 on the OP base. They are counted (`facts.headlineConflicts`, a metric `note`, `meta.notes`) and the pairs are logged as `octa_doc_mapping_conflicts` with labels only. An ER admission resting on one stays out of the numerator: Hitech March 2026 is 957/8555 with 38 such rows. The Power BI check decides if this is right.
 - **Page cards:** conversion cards read `headlineBilled` and `leadCaptured`, the page-filtered cohort; a selected doctor reads the unfiltered base, as C5 does. Compliance stays unfiltered.
 - **Drills reconcile with the counts:** lost, pipeline and olderOpen apply the same page filter through `care.doc`; a selected doctor bypasses it.
-- **Lead source:** lead reads use `care.captured_leads_summary` when it exists and holds rows, otherwise the live view. The drill stays live. Redshift refuses a materialized view on a regular view, so this is a plain table rebuilt from the live view, which means it can't drift from the view's definition. Keep every column below, including `rank_in_concat`, because the statements are unchanged apart from the table name. The footer shows the refresh time, and "refresh overdue" after 3 hours:
+- **Lead source:** lead reads use `care.captured_leads_summary` when it exists and holds rows, otherwise the live view. Patient lists read it too once the catalog shows the columns they need (`LIST_COLUMNS`), and stay live until then or on a read error (owner decision 2026-11-07). Redshift refuses a materialized view on a regular view, so this is a plain table rebuilt from the live view, which means it can't drift from the view's definition. Keep every column below, including `rank_in_concat`, because the statements are unchanged apart from the table name. The footer shows the refresh time, and "refresh overdue" after 3 hours:
 
 ```sql
 CREATE OR REPLACE PROCEDURE care.refresh_captured_leads_summary() AS $$
 BEGIN
   DROP TABLE IF EXISTS care.captured_leads_summary_next;
   CREATE TABLE care.captured_leads_summary_next DISTKEY (uhid) SORTKEY (cons_date) AS
-  SELECT location, rank_in_concat, cons_date, uhid, doctor, department, admissiontype, admission,
+  SELECT location, rank_in_concat, cons_date, uhid, name, doctor, department, admissiontype, admission,
          "admission converted", "admission lost", lead_lost_reason, admission_rev, assigned,
-         admission_payor, "captured by", petct, ctscan, mri, pharmacy, lab,
-         challenge, estimate, servicename, GETDATE() AS refreshed_at
+         admission_payor, estimate_payors, "captured by", petct, ctscan, mri, pharmacy, lab,
+         challenge, estimate, servicename, last_activity_date, note, followupdate,
+         GETDATE() AS refreshed_at
   FROM care.opd_captured_ultimate WHERE rank_in_concat = 1;
   DROP TABLE IF EXISTS care.captured_leads_summary;
   ALTER TABLE care.captured_leads_summary_next RENAME TO captured_leads_summary;
@@ -39,6 +40,12 @@ $$ LANGUAGE plpgsql;
 
 CALL care.refresh_captured_leads_summary();
 ```
+
+Patient data in the table: `uhid` was already there. `name` and `note` (free-text remarks) are new, so the table now holds patient-identifying columns it did not before. Only the role that owns it can read it after a rebuild, because each rebuild drops grants. Lists stay session-scoped and audited; their rows never reach the figure cache (its `storable` check and the list path both keep them out). 412,603 rows on 2026-11-07, one row per captured lead, growing about 20,000 a month across all units; `name` averages 7 bytes, `note` 3 (max 584), so the new columns add little.
+
+A list's tiles and rows share one statement text and the card's table, so a list reconciles with its card when both read the same refresh. The figure cache serves the last warmed stamp, so for a few minutes after each hourly refresh a card can be one refresh behind its list; each says its own refresh time.
+
+Service windows: a list is window-based only on a service funnel's last stage (`adviceFlag` with `converted`). It reads the same bills and saved window as the service statement, through `serviceCoverage`. Advice-only lists have no window to honor.
 
 ## Conservative availability / remaining blockers
 
