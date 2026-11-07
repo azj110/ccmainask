@@ -24,6 +24,7 @@ export function adaptSql(sql: string, today?: string): string {
     .replace(/date\(([^()]+)\)\+(\d+)/g, "date($1,'+$2 days')")
     .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
     .replace(/w\.t\+1/g, "date(w.t,'+1 days')")
+    .replace(/b\.dt-n\.d/g, "date(b.dt,'-'||n.d||' days')")
     .replace(/(bounds\.t|a\.dt|v\.dt)\+7/g, "date($1,'+7 days')")
     .replace(/::(?:varchar|float|integer)/g, "");
 }

@@ -119,6 +119,19 @@ export const LEAD_PRICE_DOC_SELECT =
 export const LEAD_ARPD_SELECT =
   "SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY LOWER(TRIM(unit)),LOWER(TRIM(odep))";
 
+/** Name, advice flag on the captured row, and what a billing row of that service looks like. */
+export const SERVICES: readonly (readonly [string, string, string])[] = [
+  ["pet", "petct", `"sub department name"='PET CT SCAN'`],
+  ["ct", "ctscan", `"sub department name"='CT SCAN'`],
+  ["mri", "mri", `"sub department name"='MRI'`],
+  [
+    "pharmacy",
+    "pharmacy",
+    `"department name" IN ('OP PHARMACY-CH','OP PHARMACY-CHOPC')`,
+  ],
+  ["lab", "lab", `"department name"='LABORATORY'`],
+];
+
 // Shared import eligibility only: ER lookback must NOT inherit report dates,
 // selected doctor/casemix, admission-advice flags or headline exclusions.
 export const capturedImport = (prefix = "") =>

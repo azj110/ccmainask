@@ -21,7 +21,8 @@ import {
   type Tally,
 } from "./figure-cache.js";
 import { lateRequests } from "./late.js";
-import { savedInputs } from "./saved-inputs.js";
+import { canonicalUnits, savedInputs } from "./saved-inputs.js";
+import { listUsers, userUnits } from "../platform/users.js";
 import { sectionRead, SECTION_PAGES, type SectionPage } from "./sections.js";
 
 /** One read as a browser would ask for it: the same statements land under the same keys. */
@@ -139,7 +140,7 @@ function tasksFor(
  * The last completed month follows, starting a third of the way further round the list each hour, so
  * runs that stop at their time limit still reach every unit in turn, about once in three hours.
  */
-export function warmPlan(now: Date): WarmTask[] {
+export function warmPlan(now: Date, userUnits: string[][] = []): WarmTask[] {
   const today = istToday(now);
   const lists = selections();
   const current = { from: `${today.slice(0, 8)}01`, to: today };
@@ -159,12 +160,49 @@ export function warmPlan(now: Date): WarmTask[] {
     },
     section: "compliance",
   });
+  // After every whole-unit read and before last month, so they can only shorten what is optional.
+  const seen = new Set(lists.map((list) => list.join()));
+  const shared = distinctUnitSets(userUnits).filter(
+    (list) => !seen.has(list.join()),
+  );
   return [
     ...lists.flatMap((list) => tasksFor(list, current)),
     banjaraOnly(current),
+    ...shared.flatMap((list) => tasksFor(list, current)),
     ...lastLists.flatMap((list) => tasksFor(list, last)),
     banjaraOnly(last),
   ];
+}
+
+/**
+ * A user's own unit list is its own statement, so a cluster head's page would miss every whole-unit
+ * entry. Most held sets first, and at most this many: the run's time limit still ends it, and a set left
+ * out reads the source as it does today. Banjara brings COPC, as it does on a request.
+ */
+export const WARM_MAX_USER_SETS = 8;
+export function distinctUnitSets(userUnits: string[][]): string[][] {
+  const counts = new Map<string, { units: string[]; users: number }>();
+  for (const held of userUnits) {
+    const family = [
+      ...held,
+      ...UNITS.filter(
+        (u) => u.conversionInto && held.includes(u.conversionInto),
+      ).map((u) => u.key),
+    ];
+    const units = canonicalUnits(family);
+    if (units.length < 2) continue;
+    const key = units.join();
+    const entry = counts.get(key) ?? { units, users: 0 };
+    entry.users++;
+    counts.set(key, entry);
+  }
+  return [...counts.values()]
+    .sort(
+      (a, b) =>
+        b.users - a.users || a.units.join().localeCompare(b.units.join()),
+    )
+    .slice(0, WARM_MAX_USER_SETS)
+    .map((entry) => entry.units);
 }
 
 export type WarmResult = {
@@ -197,6 +235,18 @@ export const warmSource = {
       budgetMs: options?.budgetMs ?? 30_000,
       statementMs: options?.statementMs ?? 30_000,
     }),
+};
+
+/** Staff unit lists, read once a run. Without them the plan is the whole-unit one, never a failed run. */
+export const heldUnitSets = async (): Promise<string[][]> => {
+  try {
+    const staff = (await listUsers()).filter((user) => !user.disabled);
+    const sets: string[][] = [];
+    for (const user of staff) sets.push(await userUnits(user));
+    return sets.filter((units) => units.length > 1);
+  } catch {
+    return [];
+  }
 };
 
 /**
@@ -248,7 +298,7 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   // Published first: a read that this run completes is served at once, and any other from the older
   // stamp whole, so nobody sees a half-warmed mix.
   await publishStamp(store, stamp, Date.now());
-  const plan = warmPlan(now);
+  const plan = warmPlan(now, await heldUnitSets());
   result.tasks = plan.length;
   let failedInARow = 0;
   let index = 0;

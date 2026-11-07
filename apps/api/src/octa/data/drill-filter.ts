@@ -52,6 +52,12 @@ export const admissionTypeSchema = z.enum([
   "Unclassified",
 ]);
 export const estimateGivenSchema = z.enum(["Yes", "No"]);
+/** The Compliance split bar: EMR is a captured row with no "captured by", as the bar counts it. */
+export const capturedSourceSchema = z.enum(["OCTA", "EMR"]);
+/** A service funnel's last stage: advised for the service and billed for it within the saved window. */
+export const convertedSchema = z.literal("1");
+/** The page tables and service funnels count every doctor, not only the Conversion page's cohort. */
+export const pageCohortSchema = z.literal("all");
 /** The filters inside a patient-list popup, beyond those the file routes already had. */
 export const listFilterFields = {
   /** The payor name the row shows. CTI and Non-CTI stay the payor filter's own rule. */
@@ -64,6 +70,9 @@ export const listFilterFields = {
   /** A mapped list's own status or conversion type, and its admission source. */
   listStatus: labelSchema.optional(),
   listSource: labelSchema.optional(),
+  capturedSource: capturedSourceSchema.optional(),
+  converted: convertedSchema.optional(),
+  pageCohort: pageCohortSchema.optional(),
 };
 export type ListFilters = {
   payorName?: string | undefined;
@@ -73,6 +82,9 @@ export type ListFilters = {
   listDepartment?: string | undefined;
   listStatus?: string | undefined;
   listSource?: string | undefined;
+  capturedSource?: z.infer<typeof capturedSourceSchema> | undefined;
+  converted?: z.infer<typeof convertedSchema> | undefined;
+  pageCohort?: z.infer<typeof pageCohortSchema> | undefined;
 };
 export const uhidSchema = z.string().min(1).max(64);
 export const uhidsSchema = z.array(uhidSchema).min(1).max(10000);
@@ -175,6 +187,10 @@ export const narrowingFits = (kind: string, n: Narrowing): boolean =>
       !["pipeline", "olderOpen"].includes(kind))) &&
   ((n.listStatus === undefined && n.listSource === undefined) ||
     ["recon", "calls", "converted"].includes(kind)) &&
+  (n.capturedSource === undefined || kind === "captured") &&
+  // Billed-within-the-window only means something for one service.
+  (n.converted === undefined || (kind === "advised" && !!n.adviceFlag)) &&
+  (n.pageCohort === undefined || ["captured", "advised"].includes(kind)) &&
   (n.procedure === undefined || kind === "opp") &&
   (n.slm === undefined || CAPTURED_LIST_KINDS.includes(kind)) &&
   (n.service === undefined || kind === "advised") &&
@@ -200,32 +216,38 @@ export const narrowingOf = (n: Narrowing) => ({
     : {}),
   ...(n.listStatus !== undefined ? { listStatus: n.listStatus } : {}),
   ...(n.listSource !== undefined ? { listSource: n.listSource } : {}),
+  ...(n.capturedSource !== undefined
+    ? { capturedSource: n.capturedSource }
+    : {}),
+  ...(n.converted !== undefined ? { converted: n.converted } : {}),
+  ...(n.pageCohort !== undefined ? { pageCohort: n.pageCohort } : {}),
 });
-export type DrillFilter = DataFilter & ListFilters & {
-  /** Ticked rows on a file, and rows unticked after Select All. They only narrow. */
-  uhids?: string[];
-  exceptUhids?: string[];
-  sortBy?: z.infer<typeof listSortSchema>;
-  sortDir?: z.infer<typeof listSortDirSchema>;
-  /** Exact recorded challenge, open pipeline lists only. */
-  challenge?: z.infer<typeof challengeSchema>;
-  /** OPP list only; the source is not validated, so it reads nothing yet. */
-  procedure?: z.infer<typeof procedureSchema>;
-  /** The lost-reason chart's segment label, lost list only. */
-  reasonGroup?: z.infer<typeof reasonGroupSchema>;
-  department?: z.infer<typeof departmentSchema>;
-  /** Page-table department label; narrows any list and bypasses the page cohort, as a doctor does. */
-  deptLabel?: z.infer<typeof labelSchema>;
-  /** Page-table doctor label, as for deptLabel. */
-  doctorLabel?: z.infer<typeof labelSchema>;
-  /** The SLM table's name: trimmed assigned value, or "(unassigned)". */
-  slm?: z.infer<typeof labelSchema>;
-  /** Advised procedure (servicename), advised list only: a Top 5 row's patients. */
-  service?: z.infer<typeof labelSchema>;
-  /** Advised for this service rather than admission, advised list only. */
-  adviceFlag?: z.infer<typeof adviceFlagSchema>;
-  ageSubset?: z.infer<typeof ageSubsetSchema>;
-};
+export type DrillFilter = DataFilter &
+  ListFilters & {
+    /** Ticked rows on a file, and rows unticked after Select All. They only narrow. */
+    uhids?: string[];
+    exceptUhids?: string[];
+    sortBy?: z.infer<typeof listSortSchema>;
+    sortDir?: z.infer<typeof listSortDirSchema>;
+    /** Exact recorded challenge, open pipeline lists only. */
+    challenge?: z.infer<typeof challengeSchema>;
+    /** OPP list only; the source is not validated, so it reads nothing yet. */
+    procedure?: z.infer<typeof procedureSchema>;
+    /** The lost-reason chart's segment label, lost list only. */
+    reasonGroup?: z.infer<typeof reasonGroupSchema>;
+    department?: z.infer<typeof departmentSchema>;
+    /** Page-table department label; narrows any list and bypasses the page cohort, as a doctor does. */
+    deptLabel?: z.infer<typeof labelSchema>;
+    /** Page-table doctor label, as for deptLabel. */
+    doctorLabel?: z.infer<typeof labelSchema>;
+    /** The SLM table's name: trimmed assigned value, or "(unassigned)". */
+    slm?: z.infer<typeof labelSchema>;
+    /** Advised procedure (servicename), advised list only: a Top 5 row's patients. */
+    service?: z.infer<typeof labelSchema>;
+    /** Advised for this service rather than admission, advised list only. */
+    adviceFlag?: z.infer<typeof adviceFlagSchema>;
+    ageSubset?: z.infer<typeof ageSubsetSchema>;
+  };
 export const pipelineAgeBounds: Record<
   z.infer<typeof ageSubsetSchema>,
   readonly [number, number]

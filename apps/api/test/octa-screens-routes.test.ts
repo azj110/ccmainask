@@ -292,7 +292,7 @@ describe("a failed load degrades instead of blocking the app (item 8)", () => {
     const r = await get("section/pipeline").expect(200);
     expect(r.body).toMatchObject({
       status: "source_unavailable",
-      unavailable: { pipeline: "Source not available" },
+      unavailable: { pipeline: "Not available" },
     });
   });
   it("keeps the doctor route's explicit failure", async () => {

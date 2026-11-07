@@ -1,6 +1,7 @@
 import {
   capturedFeedStart,
   capturedImport,
+  SERVICES,
   COMPANY_TYPE,
   docConflictsSql,
   HEADLINE_MAPPING_BLOCKER,
@@ -47,6 +48,11 @@ export type DataFilter = {
   to: string;
   unitKeys: string[];
   doctor?: string;
+  /**
+   * The captured spellings a named doctor resolves to in each care.doc unit, set by metricsRead when
+   * they differ from the name. A page table links a doctor by label, so nearly every link needs this.
+   */
+  doctorKeys?: Record<string, string[]>;
   payor: "All" | "CTI" | "Non-CTI";
   casemix: "All" | "Medical" | "Surgical";
   base: "op" | "advised";
@@ -86,6 +92,8 @@ export type MetricsResult = {
   generatedAt: string;
   /** Set by loadMetrics; absent when an injected source answers. */
   leadSource?: LeadSource;
+  /** No doctor in the selected units goes by the name asked for, so the figures are nothing to read. */
+  doctorMatch?: "none";
   /** Statements that failed on this read. A later part must not overwrite good figures with their blanks. */
   failed?: string[];
   /** Set when the figure cache is on: how old these figures are and where they came from. */
@@ -327,18 +335,6 @@ const WINDOW_LEAD_METRICS = [
   "U12",
 ];
 
-const SERVICES = [
-  ["pet", "petct", `"sub department name"='PET CT SCAN'`],
-  ["ct", "ctscan", `"sub department name"='CT SCAN'`],
-  ["mri", "mri", `"sub department name"='MRI'`],
-  [
-    "pharmacy",
-    "pharmacy",
-    `"department name" IN ('OP PHARMACY-CH','OP PHARMACY-CHOPC')`,
-  ],
-  ["lab", "lab", `"department name"='LABORATORY'`],
-];
-
 /**
  * Metric statements, measured on arete1 (ra3.large, 1 node), Hitech March 2026.
  * care.opd_captured_ultimate is a view: a window over joins that read care.master (8.1M rows),
@@ -378,7 +374,7 @@ class StatementContext {
   }
   /** Selected doctor, bound once so a statement never declares an unused parameter. */
   doctor(): string | null {
-    if (!this.filter.doctor) return null;
+    if (!this.filter.doctor || this.filter.doctorKeys) return null;
     this.doctorBind ??= `${this.bind(this.filter.doctor)}::varchar`;
     return this.doctorBind;
   }
@@ -432,13 +428,28 @@ class StatementContext {
   filled(columns: string[], nullable: string[] = []): string {
     return `SELECT k.unit_key,k.period_id,${columns.map((c) => `COALESCE(a.${c},0) ${c}`).join(",")}${nullable.map((c) => `,a.${c}`).join("")} FROM (SELECT DISTINCT s.unit_key,w.period_id FROM scope s CROSS JOIN windows w) k LEFT JOIN a ON a.unit_key=k.unit_key AND a.period_id=k.period_id ORDER BY 1,2`;
   }
-  private selectedDoc(doctor: string): string {
+  /** Per unit, because the same label can be a different spelling, or nobody, in another unit. */
+  private doctorKeysIn(
+    unit: string,
+    key: (spelling: string) => string,
+    field: string,
+  ) {
+    return Object.entries(this.filter.doctorKeys!)
+      .map(
+        ([docUnit, spellings]) =>
+          `(${unit}=LOWER(${this.bind(docUnit)}::varchar) AND ${field} IN (${spellings.map((s) => key(`${this.bind(s)}::varchar`)).join(",")}))`,
+      )
+      .join(" OR ");
+  }
+  private selectedDoc(doctor: string | null): string {
+    if (this.filter.doctorKeys)
+      return `selected_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc FROM care.doc GROUP BY LOWER(TRIM(unit)),REGEXP_REPLACE(TRIM(op_doc),' +',' ') HAVING ${this.doctorKeysIn("LOWER(TRIM(unit))", (s) => s, "MAX(octa_doc)")})`;
     return `selected_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc FROM care.doc GROUP BY LOWER(TRIM(unit)),REGEXP_REPLACE(TRIM(op_doc),' +',' ') HAVING MAX(octa_doc)=${doctor})`;
   }
   /** Doctor scope as LEFT JOIN + IS NOT NULL: Redshift rejects correlated OR EXISTS. */
   doctorScope(field: string): { cte: string; join: string; where: string } {
     const doctor = this.doctor();
-    return doctor
+    return doctor || this.filter.doctorKeys
       ? {
           cte: `${this.selectedDoc(doctor)},`,
           join: `LEFT JOIN selected_doc sd ON sd.doc_unit=s.doc_unit AND sd.op_doc=REGEXP_REPLACE(TRIM(${field}),' +',' ')`,
@@ -455,8 +466,14 @@ class StatementContext {
   leadCohort(withPayor = true): string {
     const doctor = this.doctor();
     const mix = this.filter.casemix;
+    const lower = (value: string) =>
+      `LOWER(REGEXP_REPLACE(TRIM(${value}),' +',' '))`;
     return [
-      doctor ? `c.doctor=${doctor}` : "",
+      this.filter.doctorKeys
+        ? `(${this.doctorKeysIn("s.doc_unit", lower, lower("c.doctor"))})`
+        : doctor
+          ? `c.doctor=${doctor}`
+          : "",
       mix === "Medical" ? "c.admissiontype='MM'" : "",
       mix === "Surgical" ? "c.admissiontype IN ('Surgery','DC')" : "",
       !withPayor || this.filter.payor === "All" ? "" : this.payor(LEAD_PAYOR),
@@ -1539,7 +1556,7 @@ export function createMetricsLoader(source: AggregateSource) {
       if (!unit.master)
         set(
           serviceIds,
-          unavailable("Source not available for this unit", "no-source"),
+          unavailable("Not available for this unit", "no-source"),
         );
       else if (part === "core")
         set(serviceIds, unavailable(LATE_LOADING, "pending"));
@@ -2062,6 +2079,46 @@ export const metricsCredentials = async (signal?: AbortSignal) => {
   credentials = value;
   return value;
 };
+/**
+ * Who a name means, unit by unit, and only ever by exact match. A spelling equal to care.doc octa_doc wins;
+ * otherwise it is the label the page tables show, a doctor's one department_bi value, compared without
+ * case or repeated spaces. Several spellings with one label count as that one row in those tables, so
+ * they count as one doctor here. Anything else matches nobody: a wrong doctor's figures are a privacy bug.
+ */
+export async function resolveDoctor(
+  query: AggregateSource,
+  filter: DataFilter,
+): Promise<{ filter: DataFilter; matched: boolean }> {
+  const values: unknown[] = [];
+  const bind = (value: unknown) => {
+    values.push(value);
+    return `$${values.length}`;
+  };
+  const units = [
+    ...new Set(filter.unitKeys.map((key) => UNIT_BY_KEY.get(key)!.doc)),
+  ];
+  const name = bind(filter.doctor);
+  const rows = await query(
+    `SELECT doc_unit,octa_doc,CASE WHEN octa_doc=${name}::varchar THEN 1 ELSE 0 END exact FROM (SELECT LOWER(TRIM(unit)) doc_unit,octa_doc,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN LOWER(REGEXP_REPLACE(TRIM(MIN(department_bi)),' +',' ')) END lbl FROM care.doc WHERE octa_doc IS NOT NULL AND LOWER(TRIM(unit)) IN (${units.map((u) => `LOWER(${bind(u)}::varchar)`).join(",")}) GROUP BY 1,2) d WHERE octa_doc=${name}::varchar OR lbl=LOWER(REGEXP_REPLACE(TRIM(${name}::varchar),' +',' ')) ORDER BY 1,2`,
+    values,
+  );
+  const keys: Record<string, string[]> = {};
+  for (const unit of new Set(rows.map((r) => String(r.doc_unit)))) {
+    const own = rows.filter((r) => String(r.doc_unit) === unit);
+    const exact = own.filter((r) => Number(r.exact) === 1);
+    keys[unit] = (exact.length ? exact : own).map((r) => String(r.octa_doc));
+  }
+  const all = Object.values(keys).flat();
+  // The name is the spelling everywhere it matched: today's plain statement, and today's cache entry.
+  return {
+    matched: all.length > 0,
+    filter:
+      all.length && all.some((s) => s !== filter.doctor)
+        ? { ...filter, doctorKeys: keys }
+        : filter,
+  };
+}
+
 /** One read from any source: the same run() answers a request, a cache replay and the warmer. */
 export function metricsRead(
   filter: DataFilter,
@@ -2071,14 +2128,16 @@ export function metricsRead(
 ) {
   return async (query: AggregateSource): Promise<MetricsResult> => {
     const leads = withLeadSource(query);
+    const named = filter.doctor ? await resolveDoctor(query, filter) : null;
     const result = await createMetricsLoader(leads.query)(
-      filter,
+      named?.filter ?? filter,
       includePeriods,
       part,
       inputs,
     );
     return {
       ...result,
+      ...(named && !named.matched ? { doctorMatch: "none" as const } : {}),
       leadSource: leads.info,
       ...(inputs
         ? { inputSources: inputSources(inputs, filter.unitKeys)! }

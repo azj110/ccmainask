@@ -881,6 +881,118 @@ export function mountOctaPlatform(
       res.json(await previewAlert(q.rule, deps.now(), hasTime));
     }),
   );
+  // D-41: a saved Conversion view can be shared with its unit. Column choices only, no patient data.
+  const sharedViewsPk = (unitKey: string) => `OCTA#CONVVIEWS#${unitKey}`;
+  const sharedViewSchema = z
+    .object({
+      unitKey: z.string().min(1).max(64),
+      name: z.string().trim().min(1).max(80),
+      hidden: z.array(z.string().min(1).max(100)).max(64),
+    })
+    .strict();
+  app.get(
+    "/api/octa/shared-conv-views",
+    ctx.guarded(async (req, res) => {
+      const w = await who(req, res, { page: "conversion" });
+      if (!w) return;
+      const q = parse(
+        z.object({ unitKey: z.string().min(1).max(64) }).strict(),
+        req.query,
+        res,
+      );
+      if (!q) return;
+      if (!w.profile.unitKeys.includes(q.unitKey)) return forbid(res);
+      const items = await queryAll(sharedViewsPk(q.unitKey), "VIEW#");
+      res.status(200).json({
+        views: items
+          .filter((i) => !i.deletedAt)
+          .map((i) => ({
+            name: i.name,
+            hidden: i.hidden,
+            by: i.by,
+            mine: i.by === w.userId,
+          })),
+      });
+    }),
+  );
+  app.put(
+    "/api/octa/shared-conv-views",
+    body,
+    ctx.guarded(async (req, res) => {
+      const w = await who(req, res, { mutation: true, page: "conversion" });
+      if (!w) return;
+      const input = parse(sharedViewSchema, req.body, res);
+      if (!input) return;
+      if (!w.profile.unitKeys.includes(input.unitKey)) return forbid(res);
+      const sk = `VIEW#${input.name}`;
+      const prior = await deps.db.get(
+        deps.tables.config,
+        sharedViewsPk(input.unitKey),
+        sk,
+      );
+      // Someone else's shared view is theirs to change; an Admin may replace it.
+      if (
+        prior &&
+        !prior.deletedAt &&
+        prior.by !== w.userId &&
+        !w.profile.admin
+      )
+        return forbid(res);
+      await deps.db.transact([
+        {
+          table: deps.tables.config,
+          item: {
+            pk: sharedViewsPk(input.unitKey),
+            sk,
+            name: input.name,
+            hidden: input.hidden,
+            by: w.userId,
+            at: deps.now().toISOString(),
+          },
+        },
+      ]);
+      await audit({
+        actor: w.userId,
+        action: "conversion_view.share",
+        detail: { unitKey: input.unitKey, name: input.name },
+      });
+      res.status(204).send();
+    }),
+  );
+  app.delete(
+    "/api/octa/shared-conv-views",
+    ctx.guarded(async (req, res) => {
+      const w = await who(req, res, { mutation: true, page: "conversion" });
+      if (!w) return;
+      const q = parse(
+        z
+          .object({
+            unitKey: z.string().min(1).max(64),
+            name: z.string().trim().min(1).max(80),
+          })
+          .strict(),
+        req.query,
+        res,
+      );
+      if (!q) return;
+      if (!w.profile.unitKeys.includes(q.unitKey)) return forbid(res);
+      const sk = `VIEW#${q.name}`;
+      const prior = await deps.db.get(
+        deps.tables.config,
+        sharedViewsPk(q.unitKey),
+        sk,
+      );
+      if (prior && prior.by !== w.userId && !w.profile.admin)
+        return forbid(res);
+      await deps.db.delete(deps.tables.config, sharedViewsPk(q.unitKey), sk);
+      await audit({
+        actor: w.userId,
+        action: "conversion_view.unshare",
+        detail: { unitKey: q.unitKey, name: q.name },
+      });
+      res.status(204).send();
+    }),
+  );
   app.get(
     "/api/octa/settings/:key/history",
     ctx.guarded(async (req, res) => {

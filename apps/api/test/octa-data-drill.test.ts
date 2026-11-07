@@ -15,7 +15,11 @@ vi.mock("pg", () => ({
   default: {
     Client: class {
       connect = db.connect;
-      query = db.query;
+      // The list's catalog check: no summary here, so it reads the live view with one statement.
+      query = (q: { text: string }) =>
+        /pg_class|pg_attribute/.test(q.text)
+          ? Promise.resolve({ rows: [] })
+          : db.query(q);
       end = db.end;
     },
   },

@@ -10,6 +10,7 @@ import {
 } from "./saved-inputs.js";
 import { UNIT_BY_KEY, UNITS } from "../units.js";
 import { capturedImport, LEAD_DOC_SELECT, payorIs } from "./cohort.js";
+import { serviceCoverage } from "./saved-inputs.js";
 import { withLeadSource } from "./lead-source.js";
 import type { AggregateSource, DataFilter } from "./engine.js";
 
@@ -59,6 +60,16 @@ export type CardFilter = {
   doctor?: string;
   coordinator?: string;
   slm?: string;
+  /** The Pipeline page's Lead age and Challenge filters. */
+  age?: string;
+  challenge?: string;
+};
+/** The Pipeline page's age filter, in the bands the grouped read holds. */
+export const PIPELINE_AGE_BANDS: Record<string, readonly string[]> = {
+  "0–14 days": ["0-13", "14"],
+  "15–30 days": ["15-30"],
+  "31–60 days": ["31-60"],
+  "61–89 days": ["61-89"],
 };
 const round1 = (n: number | null) =>
   n === null ? null : Math.round(n * 10) / 10;
@@ -66,7 +77,10 @@ const matches = (row: Row, filter: CardFilter) =>
   (!filter.department || text(row, "department") === filter.department) &&
   (!filter.doctor || text(row, "doctor") === filter.doctor) &&
   (!filter.coordinator || text(row, "coordinator") === filter.coordinator) &&
-  (!filter.slm || text(row, "slm") === filter.slm);
+  (!filter.slm || text(row, "slm") === filter.slm) &&
+  (!filter.age ||
+    !!PIPELINE_AGE_BANDS[filter.age]?.includes(text(row, "band"))) &&
+  (!filter.challenge || text(row, "challenge") === filter.challenge);
 /** No rows match: a real zero for counts, nothing to divide for rates. */
 const total = (rows: Row[], key: string): number | null =>
   rows.length ? sum(rows, key) : 0;
@@ -95,7 +109,7 @@ const sum = (rows: Row[], key: string): number | null =>
     ? rows.reduce((n, r) => n + num(r, key)!, 0)
     : null;
 
-const FAILED = "Source not available";
+const FAILED = "Not available";
 const BAD_LOST =
   "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
 const lostLead = (p = "") =>
@@ -252,11 +266,11 @@ function slmSql(filter: DataFilter) {
 // Advice flags only: PS item 5 keeps billing-window conversion in the engine,
 // so per-doctor conversion here is left null rather than read from CRM flags.
 const SERVICE_FLAGS = [
-  ["ct", "ctscan"],
-  ["mri", "mri"],
-  ["pet", "petct"],
-  ["pharm", "pharmacy"],
-  ["lab", "lab"],
+  ["ct", "ctscan", "ct"],
+  ["mri", "mri", "mri"],
+  ["pet", "petct", "pet"],
+  ["pharm", "pharmacy", "pharmacy"],
+  ["lab", "lab", "lab"],
 ] as const;
 function serviceSql(filter: DataFilter) {
   const values: unknown[] = [];
@@ -276,6 +290,38 @@ function procedureSql(filter: DataFilter) {
   return {
     values,
     sql: `${ctes} SELECT TRIM(servicename) service,COUNT(*) leads FROM leads WHERE admission=1 AND NULLIF(TRIM(servicename),'') IS NOT NULL AND cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 5`,
+  };
+}
+
+/**
+ * A service funnel's last stage, row for row what its list holds: leads advised for the service with a
+ * bill for it inside the saved window. A unit with no billing feed can't show one, so base counts only
+ * the advised leads of units that can, and the stage's share is of those.
+ */
+function serviceFulfilledSql(filter: DataFilter, inputs?: SavedInputs) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const family = (key: string) => UNIT_BY_KEY.get(key)!.conversionInto ?? key;
+  const covered = serviceCoverage(
+    filter.unitKeys.flatMap((key) => {
+      const master = UNIT_BY_KEY.get(key)!.master;
+      return master ? [{ unitKey: family(key), master }] : [];
+    }),
+    inputs,
+    filter,
+    bind,
+  );
+  const units = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      return `SELECT LOWER(${bind(unit.captured)}::varchar) loc,${bind(family(key))}::varchar unit_key,${unit.master ? 1 : 0} billed`;
+    })
+    .join(" UNION ALL ");
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  return {
+    values,
+    sql: `${ctes} SELECT ${SERVICE_FLAGS.map(([id, flag, name]) => `SUM(CASE WHEN l."${flag}"=1 AND v.${name}=1 THEN 1 ELSE 0 END) ${id},SUM(CASE WHEN l."${flag}"=1 AND u.billed=1 THEN 1 ELSE 0 END) ${id}_base`).join(",")} FROM leads l JOIN (${units}) u ON u.loc=LOWER(TRIM(l.location)) LEFT JOIN (${covered}) v ON v.unit_key=u.unit_key AND v.r=TRIM(l.uhid::varchar) AND v.dt=l.cons_date::date WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date`,
   };
 }
 
@@ -729,28 +775,32 @@ export function createSectionLoader(source: AggregateSource) {
     if (section === "advised") {
       const rows = await read(serviceSql(filter));
       const procedures = await read(procedureSql(filter));
+      const fulfilled = rows
+        ? ((await read(serviceFulfilledSql(filter, inputs)))?.[0] ?? null)
+        : null;
       const detail: Record<string, unknown> = {};
       if (rows) {
         const captured = sum(rows, "captured");
-        const row = (id: string, label: string, fulfilled: string | null) => {
+        const row = (
+          id: string,
+          label: string,
+          done: string | null,
+          stage: { fulfilled: number | null; fulfilledBase?: number | null },
+        ) => {
           const advised = sum(rows, id);
           const share = pct(advised, captured);
           detail[id] = {
             fulfilledLabel: label,
-            funnel: {
-              captured,
-              advised,
-              fulfilled: fulfilled ? sum(rows, fulfilled) : null,
-            },
+            funnel: { captured, advised, ...stage },
             deptDoc: rows.map((r) => [
               text(r, "department"),
               text(r, "doctor"),
               num(r, "captured"),
               num(r, id),
               pct(num(r, id), num(r, "captured")),
-              fulfilled ? pct(num(r, fulfilled), num(r, id)) : null,
+              done ? pct(num(r, done), num(r, id)) : null,
               null,
-              fulfilled ? num(r, fulfilled) : null,
+              done ? num(r, done) : null,
             ]),
             breakup: {
               title: "Advised share of captured",
@@ -766,8 +816,14 @@ export function createSectionLoader(source: AggregateSource) {
             status: "available",
           };
         };
-        row("opip", "Admitted", "admitted");
-        for (const [id] of SERVICE_FLAGS) row(id, "Billed", null);
+        row("opip", "Admitted", "admitted", {
+          fulfilled: sum(rows, "admitted"),
+        });
+        for (const [id] of SERVICE_FLAGS)
+          row(id, "Billed", null, {
+            fulfilled: fulfilled ? num(fulfilled, id) : null,
+            fulfilledBase: fulfilled ? num(fulfilled, `${id}_base`) : null,
+          });
         available.push("advisedDetail");
       } else unavailable.advisedDetail = FAILED;
       if (procedures && rows) {
@@ -838,8 +894,34 @@ export function createSectionLoader(source: AggregateSource) {
         unavailable.pipelineAssignments = unavailable.pipelineEstimates =
           FAILED;
       if (cardFilter) {
-        const open = pipelineCards(cube, cardFilter);
-        cards = { leads: open.pipeline, valueL: open.pipelineValueL };
+        // A selected department or doctor reads all its rows; otherwise the page's own cohort.
+        const labelled = !!(cardFilter.department || cardFilter.doctor);
+        const kept = cube?.filter(
+          (r) =>
+            matches(r, cardFilter) && (labelled || num(r, "on_page") === 1),
+        );
+        const open = pipelineCards(kept ?? null, {});
+        const leads = open.pipeline;
+        const band = (...names: string[]) =>
+          kept
+            ? (sum(
+                kept.filter((r) => names.includes(text(r, "band"))),
+                "leads",
+              ) ?? 0)
+            : null;
+        const stale = band("14", "15-30", "31-60", "61-89");
+        const yes = kept ? (sum(kept, "estimate_yes") ?? 0) : null;
+        const days = kept ? (sum(kept, "age_days") ?? 0) : null;
+        cards = {
+          leads,
+          valueL: open.pipelineValueL,
+          avgAge: days === null || !leads ? null : round1(days / leads),
+          stale,
+          stalePct: pct(stale, leads),
+          over1mo: band("31-60", "61-89"),
+          estimateYes: yes,
+          estimateNo: yes === null || leads === null ? null : leads - yes,
+        };
       }
       if (cube) {
         pipeline.challenges = [...by(cube, "challenge")]
@@ -874,8 +956,8 @@ export function createSectionLoader(source: AggregateSource) {
           lost,
           lostPct: round1(pct(lost, advised)),
           pipe: total(kept, "pipeline"),
-          // An as-on-today snapshot over a dated cohort: no share, as on the page's own card.
-          pipePct: null,
+          // Today's open leads over the window's advised, as v21 shows it; the heading says as on today.
+          pipePct: round1(pct(total(kept, "pipeline"), advised)),
           pipeVal: open.pipelineValueL,
         };
       }
@@ -892,7 +974,7 @@ export function createSectionLoader(source: AggregateSource) {
               sum(group, "lost"),
               pct(sum(group, "lost"), sum(group, "advised")),
               sum(group, "pipeline"),
-              null,
+              pct(sum(group, "pipeline"), sum(group, "advised")),
               null,
             ]),
             // The rows the page filters narrow and each SLM row expands to.
@@ -914,7 +996,7 @@ export function createSectionLoader(source: AggregateSource) {
               lost: slmTotal("lost"),
               lostPct: pct(slmTotal("lost"), slmTotal("advised")),
               pipe: slmTotal("pipeline"),
-              pipePct: null,
+              pipePct: pct(slmTotal("pipeline"), slmTotal("advised")),
               rxCap: null,
             },
           },

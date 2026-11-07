@@ -1329,15 +1329,15 @@ describe("page filters on a section", () => {
   });
   it("pipeline, conversion and SLM tiles narrow by their own filters; no match is a zero", async () => {
     const pipeline = await get(`section/pipeline?${q}&slm=S`);
-    expect(pipeline.body.cards).toEqual({ leads: 6, valueL: 3.5 });
+    expect(pipeline.body.cards).toMatchObject({ leads: 6, valueL: 3.5 });
     const none = await get(`section/pipeline?${q}&slm=Nobody`);
-    expect(none.body.cards).toEqual({ leads: 0, valueL: null });
+    expect(none.body.cards).toMatchObject({ leads: 0, valueL: null });
     const slm = await get(`section/slm?${q}&slm=S`);
     expect(slm.body.cards).toMatchObject({
       captured: 9,
       won: 2,
       pipe: 3,
-      pipePct: null,
+      pipePct: 60,
       pipeVal: 3.5,
     });
     const conversion = await get(

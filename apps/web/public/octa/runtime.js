@@ -455,7 +455,7 @@
       result = {
         patch: {},
         available: [],
-        unavailable: { ["section:" + view]: "Source not available" },
+        unavailable: { ["section:" + view]: "Not available" },
       };
     }
     // The fuller payload may have replaced p while this read was in flight; it
@@ -470,7 +470,7 @@
       });
     // Reasons a read can recover from, not a target nobody has approved.
     if (
-      Object.values(result.unavailable || {}).includes("Source not available")
+      Object.values(result.unavailable || {}).includes("Not available")
     ) {
       // Stays marked until Retry: this page's own render would otherwise ask again at once.
       problem(
@@ -1072,6 +1072,9 @@
     },
   };
   const LIST_ADDED_KEYS = [
+    "capturedSource",
+    "converted",
+    "pageCohort",
     "payorName",
     "admissionType",
     "estimateGiven",
@@ -1138,6 +1141,10 @@
     const chosen = canAct ? tile("Selected") : null;
     if (chosen) chosen.textContent = "0";
     const unpricedNote = element("div", "", d, { className: "m-sub" });
+    const listStamp = element("div", "", d, {
+      className: "m-sub",
+      id: "octa-list-stamp",
+    });
     const preset = presetLabel(scope);
     if (preset) {
       const chip = element("div", null, d, { className: "preset-chip" });
@@ -1224,12 +1231,10 @@
       return select;
     };
     // Under All units the list can narrow to one, which is also what its Email needs.
-    const unitSelect =
-      !filterQuery(filters).has("unit") && me.units.length > 1
-        ? selectFilter("unit", "Unit", null, "unit", (value) => {
-            filters.unit = value || baseUnit;
-          })
-        : null;
+    if (!filterQuery(filters).has("unit") && me.units.length > 1)
+      selectFilter("unit", "Unit", null, "unit", (value) => {
+        filters.unit = value || baseUnit;
+      });
     (LIST_FILTERS[kind] ?? []).forEach((key) => {
       const spec = FILTER[key];
       // A patient's doctor is bound by sign-in; a tile's preset shows in its chip.
@@ -1285,13 +1290,14 @@
         : null);
     let emailButton;
     let downloadButton;
+    let emailUnitForm;
     const syncChosen = () => {
       if (chosen) chosen.textContent = String(selectionCount());
-      if (emailButton && !send)
+      if (emailButton)
         emailButton.textContent =
           allTicked || ticked.size
             ? "Email selected (" + selectionCount() + ")"
-            : "Email";
+            : (send?.label ?? "Email");
     };
     const setActionsReady = (ready) => {
       [emailButton, downloadButton].forEach((button) => {
@@ -1334,24 +1340,44 @@
             exportStatus.textContent = "Select at least one lead to send.";
             return;
           }
-          const unit = emailUnit();
-          if (!unit) {
-            exportStatus.textContent =
-              "This list covers more than one unit. Choose a Unit above, then email it.";
-            unitSelect?.focus?.();
-            return;
-          }
           const chosenFields = selectionFields();
-          return composeAction(send?.action ?? (kind === "lost" ? "lostList" : "rowEmail"), {
-            kind,
-            unit,
-            scope: { ...filters, unit },
-            ...(send?.rowRecipient ? { rowRecipient: send.rowRecipient } : {}),
-            ...chosenFields,
-          }).catch((e) => {
-            exportStatus.textContent = plainWhy(e);
-            fail(e);
-          });
+          const composeFor = (unit) =>
+            composeAction(send?.action ?? (kind === "lost" ? "lostList" : "rowEmail"), {
+              kind,
+              unit,
+              scope: { ...filters, unit },
+              ...(send?.rowRecipient ? { rowRecipient: send.rowRecipient } : {}),
+              ...chosenFields,
+            }).catch((e) => {
+              exportStatus.textContent = plainWhy(e);
+              fail(e);
+            });
+          const unit = emailUnit();
+          if (unit) return composeFor(unit);
+          // An email is written for one unit. The list's own units are the choice.
+          const held = summary?.options?.unit?.length
+            ? summary.options.unit
+            : [...new Set(seenRows.map((row) => row.unitKey))];
+          emailUnitForm?.remove?.();
+          const form = element("form", null, bar);
+          emailUnitForm = form;
+          const shell = element("label", "An email goes to one unit: ", form);
+          const pick = element("select", null, shell);
+          pick.setAttribute("aria-label", "Unit for this email");
+          held.forEach((key) =>
+            element(
+              "option",
+              me.units.find((u) => u.key === key)?.label ?? key,
+              pick,
+              { value: key },
+            ),
+          );
+          element("button", "Continue", form, { type: "submit" });
+          form.onsubmit = (event) => {
+            event.preventDefault();
+            filters.unit = pick.value;
+            return composeFor(pick.value);
+          };
         },
       });
       downloadButton = element("button", "Download Excel", bar, {
@@ -1461,6 +1487,8 @@
             query({ view: "summary" }),
         );
         if (mine !== generation) return;
+        if (r?.leadSource)
+          listStamp.textContent = window.octaLeadStamp?.(r.leadSource) || "";
         if (r?.summary) {
           summary = r.summary;
           fills.forEach((fill) => fill(r.options));
@@ -1524,6 +1552,8 @@
         )
           throw new Error(LIST_READ_FAILED);
         setActionsReady(true);
+        if (r.leadSource)
+          listStamp.textContent = window.octaLeadStamp?.(r.leadSource) || "";
         if (r.status === "partial")
           exportStatus.textContent =
             "Some patient details are not available for this list.";
@@ -1789,6 +1819,14 @@
       const shownName = r.name || me.profile.doctorName;
       secTitle(shownName + (single ? " · " + r.units[0].name : ""));
       if (!Array.isArray(r.units)) throw new Error("Doctor data unavailable");
+      if (r.status === "no_match") {
+        element(
+          "p",
+          "No doctor goes by this name in your units. Check the spelling, or open the doctor from a page table.",
+          v,
+        );
+        return;
+      }
       if (r.status === "source_unavailable")
         element(
           "p",
@@ -2735,6 +2773,8 @@
                 unit: item.unitKey,
               });
               await OCTA_RENDER(p, { view: "reports" });
+              if (Array.isArray(item.definition?.columns))
+                OCTA_RENDER.restoreCustomColumns?.(item.definition.columns);
               d.close();
             } catch (e) {
               message.textContent = e.message;
@@ -3147,6 +3187,19 @@
     reports,
     // A page filter on Conversion or SLM recounts from another page's table.
     loadSection: (view) => loadOtherSection(view),
+    userId: () => window.OCTA_PRINCIPAL?.userId ?? null,
+    // PRD:419: the tiles under a page filter, counted by the server.
+    sectionCards: async (view, pageFilter) => {
+      const selected = window.OCTA_RENDER.filters();
+      const q = filterQuery({
+        ...selected,
+        casemix: ["conversion", "advised", "pipeline", "slm"].includes(view)
+          ? selected.casemix
+          : "All",
+      });
+      Object.entries(pageFilter).forEach(([key, value]) => q.set(key, value));
+      return (await request(api + "/section/" + view + "?" + q)).cards ?? null;
+    },
   };
   let staffRequest = 0;
   async function staffDirectory() {

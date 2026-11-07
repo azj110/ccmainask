@@ -41,7 +41,11 @@ vi.mock("../src/redshift.js", () => ({
 }));
 vi.mock("../src/redshift-source.js", async (original) => ({
   ...(await original<typeof import("../src/redshift-source.js")>()),
-  withRedshift: (work: (q: unknown) => unknown) => work(fixture.source),
+  // The list's catalog check: no summary here, so it reads the live view with one statement.
+  withRedshift: (work: (q: unknown) => unknown) =>
+    work((sql: string, values: unknown[]) =>
+      /pg_class|pg_attribute/.test(sql) ? [] : fixture.source(sql, values),
+    ),
 }));
 vi.mock("../src/octa/platform-routes.js", () => ({
   audit: fixture.audit,

@@ -8,14 +8,21 @@ describe("Command Center sections (PRD D.1)", () => {
     const html = node("view-command").innerHTML as string;
     const at = [
       'class="kgrid kgrid-4"',
-      // v21 order: cards, month-on-month, focus. PRD-only blocks keep their PRD order between.
+      // Owner decision 2026-11-07: v21's order, then the PRD-only blocks in PRD order, each closed under an expander.
       'class="cmd-mom-wrap"',
-      'id="pri-queue"',
-      'id="cmd-insights"',
-      'id="cmd-diag"',
-      'id="cmd-compliance-visual"',
-      'id="insight-grid"',
       'id="cmd-focus"',
+      'id="cmdx-priorities"',
+      'id="pri-queue"',
+      'id="cmdx-insights"',
+      'id="cmd-insights"',
+      'id="cmdx-diagnostics"',
+      'id="cmd-diag"',
+      'id="cmdx-compliance"',
+      'id="cmd-compliance-visual"',
+      'id="cmdx-capacity"',
+      'id="insight-grid"',
+      'id="cmdx-doctors"',
+      'id="cmd-problem-doctors"',
     ].map((mark) => {
       const position = html.indexOf(mark);
       expect(position, mark).toBeGreaterThan(-1);

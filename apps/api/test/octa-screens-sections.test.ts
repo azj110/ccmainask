@@ -255,10 +255,10 @@ describe("SLM, Reports and Advised", () => {
     const r = await load("slm", filter);
     const s = (r.patch.db as { slm: Record<string, unknown> }).slm;
     expect(s.report).toEqual([
-      ["Synthetic SLM", 80, 10, 5, 50, 2, 20, 4, null, null],
+      ["Synthetic SLM", 80, 10, 5, 50, 2, 20, 4, 40, null],
     ]);
     expect(s).toMatchObject({
-      reportTotal: { advised: 10, won: 5, wonPct: 50, pipe: 4, pipePct: null },
+      reportTotal: { advised: 10, won: 5, wonPct: 50, pipe: 4, pipePct: 40 },
     });
     expect(s).not.toHaveProperty("callCoverage");
   });
@@ -303,6 +303,7 @@ describe("SLM, Reports and Advised", () => {
       captured: 100,
       advised: 20,
       fulfilled: null,
+      fulfilledBase: null,
     });
     expect((detail.ct!.deptDoc as unknown[][])[0]).toEqual([
       "Cardiology",
@@ -344,7 +345,7 @@ describe("one failed query blanks only its own tables (item 8)", () => {
       expect.arrayContaining(["complianceDepartments", "emrOctaSplit"]),
     );
     expect(r.unavailable).toMatchObject({
-      coordinators: "Source not available",
+      coordinators: "Not available",
     });
     expect(
       (r.patch.db as { compliance: Record<string, unknown> }).compliance,
@@ -356,7 +357,7 @@ describe("one failed query blanks only its own tables (item 8)", () => {
       filter,
     );
     expect(a.unavailable).toEqual({
-      pipelineChallenges: "Source not available",
+      pipelineChallenges: "Not available",
     });
     const b = await loader(
       (sql) =>

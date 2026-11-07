@@ -18,10 +18,17 @@ import {
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import type { AggregateSource } from "./engine.js";
+import { withLeadSource, type LeadSource } from "./lead-source.js";
+import {
+  savedInputs,
+  serviceCoverage,
+  type SavedInputs,
+} from "./saved-inputs.js";
 import {
   admissionTypeSchema,
   adviceFlagSchema,
   ageSubsetSchema,
+  capturedSourceSchema,
   CAPTURED_LIST_KINDS,
   challengeSchema,
   departmentSchema,
@@ -125,6 +132,8 @@ export type DrillResult = {
   hasMore: boolean;
   status: string;
   reason?: string;
+  /** Which copy these rows came from and how fresh it is, worded on screen as the cards' stamp is. */
+  leadSource?: LeadSource;
 };
 const BAD_LOST =
   "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
@@ -153,6 +162,14 @@ const ADVICE_COLUMNS: Record<string, string> = {
 };
 /** Funnel lists: the captured table, with the same cohort as the cards they drill from. */
 const FUNNEL_LISTS: readonly string[] = ["captured", "advised", "admitted"];
+/** A bill matches advice by service name; these are the advice filter's names for the same services. */
+const COVERAGE_SERVICE: Record<string, string> = {
+  ct: "ct",
+  mri: "mri",
+  pet: "pet",
+  pharm: "pharmacy",
+  lab: "lab",
+};
 
 function validate(
   filter: DrillFilter,
@@ -197,6 +214,9 @@ function validate(
           "listDepartment",
           "listStatus",
           "listSource",
+          "capturedSource",
+          "converted",
+          "pageCohort",
           "uhids",
           "exceptUhids",
           "sortBy",
@@ -218,6 +238,8 @@ function validate(
       !labelSchema.safeParse(filter.listStatus).success) ||
     (filter.listSource !== undefined &&
       !labelSchema.safeParse(filter.listSource).success) ||
+    (filter.capturedSource !== undefined &&
+      !capturedSourceSchema.safeParse(filter.capturedSource).success) ||
     ((filter.uhids !== undefined || filter.exceptUhids !== undefined) &&
       (!patientDetail ||
         (filter.uhids !== undefined &&
@@ -353,7 +375,14 @@ export function createExportLoader(
       sources,
     );
 }
-export const loadExport = createExportLoader(drillSource);
+export const loadExport = (
+  filter: DrillFilter,
+  kind: string,
+  patientDetail: boolean,
+) =>
+  fromListSource(kind, (source) =>
+    createExportLoader(source)(filter, kind, patientDetail),
+  );
 
 /** The list's FROM and WHERE, one text for its rows and its tiles, so the two can't disagree. */
 function listStatement(
@@ -362,6 +391,7 @@ function listStatement(
   patientDetail: boolean,
   mapped: ListSource | null | undefined,
   forSummary: boolean,
+  inputs?: SavedInputs,
 ) {
   const values: unknown[] = [];
   const bind = (value: unknown) => {
@@ -377,6 +407,7 @@ function listStatement(
   const funnel = FUNNEL_LISTS.includes(kind);
   const labelled =
     filter.deptLabel !== undefined || filter.doctorLabel !== undefined;
+  const anyDoctor = labelled || filter.pageCohort === "all";
   // The summary's page filter, so rows reconcile with the counts: Lost uses the 11-specialty filter,
   // the pipeline also needs department_bi. A selected doctor bypasses it, as in the engine.
   const literal = (text: string) => `'${text.replace(/'/g, "''")}'`;
@@ -460,16 +491,16 @@ function listStatement(
   const population = mapped
     ? mapped.population
     : open
-    ? 'c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0'
-    : kind === "captured"
-      ? "1=1"
-      : kind === "advised"
-        ? filter.adviceFlag
-          ? `c."${ADVICE_COLUMNS[filter.adviceFlag]}"=1`
-          : "c.admission=1"
-        : kind === "admitted"
-          ? 'c.admission=1 AND c."admission converted"=1'
-          : `c.admission=1 AND c."admission converted"=0 AND c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN (${BAD_LOST})`;
+      ? 'c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0'
+      : kind === "captured"
+        ? "1=1"
+        : kind === "advised"
+          ? filter.adviceFlag
+            ? `c."${ADVICE_COLUMNS[filter.adviceFlag]}"=1`
+            : "c.admission=1"
+          : kind === "admitted"
+            ? 'c.admission=1 AND c."admission converted"=1'
+            : `c.admission=1 AND c."admission converted"=0 AND c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN (${BAD_LOST})`;
   const labels =
     (filter.deptLabel === undefined
       ? ""
@@ -514,6 +545,9 @@ function listStatement(
     (filter.listSource === undefined || !mapped?.source
       ? ""
       : ` AND ${mapped.source}=${bind(filter.listSource)}::varchar`) +
+    (filter.capturedSource === undefined
+      ? ""
+      : ` AND c."captured by" IS ${filter.capturedSource === "EMR" ? "NULL" : "NOT NULL"}`) +
     (filter.uhids === undefined
       ? ""
       : ` AND TRIM(c.uhid::varchar) IN (${filter.uhids.map((u) => bind(u) + "::varchar").join(",")})`) +
@@ -525,11 +559,25 @@ function listStatement(
   const ofAdvised = forSummary && kind === "lost" && !mapped;
   const where = `${dates}${age}${department}${challenge}${payor}${labels}${slm}${service}${listed}${ofAdvised ? "" : reasonFilter} AND ${ofAdvised ? "c.admission=1" : population}`;
   const inList = ofAdvised ? `${population}${reasonFilter}` : "1=1";
+  // A service funnel's last stage: the same bills and saved windows as the service figures.
+  const coverage =
+    filter.converted === undefined
+      ? ""
+      : `
+      JOIN (${serviceCoverage(
+        filter.unitKeys.flatMap((key) => {
+          const master = UNIT_BY_KEY.get(key)!.master;
+          return master ? [{ unitKey: unitKey(key), master }] : [];
+        }),
+        inputs,
+        filter,
+        bind,
+      )}) cv ON cv.unit_key=pu.unit_key AND cv.r=TRIM(c.uhid::varchar) AND cv.dt=c.cons_date::date AND cv.${COVERAGE_SERVICE[filter.adviceFlag!]}=1`;
   // estimate is the numeric column PBI reads for 'Estimate Status'; estimate_payors
   // is PBI's Pipeline_payors with blanks shown as Not Marked (opd_captured.tmdl:767,1112).
   const scope = `FROM ${mapped?.relation ?? "care.opd_captured_ultimate c"}
       JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))
-      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${labelJoin}${visitPayor}${
+      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${labelJoin}${visitPayor}${coverage}${
         forSummary
           ? `
       LEFT JOIN (${LEAD_PRICE_DOC_SELECT}) price_doc ON price_doc.doc_unit=pu.doc_unit AND price_doc.k=LOWER(c.doctor)
@@ -537,7 +585,7 @@ function listStatement(
           : ""
       }
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
-      AND (${doctor}::varchar IS NOT NULL OR ${labelled ? "1=1" : page})
+      AND (${doctor}::varchar IS NOT NULL OR ${anyDoctor ? "1=1" : page})
       AND ${capturedImport("c.")}
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
@@ -585,8 +633,14 @@ async function readRows(
   });
   const mapped = sources[kind];
   if (UNVERIFIED[kind] && !mapped) return unavailable(UNVERIFIED[kind]);
+  let inputs: SavedInputs | undefined;
+  try {
+    if (filter.converted) inputs = await savedInputs(filter.unitKeys);
+  } catch {
+    return unavailable("Drill source unavailable");
+  }
   const { values, bind, scope, reason, bucket, status, identified } =
-    listStatement(filter, kind, patientDetail, mapped, false);
+    listStatement(filter, kind, patientDetail, mapped, false, inputs);
   const extras = LIST_EXTRA_COLUMNS[kind] ?? [];
   const extraSelect = extras
     .map(({ key }) => `, ${mapped?.extra[key] ?? "NULL::varchar"} AS "${key}"`)
@@ -672,9 +726,30 @@ const LIST_FACETS: Record<string, readonly string[]> = {
   pipeline: ["unit", "department", "doctor", "payor", "estimate", "challenge"],
   olderOpen: ["unit", "department", "doctor", "payor", "estimate", "challenge"],
   lost: ["unit", "department", "doctor", "payor", "admissionType", "reason"],
-  captured: ["unit", "department", "doctor", "payor", "admissionType", "estimate"],
-  advised: ["unit", "department", "doctor", "payor", "admissionType", "estimate"],
-  admitted: ["unit", "department", "doctor", "payor", "admissionType", "estimate"],
+  captured: [
+    "unit",
+    "department",
+    "doctor",
+    "payor",
+    "admissionType",
+    "estimate",
+  ],
+  advised: [
+    "unit",
+    "department",
+    "doctor",
+    "payor",
+    "admissionType",
+    "estimate",
+  ],
+  admitted: [
+    "unit",
+    "department",
+    "doctor",
+    "payor",
+    "admissionType",
+    "estimate",
+  ],
   recon: ["unit", "department", "doctor", "status", "source"],
   neverCalled: ["unit", "payor"],
   calls: ["unit", "department", "doctor", "slm", "status"],
@@ -708,12 +783,23 @@ export function createListSummaryLoader(
     const mapped = sources[kind];
     if (UNVERIFIED[kind] && !mapped)
       return { ...base, status: "unavailable", reason: UNVERIFIED[kind] };
+    let inputs: SavedInputs | undefined;
+    try {
+      if (filter.converted) inputs = await savedInputs(filter.unitKeys);
+    } catch {
+      return {
+        ...base,
+        status: "unavailable",
+        reason: "Drill source unavailable",
+      };
+    }
     const { values, bind, scope, inList } = listStatement(
       filter,
       kind,
       patientDetail,
       mapped,
       true,
+      inputs,
     );
     const EXPRESSIONS: Record<string, string> = {
       unit: "pu.own_key",
@@ -734,7 +820,9 @@ export function createListSummaryLoader(
     const flag = `CASE WHEN ${inList} THEN 1 ELSE 0 END`;
     const sql = `SELECT ${flag} in_list,${facets
       .map((f) => `CASE WHEN ${inList} THEN ${EXPRESSIONS[f]} END facet_${f}`)
-      .join(",")},COUNT(*) n,SUM(ar.price) priced_value,COUNT(ar.price) priced,SUM(CASE WHEN current_date-c.cons_date::date>=14 THEN 1 ELSE 0 END) aged14
+      .join(
+        ",",
+      )},COUNT(*) n,SUM(ar.price) priced_value,COUNT(ar.price) priced,SUM(CASE WHEN current_date-c.cons_date::date>=14 THEN 1 ELSE 0 END) aged14
       ${scope}
       GROUP BY ${[0, ...facets].map((_, i) => i + 1).join(",")}
       LIMIT ${bind(SUMMARY_MAX_GROUPS + 1)}`;
@@ -799,8 +887,36 @@ export function createListSummaryLoader(
   };
 }
 
-const readDrill = createDrillLoader(drillSource);
-const readSummary = createListSummaryLoader(drillSource);
+/**
+ * A list's reads share one connection and read the hourly summary once it carries their columns, so a
+ * list reads the same copy as its card. Patient rows reach the source and the caller, and nothing between:
+ * this path never touches the figure cache. A list with no source opens no connection at all.
+ */
+async function fromListSource<R extends SourceRows | DrillResult>(
+  kind: string,
+  read: (source: AggregateSource) => Promise<R>,
+): Promise<R> {
+  if (UNVERIFIED[kind] && !LIST_SOURCES[kind]) return read(drillSource);
+  const work = exportWork.getStore();
+  try {
+    return await withRequestWork(
+      work?.deadline ?? Date.now() + 12000,
+      () =>
+        withRedshift(async (query) => {
+          const list = withLeadSource(query, { needsListColumns: true });
+          const result = await read(list.query);
+          return { ...result, leadSource: list.info };
+        }),
+      work?.signal,
+    );
+  } catch {
+    return {
+      rows: [],
+      status: "unavailable",
+      reason: "Drill source unavailable",
+    } as unknown as R;
+  }
+}
 /** Lazy source: imports and unsupported requests never fetch credentials or touch Redshift. */
 export const loadDrill = (
   filter: DrillFilter,
@@ -817,9 +933,31 @@ export const loadDrill = (
     ...(list?.sortBy ? { sortBy: list.sortBy } : {}),
     ...(list?.sortDir ? { sortDir: list.sortDir } : {}),
   };
-  return list?.view === "summary"
-    ? readSummary(narrowed, kind, patientDetail)
-    : readDrill(narrowed, kind, page, pageSize, patientDetail);
+  // A bad request is refused before any connection.
+  if (
+    !Number.isSafeInteger(page) ||
+    page < 1 ||
+    !Number.isSafeInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 500
+  )
+    return Promise.reject(new Error("Invalid drill request"));
+  try {
+    validate(narrowed, kind, patientDetail);
+  } catch (error) {
+    return Promise.reject(error as Error);
+  }
+  return fromListSource(kind, (source) =>
+    list?.view === "summary"
+      ? createListSummaryLoader(source)(narrowed, kind, patientDetail)
+      : createDrillLoader(source)(
+          narrowed,
+          kind,
+          page,
+          pageSize,
+          patientDetail,
+        ),
+  );
 };
 
 export async function drillSource(sql: string, params: unknown[]) {

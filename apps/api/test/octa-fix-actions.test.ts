@@ -1204,6 +1204,19 @@ const bootWith = (mutate: (p: never) => void, octa = {}) => {
 };
 const html = (ui: ReturnType<typeof bootWith>, id: string) =>
   String(ui.node(id).innerHTML);
+/** A page filter's tiles are the server's: the page shows what this read answers and sums nothing. */
+const withTiles = async (
+  mutate: unknown,
+  view: string,
+  filter: Record<string, string>,
+  tiles: Record<string, unknown>,
+) => {
+  const ui = bootWith(mutate as never, { sectionCards: async () => tiles });
+  setFilter(ui, view, filter);
+  ui.run(`${view === "pipeline" ? "pipeline" : view}View()`);
+  await new Promise((resolve) => setImmediate(resolve));
+  return ui;
+};
 const setFilter = (
   ui: ReturnType<typeof bootWith>,
   view: string,
@@ -1219,9 +1232,12 @@ describe("#11 Compliance filters recount the page", () => {
     [{ "cf-doctor": "Dr A" }, 150, 100, "66.7"],
     [{ "cf-coord": "Ravi" }, 150, 40, "26.7"],
     [{ "cf-coord": "Asha" }, 250, 90, "36"],
-  ])("%j", (filter, billed, captured, rate) => {
-    const ui = bootWith(compliancePayload as never);
-    setFilter(ui, "compliance", filter);
+  ])("%j", async (filter, billed, captured, rate) => {
+    const ui = await withTiles(compliancePayload, "compliance", filter, {
+      billed,
+      captured,
+      rate: Number(rate),
+    });
     const r = ui.run("complianceView()");
     expect(r.billed).toBe(billed);
     expect(r.captured).toBe(captured);
@@ -1313,14 +1329,23 @@ const conversionPayload = (p: never) => {
 };
 
 describe("#11 Conversion filters", () => {
-  it("recounts the funnel by department and doctor", () => {
-    const ui = bootWith(conversionPayload);
-    setFilter(ui, "conversion", { "conv-dept": "Neurology" });
-    let v = ui.run("conversionView()");
-    expect(v.cards.billed).toBe(100);
-    expect(v.cards.pipeline).toBe(5);
-    setFilter(ui, "conversion", { "conv-doctor": "Dr A" });
-    v = ui.run("conversionView()");
+  it("shows the server's funnel tiles by department and doctor", async () => {
+    const dept = await withTiles(
+      conversionPayload,
+      "conversion",
+      { "conv-dept": "Neurology" },
+      { billed: 100, pipeline: 5 },
+    );
+    const first = dept.run("conversionView()");
+    expect(first.cards.billed).toBe(100);
+    expect(first.cards.pipeline).toBe(5);
+    const ui = await withTiles(
+      conversionPayload,
+      "conversion",
+      { "conv-doctor": "Dr A" },
+      { billed: 150, captured: 100, admitted: 9, pipeline: 10, lost: 4 },
+    );
+    const v = ui.run("conversionView()");
     expect(v.cards).toMatchObject({
       billed: 150,
       captured: 100,
@@ -1357,18 +1382,24 @@ describe("#11 Pipeline filters", () => {
     [{ "pipe-age": "0–14 days" }, 4, 0],
     [{ "pipe-age": "61–89 days" }, 3, 3],
     [{ "pipe-chal": "Estimate" }, 9, 9],
-  ])("%j recounts volume and stale", (filter, vol, stale) => {
-    const ui = bootWith(conversionPayload);
-    setFilter(ui, "pipeline", filter);
+  ])("%j shows the server's volume and stale", async (filter, vol, stale) => {
+    const ui = await withTiles(conversionPayload, "pipeline", filter, {
+      leads: vol,
+      stale,
+    });
     const p = ui.run("pipelineView()");
     expect(p.vol).toBe(vol);
     expect(p.stale.count).toBe(stale);
     ui.run("renderPipeline()");
     expect(html(ui, "view-pipeline")).toContain(`>${vol}<`);
   });
-  it("gives age buckets, challenges and SLM rows from the same rows", () => {
-    const ui = bootWith(conversionPayload);
-    setFilter(ui, "pipeline", { "pipe-dept": "Neurology" });
+  it("gives age buckets, challenges and SLM rows from the rows, tiles from the server", async () => {
+    const ui = await withTiles(
+      conversionPayload,
+      "pipeline",
+      { "pipe-dept": "Neurology" },
+      { leads: 5, estimateYes: 1, estimateNo: 4, avgAge: 47.6 },
+    );
     const p = ui.run("pipelineView()");
     expect(p.ageBuckets.map((b: unknown[]) => b[1])).toEqual([2, 0, 0, 3]);
     expect(p.challenges).toEqual([
@@ -1382,7 +1413,7 @@ describe("#11 Pipeline filters", () => {
   it("counts the page's cohort when no department or doctor is chosen", () => {
     const ui = bootWith(conversionPayload);
     setFilter(ui, "pipeline", { "pipe-chal": "Not marked" });
-    expect(ui.run("pipelineView().vol")).toBe(4);
+    expect(ui.run("pipelineView().ageBuckets.reduce((n,b)=>n+b[1],0)")).toBe(4);
   });
   it("reads Not available, never zero, when the grouped read failed", () => {
     const ui = bootWith(((p: { db: { pipeline: Record<string, unknown> } }) => {
@@ -1440,16 +1471,18 @@ describe("#11 SLM filters and #10 SLM rows", () => {
     [{ "slm-slm": "S2" }, 20, 5],
     [{ "slm-dept": "Cardiology" }, 30, 6],
     [{ "slm-doctor": "Dr C" }, 20, 5],
-  ])("%j recounts cards and the report", (filter, captured, pipe) => {
-    const ui = bootWith(slmPayload);
-    setFilter(ui, "slm", filter);
-    const s = ui.run("slmView()");
-    expect(s.cards.captured).toBe(captured);
-    expect(s.cards.pipe).toBe(pipe);
-    expect(s.report).toHaveLength(1);
-    ui.run("renderSlm()");
-    expect(html(ui, "view-slm")).toContain(`>${captured}<`);
-  });
+  ])(
+    "%j shows the server's cards and narrows the report",
+    async (filter, captured, pipe) => {
+      const ui = await withTiles(slmPayload, "slm", filter, { captured, pipe });
+      const s = ui.run("slmView()");
+      expect(s.cards.captured).toBe(captured);
+      expect(s.cards.pipe).toBe(pipe);
+      expect(s.report).toHaveLength(1);
+      ui.run("renderSlm()");
+      expect(html(ui, "view-slm")).toContain(`>${captured}<`);
+    },
+  );
   it("removes the banned Status filter", () => {
     const ui = bootWith(slmPayload);
     ui.run("renderSlm()");

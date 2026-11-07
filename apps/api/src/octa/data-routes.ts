@@ -86,6 +86,8 @@ const sectionQuery = common
     doctor: labelSchema.optional(),
     coordinator: labelSchema.optional(),
     slm: labelSchema.optional(),
+    age: labelSchema.optional(),
+    challenge: labelSchema.optional(),
   })
   .strict();
 const doctorQuery = common
@@ -136,7 +138,7 @@ const unavailableUnit = (key: string): MetricsUnit => ({
   metrics: Object.fromEntries(
     METRIC_IDS.map((id) => [
       id,
-      { value: null, status: "unavailable", reason: "Source not available" },
+      { value: null, status: "unavailable", reason: "Not available" },
     ]),
   ),
   facts: {},
@@ -509,12 +511,19 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             }
           }
           const pageFilter = Object.fromEntries(
-            (["department", "doctor", "coordinator", "slm"] as const).flatMap(
-              (key) => {
-                const value = (q as Partial<CardFilter>)[key];
-                return value === undefined ? [] : [[key, value]];
-              },
-            ),
+            (
+              [
+                "department",
+                "doctor",
+                "coordinator",
+                "slm",
+                "age",
+                "challenge",
+              ] as const
+            ).flatMap((key) => {
+              const value = (q as Partial<CardFilter>)[key];
+              return value === undefined ? [] : [[key, value]];
+            }),
           ) as CardFilter;
           const cardFilter = Object.keys(pageFilter).length
             ? pageFilter
@@ -546,7 +555,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               status: "source_unavailable",
               patch: {},
               available: [],
-              unavailable: { [section]: "Source not available" },
+              unavailable: { [section]: "Not available" },
             });
             return;
           }
@@ -711,20 +720,28 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             name: doctor,
             base: q.base,
             window: { from, to },
-            status: result.units.some((u) =>
-              Object.entries(u.metrics).some(
-                ([id, m]) =>
-                  id.startsWith("D") &&
-                  ["available", "partial"].includes(m.status),
-              ),
-            )
-              ? "partial"
-              : "source_unavailable",
+            status:
+              result.doctorMatch === "none"
+                ? "no_match"
+                : result.units.some((u) =>
+                      Object.entries(u.metrics).some(
+                        ([id, m]) =>
+                          id.startsWith("D") &&
+                          ["available", "partial"].includes(m.status),
+                      ),
+                    )
+                  ? "partial"
+                  : "source_unavailable",
             units: result.units
               .filter((u) => selected.includes(u.key))
               .map((u) => ({
                 key: u.key,
                 name: u.label,
+                // His own, from his scoped facts: a doctor's sign-in cannot read the unit-wide table.
+                compliance: {
+                  billed: u.facts.billed ?? null,
+                  captured: u.facts.captured ?? null,
+                },
                 metrics: Object.fromEntries(
                   Object.entries(u.metrics)
                     .filter(

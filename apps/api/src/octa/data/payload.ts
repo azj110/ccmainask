@@ -165,7 +165,24 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
           0,
         ) / facts.pipeline
       : null;
-  facts.labPct = null;
+  // Counts, as every other rate here: a pooled percentage cannot be averaged from unit percentages.
+  const labs = conversion.map((u) => [
+    u.facts.labNumerator,
+    u.facts.labDenominator,
+  ]);
+  const labBacked = labs.every(
+    ([n, d]) => typeof n === "number" && typeof d === "number",
+  );
+  facts.labNumerator = labBacked
+    ? labs.reduce((a, [n]) => a + (n as number), 0)
+    : null;
+  facts.labDenominator = labBacked
+    ? labs.reduce((a, [, d]) => a + (d as number), 0)
+    : null;
+  facts.labPct =
+    labBacked && facts.labDenominator
+      ? pct(facts.labNumerator!, facts.labDenominator)
+      : null;
   return { key: "scope", label: "Scope", metrics, facts };
 }
 
@@ -522,8 +539,12 @@ export function buildPayload(
           value === null
             ? (card.blocked ?? metric?.reason ?? NOT_AVAILABLE)
             : null,
-        numerator: metric?.numerator ?? null,
-        denominator: metric?.denominator ?? null,
+        numerator:
+          metric?.numerator ??
+          (card.key === "lab" ? (now.facts?.labNumerator ?? null) : null),
+        denominator:
+          metric?.denominator ??
+          (card.key === "lab" ? (now.facts?.labDenominator ?? null) : null),
       };
     });
     const matrix = Object.fromEntries(
@@ -877,7 +898,9 @@ export function buildPayload(
       problemDoctors: problemDoctors(u, keys),
       // D-26: the league ranks on OP to IP under either Base; U1 reads Advised to IP on the Advised base.
       leagueOpip:
-        filter.base === "op" ? val(u, "U1") : pct(n("hisAdm"), n("headlineBilled")),
+        filter.base === "op"
+          ? val(u, "U1")
+          : pct(n("hisAdm"), n("headlineBilled")),
     };
   };
   const units = Object.fromEntries([

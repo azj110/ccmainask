@@ -18,6 +18,19 @@ export type LeadSource = {
 export const LEAD_SOURCE_EXISTS_SQL = `SELECT 1 present FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='captured_leads_summary'`;
 export const LEAD_SOURCE_SQL = `SELECT TO_CHAR(MAX(refreshed_at),'YYYY-MM-DD"T"HH24:MI:SS"Z"') refreshed_at FROM ${SUMMARY_LEADS}`;
 
+/**
+ * What a patient list reads beyond the cards' columns. tools/captured-leads-summary.sql adds them; until
+ * the owner has run it, the catalog says they are absent and lists stay on the live view.
+ */
+export const LIST_COLUMNS = [
+  "name",
+  "estimate_payors",
+  "last_activity_date",
+  "note",
+  "followupdate",
+] as const;
+export const LIST_SOURCE_READY_SQL = `SELECT COUNT(*) present FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='captured_leads_summary' AND a.attnum>0 AND NOT a.attisdropped AND a.attname IN (${LIST_COLUMNS.map((c) => `'${c}'`).join(",")})`;
+
 const iso = (value: unknown): string | null => {
   if (!value) return null;
   const date = new Date(value as string | Date);
@@ -45,9 +58,12 @@ export function isTimeout(error: unknown): boolean {
  * empty table, an unreadable catalog or a failed read, falls back to the live view for this load,
  * so an empty table can never show as zero leads. A timeout is not a failed read: it fails this load's
  * statement instead of going live. Same column names and predicates on both, so only
- * the table name changes. The drill stays live.
+ * the table name changes. needsListColumns: a patient list, which also needs LIST_COLUMNS to be there.
  */
-export function withLeadSource(source: AggregateSource): {
+export function withLeadSource(
+  source: AggregateSource,
+  { needsListColumns = false }: { needsListColumns?: boolean } = {},
+): {
   info: LeadSource;
   query: AggregateSource;
 } {
@@ -57,6 +73,12 @@ export function withLeadSource(source: AggregateSource): {
     (resolved ??= (async () => {
       try {
         if (!(await source(LEAD_SOURCE_EXISTS_SQL, []))[0]) return;
+        if (
+          needsListColumns &&
+          Number((await source(LIST_SOURCE_READY_SQL, []))[0]?.present) !==
+            LIST_COLUMNS.length
+        )
+          return;
         const row = (await source(LEAD_SOURCE_SQL, []))[0];
         const refreshedAt = iso(row?.refreshed_at);
         if (!refreshedAt) return;

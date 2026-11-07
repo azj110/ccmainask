@@ -38,6 +38,15 @@ const go = async (page, view, extra = {}) => {
   await page.evaluate(([v, o]) => window.go(v, o), [view, extra]);
   await page.idle();
 };
+/** Owner decision 2026-11-07: Command's PRD blocks are closed until opened. */
+const openCommandBlocks = async (page) => {
+  await page.evaluate(() =>
+    document
+      .querySelectorAll("#view-command details.cmd-block:not([open])")
+      .forEach((d) => (d.open = true)),
+  );
+  await page.idle();
+};
 const tab = async (page, view) => {
   await page.locator(`.nav-btn[data-view="${view}"]`).click();
   await page.idle();
@@ -1274,11 +1283,90 @@ export const flows = {
 
   // ---------------------------------------------- Command Center
   async command({ open, ledger, check }) {
+    {
+      const page = await open("uh");
+      await go(page, "command");
+      const order = await page.evaluate(() =>
+        [
+          ...document.querySelectorAll(
+            "#view-command .sec-title h2, #view-command .cmd-mom-wrap",
+          ),
+        ].map((e) => (e.matches("h2") ? e.textContent.trim() : "MoM")),
+      );
+      const top3 = order.findIndex((t) => /^Top 3/.test(t));
+      check(
+        "CC-order",
+        "Command reads as v21: cards, month-on-month, Top 3, then the expanders",
+        order.indexOf("MoM") < top3 &&
+          top3 < order.findIndex((t) => /Priorities/.test(t)),
+        order.join(" | "),
+        PAGES,
+      );
+      check(
+        "CC-order",
+        "Every PRD block starts closed, with a count or summary showing",
+        await page.evaluate(() => {
+          const blocks = [
+            ...document.querySelectorAll("#view-command details.cmd-block"),
+          ];
+          return (
+            blocks.length === 6 &&
+            blocks.every(
+              (d) =>
+                !d.open && d.querySelector(".cmdx-count").textContent.trim(),
+            )
+          );
+        }),
+        "",
+        PAGES,
+      );
+      const summary = page.locator("#cmdx-diagnostics > summary");
+      await summary.focus();
+      await page.keyboard.press("Enter");
+      await page.idle();
+      check(
+        "CC-order",
+        "An expander opens from the keyboard",
+        await page.locator("#cmdx-diagnostics").evaluate((d) => d.open),
+        "",
+        PAGES,
+      );
+      await page.reload();
+      await page.waitForFunction(
+        () => window.OCTA_RENDER && window.OCTA?.permitted,
+      );
+      await page.idle(350);
+      await go(page, "command");
+      check(
+        "CC-order",
+        "Which blocks are open is remembered for this user",
+        await page.evaluate(
+          () =>
+            document.getElementById("cmdx-diagnostics")?.open === true &&
+            document.getElementById("cmdx-priorities")?.open === false,
+        ),
+        "",
+        PAGES,
+      );
+      check(
+        "CC-order",
+        "A drill into a closed block opens it",
+        await page.evaluate(
+          () =>
+            window.openCmdBlock("capacity") &&
+            document.getElementById("cmdx-capacity").open === true,
+        ),
+        "",
+        PAGES,
+      );
+      await page.done();
+    }
     const page = await open("uh");
     const card = (fn) =>
       page.locator(`#view-command .kcard[onclick="goService('${fn}')"]`);
     const route = async (fn, rows, want, service) => {
       await go(page, "command");
+      await openCommandBlocks(page);
       await card(fn).click();
       await page.idle();
       const at = await view(page);
@@ -1306,6 +1394,7 @@ export const flows = {
     await route("linac", "CC5", "conversion", "LINAC");
     await route("ct", "CC6", "advised");
     await go(page, "command");
+    await openCommandBlocks(page);
     const info = page.locator("#view-command .info[data-tip]").first();
     let body;
     if (await info.count()) {
@@ -1388,6 +1477,7 @@ export const flows = {
         PAGES,
       );
     await go(page, "command");
+    await openCommandBlocks(page);
     for (const [service, want] of [
       ["CT", /%|Not available/],
       ["LAB", /%/],
@@ -1461,6 +1551,7 @@ export const flows = {
       PAGES,
     );
     await go(page, "command");
+    await openCommandBlocks(page);
     await page
       .locator("#ins-advgap")
       .scrollIntoViewIfNeeded()
@@ -2735,7 +2826,7 @@ export const flows = {
       PAGES,
     );
     await cxo
-      .locator("#view-group .kcard[onclick=\"openMatrixKpi('compliance')\"]")
+      .locator("#view-group .kcard[onclick=\"openClusterRank('compliance')\"]")
       .click();
     await cxo.idle();
     const rankText = squeeze(await cxo.locator("#view-group").innerText());
@@ -3052,9 +3143,12 @@ export const flows = {
       );
       check(
         "ST3",
-        "CEO emailed when a target changes",
-        sent.some((m) => /target/i.test(m.subject ?? "")),
-        "held while automatic emails are off (audit E10)",
+        "Target-change notice is held and audited while automatic emails are off, and no mail goes",
+        !sent.some((m) => /target/i.test(m.subject ?? "")) &&
+          [...items.values()].some(
+            (i) => i.action === "email.target_change_held",
+          ),
+        "owner decision: automatic emails stay off until go-live",
         PAGES,
       );
     } else check("ST3", "Apply thresholds offered", false, "", PAGES);

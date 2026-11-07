@@ -892,7 +892,7 @@ export function createMetricsLoader(source: AggregateSource) {
       if (!unit.master)
         set(
           serviceIds,
-          unavailable("Source not available for this unit", "no-source"),
+          unavailable("Not available for this unit", "no-source"),
         );
       else {
         try {

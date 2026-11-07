@@ -18,7 +18,9 @@ vi.mock("pg", () => ({
       async connect() {}
       async end() {}
       async query({ text, values }: { text: string; values: unknown[] }) {
-        return { rows: await source.query(text, values) };
+        // The list's catalog check: no summary here, so it reads the live view with one statement.
+      if (/pg_class|pg_attribute/.test(text)) return { rows: [] };
+      return { rows: await source.query(text, values) };
       }
     },
   },

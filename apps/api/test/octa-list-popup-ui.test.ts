@@ -440,7 +440,7 @@ it("asks which unit, rather than refusing, for a whole list across units", async
   await ui.button("Email").onclick!();
   expect(ui.posts).toHaveLength(0);
   expect(ui.nodes().map((n) => n.textContent).join(" ")).toContain(
-    "Choose a Unit above",
+    "An email goes to one unit",
   );
   const unit = ui.select("Unit");
   unit.value = "nampally";

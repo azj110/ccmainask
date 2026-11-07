@@ -238,7 +238,7 @@ describe("the PRD's ten KPI cards (item 3)", () => {
       expect(card.series.every((v) => v === null)).toBe(true);
     }
   });
-  it("reads Lab from its source fact for one unit and says unavailable when pooled", async () => {
+  it("reads Lab from its source fact for one unit and pools its counts", async () => {
     const one = { ...filter, unitKeys: ["hitech"] };
     const single = buildPayload(
       await load(one),
@@ -256,8 +256,23 @@ describe("the PRD's ten KPI cards (item 3)", () => {
       "2026-11-06",
     );
     const lab = pooled.cmdKpis.find((c) => c.key === "lab")!;
-    expect(lab.currentValue).toBeNull();
-    expect(lab.reason).toBe("Not available");
+    // Pooled from counts, as every other rate: never an average of unit percentages.
+    const units = (await load()).units;
+    const n = units.reduce((a, u) => a + Number(u.facts.labNumerator), 0);
+    const d = units.reduce((a, u) => a + Number(u.facts.labDenominator), 0);
+    expect(d).toBeGreaterThan(0);
+    expect(lab.currentValue).toBeCloseTo((n / d) * 100, 8);
+    expect(lab).toMatchObject({ numerator: n, denominator: d });
+    // One unit with no counts leaves no total, as for PET, CT and MRI.
+    const gap = await load();
+    gap.units[1]!.facts.labNumerator = null;
+    gap.units[1]!.facts.labDenominator = null;
+    gap.units[1]!.facts.labPct = null;
+    expect(
+      buildPayload(gap, filter, profile(), "off", "2026-11-06").cmdKpis.find(
+        (c) => c.key === "lab",
+      )!.currentValue,
+    ).toBeNull();
   });
   it("shows PET only where configured and pools only PET-enabled units", async () => {
     const result = await load();
