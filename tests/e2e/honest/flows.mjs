@@ -2961,6 +2961,29 @@ export const flows = {
       (await view(cxo)) + " " + unitOpened,
       PAGES,
     );
+    await cxo.evaluate(() => window.goBack());
+    await cxo.idle();
+    // Owner decision: a no-feed unit is left out of the Group's service totals, and named.
+    const groupCt = await cxo.evaluate(() =>
+      window.OCTA_PAYLOAD.cmdKpis.find((k) => k.key === "ct"),
+    );
+    check(
+      "CL-excludes",
+      "Group CT total says which unit it leaves out, or there is no total",
+      groupCt.currentValue === null
+        ? true
+        : /Excludes Raipur/.test(groupCt.note ?? ""),
+      JSON.stringify([groupCt.currentValue, groupCt.note]),
+      PAGES,
+    );
+    if (groupCt.currentValue !== null)
+      check(
+        "CL-excludes",
+        "The tile on screen shows the mark",
+        /Excludes Raipur/i.test(await bodyText(cxo)),
+        "",
+        PAGES,
+      );
     await go(cxo, "cluster");
     const selector = cxo
       .locator("#view-cluster [onclick=\"setActiveCluster('Odisha')\"]")

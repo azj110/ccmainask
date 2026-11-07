@@ -543,6 +543,7 @@ it("the email unit picker leaves the open list's filters alone", async () => {
   const ui = harness("All units");
   await ui.octa.drill("pipeline");
   await ui.settle();
+  const listUnit = ui.select("Unit");
   await ui.button("Email").onclick!();
   const pick = ui
     .nodes()
@@ -556,5 +557,5 @@ it("the email unit picker leaves the open list's filters alone", async () => {
   expect(
     ui.posts.find((p) => p.path.includes("/actions/compose"))!.body.unitKey,
   ).toBe("nampally");
-  expect(ui.select("Unit").value).toBe("");
+  expect(listUnit.value).toBe("");
 });

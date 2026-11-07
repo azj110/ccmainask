@@ -2115,9 +2115,9 @@ export async function resolveDoctor(
   ];
   const name = bind(filter.doctor);
   const rows = await query(
-    `WITH d AS (SELECT LOWER(TRIM(unit)) doc_unit,octa_doc,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN LOWER(REGEXP_REPLACE(TRIM(MIN(department_bi)),' +',' ')) END lbl,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END label FROM care.doc WHERE octa_doc IS NOT NULL AND LOWER(TRIM(unit)) IN (${units.map((u) => `LOWER(${bind(u)}::varchar)`).join(",")}) GROUP BY 1,2),
+    `WITH d AS (SELECT LOWER(TRIM(unit)) doc_unit,octa_doc,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN LOWER(REGEXP_REPLACE(TRIM(MIN(department_bi)),' +',' ')) END lbl,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doc_label FROM care.doc WHERE octa_doc IS NOT NULL AND LOWER(TRIM(unit)) IN (${units.map((u) => `LOWER(${bind(u)}::varchar)`).join(",")}) GROUP BY 1,2),
  hit AS (SELECT DISTINCT doc_unit,lbl FROM d WHERE octa_doc=${name}::varchar AND lbl IS NOT NULL)
- SELECT d.doc_unit,d.octa_doc,d.label,CASE WHEN d.octa_doc=${name}::varchar THEN 1 ELSE 0 END exact,CASE WHEN h.lbl IS NOT NULL THEN 1 ELSE 0 END shares FROM d LEFT JOIN hit h ON h.doc_unit=d.doc_unit AND h.lbl=d.lbl WHERE d.octa_doc=${name}::varchar OR h.lbl IS NOT NULL OR d.lbl=LOWER(REGEXP_REPLACE(TRIM(${name}::varchar),' +',' ')) ORDER BY 1,2`,
+ SELECT d.doc_unit,d.octa_doc,d.doc_label,CASE WHEN d.octa_doc=${name}::varchar THEN 1 ELSE 0 END exact,CASE WHEN h.lbl IS NOT NULL THEN 1 ELSE 0 END shares FROM d LEFT JOIN hit h ON h.doc_unit=d.doc_unit AND h.lbl=d.lbl WHERE d.octa_doc=${name}::varchar OR h.lbl IS NOT NULL OR d.lbl=LOWER(REGEXP_REPLACE(TRIM(${name}::varchar),' +',' ')) ORDER BY 1,2`,
     values,
   );
   const keys: Record<string, string[]> = {};
@@ -2129,7 +2129,7 @@ export async function resolveDoctor(
     );
     const held = named.length ? named : own;
     keys[unit] = held.map((r) => String(r.octa_doc));
-    const label = held.find((r) => r.label)?.label;
+    const label = held.find((r) => r.doc_label)?.doc_label;
     if (label) labels[unit] = String(label);
   }
   const all = Object.values(keys).flat();
