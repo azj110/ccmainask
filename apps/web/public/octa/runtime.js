@@ -145,24 +145,35 @@
   // PRD: with a pop-up open, Back closes it and leaves the user in place. One history entry
   // stands for whichever pop-up is showing, so replacing one doesn't add a press.
   let backEntry = false;
+  let leavingEntry = false;
+  let backWatched = false;
+  function addBackEntry() {
+    window.history.pushState({ octaPopup: true }, "");
+    backEntry = true;
+  }
   function trackBackButton(d) {
     if (!window.history?.pushState || !window.addEventListener) return;
-    if (!backEntry) {
-      window.history.pushState({ octaPopup: true }, "");
-      backEntry = true;
+    if (!backWatched) {
+      backWatched = true;
+      window.addEventListener("popstate", () => {
+        // Our own step back after a pop-up closed; one may have opened since.
+        if (leavingEntry) {
+          leavingEntry = false;
+          if (document.getElementById("octa-dialog")) addBackEntry();
+          return;
+        }
+        backEntry = false;
+        const open = document.getElementById("octa-dialog");
+        if (open?.open) open.close();
+      });
     }
-    const onBack = () => {
-      backEntry = false;
-      window.removeEventListener("popstate", onBack);
-      if (d.open) d.close();
-    };
-    window.addEventListener("popstate", onBack);
+    if (!backEntry && !leavingEntry) addBackEntry();
     d.addEventListener("close", () => {
-      window.removeEventListener("popstate", onBack);
       // Replaced by another pop-up: that one now owns the entry.
       queueMicrotask(() => {
         if (backEntry && !document.getElementById("octa-dialog")) {
           backEntry = false;
+          leavingEntry = true;
           window.history.back();
         }
       });

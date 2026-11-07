@@ -37,7 +37,7 @@ import {
   SlmUnmapped,
   type MissingRecipient,
 } from "./mail-config.js";
-import { deps, istDate } from "./store.js";
+import { deps, emailLink, istDate } from "./store.js";
 import {
   listUsers,
   onApprovedDomain,
@@ -680,7 +680,7 @@ export async function composeDraft(
       recipient,
       metric: input.metric ?? "",
       department: departments.join(", "),
-      link: deps.appUrl,
+      link: emailLink(),
     };
     const body = fillTemplate(template.body, tokens);
     return {

@@ -19,6 +19,7 @@ import {
   payorIs,
 } from "../src/octa/data/cohort.js";
 import { mountOctaExport } from "../src/octa/platform/export.js";
+import { deps, emailLink, resolveAppUrl } from "../src/octa/platform/store.js";
 import type { OctaPrincipal } from "../src/octa/context.js";
 
 const fixture = vi.hoisted(() => ({
@@ -509,5 +510,28 @@ describe("lists waiting on a source mapping", () => {
     expect(tiles.options!.status).toEqual(["Never Attempted"]);
     const file = await createExportLoader(source, sources)(base, "calls", true);
     expect(file.extraFields).toEqual(LIST_EXTRA_COLUMNS.calls);
+  });
+});
+
+describe("every email link goes to the site people open", () => {
+  const site = "https://site.example.test/uat/";
+  const rest = "https://abc1234567.execute-api.ap-south-1.amazonaws.com";
+  it("prefers the configured address, on any entry", () => {
+    expect(resolveAppUrl({ OCTA_APP_URL: site, ALLOWED_ORIGIN: rest })).toBe(site);
+    expect(resolveAppUrl({ OCTA_APP_URL: site })).toBe(site);
+  });
+  it("never links to the execute-api host the REST entry forces", () => {
+    expect(resolveAppUrl({ ALLOWED_ORIGIN: rest })).toBe("");
+  });
+  it("keeps the scheduled entry's site address", () => {
+    expect(resolveAppUrl({ ALLOWED_ORIGIN: site })).toBe(site);
+  });
+  it("says so in words when no address is configured, rather than a dead link", () => {
+    const before = deps.appUrl;
+    deps.appUrl = "";
+    expect(emailLink()).not.toMatch(/https?:/);
+    deps.appUrl = site;
+    expect(emailLink()).toBe(site);
+    deps.appUrl = before;
   });
 });
