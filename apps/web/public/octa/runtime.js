@@ -43,7 +43,8 @@
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = list.length > 1 ? "Retry " + x.label : "Retry";
-      b.style.cssText = "margin-left:8px;cursor:pointer";
+      b.className = "mx-action";
+      b.style.marginLeft = "8px";
       b.onclick = () => {
         problems.delete(key);
         paintNotice();
@@ -101,8 +102,15 @@
         settings.clear();
         login(me ? "Session expired. Sign in again." : undefined);
       }
+      let detail = {};
+      try {
+        detail = (await r.json()) ?? {};
+      } catch {
+        /* Not every refusal has a body. */
+      }
+      // The server's own words for the user, where it has them.
+      if (typeof detail.message === "string") e.plain = detail.message;
       if (raw) {
-        const detail = await r.json().catch(() => ({}));
         if (typeof detail.error === "string")
           e.message =
             "Download failed: " +
@@ -466,6 +474,8 @@
   async function loadLate(p, filters, parts) {
     const id = generation;
     const failed = [];
+    // Until these settle, and if they fail, the notice with Retry speaks for trends.
+    p.meta.lateSettled = false;
     for (const part of parts) {
       let late;
       try {
@@ -489,6 +499,9 @@
       await window.OCTA_RENDER(p, { view: activeView() }).catch(fail);
       if (id !== generation || payload !== p) return;
     }
+    p.meta.lateSettled = !failed.some((x) => x.detail === "history");
+    if (p.meta.lateSettled)
+      await window.OCTA_RENDER(p, { view: activeView() }).catch(fail);
     const retry = (detail, label, text) => {
       const parts = failed.filter((x) => x.detail === detail);
       if (parts.length)
@@ -1237,13 +1250,42 @@
       );
       if (!Array.isArray(r.units)) throw new Error("Doctor data unavailable");
       if (r.status === "source_unavailable")
-        element("p", "Doctor data is not available.", v);
+        element(
+          "p",
+          "Doctor data is not available right now because the source couldn't be read.",
+          v,
+        );
       const percent = (m) =>
         m?.value == null ? NA : Number(m.value).toFixed(1) + "%";
       const count = (m) =>
         m?.value == null ? NA : Number(m.value).toLocaleString("en-IN");
-      // Server reasons name source mappings: Admin reads them, nobody else.
-      const why = (m) => (me.profile.admin ? m?.reason : undefined);
+      // Why a figure is missing, in words for every role. Server reasons name source mappings:
+      // Admin reads them too, on their own line.
+      const records = (what) =>
+        "Not available because this doctor's " +
+        what +
+        " aren't available for these dates.";
+      const DOCTOR_WHY = {
+        D1: records("OP visit records"),
+        D2: records("admission records"),
+        D3: records("lead records"),
+        D4: "Not available because this doctor's open leads couldn't be read.",
+        D5: "Not available yet because advised procedures aren't matched to billing yet.",
+        D6: records("lead records"),
+        D7: "Not available yet because doctors aren't grouped by specialty for comparison yet.",
+        D8: records("Pharmacy billing records"),
+        D9: records("PET billing records"),
+        D10: records("CT billing records"),
+        D11: records("MRI billing records"),
+      };
+      const why = (id, m) => {
+        const missing =
+          id === "D4" ? m?.value?.volume == null : m?.value == null;
+        if (!missing) return undefined;
+        const detail =
+          me.profile.admin && m?.reason ? " Source detail: " + m.reason : "";
+        return DOCTOR_WHY[id] + detail;
+      };
       const card = (parent, label, value, note) => {
         const c = element("div", null, parent, { className: "doc-tile" });
         element("div", label, c, { className: "dt-k" });
@@ -1259,18 +1301,18 @@
         if (!single) secTitle(unit.name, "h3");
         const m = unit.metrics || {};
         const grid = element("div", null, v, { className: "doc-grid" });
-        card(grid, "OP consults", count(m.D1), why(m.D1));
-        card(grid, "Advised", percent(m.D3), why(m.D3));
-        card(grid, opLabel("IP"), percent(m.D2), why(m.D2));
+        card(grid, "OP consults", count(m.D1), why("D1", m.D1));
+        card(grid, "Advised", percent(m.D3), why("D3", m.D3));
+        card(grid, opLabel("IP"), percent(m.D2), why("D2", m.D2));
         // PET hides where the hospital does not offer it (PRD Doctor page).
-        if (m.D9) card(grid, opLabel("PET"), percent(m.D9), why(m.D9));
-        card(grid, opLabel("CT"), percent(m.D10), why(m.D10));
-        card(grid, opLabel("MRI"), percent(m.D11), why(m.D11));
-        card(grid, opLabel("Pharmacy"), percent(m.D8), why(m.D8));
-        card(grid, "Lost leads", count(m.D6), why(m.D6));
+        if (m.D9) card(grid, opLabel("PET"), percent(m.D9), why("D9", m.D9));
+        card(grid, opLabel("CT"), percent(m.D10), why("D10", m.D10));
+        card(grid, opLabel("MRI"), percent(m.D11), why("D11", m.D11));
+        card(grid, opLabel("Pharmacy"), percent(m.D8), why("D8", m.D8));
+        card(grid, "Lost leads", count(m.D6), why("D6", m.D6));
         const compare = element("div", null, v, { className: "doc-cmp" });
         element("b", "How You Compare", compare);
-        element("div", why(m.D7) || LATER, compare, { className: "doc-na" });
+        element("div", why("D7", m.D7), compare, { className: "doc-na" });
         secTitle("Procedure Mix — advised vs completed");
         const mix = element("table", null, v, { className: "tbl" });
         const head = element("tr", null, element("thead", null, mix));
@@ -1279,7 +1321,7 @@
         );
         element(
           "td",
-          why(m.D5) || LATER,
+          why("D5", m.D5),
           element("tr", null, element("tbody", null, mix)),
           { className: "doc-na", colSpan: 4 },
         );
@@ -1290,7 +1332,7 @@
           lower,
           "Open pipeline, as on today",
           m.D4?.value?.volume == null ? NA : String(m.D4.value.volume),
-          why(m.D4),
+          why("D4", m.D4),
         );
         element(
           "div",
@@ -1308,7 +1350,12 @@
             type: "button",
             onclick: () => drill("olderOpen", { unit: unit.name }).catch(fail),
           });
-        card(lower, "Prescription compliance", LATER);
+        card(
+          lower,
+          "Prescription compliance",
+          LATER,
+          "Not available yet because compliance isn't worked out per doctor yet.",
+        );
       }
       if (me.profile.role === "doctor")
         element(
@@ -1685,6 +1732,16 @@
       element("p", "Nothing can be sent until the names above are fixed.", d);
       return d;
     }
+    if (r.typedRefusal && r.typed?.length)
+      element(
+        "p",
+        "No contact on file for: " +
+          r.typed.map((t) => t.label).join(", ") +
+          ". " +
+          r.typedRefusal,
+        d,
+        { className: "no-access" },
+      );
     const split = (s) =>
       s
         .split(/[;,]/)
@@ -1747,6 +1804,9 @@
             status.textContent =
               "Recipient has no email on file. Nothing was sent.";
             press.disabled = false;
+          } else if (e.status === 403 && e.plain) {
+            status.textContent = "Not sent. " + e.plain;
+            press.disabled = false;
           } else if (e.status === 403) {
             status.textContent =
               "Not sent: that address is not allowed for this unit" +
@@ -1779,8 +1839,9 @@
       ),
     );
     // No contact configured for these: the sender types the address, then presses Send.
-    (r.typed || []).forEach((t) =>
+    (r.typedRefusal ? [] : r.typed || []).forEach((t) =>
       editor(t.send, "To: " + t.label, (f) => {
+        if (t.note) element("p", t.note, f);
         const address = element(
           "input",
           null,
@@ -1805,12 +1866,13 @@
         );
         const select = element("select", null, f);
         select.setAttribute("aria-label", "Recipient");
-        const typedTo = element(
-          "input",
-          null,
-          element("label", "Or type an email", f),
-          { type: "email" },
-        );
+        // A patient list's typed address must be staff anyway, so only a list-free draft is refused.
+        const noTyping = r.typedRefusal && !r.draft?.selection;
+        if (noTyping) element("p", r.typedRefusal, f);
+        const typedLabel = element("label", "Or type an email", f, {
+          hidden: !!noTyping,
+        });
+        const typedTo = element("input", null, typedLabel, { type: "email" });
         const load = async () => {
           const q = new URLSearchParams({ unitKey: key });
           if (search.value.trim()) q.set("q", search.value.trim());

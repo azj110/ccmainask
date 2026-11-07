@@ -38,7 +38,15 @@ import {
   type MissingRecipient,
 } from "./mail-config.js";
 import { deps, istDate } from "./store.js";
-import { listUsers, userUnits, type OctaUser } from "./users.js";
+import {
+  listUsers,
+  onApprovedDomain,
+  TYPED_DOMAIN_REFUSED,
+  TYPED_DOMAINS_EMPTY,
+  typedEmailDomains,
+  userUnits,
+  type OctaUser,
+} from "./users.js";
 
 /** A selection the caller may not use. Maps to a 4xx and always precedes any send. */
 export class SelectionRefused extends Error {
@@ -510,10 +518,23 @@ export async function composeDraft(
   };
 
   /** No configured contact yet: a draft the sender addresses by typing, never sent on its own. */
-  const typed: { label: string; to?: string; departments: string[] }[] = [];
+  const typed: {
+    label: string;
+    to?: string;
+    note?: string;
+    departments: string[];
+  }[] = [];
+  const domains = await typedEmailDomains();
   const typeFor = (label: string, departments: string[] = [], to?: string) => {
-    if (!typed.some((t) => t.label === label))
-      typed.push({ label, departments, ...(to ? { to } : {}) });
+    if (typed.some((t) => t.label === label)) return;
+    // An address already on file gets the same check as one typed: it is only offered if approved.
+    const offered = to && onApprovedDomain(to, domains);
+    typed.push({
+      label,
+      departments,
+      ...(offered ? { to } : {}),
+      ...(to && !offered && domains.size ? { note: TYPED_DOMAIN_REFUSED } : {}),
+    });
   };
   /** One target per message. departments marks rows routed through the Settings mapping. */
   const targets: {
@@ -719,10 +740,13 @@ export async function composeDraft(
     blocked: missing.some((m) => !typed.some((t) => t.label === m.name)),
     missing,
     messages,
+    /** With no approved domain, typing is refused: the page says this instead of offering a box. */
+    typedRefusal: domains.size ? null : TYPED_DOMAINS_EMPTY,
     /** No contact configured for these: the sender types To, then presses Send on each. */
     typed: typed.map((t) => ({
       label: t.label,
       ...(t.to ? { to: t.to } : {}),
+      ...(t.note ? { note: t.note } : {}),
       send: {
         unitKey: input.unitKey,
         page: input.page,

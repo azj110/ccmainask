@@ -488,6 +488,36 @@ describe("load order and degraded boot (items 8, 9)", () => {
     expect(units.Hitech!.momRows.LAB[1]![1]).toEqual([12]);
     expect(units.Hitech!.momRows.LAB[0]![1]).toEqual([1]);
   });
+  it("marks the late flow settled only once every history part landed", async () => {
+    const done = await boot({ ...leader, fetch: lateFetch() });
+    await vi.waitFor(() =>
+      expect(
+        (done.rendered.at(-1)!.payload as { meta: { lateSettled?: boolean } })
+          .meta.lateSettled,
+      ).toBe(true),
+    );
+    const broken = await boot({
+      ...leader,
+      fetch: lateFetch((path) => path.includes("part=leads")),
+    });
+    await vi.waitFor(() =>
+      expect(broken.page.children[0]!.textContent).toContain("Trend history"),
+    );
+    expect(
+      (broken.rendered.at(-1)!.payload as { meta: { lateSettled?: boolean } })
+        .meta.lateSettled,
+    ).toBe(false);
+  });
+  it("styles Retry as a v21 action", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: lateFetch((path) => path.includes("part=leads")),
+    });
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.children).toHaveLength(1),
+    );
+    expect(ui.page.children[0]!.children[0]!.className).toBe("mx-action");
+  });
   it("a failed service read stops saying Loading", async () => {
     const ui = await boot({
       ...leader,
@@ -919,7 +949,7 @@ describe("Doctor page (item 6)", () => {
     D10: { value: 9.5, status: "available" },
     D11: { value: 0, status: "available" },
   };
-  const open = async () => {
+  const open = async (admin = false) => {
     const ui = await boot({
       role: "doctor",
       pages: ["doctor"],
@@ -935,7 +965,24 @@ describe("Doctor page (item 6)", () => {
                 units: [{ key: "hitech", name: "Hitech City", metrics }],
               },
             }
-          : undefined,
+          : admin && path.endsWith("/api/octa/me")
+            ? {
+                body: {
+                  pages: ["doctor"],
+                  landing: "doctor",
+                  tabRow: false,
+                  units: [{ key: "hitech", label: "Hitech City" }],
+                  clusters: [],
+                  displayName: "Synthetic",
+                  profile: {
+                    role: "doctor",
+                    admin: true,
+                    patientDetail: true,
+                    exportAndEmail: true,
+                  },
+                },
+              }
+            : undefined,
     });
     await vi.waitFor(() =>
       expect(ui.calls.some((c) => c.includes("/api/octa/doctor?"))).toBe(true),
@@ -967,6 +1014,18 @@ describe("Doctor page (item 6)", () => {
     expect(text).toContain("Not available");
     // Server reasons name source mappings: not for hospital users.
     expect(text).not.toContain("No billing feed");
+  });
+  it("gives every missing figure a plain reason, with no source names", async () => {
+    const text = await open();
+    expect(text).toContain("Not available yet because doctors aren't grouped");
+    expect(text).toContain("Not available yet because advised procedures");
+    expect(text).toContain("compliance isn't worked out per doctor");
+    expect(text).not.toContain("Mapping not validated");
+  });
+  it("Admin reads the same words, then the source detail", async () => {
+    const text = await open(true);
+    expect(text).toContain("Pharmacy billing records");
+    expect(text).toContain("Source detail: No billing feed");
   });
   it("hides PET when the server omits it for that unit", async () => {
     expect(await open()).not.toContain("to PET");

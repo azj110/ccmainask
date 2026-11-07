@@ -224,6 +224,58 @@ export async function typedRecipientsAllowed(
   return true;
 }
 
+export const TYPED_DOMAINS_EMPTY =
+  "Typing an email address is off until an Admin adds your company's email domain in Settings.";
+export const TYPED_DOMAIN_REFUSED =
+  "That email address isn't on an approved company domain. An Admin can add the domain in Settings.";
+
+/** The Admin's approved domains for typed addresses (owner decision). Missing or malformed is none. */
+export async function typedEmailDomains(): Promise<Set<string>> {
+  const item = await deps.db.get(
+    deps.tables.config,
+    "OCTA#SETTING#typedEmailDomains",
+    "CURRENT",
+  );
+  const domains = (item?.value as { domains?: unknown } | undefined)?.domains;
+  return new Set(
+    Array.isArray(domains)
+      ? domains
+          .filter((d): d is string => typeof d === "string")
+          .map((d) => d.trim().toLowerCase())
+      : [],
+  );
+}
+/** Exact match only: a subdomain counts when it is listed itself. */
+export const onApprovedDomain = (email: string, domains: Set<string>) =>
+  domains.has(
+    email
+      .slice(email.lastIndexOf("@") + 1)
+      .trim()
+      .toLowerCase(),
+  );
+
+/**
+ * Why a typed address may not go, in words for the sender; null when all may. An address on the
+ * To line was typed. A CC or BCC is free text, so one that is already authorized staff stays
+ * allowed as staff, and any other follows the same rule as a typed To.
+ */
+export async function typedAddressRefusal(
+  unitKey: string,
+  typedTo: string[],
+  copies: string[],
+): Promise<string | null> {
+  const others = [];
+  for (const email of copies)
+    if (!(await authorizedRecipients(unitKey, [email]))) others.push(email);
+  const typed = [...typedTo, ...others];
+  if (!typed.length) return null;
+  const domains = await typedEmailDomains();
+  if (!domains.size) return TYPED_DOMAINS_EMPTY;
+  return typed.every((email) => onApprovedDomain(email, domains))
+    ? null
+    : TYPED_DOMAIN_REFUSED;
+}
+
 /** Recipients must be active staff authorized for the unit, never a doctor-only account. */
 export async function authorizedRecipients(
   unitKey: string,

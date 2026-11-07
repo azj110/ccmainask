@@ -384,6 +384,27 @@ describe("scheduled alerts", () => {
     expect(mail).toHaveLength(10);
     expect([...rows.keys()].some((k) => k.startsWith(ALERTS_PK))).toBe(true);
   });
+  it("skips the alerts of the switch-on's own day, audited, and fires the next day", async () => {
+    seed(rules());
+    put({
+      pk: "OCTA#SETTING#automaticEmails",
+      sk: "CURRENT",
+      version: 1,
+      value: { enabled: true, since: now.toISOString() },
+    } as Item);
+    const read = reader(80);
+    const first = await runAlerts(now, () => true, deliver, read);
+    expect(first).toMatchObject({ sent: 0, skipped: 10 });
+    expect(mail).toHaveLength(0);
+    const audited = () =>
+      [...rows.values()].filter((r) => r.action === "scheduler.skipped");
+    expect(audited()).toHaveLength(10);
+    expect((await runAlerts(now, () => true, deliver, read)).skipped).toBe(0);
+    expect(audited()).toHaveLength(10);
+    const next = new Date(now.getTime() + 86_400_000);
+    const second = await runAlerts(next, () => true, deliver, read);
+    expect(second).toMatchObject({ sent: 10, skipped: 0 });
+  });
   it("loads Banjara with COPC and sends no separate COPC alert", async () => {
     seed(rules());
     const read = reader(80);

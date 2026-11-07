@@ -10,7 +10,16 @@ import {
 import { MailUnavailableError, type MailAttachment } from "./smtp.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { deps, escapeHtml, istDate, istParts, type Item } from "./store.js";
+import {
+  automaticEmailsSince,
+  deps,
+  escapeHtml,
+  istDate,
+  istParts,
+  skipOccurrence,
+  skippedItemWrites,
+  type Item,
+} from "./store.js";
 import {
   authorizedRecipients,
   listUsers,
@@ -65,6 +74,9 @@ export type FollowUp = {
   createdAt: string;
   nudgedAt?: string;
   escalatedAt?: string;
+  /** Came due before automatic emails were switched on, so never sent. */
+  nudgeSkippedAt?: string;
+  escalationSkippedAt?: string;
   closedAt?: string;
 };
 
@@ -215,6 +227,12 @@ export function reportDue(r: Report, now: Date): boolean {
   );
 }
 
+/** This report's slot today, in IST. Only meaningful when reportDue says today is its day. */
+const reportSlot = (r: Report, now: Date) =>
+  Date.parse(
+    `${istParts(now).date}T${String(r.schedule!.hour).padStart(2, "0")}:00:00+05:30`,
+  );
+
 async function activeOwner(userId: string, unitKey: string) {
   const record = await deps.db.get(
     deps.tables.config,
@@ -295,10 +313,14 @@ export async function runScheduledWork(
     failures: 0,
     deferred: 0,
     alerts: 0,
+    /** Due before the newest switch-on: audited, never sent. */
+    skipped: 0,
     /** The go-live switch is off: nothing claimed, so work stays due until it is on. */
     switchedOff: false,
   };
   if (!(await automaticEmailsOn())) return { ...result, switchedOff: true };
+  const since = await automaticEmailsSince();
+  const beforeSwitchOn = (dueAt: number) => since !== null && dueAt < since;
   const count = (
     outcome: "sent" | "failed" | "uncertain" | "skipped",
     kind: "reports" | "nudges" | "escalations",
@@ -310,6 +332,20 @@ export async function runScheduledWork(
     if (item.deletedAt) continue;
     const r = item.report as Report;
     if (!reportDue(r, now)) continue;
+    // Today's slot passed before the switch-on: this report resumes at its next normal slot.
+    if (beforeSwitchOn(reportSlot(r, now))) {
+      if (
+        await skipOccurrence(
+          r.ownerUserId,
+          item,
+          `report#${istParts(now).date}`,
+          reportSlot(r, now),
+          since!,
+        )
+      )
+        result.skipped++;
+      continue;
+    }
     // Unclaimed work stays due, so the next run picks it up.
     if (!hasTime()) {
       result.deferred++;
@@ -343,12 +379,61 @@ export async function runScheduledWork(
     if (outcome === "failed" || outcome === "uncertain")
       await notifyReportFailure(r, outcome, occurrence);
   }
-  for await (const item of allItems(FOLLOWUPS_PK, "FU#")) {
-    const f = item.followup as FollowUp;
+  for await (const listed of allItems(FOLLOWUPS_PK, "FU#")) {
+    let item = listed;
+    let f = item.followup as FollowUp;
     if (f.closedAt || f.deliveryStatus !== "sent") continue;
     const age = now.getTime() - Date.parse(f.createdAt);
-    const escalation = age >= 4 * DAY && !f.escalatedAt;
-    if (!escalation && !(age >= 2 * DAY && !f.nudgedAt && !f.escalatedAt))
+    const skips: { occurrence: string; dueAt: number }[] = [];
+    const nudgeDue = Date.parse(f.createdAt) + 2 * DAY;
+    const escalationDue = Date.parse(f.createdAt) + 4 * DAY;
+    const patch: Partial<FollowUp> = {};
+    if (
+      age >= 2 * DAY &&
+      !f.nudgedAt &&
+      !f.escalatedAt &&
+      !f.nudgeSkippedAt &&
+      beforeSwitchOn(nudgeDue)
+    ) {
+      skips.push({ occurrence: "nudge", dueAt: nudgeDue });
+      patch.nudgeSkippedAt = now.toISOString();
+    }
+    if (
+      age >= 4 * DAY &&
+      !f.escalatedAt &&
+      !f.escalationSkippedAt &&
+      beforeSwitchOn(escalationDue)
+    ) {
+      skips.push({ occurrence: "escalation", dueAt: escalationDue });
+      patch.escalationSkippedAt = now.toISOString();
+    }
+    if (skips.length) {
+      const next = { ...f, ...patch };
+      const writes = skippedItemWrites(
+        f.requesterUserId,
+        item,
+        { followup: next },
+        skips,
+        since!,
+      );
+      // A conflict leaves it for the next run, which decides the same way.
+      if (!(await deps.db.transact(writes))) continue;
+      result.skipped += skips.length;
+      item = writes[0]!.item;
+      f = next;
+    }
+    const escalation =
+      age >= 4 * DAY && !f.escalatedAt && !f.escalationSkippedAt;
+    if (
+      !escalation &&
+      !(
+        age >= 2 * DAY &&
+        !f.nudgedAt &&
+        !f.escalatedAt &&
+        !f.nudgeSkippedAt &&
+        !f.escalationSkippedAt
+      )
+    )
       continue;
     if (!hasTime()) {
       result.deferred++;
@@ -432,6 +517,7 @@ export async function runScheduledWork(
   const { runAlerts } = await import("./alerts.js");
   const alerts = await runAlerts(now, hasTime, deliver);
   result.alerts = alerts.sent;
+  result.skipped += alerts.skipped;
   result.failures += alerts.failures;
   result.deferred += alerts.deferred;
   return result;

@@ -465,8 +465,14 @@ const UNAVAILABLE_SECTIONS = {
   reportsMom: ["Month-on-month report", ["reports"]],
   reportsFlash: ["Flash report", ["reports"]],
 };
+/* These fill in after first paint. The late flow speaks for them: while they load nothing is
+   wrong yet, and a failed read has its own notice with Retry. */
+const LATE_SECTIONS = ["trends", "cmdMom", "reportsMom"];
 function unavailableSentence(view) {
-  const keys = Object.keys(P.meta.unavailable || {});
+  const lateOwned = P.meta.late?.length && P.meta.lateSettled !== true;
+  const keys = Object.keys(P.meta.unavailable || {}).filter(
+    (key) => !(lateOwned && LATE_SECTIONS.includes(key)),
+  );
   const names = keys
     .filter((key) => UNAVAILABLE_SECTIONS[key]?.[1].includes(view))
     .map((key) => UNAVAILABLE_SECTIONS[key][0]);
@@ -1838,7 +1844,7 @@ function renderCompliance() {
 
   <div class="pit-panel">
   <div class="grid g-kpi" style="margin-top:16px">
-    <div class="ucard"><div class="u-lbl">OPD Billed <span class="info" tabindex="0" data-tip="OPD consults billed in HIS during the window.">i</span></div><div class="u-val">${fmtIN(r.billed)}</div><div class="u-sub">HIS · ${P.meta.window.label}</div></div>
+    <div class="ucard"><div class="u-lbl">OPD Billed <span class="info" tabindex="0" data-tip="OPD consults billed in HIS during the window.">i</span></div><div class="u-val">${fmtIN(r.billed)}</div><div class="u-sub">HIS · ${octaText(octaWindowText(P.meta.window.label))}</div></div>
     <div class="ucard teal"><div class="u-lbl">OPD Captured <span class="info" tabindex="0" data-tip="Prescriptions digitised through OCTA.">i</span></div><div class="u-val">${fmtIN(r.captured)}</div><div class="u-sub">via OCTA Vision AI</div></div>
     <div class="ucard amber"><div class="u-lbl">Compliance Rate</div><div class="u-val">${fmtIN(r.rate)}<small>%</small></div><div class="u-sub"><span class="delta-bad"></span></div></div>
     <div class="ucard teal"><div class="u-lbl">EMR vs OCTA Captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: OCTA Vision AI vs direct EMR entry.">i</span></div>
@@ -1851,7 +1857,7 @@ function renderCompliance() {
 
   <div class="ct-span trend-panel" id="ct-span" style="display:none"></div>
   <div class="comp-trend-grid trend-panel" style="display:none">
-    <div class="ucard"><div class="u-lbl">OPD Billed</div><div class="tcard-box"><canvas id="ct-billed"></canvas></div><div class="u-sub">${P.meta.window.label}</div></div>
+    <div class="ucard"><div class="u-lbl">OPD Billed</div><div class="tcard-box"><canvas id="ct-billed"></canvas></div><div class="u-sub">${octaText(octaWindowText(P.meta.window.label))}</div></div>
     <div class="ucard teal"><div class="u-lbl">OPD Captured</div><div class="tcard-box"><canvas id="ct-captured"></canvas></div><div class="u-sub">via OCTA Vision AI</div></div>
     <div class="ucard amber"><div class="u-lbl">Compliance Rate %</div><div class="tcard-box"><canvas id="ct-rate"></canvas></div><div class="u-sub">captured ÷ billed</div></div>
     <div class="ucard teal"><div class="u-lbl">OCTA Share of Captured %</div><div class="tcard-box"><canvas id="ct-octa"></canvas></div><div class="u-sub">OCTA vs EMR source</div></div>
@@ -3597,14 +3603,14 @@ function fillSlmReport() {
         const [n, cap, adv, won, wonp, lost, lostp, pipe, pipep, rx] = r;
         const open = !!SLM_OPEN.slms[n];
         const canOpen = (s.reportDetail || []).some((x) => x[0] === n);
-        let html = `<tr><td>${canOpen ? `<button class="expand-btn" onclick="toggleSlmLevel('slms','${octaText(octaArg(n))}')" aria-label="Expand drill">${open ? "−" : "+"}</button>` : ""}<b>${octaText(n)}</b></td><td>${fmtIN(cap)}</td><td>${fmtIN(adv)}</td><td>${fmtIN(won)}</td><td>${octaFixed(wonp, 2)}%</td><td>${fmtIN(lost)}</td><td>${lostp == null ? "Not available" : octaFixed(lostp, 2) + "%"}</td><td>${fmtIN(pipe)}</td><td>${octaPctText(pipep)}</td><td>${octaPctText(rx)}</td><td>${octaPctText(null)}</td></tr>`;
+        let html = `<tr><td>${canOpen ? `<button class="expand-btn" onclick="toggleSlmLevel('slms','${octaText(octaArg(n))}')" aria-label="Expand drill">${open ? "−" : "+"}</button>` : ""}<b>${octaText(n)}</b></td><td>${fmtIN(cap)}</td><td>${fmtIN(adv)}</td><td>${fmtIN(won)}</td><td>${octaFixed(wonp, 2)}%</td><td>${fmtIN(lost)}</td><td>${lostp == null ? "Not available" : octaFixed(lostp, 2) + "%"}</td><td>${fmtIN(pipe)}</td><td>${octaPctText(pipep)}</td><td>${octaPctText(rx)}</td><td>${wonp == null ? "Not available" : octaFixed(wonp, 2) + "%"}</td></tr>`;
         if (canOpen && open) html += slmDrillRows(s, n);
         return html;
       })
       .join("") +
     (s.filtered
       ? ""
-      : `<tr class="total-row"><td>Total</td><td>${fmtIN(s.reportTotal.captured)}</td><td>${fmtIN(s.reportTotal.advised)}</td><td>${fmtIN(s.reportTotal.won)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td><td>${fmtIN(s.reportTotal.lost)}</td><td>${octaPctText(s.reportTotal.lostPct)}</td><td>${fmtIN(s.reportTotal.pipe)}</td><td>${octaPctText(s.reportTotal.pipePct)}</td><td>${octaPctText(s.reportTotal.rxCap)}</td><td>${octaPctText(null)}</td></tr>`);
+      : `<tr class="total-row"><td>Total</td><td>${fmtIN(s.reportTotal.captured)}</td><td>${fmtIN(s.reportTotal.advised)}</td><td>${fmtIN(s.reportTotal.won)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td><td>${fmtIN(s.reportTotal.lost)}</td><td>${octaPctText(s.reportTotal.lostPct)}</td><td>${fmtIN(s.reportTotal.pipe)}</td><td>${octaPctText(s.reportTotal.pipePct)}</td><td>${octaPctText(s.reportTotal.rxCap)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td></tr>`);
 }
 /* ---------------- MODALS ---------------- */
 const tableHTML = (heads, rows) =>
@@ -4683,10 +4689,13 @@ function sparkline(series, opts) {
   const showLbl = opts.labelPoints !== false;
   const sfxL = opts.suffix || "";
   const dec = series.some((v) => v % 1 !== 0) ? 1 : 0;
+  // As v21: a few points are labelled, or a year of months runs together. Hover has them all.
+  const lblStep = Math.max(1, Math.ceil((pts.length - 1) / 3));
   const lblHTML = !showLbl
     ? ""
     : pts
         .map(function (p, i) {
+          if (i % lblStep !== 0 && i !== pts.length - 1) return "";
           const cls =
             i === 0
               ? " k-vlbl-first"
@@ -5128,6 +5137,13 @@ const MON3 = [
   "Nov",
   "Dec",
 ];
+/* A window the server states in ISO dates, in the words the date picker uses. */
+function octaWindowText(label) {
+  return String(label ?? "").replace(
+    /(\d{4}-\d{2}-\d{2}) – (\d{4}-\d{2}-\d{2})/g,
+    (_, from, to) => dpPretty(from, to),
+  );
+}
 function dpPretty(from, to) {
   const a = dpParse(from),
     b = dpParse(to);
@@ -6604,6 +6620,8 @@ function settingsExtraSections() {
   return (
     '<div class="sec-title"><h2>Automatic emails</h2><div class="rule"></div><span class="note">scheduled reports, follow-up reminders, the SLM Head copy, alerts, target-change notices and failure notices · off until go-live · emails from a button always wait for Send</span></div>' +
     '<label class="sf"><input type="checkbox" id="auto-mail-on"> Send automatic emails to configured recipients</label> <button class="btn" type="button" onclick="saveAutomaticEmails()">Save</button> <span id="auto-mail-status" role="status"></span>' +
+    '<div class="sec-title"><h2>Typed email addresses</h2><div class="rule"></div><span class="note">approved company domains, exact match · a subdomain must be listed itself · empty means nobody can type an address · staff-list picks are not affected</span></div>' +
+    '<label class="sf">Approved domains <input type="text" id="typed-domains" class="gf-sel" style="min-width:320px" placeholder="example.org, example.com" aria-label="Approved email domains"></label> <button class="btn" type="button" onclick="saveTypedDomains()">Save domains</button> <span id="typed-domains-status" role="status"></span>' +
     '<div class="sec-title"><h2>Clusters</h2><div class="rule"></div><span class="note">unit assignment · not configured means outside any cluster</span></div>' +
     '<div class="tbl-wrap"><table><thead><tr><th style="text-align:left">Unit</th><th>Cluster</th></tr></thead><tbody>' +
     unitRows(clusterOptions) +
@@ -6671,6 +6689,29 @@ async function saveAutomaticEmails() {
     "auto-mail-status",
     enabled ? "Saved: on" : "Saved: off. Nothing sends on its own.",
   );
+}
+async function saveTypedDomains() {
+  requireLoaded("typedEmailDomains");
+  const domains = (document.getElementById("typed-domains")?.value || "")
+    .split(/[\s,;]+/)
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+  try {
+    await window.OCTA.store.setItem("typedEmailDomains", { domains });
+    settingNote(
+      "typed-domains-status",
+      domains.length
+        ? "Saved. Addresses on these domains can be typed."
+        : "Saved: empty. Nobody can type an address.",
+    );
+  } catch (e) {
+    settingNote(
+      "typed-domains-status",
+      e.status === 400
+        ? "Not saved: enter domains like example.org, separated by commas."
+        : e.message,
+    );
+  }
 }
 async function saveClusters() {
   requireLoaded("clusters");
@@ -6821,6 +6862,14 @@ async function loadSettingsEditors() {
     const el = document.getElementById("auto-mail-on");
     if (el) el.checked = value.enabled === true;
     settingNote("auto-mail-status", value.enabled === true ? "On" : "Off");
+  });
+  await load("typedEmailDomains", "typed-domains-status", (value) => {
+    const el = document.getElementById("typed-domains");
+    if (el) el.value = (value.domains || []).join(", ");
+    settingNote(
+      "typed-domains-status",
+      value.domains?.length ? "" : "None yet. Nobody can type an address.",
+    );
   });
   await load("clusters", "clusters-status", (value) => {
     P.scope.units.forEach((u) => {
@@ -10154,8 +10203,10 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   }
   for (const [key, meta] of Object.entries(VIEWMETA))
     meta.w = octaText(
-      P.meta.viewWindows?.[key] ||
-        (key === "slm" ? P.meta.slmWindow.label : P.meta.window.label),
+      octaWindowText(
+        P.meta.viewWindows?.[key] ||
+          (key === "slm" ? P.meta.slmWindow.label : P.meta.window.label),
+      ),
     );
   VIEWMETA.pipeline.w = octaText(pipelineAsOn());
   for (const key of Object.keys(charts)) {
@@ -10480,6 +10531,7 @@ Object.assign(window, {
   renderSvcOther,
   saveClusters,
   saveAutomaticEmails,
+  saveTypedDomains,
   saveCapabilities,
   saveArpdFromForm,
   saveRecipientsFromForm,

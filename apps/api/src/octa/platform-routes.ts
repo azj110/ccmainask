@@ -41,6 +41,7 @@ import {
   clusterAssignments,
   authorizedRecipients,
   NO_CLUSTER,
+  typedAddressRefusal,
   typedRecipientsAllowed,
   userUnits,
   createOctaUser,
@@ -189,6 +190,7 @@ const SETTING_KEYS = [
   "emailTemplates",
   "slmRouting",
   "automaticEmails",
+  "typedEmailDomains",
 ] as const;
 const PER_USER = new Set(["octaConvViews"]);
 const json = z
@@ -249,6 +251,19 @@ const settingValue: Record<string, z.ZodType> = {
   ),
   slmRouting: slmRoutingSchema,
   automaticEmails: z.object({ enabled: z.boolean() }).strict(),
+  typedEmailDomains: z
+    .object({
+      domains: z
+        .array(
+          z
+            .string()
+            .trim()
+            .max(253)
+            .regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i),
+        )
+        .max(100),
+    })
+    .strict(),
   emailTemplates: z.record(
     z.string().max(64),
     z
@@ -891,9 +906,25 @@ export function mountOctaPlatform(
         key === "targets"
           ? { state: "approved", version, actor: w.userId, at }
           : undefined;
+      // The moment automatic emails came on: anything due earlier is skipped, never sent. Saving
+      // "on" again keeps the moment; off and on again starts from the newest one.
+      const value =
+        key === "automaticEmails" &&
+        (input.value as { enabled: boolean }).enabled
+          ? {
+              enabled: true,
+              since:
+                (prev?.value as { enabled?: unknown; since?: unknown })
+                  ?.enabled === true
+                  ? ((prev?.value as { since?: unknown }).since ??
+                    prev?.updatedAt ??
+                    at)
+                  : at,
+            }
+          : input.value;
       const record = {
         ...(approval ? { approval } : {}),
-        value: input.value,
+        value,
         version,
         updatedBy: w.userId,
         updatedAt: at,
@@ -906,7 +937,7 @@ export function mountOctaPlatform(
             key,
             version,
             before: prev?.value ?? null,
-            after: input.value,
+            after: value,
             ...(approval
               ? { approval, previousApproval: prev?.approval ?? null }
               : {}),
@@ -1064,14 +1095,30 @@ export function mountOctaPlatform(
       for (const m of messages) {
         if (m.typedRecipient && m.selection) return bad(res);
         const everyone = [...m.to, ...m.cc, ...m.bcc];
+        const copies = [...m.cc, ...m.bcc];
+        // A patient list stays with authorized staff, every line of it.
+        const staffOnly = !!m.selection;
         if (
           !w.profile.unitKeys.includes(m.unitKey) ||
           !navigation(w.profile, w.profile.pages).pages.includes(m.page) ||
-          !(m.typedRecipient
-            ? await typedRecipientsAllowed(m.unitKey, everyone)
-            : await authorizedRecipients(m.unitKey, everyone))
+          !(staffOnly
+            ? await authorizedRecipients(m.unitKey, everyone)
+            : (await typedRecipientsAllowed(m.unitKey, everyone)) &&
+              (m.typedRecipient ||
+                (await authorizedRecipients(m.unitKey, m.to))))
         )
           return forbid(res);
+        const refusal = staffOnly
+          ? null
+          : await typedAddressRefusal(
+              m.unitKey,
+              m.typedRecipient ? m.to : [],
+              copies,
+            );
+        if (refusal)
+          return void res
+            .status(403)
+            .json({ error: "domain_not_approved", message: refusal });
         if (m.selection)
           try {
             await authorizeSelection({

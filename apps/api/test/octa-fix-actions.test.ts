@@ -297,7 +297,103 @@ describe("#7 alerts and row emails", () => {
     ).expect(403);
     await email({ to: ["x@y.test"], typedRecipient: true }, "doc").expect(403);
   });
+  describe("typed addresses: approved company domains only (owner decision)", () => {
+    const REFUSED_EMPTY = /an Admin adds your company's email domain/;
+    const REFUSED = /isn't on an approved company domain/;
+    const typedTo = (to: string, extra: object = {}) =>
+      email({ to: [to], typedRecipient: true, ...extra });
+    it("refuses all typing while the list is empty, in plain words", async () => {
+      const r = await typedTo("someone@else.test").expect(403);
+      expect(r.body).toMatchObject({ error: "domain_not_approved" });
+      expect(r.body.message).toMatch(REFUSED_EMPTY);
+      expect(sent).toHaveLength(0);
+    });
+    it("says so at compose too, while the list is empty", async () => {
+      const r = await compose({
+        action: "alertDepartment",
+        departments: ["Cardiology"],
+      }).expect(200);
+      expect(r.body.typedRefusal).toMatch(REFUSED_EMPTY);
+      setSetting("typedEmailDomains", { domains: ["else.test"] });
+      const on = await compose({
+        action: "alertDepartment",
+        departments: ["Cardiology"],
+      }).expect(200);
+      expect(on.body.typedRefusal).toBeNull();
+    });
+    it("matches the exact domain, in any case, and no subdomain", async () => {
+      setSetting("typedEmailDomains", { domains: ["Else.Test"] });
+      await typedTo("Someone@ELSE.test").expect(200);
+      expect(sent).toHaveLength(1);
+      const sub = await typedTo("someone@mail.else.test").expect(403);
+      expect(sub.body.message).toMatch(REFUSED);
+      await typedTo("someone@notelse.test").expect(403);
+      await typedTo("someone@else.test.evil.test").expect(403);
+      expect(sent).toHaveLength(1);
+      setSetting("typedEmailDomains", { domains: ["mail.else.test"] });
+      await typedTo("someone@mail.else.test").expect(200);
+      await typedTo("someone@else.test").expect(403);
+    });
+    it("holds CC and BCC to the same rule, on typed and staff emails", async () => {
+      setSetting("typedEmailDomains", { domains: ["else.test"] });
+      for (const line of ["cc", "bcc"]) {
+        await typedTo("ok@else.test", { [line]: ["no@other.test"] }).expect(
+          403,
+        );
+        await email({ toUserId: "slma", [line]: ["no@other.test"] }).expect(
+          403,
+        );
+        await email({ toUserId: "slma", [line]: ["ok@else.test"] }).expect(200);
+      }
+    });
+    it("leaves staff picks alone, whatever the list holds", async () => {
+      await email({ toUserId: "slma" }).expect(200);
+      await email({ to: ["a@synthetic.test"] }).expect(200);
+      await email({ toUserId: "slma", cc: ["uh@synthetic.test"] }).expect(200);
+      expect(sent).toHaveLength(3);
+    });
+    it("still refuses a patient list on any non-staff line", async () => {
+      setSetting("typedEmailDomains", { domains: ["else.test"] });
+      await typedTo("ok@else.test", {
+        selection: { kind: "lost", filters: {} },
+      }).expect(400);
+      await email({
+        toUserId: "slma",
+        cc: ["ok@else.test"],
+        selection: { kind: "lost", filters: {} },
+      }).expect(403);
+      expect(sent).toHaveLength(0);
+    });
+    it("only an Admin edits the list, audited, and it holds domains only", async () => {
+      const save = (value: unknown, user: string, expectedVersion = 0) =>
+        request(app())
+          .put("/api/octa/settings/typedEmailDomains")
+          .set("x-user", user)
+          .send({ value, expectedVersion });
+      await save({ domains: ["else.test"] }, "uh").expect(403);
+      await request(app())
+        .get("/api/octa/settings/typedEmailDomains")
+        .set("x-user", "uh")
+        .expect(403);
+      await save({ domains: ["not a domain"] }, "root").expect(400);
+      await save({ domains: ["@else.test"] }, "root").expect(400);
+      await save({ domains: ["localhost"] }, "root").expect(400);
+      await save({ domains: ["else.test"] }, "root").expect(200);
+      const change = events().find(
+        (e) =>
+          e.action === "settings.update" &&
+          (e.detail as { key: string }).key === "typedEmailDomains",
+      )!;
+      expect(change.actor).toBe("root");
+      expect(change.detail).toMatchObject({
+        before: null,
+        after: { domains: ["else.test"] },
+      });
+      await typedTo("ok@else.test").expect(200);
+    });
+  });
   it("sends a typed address only when asked, audited as typed, with CC and BCC", async () => {
+    setSetting("typedEmailDomains", { domains: ["else.test"] });
     await email({ to: ["outside@else.test"] }).expect(403);
     expect(sent).toHaveLength(0);
     const r = await email({
@@ -329,6 +425,9 @@ describe("#7 alerts and row emails", () => {
     expect(sent).toHaveLength(0);
   });
   it("keeps a known person's limits when typed", async () => {
+    setSetting("typedEmailDomains", {
+      domains: ["else.test", "synthetic.test"],
+    });
     await email({ to: ["far@synthetic.test"], typedRecipient: true }).expect(
       403,
     );
@@ -451,6 +550,28 @@ describe("automatic emails switch (owner decision)", () => {
     await due();
     await handleScheduledEvent({ octaScheduled: true });
     expect(sent).toHaveLength(0);
+  });
+  it("stamps the switch-on moment: kept while on, new after off and on", async () => {
+    const stored = () =>
+      items.get(key("OCTA#SETTING#automaticEmails", "CURRENT"))!.value as {
+        enabled: boolean;
+        since?: string;
+      };
+    let clock = "2026-11-02T03:30:00.000Z";
+    deps.now = () => new Date(clock);
+    await put({ enabled: true }, "root", 0).expect(200);
+    expect(stored().since).toBe(clock);
+    const first = clock;
+    clock = "2026-11-03T03:30:00.000Z";
+    await put({ enabled: true }, "root", 1).expect(200);
+    expect(stored().since).toBe(first);
+    // A browser can't choose the moment.
+    await put({ enabled: true, since: "2020-01-01" }, "root", 2).expect(400);
+    await put({ enabled: false }, "root", 2).expect(200);
+    expect(stored().since).toBeUndefined();
+    clock = "2026-11-04T03:30:00.000Z";
+    await put({ enabled: true }, "root", 3).expect(200);
+    expect(stored().since).toBe(clock);
   });
   it("only an Admin can switch it, and each change is audited with who", async () => {
     await put({ enabled: true }, "uh", 0).expect(403);
@@ -609,7 +730,21 @@ describe("#14 metric owners", () => {
       },
     });
   });
+  it("doesn't offer a saved owner's address outside the approved domains", async () => {
+    setSetting("typedEmailDomains", { domains: ["care.test"] });
+    setSetting("octaMetricOwners", {
+      hitech: { ct: { name: "CT Owner", role: "L", email: "ct@else.test" } },
+    });
+    const r = await compose({
+      action: "metricOwner",
+      page: "command-center",
+      metric: "ct",
+    }).expect(200);
+    expect(r.body.typed[0].to).toBeUndefined();
+    expect(r.body.typed[0].note).toMatch(/approved company domain/);
+  });
   it("offers the saved owner's address as a typed draft when not on the staff list", async () => {
+    setSetting("typedEmailDomains", { domains: ["else.test"] });
     setSetting("octaMetricOwners", {
       hitech: { ct: { name: "CT Owner", role: "L", email: "ct@else.test" } },
     });
@@ -1365,6 +1500,47 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
         sub: "This doctor's patients admitted with no prescription captured",
       },
     ]);
+  });
+  it("keeps the header chip in the date picker's words", () => {
+    const ui = bootWith(compliancePayload as never);
+    expect(ui.run("octaWindowText('2026-11-01 – 2026-11-07')")).toBe(
+      "1 Nov – 7 Nov 2026",
+    );
+    expect(ui.run("octaWindowText('2025-12-20 – 2026-01-05')")).toBe(
+      "20 Dec 2025 – 5 Jan 2026",
+    );
+    expect(ui.run("octaWindowText('Contract test window')")).toBe(
+      "Contract test window",
+    );
+  });
+  it("labels only a few points on a year of months, and every point on three", () => {
+    const ui = bootWith(compliancePayload as never);
+    const labels = (points: number) =>
+      (
+        String(
+          ui.run(
+            "sparkline(Array.from({length:" + points + "},(_,i)=>i+1),{})",
+          ),
+        ).match(/class="k-vlbl/g) ?? []
+      ).length;
+    expect(labels(13)).toBe(4);
+    expect(labels(3)).toBe(3);
+  });
+  it("leaves late sections out of the amber sentence until they settle", () => {
+    const ui = bootWith(compliancePayload as never);
+    const sentence = (meta: string) =>
+      String(
+        ui.run(
+          "P.meta.unavailable={trends:{},reconciliation:{}};" +
+            meta +
+            ";unavailableSentence('compliance')",
+        ),
+      );
+    expect(
+      sentence("P.meta.late=[{detail:'service'}];P.meta.lateSettled=false"),
+    ).not.toContain("Trend history");
+    expect(sentence("P.meta.lateSettled=true")).toContain("Trend history");
+    expect(sentence("P.meta.late=[]")).toContain("Trend history");
   });
   it("expands a coordinator row to its doctors, each doctor's billed counted once", () => {
     const ui = bootWith(compliancePayload as never);

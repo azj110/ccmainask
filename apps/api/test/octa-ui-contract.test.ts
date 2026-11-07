@@ -1598,7 +1598,8 @@ it("prints Not available, not null or a zero, in the Never called popup", async 
   expect(body).toContain("Not available");
 });
 
-it("does not repeat Won % under Advised to IP in the SLM report", async () => {
+// Owner confirmed 2026-11-07: Advised to IP is won ÷ advised, the same value as Won %.
+it("shows Won % under Advised to IP in the SLM report, row and total", async () => {
   const { context } = await boot("admin");
   context.go("slm");
   await vi.waitFor(() =>
@@ -1612,8 +1613,10 @@ it("does not repeat Won % under Advised to IP in the SLM report", async () => {
       context,
     ),
   );
-  expect(html.match(/50\.00%/g)).toHaveLength(1);
-  expect(html).toContain("Not available");
+  const cells = (row: string) => row.match(/<td>[^<]*<\/td>/g) ?? [];
+  const [body, total] = html.split('class="total-row"');
+  expect(cells(body!).at(-1)).toBe("<td>50.00%</td>");
+  expect(cells(total!).at(-1)).toBe(cells(total!)[4]);
   expect(html).not.toContain("<td></td>");
 });
 

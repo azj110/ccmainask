@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { requestWait, requestSignal } from "@aster/runtime";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
@@ -196,6 +197,93 @@ export const escapeHtml = (s: string) =>
   );
 
 /** Exhaust a partition; callers doing UI paging use db.query directly. */
+/** When automatic emails last came on. Anything due earlier is skipped, not sent (owner decision). */
+export async function automaticEmailsSince(): Promise<number | null> {
+  const item = await deps.db.get(
+    deps.tables.config,
+    "OCTA#SETTING#automaticEmails",
+    "CURRENT",
+  );
+  const since = Date.parse(
+    String(
+      (item?.value as { since?: unknown } | undefined)?.since ??
+        item?.updatedAt ??
+        "",
+    ),
+  );
+  return Number.isNaN(since) ? null : since;
+}
+const skipAudit = (
+  actor: string,
+  item: { pk: string; sk: string },
+  occurrence: string,
+  dueAt: number,
+  since: number,
+): Put => {
+  const now = deps.now();
+  return {
+    table: deps.tables.config,
+    item: {
+      pk: `OCTA#AUDIT#${istParts(now).date}`,
+      sk: `${now.toISOString()}#${randomUUID()}`,
+      at: now.toISOString(),
+      actor,
+      action: "scheduler.skipped",
+      detail: {
+        itemPk: item.pk,
+        itemSk: item.sk,
+        occurrence,
+        status: "skipped",
+        reason: "due_before_switch_on",
+        dueAt: new Date(dueAt).toISOString(),
+        switchedOnAt: new Date(since).toISOString(),
+      },
+    },
+    ifNew: true,
+  };
+};
+/** Audited once per occurrence. A separate record from a send's claim, which it never blocks. */
+export async function skipOccurrence(
+  actor: string,
+  item: { pk: string; sk: string },
+  occurrence: string,
+  dueAt: number,
+  since: number,
+): Promise<boolean> {
+  return deps.db.transact([
+    {
+      table: deps.tables.config,
+      item: {
+        pk: `OCTA#SCHEDULE#${item.pk}#${item.sk}`,
+        sk: `skipped#${occurrence}`,
+        status: "skipped",
+        version: 1,
+        at: deps.now().toISOString(),
+      },
+      ifNew: true,
+    },
+    skipAudit(actor, item, occurrence, dueAt, since),
+  ]);
+}
+/** The item changes with the skip, so a follow-up's skip is recorded once and never re-read. */
+export const skippedItemWrites = (
+  actor: string,
+  item: Item,
+  patch: Record<string, unknown>,
+  skips: { occurrence: string; dueAt: number }[],
+  since: number,
+): Put[] => {
+  const version = Number(item.version ?? 0);
+  return [
+    {
+      table: deps.tables.config,
+      item: { ...item, ...patch, version: version + 1 },
+      ifVersion: version,
+    },
+    ...skips.map((s) => skipAudit(actor, item, s.occurrence, s.dueAt, since)),
+  ];
+};
+
 export async function queryAll(pk: string, prefix: string): Promise<Item[]> {
   const items: Item[] = [];
   let cursor: string | undefined;

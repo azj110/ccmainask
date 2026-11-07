@@ -3,7 +3,14 @@ import { CLUSTERS, UNITS, UNIT_BY_KEY } from "../units.js";
 import { normalizeConfiguration } from "./configuration.js";
 import { SlmUnmapped } from "./mail-config.js";
 import type { deliver as Deliver } from "./scheduler.js";
-import { deps, escapeHtml, istDate, type Item } from "./store.js";
+import {
+  automaticEmailsSince,
+  deps,
+  escapeHtml,
+  istDate,
+  skipOccurrence,
+  type Item,
+} from "./store.js";
 import {
   authorizedRecipients,
   clusterAssignments,
@@ -69,7 +76,7 @@ export async function runAlerts(
   deliver: typeof Deliver,
   load?: (filter: DataFilter) => Promise<{ units: MetricsUnit[] }>,
 ) {
-  const result = { sent: 0, failures: 0, deferred: 0 };
+  const result = { sent: 0, failures: 0, deferred: 0, skipped: 0 };
   const rules = Object.entries(
     ((await setting("octaExceptions"))?.value ?? {}) as Record<string, Rule>,
   ).filter(
@@ -100,6 +107,10 @@ export async function runAlerts(
     }
   };
   const today = istDate(now);
+  // An alert is one per IST day, and today's began before a switch-on made today: it starts tomorrow.
+  const since = await automaticEmailsSince();
+  const switchedOnToday = since !== null && istDate(new Date(since)) === today;
+  const dayStart = Date.parse(`${today}T00:00:00+05:30`);
   const staff = await listUsers();
   const read =
     load ??
@@ -155,6 +166,19 @@ export async function runAlerts(
         ALERTS_PK,
         sk,
       )) as Item;
+      if (switchedOnToday) {
+        if (
+          await skipOccurrence(
+            "scheduler",
+            item,
+            `alert#${today}`,
+            dayStart,
+            since!,
+          )
+        )
+          result.skipped++;
+        continue;
+      }
       // One per unit, metric and IST day; a failed attempt is not resent.
       const outcome = await deliver(
         item,

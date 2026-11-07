@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   reportRenderer,
   runScheduledWork,
@@ -370,4 +370,173 @@ it("refuses stale report delivery when the report changes during rendering", asy
     failures: 1,
   });
   expect(sends).toBe(0);
+});
+
+describe("the first automatic send starts fresh (owner decision)", () => {
+  const skipped = () =>
+    [...rows.values()].filter((r) => r.action === "scheduler.skipped");
+  const switchedOn = (since: string) =>
+    put({
+      pk: "OCTA#SETTING#automaticEmails",
+      sk: "CURRENT",
+      version: 1,
+      value: { enabled: true, since },
+    });
+  const followUp = (id: string, createdAt: string) =>
+    put({
+      pk: FOLLOWUPS_PK,
+      sk: `FU#${id}`,
+      version: 1,
+      followup: {
+        deliveryStatus: "sent",
+        id,
+        requesterUserId: "owner",
+        requesterEmail: "owner@care.test",
+        to: ["owner@care.test"],
+        slmHeadEmails: [],
+        unitKey: "hitech",
+        subject: "Follow up",
+        createdAt,
+      },
+    });
+  let mail: Parameters<typeof deps.sendMail>[0][];
+  beforeEach(() => {
+    mail = [];
+    reportRenderer.render = async () => ({ html: "approved" });
+    deps.sendMail = async (m) => {
+      mail.push(m);
+    };
+    put({
+      pk: "OCTA#USERS",
+      sk: "USER#slm",
+      user: {
+        role: "slm-head",
+        displayName: "SLM",
+        email: "slm@care.test",
+        unitKeys: ["hitech"],
+      },
+      version: 1,
+    });
+  });
+  it("skips a report whose slot passed before switch-on; it resumes at the next slot", async () => {
+    // 8:00 IST is 02:30Z; switched on at 03:00Z, an hour-end run at 03:30Z.
+    switchedOn("2026-11-02T03:00:00.000Z");
+    expect(await runScheduledWork(now)).toMatchObject({
+      reports: 0,
+      skipped: 1,
+    });
+    expect(mail).toHaveLength(0);
+    expect(skipped()[0]!.detail).toMatchObject({
+      reason: "due_before_switch_on",
+      switchedOnAt: "2026-11-02T03:00:00.000Z",
+    });
+    // Audited once, however many runs see it.
+    await runScheduledWork(now);
+    expect(skipped()).toHaveLength(1);
+    expect(mail).toHaveLength(0);
+    const tomorrow = new Date("2026-11-03T02:45:00Z");
+    deps.now = () => tomorrow;
+    expect(await runScheduledWork(tomorrow)).toMatchObject({ reports: 1 });
+    expect(mail).toHaveLength(1);
+  });
+  it("sends a report whose slot is after switch-on", async () => {
+    switchedOn("2026-11-02T02:00:00.000Z");
+    expect(await runScheduledWork(now)).toMatchObject({
+      reports: 1,
+      skipped: 0,
+    });
+  });
+  it("skips a nudge and SLM Head copy both due before switch-on, for good", async () => {
+    switchedOn("2026-11-02T03:00:00.000Z");
+    put({
+      pk: REPORTS_PK,
+      sk: "REPORT#report-1",
+      report: { ...report, schedule: undefined },
+      version: 1,
+    });
+    followUp("old", "2026-10-20T00:00:00Z");
+    expect(await runScheduledWork(now)).toMatchObject({
+      nudges: 0,
+      escalations: 0,
+      skipped: 2,
+    });
+    expect(mail).toHaveLength(0);
+    expect(
+      skipped()
+        .map((a) => (a.detail as { occurrence: string }).occurrence)
+        .sort(),
+    ).toEqual(["escalation", "nudge"]);
+    const later = new Date("2026-11-20T03:30:00Z");
+    deps.now = () => later;
+    expect(await runScheduledWork(later)).toMatchObject({
+      nudges: 0,
+      escalations: 0,
+      skipped: 0,
+    });
+    expect(mail).toHaveLength(0);
+  });
+  it("skips only the part due before: the SLM Head copy still goes when its own day comes", async () => {
+    switchedOn("2026-11-02T03:00:00.000Z");
+    put({
+      pk: REPORTS_PK,
+      sk: "REPORT#report-1",
+      report: { ...report, schedule: undefined },
+      version: 1,
+    });
+    // Nudge fell due 1 Nov, before switch-on; the copy falls due 3 Nov, after it.
+    followUp("mid", "2026-10-30T00:00:00Z");
+    expect(await runScheduledWork(now)).toMatchObject({
+      nudges: 0,
+      skipped: 1,
+    });
+    expect(mail).toHaveLength(0);
+    const third = new Date("2026-11-03T03:30:00Z");
+    deps.now = () => third;
+    expect(await runScheduledWork(third)).toMatchObject({
+      escalations: 1,
+      skipped: 0,
+    });
+    expect(mail[0]!.cc).toEqual(["slm@care.test"]);
+  });
+  it("sends a nudge first due after switch-on", async () => {
+    switchedOn("2026-11-01T03:00:00.000Z");
+    put({
+      pk: REPORTS_PK,
+      sk: "REPORT#report-1",
+      report: { ...report, schedule: undefined },
+      version: 1,
+    });
+    followUp("new", "2026-10-31T00:00:00Z");
+    expect(await runScheduledWork(now)).toMatchObject({
+      nudges: 1,
+      skipped: 0,
+    });
+  });
+  it("off and on again applies the same rule from the newest switch-on", async () => {
+    put({
+      pk: REPORTS_PK,
+      sk: "REPORT#report-1",
+      report: { ...report, schedule: undefined },
+      version: 1,
+    });
+    // On the first switch-on this nudge was still ahead; it fell due while off.
+    followUp("gap", "2026-10-30T00:00:00Z");
+    switchedOn("2026-10-30T12:00:00.000Z");
+    put({
+      pk: "OCTA#SETTING#automaticEmails",
+      sk: "CURRENT",
+      version: 2,
+      value: { enabled: false },
+    });
+    expect(await runScheduledWork(now)).toMatchObject({
+      switchedOff: true,
+      skipped: 0,
+    });
+    switchedOn("2026-11-02T03:00:00.000Z");
+    expect(await runScheduledWork(now)).toMatchObject({
+      nudges: 0,
+      skipped: 1,
+    });
+    expect(mail).toHaveLength(0);
+  });
 });
