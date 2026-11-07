@@ -145,8 +145,7 @@ export function warmPlan(now: Date): WarmTask[] {
   const current = { from: `${today.slice(0, 8)}01`, to: today };
   const last = lastCompletedMonth(today);
   const turn =
-    (Math.floor(now.getTime() / 3_600_000) % 3) *
-    Math.floor(lists.length / 3);
+    (Math.floor(now.getTime() / 3_600_000) % 3) * Math.floor(lists.length / 3);
   const lastLists = [...lists.slice(turn), ...lists.slice(0, turn)];
   // Compliance reads OPD by doctor for the units actually held, so a Banjara-only user has its own.
   const banjaraOnly = (window: { from: string; to: string }): WarmTask => ({
