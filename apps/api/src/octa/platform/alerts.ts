@@ -1,4 +1,6 @@
-import type { DataFilter, MetricsUnit } from "../data/engine.js";
+import { capturedFeedStart } from "../data/cohort.js";
+import type { DataFilter, MetricsUnit, MetricValue } from "../data/engine.js";
+import { loadingLines } from "../data/freshness.js";
 import { CLUSTERS, UNITS, UNIT_BY_KEY } from "../units.js";
 import { normalizeConfiguration } from "./configuration.js";
 import { SlmUnmapped } from "./mail-config.js";
@@ -8,6 +10,7 @@ import {
   deps,
   escapeHtml,
   istDate,
+  queryAll,
   skipOccurrence,
   type Item,
 } from "./store.js";
@@ -18,34 +21,45 @@ import {
 } from "./users.js";
 
 /**
- * Settings alert rules fired from the scheduler (PRD Settings: "alerts fire on
- * unusual movement in either direction", D-38; "not configured: no alerts fire").
- * The rule is the one the Settings Test button shows: the admin's direction and
- * threshold against month to date.
+ * Settings alert rules fired from the scheduler. D-38: "Alerts on unusual movement in either
+ * direction". PRD: "Movements are checked, not levels" and "flag only ... moves outside normal
+ * variation, otherwise label it noise, and write insufficient history for trend". D-38 sets neither
+ * the baseline nor the sensitivity, so those are the settings below. Owner decision: 10 usable weeks
+ * of the 12 are enough, so one or two broken weeks do not silence a unit.
  *
- * A rule fires only for a metric with an Admin-approved target for that unit, so the
- * launch set is Compliance, Advised and Advised to IP. Rules on any other metric stay
- * silent. Aggregates only: no patient data reaches these emails.
+ * A closed Monday to Sunday week is compared with the weeks before it, so every window holds each
+ * day of the week once, and no window holds a day that is still loading. One rule, unit and week
+ * gives one verdict. A rate read over a week with no source is never compared, and never reads as
+ * a fall to zero.
+ *
+ * A rule runs only for a metric with an Admin-approved target for that unit, so the launch set is
+ * Compliance, Advised and Advised to IP. Aggregates only: no patient data reaches these emails.
  */
 const ALERTS: Record<
   string,
-  { label: string; target: string; metric: string }
+  {
+    label: string;
+    target: string;
+    metric: string;
+    /** A cohort rate: leads advised lately have not had their time to admit. */
+    matures?: true;
+  }
 > = {
   compliance: {
-    label: "Compliance %",
+    label: "Compliance",
     target: "COMPLIANCE_TARGET",
     metric: "U4",
   },
-  ipadvised: { label: "Advised %", target: "ADVISED_TARGET", metric: "U5" },
+  ipadvised: { label: "Advised", target: "ADVISED_TARGET", metric: "U5" },
   advip: {
-    label: "Advised to IP %",
+    label: "Advised to IP",
     target: "ADVISED_TO_IP_TARGET",
     metric: "U1",
+    matures: true,
   },
 };
+const METRICS = Object.values(ALERTS).map((a) => a.metric);
 type Rule = {
-  dir?: unknown;
-  thr?: unknown;
   /** Staff ID. Never a display name: a wrong match would mail the wrong person. */
   userId?: unknown;
   /** Rules saved before staff IDs: named in the failure, never matched. */
@@ -54,36 +68,282 @@ type Rule = {
 };
 export const ALERTS_PK = "OCTA#ALERTS";
 
-export const alertFires = (
-  rule: { dir?: unknown; thr?: unknown },
-  value: unknown,
-): boolean | null =>
-  typeof value !== "number" ||
-  !Number.isFinite(value) ||
-  typeof rule.thr !== "number" ||
-  !Number.isFinite(rule.thr)
-    ? null
-    : rule.dir === "above"
-      ? value > rule.thr
-      : value < rule.thr;
+/** Admin setting: the `movement` key of `octaExceptions`, audited as `settings.update`. */
+export type MovementSettings = {
+  /** Earlier closed weeks the usual range is drawn from. Floor 12 (PRD). */
+  lookbackWeeks: number;
+  /** Usable weeks needed among those. Never above the lookback. */
+  minHistoryWeeks: number;
+  /** How many robust standard deviations from the median count as unusual. */
+  sensitivity: number;
+  /** A move smaller than this many percentage points is never unusual. */
+  minMovePoints: number;
+  /** A week with fewer patients in the rate's base is not compared. */
+  minBase: number;
+  /** A week whose base is under this share of the usual base was only part loaded. */
+  minBaseShare: number;
+  /** Weeks after a unit's lead feed starts that stay out of its baseline: staff are still adopting it. */
+  settlingWeeks: number;
+  /** How many weeks an Advised to IP cohort ages before it is judged. */
+  admissionMaturityWeeks: number;
+};
+export const MOVEMENT_DEFAULTS: MovementSettings = {
+  lookbackWeeks: 12,
+  minHistoryWeeks: 10,
+  sensitivity: 3,
+  minMovePoints: 3,
+  minBase: 30,
+  minBaseShare: 0.5,
+  settlingWeeks: 4,
+  admissionMaturityWeeks: 4,
+};
+const BOUNDS: Record<keyof MovementSettings, [number, number]> = {
+  lookbackWeeks: [12, 26],
+  minHistoryWeeks: [8, 26],
+  sensitivity: [1, 10],
+  minMovePoints: [0, 50],
+  minBase: [1, 10000],
+  minBaseShare: [0, 1],
+  settlingWeeks: [0, 26],
+  admissionMaturityWeeks: [0, 13],
+};
+const WHOLE = new Set<keyof MovementSettings>([
+  "lookbackWeeks",
+  "minHistoryWeeks",
+  "minBase",
+  "settlingWeeks",
+  "admissionMaturityWeeks",
+]);
+/** A missing or out-of-bounds value keeps its default, so a bad save cannot make alerts louder. */
+export function movementSettings(saved: unknown): MovementSettings {
+  const given = (saved ?? {}) as Record<string, unknown>;
+  const settings = { ...MOVEMENT_DEFAULTS };
+  for (const key of Object.keys(BOUNDS) as (keyof MovementSettings)[]) {
+    const value = given[key];
+    const [min, max] = BOUNDS[key];
+    if (
+      typeof value === "number" &&
+      value >= min &&
+      value <= max &&
+      (!WHOLE.has(key) || Number.isInteger(value))
+    )
+      settings[key] = value;
+  }
+  settings.minHistoryWeeks = Math.min(
+    settings.minHistoryWeeks,
+    settings.lookbackWeeks,
+  );
+  return settings;
+}
+
+const DAY_MS = 86_400_000;
+const addDays = (date: string, days: number) =>
+  new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const dateText = (date: string) =>
+  `${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+const shown = (n: number) => String(Math.round(n * 10) / 10);
+const pointsText = (n: number) =>
+  `${shown(n)} point${shown(n) === "1" ? "" : "s"}`;
+
+/**
+ * The Sunday ending the newest week whose days are all final. freshness.ts holds the rule: before
+ * its morning cut-off, yesterday's figures still say they will become final today.
+ */
+export function lastClosedWeek(now: Date): string {
+  const unsettled = loadingLines(now).some((l) => l.startsWith("Yesterday's"));
+  const day = addDays(istDate(now), unsettled ? -2 : -1);
+  return addDays(day, -new Date(day).getUTCDay());
+}
+
+export type Week = {
+  week: string;
+  value: unknown;
+  status: string;
+  reason?: string;
+  /** The rate's base, in patients. */
+  denominator?: number;
+};
+export type Verdict =
+  | {
+      outcome: "unusual";
+      direction: "fell" | "rose";
+      value: number;
+      usual: number;
+      low: number;
+      high: number;
+      line: string;
+    }
+  | { outcome: "noise"; value: number; usual: number; line: string }
+  | {
+      outcome: "not-compared";
+      reason:
+        | "not-available"
+        | "too-few-patients"
+        | "insufficient-history"
+        | "partly-loaded";
+      line: string;
+    };
+
+const median = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2
+    ? sorted[middle]!
+    : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+const readable = (
+  w: Week,
+): w is Week & { value: number; denominator: number } =>
+  w.status === "available" &&
+  typeof w.value === "number" &&
+  Number.isFinite(w.value) &&
+  typeof w.denominator === "number";
+
+/**
+ * Median and median absolute deviation, because one odd week in the baseline must not widen the
+ * range. The band is never narrower than chance alone allows for this week's patient count, or
+ * than the Admin's smallest move, so a small unit or a very steady metric does not cry wolf.
+ */
+export function assessMovement(
+  who: { metric: string; unit: string },
+  current: Week,
+  history: Week[],
+  settings: MovementSettings,
+): Verdict {
+  const when = `the week of ${dateText(addDays(current.week, -6))} to ${dateText(current.week)}`;
+  const notCompared = (
+    reason: (Verdict & { outcome: "not-compared" })["reason"],
+    why: string,
+  ): Verdict => ({
+    outcome: "not-compared",
+    reason,
+    line: `${who.metric} at ${who.unit} not compared for ${when}: ${why}.`,
+  });
+  if (!readable(current))
+    return notCompared(
+      "not-available",
+      current.reason ?? "the figure is not available",
+    );
+  if (current.denominator < settings.minBase)
+    return notCompared(
+      "too-few-patients",
+      `${current.denominator} patients in its base, fewer than ${settings.minBase}`,
+    );
+  const large = history
+    .filter(readable)
+    .filter((w) => w.denominator >= settings.minBase);
+  const usualBase = large.length ? median(large.map((w) => w.denominator)) : 0;
+  const whole = large.filter(
+    (w) => w.denominator >= usualBase * settings.minBaseShare,
+  );
+  if (whole.length < settings.minHistoryWeeks)
+    return notCompared(
+      "insufficient-history",
+      `insufficient history for trend, ${whole.length} of the last ${settings.lookbackWeeks} complete weeks usable, ${settings.minHistoryWeeks} needed`,
+    );
+  if (current.denominator < usualBase * settings.minBaseShare)
+    return notCompared(
+      "partly-loaded",
+      `${current.denominator} patients in its base against a usual ${shown(usualBase)}, so the week looks part loaded`,
+    );
+  const values = whole.map((w) => w.value);
+  const usual = median(values);
+  const spread = 1.4826 * median(values.map((v) => Math.abs(v - usual)));
+  const p = Math.min(1, Math.max(0, usual / 100));
+  const chance = 100 * Math.sqrt((p * (1 - p)) / current.denominator);
+  const band = Math.max(
+    settings.sensitivity * Math.max(spread, chance),
+    settings.minMovePoints,
+  );
+  const low = usual - band;
+  const high = usual + band;
+  const range = `${settings.lookbackWeeks}-week range`;
+  const facts = `${shown(current.value)}% at ${who.unit} for ${when}, against a usual ${shown(usual)}% (range ${shown(low)}% to ${shown(high)}%)`;
+  if (current.value >= low && current.value <= high)
+    return {
+      outcome: "noise",
+      value: current.value,
+      usual,
+      line: `${who.metric} is within its usual ${range}: ${facts}.`,
+    };
+  const direction = current.value < usual ? "fell" : "rose";
+  return {
+    outcome: "unusual",
+    direction,
+    value: current.value,
+    usual,
+    low,
+    high,
+    line: `${who.metric} ${direction} ${pointsText(Math.abs(current.value - usual))} against its usual ${range}: ${facts}.`,
+  };
+}
 
 const setting = async (key: string) =>
   deps.db.get(deps.tables.config, `OCTA#SETTING#${key}`, "CURRENT");
+
+type Load = (filter: DataFilter) => Promise<{
+  units: MetricsUnit[];
+  failed?: string[];
+  leadSource?: { stale: boolean };
+}>;
+type Figures = Record<string, Record<string, Week>>;
+
+/**
+ * The smallest read: one closed week, every unit in one scan, without the billing or headline
+ * statements these rates do not use. It has the loader's own 12 s budget. A failed statement or a
+ * lead copy that missed its refresh throws, so a gap in the read never passes for a low figure.
+ */
+async function readWeek(week: string, read: Load): Promise<Figures> {
+  const loaded = await read({
+    from: addDays(week, -6),
+    to: week,
+    unitKeys: UNITS.map((u) => u.key),
+    payor: "All",
+    casemix: "All",
+    base: "advised",
+  });
+  if (loaded.failed?.length || loaded.leadSource?.stale)
+    throw new Error("alert week read incomplete");
+  const figure = (m: MetricValue | undefined): Week => ({
+    week,
+    value: m?.value ?? null,
+    status: m?.status ?? "unavailable",
+    ...(m?.reason ? { reason: m.reason } : {}),
+    ...(typeof m?.denominator === "number"
+      ? { denominator: m.denominator }
+      : {}),
+  });
+  return Object.fromEntries(
+    loaded.units.map((u) => [
+      u.key,
+      Object.fromEntries(METRICS.map((id) => [id, figure(u.metrics[id])])),
+    ]),
+  );
+}
 
 export async function runAlerts(
   now: Date,
   hasTime: () => boolean,
   deliver: typeof Deliver,
-  load?: (filter: DataFilter) => Promise<{ units: MetricsUnit[] }>,
+  load?: Load,
 ) {
-  const result = { sent: 0, failures: 0, deferred: 0, skipped: 0 };
-  const rules = Object.entries(
-    ((await setting("octaExceptions"))?.value ?? {}) as Record<string, Rule>,
-  ).filter(
-    ([key, rule]) =>
-      Object.hasOwn(ALERTS, key) &&
-      rule?.on === true &&
-      typeof rule.thr === "number",
+  const result = {
+    sent: 0,
+    failures: 0,
+    deferred: 0,
+    skipped: 0,
+    /** Still outside the range after an alert for the same move: no second email. */
+    continuing: 0,
+    noise: 0,
+    notCompared: 0,
+  };
+  const saved = ((await setting("octaExceptions"))?.value ?? {}) as Record<
+    string,
+    Rule
+  >;
+  const rules = Object.entries(saved).filter(
+    ([key, rule]) => Object.hasOwn(ALERTS, key) && rule?.on === true,
   );
   if (!rules.length) return result;
   const targets = await setting("targets");
@@ -106,53 +366,137 @@ export async function runAlerts(
       return false;
     }
   };
-  const today = istDate(now);
-  // An alert is one per IST day, and today's began before a switch-on made today: it starts tomorrow.
-  const since = await automaticEmailsSince();
-  const switchedOnToday = since !== null && istDate(new Date(since)) === today;
-  const dayStart = Date.parse(`${today}T00:00:00+05:30`);
-  const staff = await listUsers();
-  const read =
-    load ??
-    ((await import("../data/engine.js")).loadMetrics.bind(null) as NonNullable<
-      typeof load
-    >);
-  for (const unit of UNITS) {
-    // COPC conversion belongs to Banjara.
-    if (unit.conversionInto) continue;
-    const due = rules.filter(([key]) =>
-      approved(unit.key, ALERTS[key]!.target),
+  const settings = movementSettings(saved.movement);
+  const closed = lastClosedWeek(now);
+  const weekOf = (key: string) =>
+    addDays(
+      closed,
+      ALERTS[key]!.matures ? -7 * settings.admissionMaturityWeeks : 0,
     );
-    if (!due.length) continue;
-    if (!hasTime()) {
+  const historyOf = (week: string) =>
+    Array.from({ length: settings.lookbackWeeks }, (_, i) =>
+      addDays(week, -7 * (i + 1)),
+    );
+  /** Monday first, so a week the feed started during is out with the settling weeks. */
+  const settled = (unitKey: string, week: string) => {
+    const start = capturedFeedStart(unitKey);
+    return (
+      !start || addDays(week, -6) >= addDays(start, 7 * settings.settlingWeeks)
+    );
+  };
+
+  // Hourly job: a verdict once written means no more reading for that rule, unit and week.
+  const judged = new Set<string>();
+  for (const week of new Set(rules.map(([key]) => weekOf(key))))
+    for (const item of await queryAll(ALERTS_PK, `EVAL#${week}#`))
+      judged.add(item.sk);
+  const evalSk = (week: string, unitKey: string, key: string) =>
+    `EVAL#${week}#${unitKey}#${key}`;
+  const pending = UNITS.filter((unit) => !unit.conversionInto) // COPC conversion belongs to Banjara.
+    .flatMap((unit) =>
+      rules
+        .filter(
+          ([key]) =>
+            approved(unit.key, ALERTS[key]!.target) &&
+            !judged.has(evalSk(weekOf(key), unit.key, key)),
+        )
+        .map(([key, rule]) => ({ unit, key, rule, week: weekOf(key) })),
+    );
+  if (!pending.length) return result;
+
+  const read: Load =
+    load ??
+    (async (filter) =>
+      (await import("../data/engine.js")).loadMetrics(filter, false, "leads"));
+  // Each week is kept once read, so a run out of time resumes, and a normal week costs one read.
+  const weeks = new Map<string, Figures>();
+  const needed = [
+    ...new Set(pending.flatMap((p) => [p.week, ...historyOf(p.week)])),
+  ].sort((a, b) => (a < b ? 1 : -1));
+  for (const week of needed) {
+    const stored = await deps.db.get(
+      deps.tables.config,
+      ALERTS_PK,
+      `WEEK#${week}`,
+    );
+    const figures = stored?.figures as Figures | undefined;
+    // A gap may have been backfilled since, so it is read again, once for each newly closed week.
+    const gap =
+      figures &&
+      stored!.readFor !== closed &&
+      pending.some(
+        (p) =>
+          settled(p.unit.key, week) &&
+          figures[p.unit.key]?.[ALERTS[p.key]!.metric]?.status !== "available",
+      );
+    if (figures && !gap) {
+      weeks.set(week, figures);
+      continue;
+    }
+    if (!hasTime()) break;
+    let fresh: Figures;
+    try {
+      fresh = await readWeek(week, read);
+    } catch {
+      result.failures++;
+      break; // The source is down or slow: the next run tries again.
+    }
+    weeks.set(week, fresh);
+    await deps.db.transact([
+      {
+        table: deps.tables.config,
+        item: {
+          pk: ALERTS_PK,
+          sk: `WEEK#${week}`,
+          readFor: closed,
+          at: deps.now().toISOString(),
+          figures: fresh,
+        },
+      },
+    ]);
+  }
+
+  const today = istDate(now);
+  // Every alert of this run fell due when its week closed. Due before the newest switch-on: skipped,
+  // audited, never sent. Midnight stands for that morning, so the switch-on's own day counts as before.
+  const dueAt = Date.parse(`${addDays(closed, 1)}T00:00:00+05:30`);
+  const since = await automaticEmailsSince();
+  const startsFresh = since !== null && dueAt <= since;
+  const staff = await listUsers();
+  for (const { unit, key, rule, week } of pending) {
+    const definition = ALERTS[key]!;
+    const metric = definition.metric;
+    const label = UNIT_BY_KEY.get(unit.key)!.label;
+    const span = [week, ...historyOf(week)];
+    if (!span.every((w) => weeks.has(w)) || !hasTime()) {
       result.deferred++;
       continue;
     }
-    const child = UNITS.find((u) => u.conversionInto === unit.key);
-    let metrics: MetricsUnit["metrics"];
-    try {
-      const loaded = await read({
-        from: today.slice(0, 8) + "01",
-        to: today,
-        unitKeys: child ? [unit.key, child.key] : [unit.key],
-        payor: "All",
-        casemix: "All",
-        base: "advised",
-      });
-      metrics = loaded.units.find((u) => u.key === unit.key)!.metrics;
-    } catch {
-      result.failures++;
-      continue;
+    const verdict = assessMovement(
+      { metric: definition.label, unit: label },
+      weeks.get(week)![unit.key]?.[metric] ?? {
+        week,
+        value: null,
+        status: "unavailable",
+      },
+      historyOf(week).map((w) =>
+        settled(unit.key, w)
+          ? (weeks.get(w)![unit.key]?.[metric] ?? {
+              week: w,
+              value: null,
+              status: "unavailable",
+            })
+          : { week: w, value: null, status: "settling" },
+      ),
+      settings,
+    );
+    let outcome: string = verdict.outcome;
+    if (verdict.outcome === "noise") result.noise++;
+    if (verdict.outcome === "not-compared") {
+      result.notCompared++;
+      outcome = verdict.reason;
     }
-    for (const [key, rule] of due) {
-      const definition = ALERTS[key]!;
-      const value = metrics[definition.metric]?.value;
-      // A missing input never fires.
-      if (alertFires(rule, value) !== true) continue;
-      if (!hasTime()) {
-        result.deferred++;
-        continue;
-      }
+    if (verdict.outcome === "unusual") {
       const sk = `ALERT#${unit.key}#${key}`;
       await deps.db.transact([
         {
@@ -166,55 +510,98 @@ export async function runAlerts(
         ALERTS_PK,
         sk,
       )) as Item;
-      if (switchedOnToday) {
-        if (
-          await skipOccurrence(
-            "scheduler",
-            item,
-            `alert#${today}`,
-            dayStart,
-            since!,
-          )
-        )
+      const occurrence = `alert#${week}`;
+      if (
+        item.lastUnusualWeek === addDays(week, -7) &&
+        item.lastDirection === verdict.direction
+      ) {
+        await deps.db.transact([
+          {
+            table: deps.tables.config,
+            item: {
+              ...item,
+              lastUnusualWeek: week,
+              version: Number(item.version ?? 0) + 1,
+            },
+            ifVersion: Number(item.version ?? 0),
+          },
+        ]);
+        result.continuing++;
+        outcome = "continuing";
+      } else if (startsFresh) {
+        if (await skipOccurrence("scheduler", item, occurrence, dueAt, since!))
           result.skipped++;
-        continue;
+        outcome = "skipped";
+      } else {
+        // One per unit, metric and week; a failed attempt is not resent.
+        const delivery = await deliver(
+          item,
+          occurrence,
+          "scheduler",
+          async () => {
+            const id = typeof rule.userId === "string" ? rule.userId : "";
+            const recipient = staff.find(
+              (u) =>
+                id && u.userId === id && !u.disabled && u.role !== "doctor",
+            );
+            const name =
+              recipient?.displayName ||
+              id ||
+              (typeof rule.user === "string" && rule.user) ||
+              `Recipient for ${definition.label}`;
+            const refuse = (reason: string) =>
+              new SlmUnmapped([{ name, reason }]);
+            if (!recipient) throw refuse("alert_recipient_not_found");
+            const email = recipient.email;
+            if (!email) throw refuse("alert_recipient_no_email");
+            if (!(await authorizedRecipients(unit.key, [email])))
+              throw refuse("alert_recipient_unauthorized");
+            return {
+              to: [email],
+              fromName: "Command Center",
+              subject: `OCTA alert: ${definition.label} at ${label}`,
+              html: `<p>${escapeHtml(verdict.line)}</p>`,
+            };
+          },
+          {
+            lastFiredDate: today,
+            lastFiredWeek: week,
+            lastUnusualWeek: week,
+            lastDirection: verdict.direction,
+          },
+        );
+        if (delivery === "sent") result.sent++;
+        if (delivery === "failed" || delivery === "uncertain")
+          result.failures++;
+        outcome = delivery;
       }
-      // One per unit, metric and IST day; a failed attempt is not resent.
-      const outcome = await deliver(
-        item,
-        `alert#${today}`,
-        "scheduler",
-        async () => {
-          const id = typeof rule.userId === "string" ? rule.userId : "";
-          const recipient = staff.find(
-            (u) => id && u.userId === id && !u.disabled && u.role !== "doctor",
-          );
-          const name =
-            recipient?.displayName ||
-            id ||
-            (typeof rule.user === "string" && rule.user) ||
-            `Recipient for ${definition.label}`;
-          const refuse = (reason: string) =>
-            new SlmUnmapped([{ name, reason }]);
-          if (!recipient) throw refuse("alert_recipient_not_found");
-          const email = recipient.email;
-          if (!email) throw refuse("alert_recipient_no_email");
-          if (!(await authorizedRecipients(unit.key, [email])))
-            throw refuse("alert_recipient_unauthorized");
-          const label = UNIT_BY_KEY.get(unit.key)!.label;
-          const line = `${definition.label} at ${label} is ${(value as number).toFixed(1)}%, ${rule.dir === "above" ? "above" : "below"} the alert threshold of ${rule.thr}%, month to date as on ${today}.`;
-          return {
-            to: [email],
-            fromName: "Command Center",
-            subject: `OCTA alert: ${definition.label} at ${label}`,
-            html: `<p>${escapeHtml(line)}</p>`,
-          };
-        },
-        { lastFiredDate: today },
-      );
-      if (outcome === "sent") result.sent++;
-      if (outcome === "failed" || outcome === "uncertain") result.failures++;
     }
+    const detail = {
+      unitKey: unit.key,
+      rule: key,
+      week,
+      outcome,
+      line: verdict.line,
+    };
+    await deps.db.transact([
+      {
+        table: deps.tables.config,
+        item: { pk: ALERTS_PK, sk: evalSk(week, unit.key, key), ...detail },
+        ifNew: true,
+      },
+      {
+        table: deps.tables.config,
+        item: {
+          pk: `OCTA#AUDIT#${today}`,
+          sk: `${deps.now().toISOString()}#${evalSk(week, unit.key, key)}`,
+          at: deps.now().toISOString(),
+          actor: "scheduler",
+          action: "alert.evaluated",
+          detail,
+        },
+        ifNew: true,
+      },
+    ]);
   }
   return result;
 }
