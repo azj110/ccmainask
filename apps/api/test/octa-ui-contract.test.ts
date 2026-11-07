@@ -1345,7 +1345,23 @@ it("queries the actual stale-age preset independently of zero or unavailable dis
   }
 });
 
-it.each(["pipe-age", "pipe-dept", "pipe-payor", "pf-age", "pf-est", "slm-slm"])(
+it("narrows the list by the page's department, doctor and SLM labels", async () => {
+  const ui = await exportUI();
+  for (const [id, param] of [
+    ["pipe-dept", "deptLabel"],
+    ["pipe-doctor", "doctorLabel"],
+    ["slm-slm", "slm"],
+  ] as const) {
+    const select = ui.document.createElement("select");
+    select.id = id;
+    select.value = "Selected label";
+    ui.document.body.append(select);
+    await ui.context.OCTA.drill("pipeline");
+    expect(ui.calls.at(-1)!.url.searchParams.get(param)).toBe("Selected label");
+    select.value = "";
+  }
+});
+it.each(["pipe-age", "pf-age", "pf-est"])(
   "blocks selected %s in list and export",
   async (id) => {
     const ui = await exportUI();
@@ -1466,7 +1482,7 @@ it("opens By challenge as the full open list, which carries each lead's challeng
   expect(ui.calls.at(-1)!.url.searchParams.has("challenge")).toBe(false);
 });
 it.each(["Estimate coverage"])(
-  "labels %s detail as pending rather than a broader list",
+  "opens %s as every open lead, calmly, with no error banner",
   async (label) => {
     const ui = await exportUI();
     runInContext("DB.pipeline.vol=null;renderPipeline()", ui.context);
@@ -1476,9 +1492,11 @@ it.each(["Estimate coverage"])(
       .find((s) => s.includes("label:'" + label + "'"))!;
     const before = ui.calls.length;
     await runInContext(action, ui.context);
-    expect(ui.calls).toHaveLength(before);
-    expect(ui.page.textContent).toContain("pending backend support");
-    if (label === "Estimate coverage") expect(action).toContain("total:null");
+    // The tile's own denominator is every open lead, so this list is not a broader one.
+    expect(ui.calls.length).toBe(before + 1);
+    expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/pipeline");
+    expect(ui.page.textContent).not.toContain("pending backend support");
+    expect(action).toContain("total:null");
   },
 );
 it("accepts server consistency labels without asserting snapshot proof", async () => {

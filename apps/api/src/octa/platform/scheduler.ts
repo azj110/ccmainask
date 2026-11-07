@@ -80,6 +80,20 @@ export const reportRenderer: {
     (await import("./report-render.js")).renderReport(report, context),
 };
 
+/**
+ * The go-live switch for every email nobody presses Send on: scheduled reports, nudges, the SLM Head
+ * copy, alerts, target-change notices and failure notices. Admin-only, audited through the settings
+ * route. Off until saved on; a missing or malformed value is off.
+ */
+export const automaticEmailsOn = async (): Promise<boolean> => {
+  const item = await deps.db.get(
+    deps.tables.config,
+    "OCTA#SETTING#automaticEmails",
+    "CURRENT",
+  );
+  return (item?.value as { enabled?: unknown } | undefined)?.enabled === true;
+};
+
 /** Durable occurrence claims are separate from success markers and survive report edits.
  * ponytail: uncertain/failed occurrences require operator reconciliation, never automatic resend.
  */
@@ -240,6 +254,22 @@ async function notifyReportFailure(
     const owner = await activeOwner(r.ownerUserId, r.unitKey);
     if (!owner.email) return;
     const uncertain = outcome === "uncertain";
+    const noted = (status: string) =>
+      deps.db.transact([
+        {
+          table: deps.tables.config,
+          item: {
+            pk: `OCTA#AUDIT#${istParts(deps.now()).date}`,
+            sk: `${deps.now().toISOString()}#${randomUUID()}`,
+            at: deps.now().toISOString(),
+            actor: r.ownerUserId,
+            action: "scheduler.failure_notice",
+            detail: { reportId: r.id, occurrence, outcome, status },
+          },
+          ifNew: true,
+        },
+      ]);
+    await noted("attempt");
     await deps.sendMail({
       to: [owner.email],
       fromName: "Command Center",
@@ -248,6 +278,7 @@ async function notifyReportFailure(
         ? `<p>Your scheduled report <b>${escapeHtml(r.name)}</b> may not have reached its recipients on ${escapeHtml(occurrence)}. It will not be resent automatically.</p>`
         : `<p>Your scheduled report <b>${escapeHtml(r.name)}</b> could not be sent on ${escapeHtml(occurrence)}. It will run again at its next scheduled time.</p>`,
     });
+    await noted("sent");
   } catch {
     /* The durable occurrence and audit records remain the source of truth. */
   }
@@ -264,7 +295,10 @@ export async function runScheduledWork(
     failures: 0,
     deferred: 0,
     alerts: 0,
+    /** The go-live switch is off: nothing claimed, so work stays due until it is on. */
+    switchedOff: false,
   };
+  if (!(await automaticEmailsOn())) return { ...result, switchedOff: true };
   const count = (
     outcome: "sent" | "failed" | "uncertain" | "skipped",
     kind: "reports" | "nudges" | "escalations",
@@ -297,6 +331,7 @@ export async function runScheduledWork(
         return {
           to: r.schedule!.recipients,
           fromName: `${owner.displayName} via Command Center`,
+          ...(owner.email ? { replyTo: owner.email } : {}),
           subject: `OCTA report: ${r.name}`,
           html: body.html,
           ...(body.attachments ? { attachments: body.attachments } : {}),
@@ -376,6 +411,7 @@ export async function runScheduledWork(
           return {
             to: [owner.email],
             fromName: `${owner.displayName} via Command Center`,
+            replyTo: owner.email,
             cc,
             subject: fillTemplate(template.subject, tokens),
             html: `<p>${escapeHtml(fillTemplate(template.body, tokens)).replace(/\n/g, "<br>")}</p>`,

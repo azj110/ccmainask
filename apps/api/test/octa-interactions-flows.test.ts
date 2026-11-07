@@ -138,10 +138,12 @@ describe("drill chain", () => {
     expect(html).toContain("CTI");
     expect(html).toContain("Non-CTI");
     run("convPatients('Neurology','Dr C','CTI')");
-    expect(drill).toHaveBeenCalledWith("pipeline", {
-      department: "Neurology",
-      doctor: "Dr C",
+    // The table's own labels, over everyone advised, not only the open leads.
+    expect(drill).toHaveBeenCalledWith("advised", {
+      deptLabel: "Neurology",
+      doctorLabel: "Dr C",
       payor: "CTI",
+      title: "Dr C · CTI",
     });
   });
 

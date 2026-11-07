@@ -357,7 +357,7 @@ it("rejects malformed, alias, all-unit and unsupported kind without source or fi
       { department: "x".repeat(201) },
       { department: "x", unit: "All units" },
       { department: "x", unit: "foreign" },
-      { slm: "x" },
+      { assigned: "x" },
       { department: "x", ageSubset: "stale", kind: "recon" },
     ]) {
       const before = ui.calls.length;

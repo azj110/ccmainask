@@ -3,6 +3,7 @@ import { exportWork } from "../context.js";
 import {
   capturedImport,
   LEAD_DOC_SELECT,
+  LEAD_LABEL_SELECT,
   LEAD_PAYOR,
   lostReasonGroup,
   payorIs,
@@ -12,9 +13,12 @@ import {
 import { withRedshift } from "../../redshift-source.js";
 import type { AggregateSource } from "./engine.js";
 import {
+  adviceFlagSchema,
   ageSubsetSchema,
+  CAPTURED_LIST_KINDS,
   challengeSchema,
   departmentSchema,
+  labelSchema,
   procedureSchema,
   pipelineAgeBounds,
   reasonGroupSchema,
@@ -64,7 +68,19 @@ const UNVERIFIED: Record<string, string> = {
   converted:
     "SLM organic/inorganic converted-lead source semantics are not validated",
   opp: "OPP service IDs are not loaded; OPP stays unavailable for launch",
+  billed:
+    "OPD billed visits carry no patient-list fields here; only captured prescriptions list by patient",
 };
+// Whitelisted columns, the same as the Advised page's section read.
+const ADVICE_COLUMNS: Record<string, string> = {
+  ct: "ctscan",
+  mri: "mri",
+  pet: "petct",
+  pharm: "pharmacy",
+  lab: "lab",
+};
+/** Funnel lists: the captured table, with the same cohort as the cards they drill from. */
+const FUNNEL_LISTS: readonly string[] = ["captured", "advised", "admitted"];
 
 function validate(
   filter: DrillFilter,
@@ -97,8 +113,25 @@ function validate(
           "reasonGroup",
           "challenge",
           "procedure",
+          "deptLabel",
+          "doctorLabel",
+          "slm",
+          "service",
+          "adviceFlag",
         ].includes(key),
     ) ||
+    (filter.deptLabel !== undefined &&
+      !labelSchema.safeParse(filter.deptLabel).success) ||
+    (filter.doctorLabel !== undefined &&
+      !labelSchema.safeParse(filter.doctorLabel).success) ||
+    (filter.slm !== undefined &&
+      (!CAPTURED_LIST_KINDS.includes(kind) ||
+        !labelSchema.safeParse(filter.slm).success)) ||
+    (filter.service !== undefined &&
+      (kind !== "advised" || !labelSchema.safeParse(filter.service).success)) ||
+    (filter.adviceFlag !== undefined &&
+      (kind !== "advised" ||
+        !adviceFlagSchema.safeParse(filter.adviceFlag).success)) ||
     (filter.challenge !== undefined &&
       (!["pipeline", "olderOpen"].includes(kind) ||
         !challengeSchema.safeParse(filter.challenge).success)) ||
@@ -134,6 +167,10 @@ function validate(
       "calls",
       "converted",
       "opp",
+      "billed",
+      "captured",
+      "advised",
+      "admitted",
     ].includes(kind) ||
     typeof patientDetail !== "boolean"
   )
@@ -218,6 +255,9 @@ async function readRows(
   const doctor = bind(filter.doctor ?? null);
   const mix = bind(filter.casemix);
   const open = kind === "pipeline" || kind === "olderOpen";
+  const funnel = FUNNEL_LISTS.includes(kind);
+  const labelled =
+    filter.deptLabel !== undefined || filter.doctorLabel !== undefined;
   // The summary's page filter, so rows reconcile with the counts: Lost uses the 11-specialty filter,
   // the pipeline also needs department_bi. A selected doctor bypasses it, as in the engine.
   const literal = (text: string) => `'${text.replace(/'/g, "''")}'`;
@@ -284,12 +324,41 @@ async function readRows(
       : "c.lead_lost_reason";
   const status = open
     ? "'Open'"
-    : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
+    : funnel
+      ? `CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted' WHEN c.admission=1 AND c."admission lost"=1 THEN 'Lost' WHEN c.admission=1 THEN 'Open' ELSE 'Captured' END`
+      : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
   const identified = (expression: string, cast = "varchar") =>
     patientDetail ? expression : `NULL::${cast}`;
   const population = open
-    ? 'c."admission lost"=0'
-    : `c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN (${BAD_LOST})`;
+    ? 'c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0'
+    : kind === "captured"
+      ? "1=1"
+      : kind === "advised"
+        ? filter.adviceFlag
+          ? `c."${ADVICE_COLUMNS[filter.adviceFlag]}"=1`
+          : "c.admission=1"
+        : kind === "admitted"
+          ? 'c.admission=1 AND c."admission converted"=1'
+          : `c.admission=1 AND c."admission converted"=0 AND c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN (${BAD_LOST})`;
+  const labels =
+    (filter.deptLabel === undefined
+      ? ""
+      : ` AND COALESCE(lm.department,'(unmapped)')=${bind(filter.deptLabel)}::varchar`) +
+    (filter.doctorLabel === undefined
+      ? ""
+      : ` AND COALESCE(lm.doctor,'(unmapped)')=${bind(filter.doctorLabel)}::varchar`);
+  const labelJoin = labelled
+    ? `
+      LEFT JOIN (${LEAD_LABEL_SELECT}) lm ON lm.doc_unit=pu.doc_unit AND lm.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' '))`
+    : "";
+  const slm =
+    filter.slm === undefined
+      ? ""
+      : ` AND COALESCE(NULLIF(TRIM(c.assigned),''),'(unassigned)')=${bind(filter.slm)}::varchar`;
+  const service =
+    filter.service === undefined
+      ? ""
+      : ` AND TRIM(c.servicename)=${bind(filter.service)}::varchar`;
   // First name only (owner decision 2026-11-06): PBI's last-name lookup keys on UHID
   // and latest date, which octa_care does not hold unique.
   // estimate is the numeric column PBI reads for 'Estimate Status'; estimate_payors
@@ -302,17 +371,17 @@ async function readRows(
       ${identified("c.note")} AS remarks, c.followupdate AS next_follow_up
       FROM care.opd_captured_ultimate c
       JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))
-      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${visitPayor}
+      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${labelJoin}${visitPayor}
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
-      AND (${doctor}::varchar IS NOT NULL OR ${page})
+      AND (${doctor}::varchar IS NOT NULL OR ${labelled ? "1=1" : page})
       AND ${capturedImport("c.")}
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
-      AND ${dates}${age}${department}${challenge}${payor}${
+      AND ${dates}${age}${department}${challenge}${payor}${labels}${slm}${service}${
         filter.reasonGroup
           ? ` AND ${lostReasonGroup("c.")}=${bind(filter.reasonGroup)}::varchar`
           : ""
-      } AND c.admission=1 AND c."admission converted"=0 AND ${population}
+      } AND ${population}
       ORDER BY c.cons_date::date DESC, c.location, c.uhid, c.department, c.doctor, c.assigned, c.admissiontype, ${reason}
       LIMIT ${bind(limit)}${offset === undefined ? "" : ` OFFSET ${bind(offset)}`}`;
   try {

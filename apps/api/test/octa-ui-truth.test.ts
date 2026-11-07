@@ -176,14 +176,12 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     );
   });
 
-  it("offers payor and challenge values only from source rows", () => {
+  it("offers challenge values only from source rows, and Payor as the global choices", () => {
     const empty = boot();
     empty.run("mountFiltersFor('pipeline')");
-    for (const id of ["pipe-payor", "pipe-chal"]) {
-      expect(empty.node(id).disabled).toBe(true);
-      expect(empty.node(id).title).toBe("Source not available");
-      expect(empty.node(id).options).toEqual([]);
-    }
+    expect(empty.node("pipe-chal").disabled).toBe(true);
+    expect(empty.node("pipe-chal").title).toBe("Source not available");
+    expect(empty.node("pipe-chal").options).toEqual([]);
     const sourced = boot((payload) => {
       const row = Array(12).fill(null);
       row[6] = "Payor from source";
@@ -191,10 +189,7 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
       payload.db.pipeline.fullDetail = [row];
     });
     sourced.run("mountFiltersFor('pipeline')");
-    expect(sourced.node("pipe-payor").disabled).toBe(false);
-    expect(
-      sourced.node("pipe-payor").options.map((o) => o.textContent),
-    ).toEqual(["Payor from source"]);
+
     expect(sourced.node("pipe-chal").options.map((o) => o.textContent)).toEqual(
       ["Challenge from source"],
     );

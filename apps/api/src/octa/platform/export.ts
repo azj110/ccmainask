@@ -225,13 +225,16 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           from: q.from,
           to: q.to,
           patientDetail,
-          doctorScoped: !!q.doctor,
-          departmentScoped: q.department !== undefined,
+          doctorScoped: !!q.doctor || q.doctorLabel !== undefined,
+          departmentScoped:
+            q.department !== undefined || q.deptLabel !== undefined,
           ...(q.ageSubset ? { ageSubset: q.ageSubset } : {}),
           // Free text stays out of audit details, as for doctor and department.
           ...(q.challenge !== undefined ? { challengeScoped: true } : {}),
           ...(q.procedure !== undefined ? { procedureScoped: true } : {}),
           ...(q.reasonGroup !== undefined ? { reasonGroupScoped: true } : {}),
+          ...(q.slm !== undefined ? { slmScoped: true } : {}),
+          ...(q.service !== undefined ? { serviceScoped: true } : {}),
           format: q.format,
         };
         await bounded(() =>

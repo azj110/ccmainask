@@ -450,6 +450,13 @@ describe("mail path over a loopback socket", () => {
   });
 
   it("takes a scheduled report through to a readable attachment", async () => {
+    // The go-live switch is off by default (owner decision); this exercises the work behind it.
+    put({
+      pk: "OCTA#SETTING#automaticEmails",
+      sk: "CURRENT",
+      version: 1,
+      value: { enabled: true },
+    });
     put({
       pk: REPORTS_PK,
       sk: "REPORT#report-1",

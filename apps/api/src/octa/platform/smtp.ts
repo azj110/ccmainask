@@ -32,8 +32,12 @@ export type Mail = {
   html: string;
   /** Display name, for example "[User Name] via Command Center" (PRD attribution). */
   fromName?: string;
+  /** Where a reply goes: the person the mail is sent for. The From stays the platform address. */
+  replyTo?: string;
   attachments?: MailAttachment[];
 };
+// Dropped rather than sent if it is not one plain address, so it can never add a header.
+const PLAIN_ADDRESS = /^[^\s<>,;:"\\@]+@[^\s<>,;:"\\@]+$/;
 export type SmtpCredentials = {
   host: string;
   port: number;
@@ -165,6 +169,9 @@ export function buildMessage(mail: Mail, now = new Date()): Buffer {
     `From: ${sender(mail.fromName === undefined ? undefined : headerText(mail.fromName))}`,
     ...(mail.to.length ? [`To: ${mail.to.join(",\r\n ")}`] : []),
     ...(mail.cc?.length ? [`Cc: ${mail.cc.join(",\r\n ")}`] : []),
+    ...(mail.replyTo && PLAIN_ADDRESS.test(mail.replyTo)
+      ? [`Reply-To: ${mail.replyTo}`]
+      : []),
     `Subject: ${unstructured(headerText(mail.subject))}`,
     `Date: ${now.toUTCString()}`,
     `Message-ID: <${randomUUID()}@${FROM_DOMAIN}>`,

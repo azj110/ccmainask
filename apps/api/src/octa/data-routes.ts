@@ -19,9 +19,12 @@ import {
   type MetricsUnit,
 } from "./data/engine.js";
 import {
+  adviceFlagSchema,
   ageSubsetSchema,
   challengeSchema,
   departmentSchema,
+  labelSchema,
+  narrowingFits,
   procedureSchema,
   reasonGroupSchema,
   type DrillFilter,
@@ -68,6 +71,11 @@ const drillQuery = common
     challenge: challengeSchema.optional(),
     procedure: procedureSchema.optional(),
     department: departmentSchema.optional(),
+    deptLabel: labelSchema.optional(),
+    doctorLabel: labelSchema.optional(),
+    slm: labelSchema.optional(),
+    service: labelSchema.optional(),
+    adviceFlag: adviceFlagSchema.optional(),
     doctor: z.string().trim().min(1).max(200).optional(),
     page: z
       .string()
@@ -89,6 +97,10 @@ const kinds = new Set([
   "calls",
   "converted",
   "opp",
+  "billed",
+  "captured",
+  "advised",
+  "admitted",
 ]);
 
 const unavailableUnit = (key: string): MetricsUnit => ({
@@ -123,6 +135,9 @@ function hideCombinedOpdVolume(
   payload: ReturnType<typeof buildPagePayload>,
 ): void {
   payload.db.conversion.cards.billed = null;
+  payload.db.conversion.trend.billed = payload.db.conversion.trend.billed.map(
+    () => null,
+  );
   payload.db.compliance.coordTotal.billed = null;
   for (const scorecard of [
     payload,
@@ -253,7 +268,8 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             ("procedure" in q && q.procedure !== undefined && kind !== "opp") ||
             ("reasonGroup" in q &&
               q.reasonGroup !== undefined &&
-              kind !== "lost"))
+              kind !== "lost") ||
+            !narrowingFits(kind, q as Parameters<typeof narrowingFits>[1]))
         ) {
           res.status(400).json({ error: "invalid_drill_kind" });
           return;
@@ -269,6 +285,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           calls: "slm",
           converted: "slm",
           opp: "conversion",
+          billed: "conversion",
+          captured: "conversion",
+          // Reached from both the Conversion funnel and the Advised page.
+          advised: pages.includes("advised") ? "advised" : "conversion",
+          admitted: "conversion",
         };
         const requiredPage =
           profile.role === "doctor" || mode === "doctor"
@@ -351,6 +372,21 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           ...("reasonGroup" in q && q.reasonGroup !== undefined
             ? { reasonGroup: reasonGroupSchema.parse(q.reasonGroup) }
             : {}),
+          ...("deptLabel" in q && q.deptLabel !== undefined
+            ? { deptLabel: labelSchema.parse(q.deptLabel) }
+            : {}),
+          ...("doctorLabel" in q && q.doctorLabel !== undefined
+            ? { doctorLabel: labelSchema.parse(q.doctorLabel) }
+            : {}),
+          ...("slm" in q && q.slm !== undefined
+            ? { slm: labelSchema.parse(q.slm) }
+            : {}),
+          ...("service" in q && q.service !== undefined
+            ? { service: labelSchema.parse(q.service) }
+            : {}),
+          ...("adviceFlag" in q && q.adviceFlag !== undefined
+            ? { adviceFlag: adviceFlagSchema.parse(q.adviceFlag) }
+            : {}),
         };
         const page = "page" in q ? Number(q.page) : 1,
           pageSize = "pageSize" in q ? Number(q.pageSize) : 100;
@@ -360,8 +396,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           from,
           to,
           role: profile.role,
-          doctorScoped: !!doctor,
-          departmentScoped: filter.department !== undefined,
+          doctorScoped: !!doctor || filter.doctorLabel !== undefined,
+          departmentScoped:
+            filter.department !== undefined || filter.deptLabel !== undefined,
           ...(filter.ageSubset ? { ageSubset: filter.ageSubset } : {}),
           ...(conversionOnlyCopc ? { copcConversionOnly: true } : {}),
           ...(mode === "drill"

@@ -140,6 +140,19 @@ beforeEach(async () => {
   sent = [];
   clock = new Date("2026-11-02T03:30:00Z"); // 09:00 IST Monday
   deps.db = mem.db;
+  // The go-live switch is off by default (owner decision); these exercise the work behind it.
+  await mem.db.transact([
+    {
+      table: deps.tables.config,
+      item: {
+        pk: "OCTA#SETTING#automaticEmails",
+        sk: "CURRENT",
+        version: 1,
+        value: { enabled: true },
+      },
+      ifNew: true,
+    },
+  ]);
   deps.sendMail = async (m) => void sent.push(m);
   deps.now = () => clock;
   reportRenderer.render = async () => ({ html: "<p>Verified test report</p>" });

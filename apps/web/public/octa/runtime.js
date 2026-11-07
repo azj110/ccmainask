@@ -359,6 +359,18 @@
     if (activeView() === view)
       await window.OCTA_RENDER(payload, { view }).catch(fail);
   }
+  // Another page's table for this one: applied when it lands, then this page redraws.
+  async function loadOtherSection(view) {
+    const p = payload,
+      viewing = activeView();
+    if (!p || !SECTION_VIEWS.includes(view) || !permitted(view)) return;
+    const loaded = sections.get(p) || new Map();
+    sections.set(p, loaded);
+    if (loaded.has(view)) return;
+    await loadViewSection(view);
+    if (activeView() === viewing && payload)
+      await window.OCTA_RENDER(payload, { view: viewing }).catch(fail);
+  }
   async function loadFullPayload(p) {
     const filters = pendingFull.get(p);
     if (!filters || p.meta.sourceStatus === "source_unavailable") return;
@@ -498,6 +510,33 @@
       }
     },
   };
+  const PIPELINE_AGE_TOKENS = new Map([
+    [">=14 days", "stale"],
+    ["0–14 days", "0-14"],
+    ["15–30 days", "15-30"],
+    ["31–60 days", "31-60"],
+    ["61–89 days", "61-89"],
+  ]);
+  const AGE_BOUNDS = {
+    stale: [14, 89],
+    "0-14": [0, 14],
+    "15-30": [15, 30],
+    "31-60": [31, 60],
+    "61-89": [61, 89],
+    over30: [31, 89],
+    14: [14, 14],
+  };
+  // The token for the overlap of two age bands, or null when nothing can be in both.
+  const ageOverlap = (a, b) => {
+    const lo = Math.max(AGE_BOUNDS[a][0], AGE_BOUNDS[b][0]);
+    const hi = Math.min(AGE_BOUNDS[a][1], AGE_BOUNDS[b][1]);
+    if (lo > hi) return null;
+    return (
+      Object.keys(AGE_BOUNDS).find(
+        (key) => AGE_BOUNDS[key][0] === lo && AGE_BOUNDS[key][1] === hi,
+      ) ?? null
+    );
+  };
   function actionFilters(kind, scope) {
     const selected = window.OCTA_RENDER.actionFilters?.(kind) || {};
     // Legacy department selectors display aliases, not proven raw source values.
@@ -506,6 +545,20 @@
         "Department alias selection unavailable. No broader rows requested.",
       );
     const filters = { ...window.OCTA_RENDER.filters(), ...selected, ...scope };
+    // A tile's band and the page's Lead Age filter are both in force: the list holds their overlap.
+    if (selected.age && scope.ageSubset) {
+      const pageBand = PIPELINE_AGE_TOKENS.get(selected.age);
+      const overlap = pageBand && ageOverlap(pageBand, scope.ageSubset);
+      if (overlap === null) filters.nothingMatches = true;
+      filters.ageSubset = overlap ?? scope.ageSubset;
+      delete filters.age;
+    }
+    if (
+      selected.challenge &&
+      scope.challenge &&
+      selected.challenge !== scope.challenge
+    )
+      filters.nothingMatches = true;
     // Validate the clicked unit before rejecting unsupported subsets; never use the global unit instead.
     filterQuery(filters);
     const supported = [
@@ -533,13 +586,7 @@
       filters.age !== "" &&
       filters.age !== "All"
     ) {
-      const ageSubset = new Map([
-        [">=14 days", "stale"],
-        ["0–14 days", "0-14"],
-        ["15–30 days", "15-30"],
-        ["31–60 days", "31-60"],
-        ["61–89 days", "61-89"],
-      ]).get(filters.age);
+      const ageSubset = PIPELINE_AGE_TOKENS.get(filters.age);
       if (
         !ageSubset ||
         (Object.hasOwn(filters, "ageSubset") && filters.ageSubset !== ageSubset)
@@ -553,7 +600,7 @@
     if (
       Object.hasOwn(filters, "ageSubset") &&
       (kind !== "pipeline" ||
-        !["stale", "0-14", "15-30", "31-60", "61-89", "over30"].includes(
+        !["stale", "0-14", "15-30", "31-60", "61-89", "over30", "14"].includes(
           filters.ageSubset,
         ))
     )
@@ -567,6 +614,13 @@
       "reasonGroup",
       "challenge",
       "procedure",
+      "deptLabel",
+      "doctorLabel",
+      "slm",
+      "service",
+      "adviceFlag",
+      "nothingMatches",
+      "emptyText",
     );
     // The chart's "Details" lists every challenge; only a real value narrows.
     if (filters.challenge === "breakdown") delete filters.challenge;
@@ -607,6 +661,15 @@
       "Open 90 days or more · outside the pipeline, not Lost",
     ],
     lost: ["Lost leads — UHID detail", "Patients lost in this window"],
+    captured: [
+      "Captured leads — UHID detail",
+      "Patients captured in this window",
+    ],
+    advised: ["Advised leads — UHID detail", "Patients advised in this window"],
+    admitted: [
+      "Admitted leads — UHID detail",
+      "Patients admitted in this window",
+    ],
     recon: [
       "Reconcile — admitted without advice",
       "HIS admissions not present in the admitted-out-of-advised list",
@@ -661,6 +724,10 @@
         "calls",
         "converted",
         "opp",
+        "billed",
+        "captured",
+        "advised",
+        "admitted",
       ].includes(kind)
     )
       throw new Error("Drill kind unavailable");
@@ -674,12 +741,26 @@
       !["pipeline", "olderOpen", "lost"].includes(kind)
     )
       throw new Error("Department detail unavailable for this dataset");
-    const [heading, subheading] = DRILL_TITLES[kind];
-    const d = modal(scope.title || heading, scope.sub || subheading);
+    const [heading, subheading] = DRILL_TITLES[kind] ?? ["Patient detail", ""];
+    const d = modal(
+      filters.title || scope.title || heading,
+      filters.sub || scope.sub || subheading,
+    );
+    if (filters.nothingMatches) {
+      element("p", "No records for this selection", d);
+      return;
+    }
     const canAct =
       me.profile.exportAndEmail &&
       me.profile.role !== "doctor" &&
-      ["pipeline", "olderOpen", "lost"].includes(kind);
+      [
+        "pipeline",
+        "olderOpen",
+        "lost",
+        "captured",
+        "advised",
+        "admitted",
+      ].includes(kind);
     const ticked = new Set();
     const kpis = element("div", null, d, { className: "m-kpis" });
     const tile = (label, hot) => {
@@ -774,8 +855,10 @@
           }),
       });
       // G9: this exact list, drafted for the sender to review. Nothing goes without Send.
+      // Not for an SLM-narrowed list: rows reach an SLM only through the Settings mapping.
       emailButton = element("button", "Email", bar, {
         type: "button",
+        hidden: !!filters.slm,
         onclick: () =>
           composeAction(kind === "lost" ? "lostList" : "rowEmail", {
             kind,
@@ -819,6 +902,14 @@
         if (filters.reasonGroup) q.set("reasonGroup", filters.reasonGroup);
         if (filters.challenge) q.set("challenge", filters.challenge);
         if (filters.procedure) q.set("procedure", filters.procedure);
+        for (const key of [
+          "deptLabel",
+          "doctorLabel",
+          "slm",
+          "service",
+          "adviceFlag",
+        ])
+          if (filters[key]) q.set(key, filters[key]);
         q.set("page", String(pageNo));
         q.set("pageSize", "100");
         const r = await request(
@@ -1091,6 +1182,9 @@
       element("p", e.message, v);
     }
   }
+  // Every level of Command Center is the one server page.
+  const commandPage = (view) =>
+    ["command", "cluster", "group"].includes(view) ? "command-center" : view;
   async function compose(to = "", subject = "", body = "", followup = false) {
     if (!me.profile.exportAndEmail)
       throw new Error("Messaging is not authorized");
@@ -1098,7 +1192,7 @@
     if (!permitted(view)) throw new Error("This page is not authorized");
     const context = {
       unitKey: unitKey(),
-      page: view === "command" ? "command-center" : view,
+      page: commandPage(view),
     };
     const d = modal(followup ? "Request follow-up" : "New email"),
       f = element("form", null, d);
@@ -1183,6 +1277,7 @@
         const messages = addresses.map((address) => ({
           ...context,
           to: [address],
+          ...(followup ? {} : { typedRecipient: true }),
           cc: split(cc.value),
           bcc: split(bcc.value),
           subject: sub.value,
@@ -1232,7 +1327,16 @@
   }
   const narrowingOf = (filters) =>
     Object.fromEntries(
-      ["challenge", "reasonGroup", "procedure"]
+      [
+        "challenge",
+        "reasonGroup",
+        "procedure",
+        "deptLabel",
+        "doctorLabel",
+        "slm",
+        "service",
+        "adviceFlag",
+      ]
         .filter((key) => filters[key])
         .map((key) => [key, filters[key]]),
     );
@@ -1245,6 +1349,10 @@
     "calls",
     "converted",
     "opp",
+    "billed",
+    "captured",
+    "advised",
+    "admitted",
     "conversion",
     "flash",
     "mom",
@@ -1279,6 +1387,13 @@
         : {}),
       // The server refuses one of these on a list it can't narrow, so no broader file.
       ...narrowingOf(filters),
+      // The builder's ticked columns, in its order: the file holds what the preview shows.
+      ...(kind === "custom"
+        ? {
+            customSource: "mom",
+            columns: window.OCTA_RENDER.customColumns?.() ?? undefined,
+          }
+        : {}),
     };
     show("Preparing download…");
     const r = await request(
@@ -1351,8 +1466,13 @@
       throw new Error("Messaging is not authorized");
     const view = activeView();
     if (!permitted(view)) throw new Error("This page is not authorized");
-    const key = unitKey();
-    const page = view === "command" ? "command-center" : view;
+    // A row or league line names its own unit; everywhere else it is the unit in force.
+    const key = options.unit
+      ? me.units.find((u) => u.key === options.unit || u.label === options.unit)
+          ?.key
+      : unitKey();
+    if (!key) throw new Error("Choose one authorized unit");
+    const page = commandPage(view);
     let selection;
     if (options.kind) {
       const filters = actionFilters(options.kind, options.scope || {});
@@ -1385,15 +1505,23 @@
         page,
         ...(selection ? { selection } : {}),
         ...(options.recipients?.length
-          ? { recipients: options.recipients }
+          ? { recipientUserIds: options.recipients }
           : {}),
         ...(options.metric ? { metric: options.metric } : {}),
         ...(options.departments?.length
           ? { departments: options.departments }
           : {}),
+        ...(options.items?.length ? { items: options.items } : {}),
+        ...(options.rowRecipient ? { rowRecipient: options.rowRecipient } : {}),
       }),
     });
-    const d = modal(COMPOSE_TITLES[action] || "Email", "From: " + r.from);
+    const d =
+      options.host ||
+      modal(COMPOSE_TITLES[action] || "Email", "From: " + r.from);
+    if (options.host) {
+      element("h3", r.draft?.subject || "", d);
+      element("p", "From: " + r.from, d);
+    }
     if (r.summary?.rowCount != null)
       element(
         "p",
@@ -1402,22 +1530,26 @@
       );
     if (r.missing?.length) {
       const list = element("ul", null, d);
+      const words = {
+        slm_not_mapped: "no contact configured yet",
+        slm_not_staff: "the configured contact is not on the staff list",
+        not_configured: "no contact configured yet",
+        no_email: "no email on file",
+        owner_not_configured: "Owner not configured",
+      };
       r.missing.forEach((m) =>
-        element(
-          "li",
-          m.name +
-            ": " +
-            (/not_configured/.test(m.reason)
-              ? "no email address set up yet"
-              : m.reason),
-          list,
-        ),
+        element("li", m.name + ": " + (words[m.reason] ?? m.reason), list),
       );
     }
     if (r.blocked) {
       element("p", "Nothing can be sent until the names above are fixed.", d);
-      return;
+      return d;
     }
+    const split = (s) =>
+      s
+        .split(/[;,]/)
+        .map((x) => x.trim())
+        .filter(Boolean);
     const editor = (draft, heading, pick) => {
       const f = element("form", null, d);
       element("h3", heading, f);
@@ -1428,6 +1560,8 @@
       const text = element("textarea", null, element("label", "Message", f), {
         value: draft.body,
       });
+      const cc = element("input", null, element("label", "CC", f));
+      const bcc = element("input", null, element("label", "BCC", f));
       const press = element("button", "Send", f, { type: "submit" });
       const status = element("p", "", f);
       status.setAttribute("role", "status");
@@ -1442,7 +1576,11 @@
         press.disabled = true;
         const send = {
           ...draft,
-          ...(chosen ? { toUserId: chosen } : {}),
+          ...(typeof chosen === "string" ? { toUserId: chosen } : {}),
+          ...(chosen?.to ? { to: [chosen.to] } : {}),
+          ...(chosen?.typed ? { typedRecipient: true } : {}),
+          ...(split(cc.value).length ? { cc: split(cc.value) } : {}),
+          ...(split(bcc.value).length ? { bcc: split(bcc.value) } : {}),
           subject: subject.value,
           body: text.value,
         };
@@ -1469,6 +1607,17 @@
             status.textContent =
               "Recipient has no email on file. Nothing was sent.";
             press.disabled = false;
+          } else if (e.status === 403) {
+            status.textContent =
+              "Not sent: that address is not allowed for this unit" +
+              (draft.selection
+                ? ", and a patient list only goes to staff who can see it."
+                : ".");
+            press.disabled = false;
+          } else if (e.status === 400) {
+            status.textContent =
+              "Not sent: check the To, CC and BCC addresses.";
+            press.disabled = false;
           } else if (e.status === 409) {
             status.textContent = "Already recorded. Not sent again.";
           } else if (e.status === 502) {
@@ -1489,8 +1638,25 @@
           (m.rowCount == null ? "" : " · " + m.rowCount + " records"),
       ),
     );
+    // No contact configured for these: the sender types the address, then presses Send.
+    (r.typed || []).forEach((t) =>
+      editor(t.send, "To: " + t.label, (f) => {
+        const address = element(
+          "input",
+          null,
+          element("label", "Type the recipient's email", f),
+          { type: "email", value: t.to || "" },
+        );
+        address.required = true;
+        address.dataset.typedRecipient = "true";
+        return () =>
+          address.value.trim()
+            ? { to: address.value.trim().toLowerCase(), typed: true }
+            : undefined;
+      }),
+    );
     // List actions: the sender picks To from the staff list.
-    if (!r.messages?.length)
+    if (!r.messages?.length && !r.typed?.length)
       editor(r.draft, "To", (f) => {
         const search = element(
           "input",
@@ -1499,6 +1665,12 @@
         );
         const select = element("select", null, f);
         select.setAttribute("aria-label", "Recipient");
+        const typedTo = element(
+          "input",
+          null,
+          element("label", "Or type an email", f),
+          { type: "email" },
+        );
         const load = async () => {
           const q = new URLSearchParams({ unitKey: key });
           if (search.value.trim()) q.set("q", search.value.trim());
@@ -1517,8 +1689,34 @@
         };
         search.onchange = () => load().catch(fail);
         load().catch(fail);
-        return () => select.value;
+        return () =>
+          typedTo.value.trim()
+            ? {
+                to: typedTo.value.trim().toLowerCase(),
+                // A patient list stays with authorized staff, so only a list-free email is typed.
+                ...(r.draft?.selection ? {} : { typed: true }),
+              }
+            : select.value;
       });
+    return d;
+  }
+  // A schedule omits its dates so each run reads month to date; a plain save keeps the view's dates.
+  function reportDefinition(choice, scheduled) {
+    const q = filterQuery(OCTA_RENDER.filters());
+    const columns =
+      choice === "custom" ? OCTA_RENDER.customColumns?.() : undefined;
+    return {
+      dataset: choice === "custom" ? "mom" : choice,
+      filters: {
+        payor: q.get("payor") || "All",
+        casemix: q.get("casemix") || "All",
+        base: q.get("base"),
+        ...(scheduled
+          ? {}
+          : { from: q.get("from") || undefined, to: q.get("to") || undefined }),
+      },
+      ...(columns?.length ? { columns } : {}),
+    };
   }
   async function reports() {
     const d = modal("Saved and shared reports"),
@@ -1531,6 +1729,19 @@
     };
     const name = field("Report name"),
       shared = field("Share within authorized unit", "checkbox");
+    const dataset = element("select", null, element("label", "Report", f));
+    dataset.setAttribute("aria-label", "Report");
+    const customColumns = window.OCTA_RENDER.customColumns?.();
+    [
+      ...(customColumns?.length
+        ? [["custom", "Custom report (chosen columns)"]]
+        : []),
+      ["flash", "Flash report"],
+      ["mom", "Month-on-month"],
+      ["conversion", "Conversion report"],
+      ["pipeline", "Pipeline UHID list"],
+      ["lost", "Lost leads"],
+    ].forEach(([value, label]) => element("option", label, dataset, { value }));
     const cadence = element("select", null, f);
     cadence.setAttribute("aria-label", "Schedule");
     ["None", "daily", "weekly"].forEach((x) =>
@@ -1545,6 +1756,31 @@
     weekday.max = "6";
     weekday.value = "1";
     const recipients = field("Scheduled recipients (comma separated)");
+    // Goes to the user by default; others come from the staff list (spec D.10).
+    recipients.value = me.email || "";
+    const staffPick = element("select", null, f);
+    staffPick.setAttribute("aria-label", "Add from the staff list");
+    element("option", "Add from the staff list", staffPick, { value: "" });
+    staffPick.onchange = () => {
+      if (!staffPick.value) return;
+      const have = recipients.value
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean);
+      if (!have.includes(staffPick.value)) have.push(staffPick.value);
+      recipients.value = have.join(", ");
+      staffPick.value = "";
+    };
+    (async () => {
+      const found = await request(
+        api + "/recipients?" + new URLSearchParams({ unitKey: unitKey() }),
+      );
+      (found.recipients || [])
+        .filter((p) => p.email)
+        .forEach((p) =>
+          element("option", p.displayName, staffPick, { value: p.email }),
+        );
+    })().catch(() => {});
     const save = element("button", "Save current report configuration", f, {
         type: "submit",
       }),
@@ -1565,7 +1801,15 @@
             " · " +
             (report.shared ? "Shared" : "Private") +
             " · " +
-            report.unitKey,
+            report.unitKey +
+            (report.schedule
+              ? " · " +
+                report.schedule.cadence +
+                " at " +
+                report.schedule.hour +
+                ":00 IST to " +
+                report.schedule.recipients.join(", ")
+              : ""),
           row,
         );
         element("button", "Apply", row, {
@@ -1578,7 +1822,10 @@
               const filter = item.definition?.filters;
               if (!filter || !me.units.some((u) => u.key === item.unitKey))
                 throw new Error("Report scope not authorized");
-              const p = await refetch(filter);
+              const p = await refetch({
+                ...filter,
+                unit: item.unitKey,
+              });
               await OCTA_RENDER(p, { view: "reports" });
               d.close();
             } catch (e) {
@@ -1617,11 +1864,7 @@
             name: name.value,
             unitKey: unitKey(),
             shared: shared.checked,
-            definition: {
-              filters:
-                filterQuery(OCTA_RENDER.filters()) &&
-                Object.fromEntries(filterQuery(OCTA_RENDER.filters())),
-            },
+            definition: reportDefinition(dataset.value, !!schedule),
             schedule,
           }),
         });
@@ -1674,6 +1917,7 @@
             typeof scope === "string" ? { unit: scope } : scope,
           ).catch(fail)),
     );
+    window.octaList = (kind, scope = {}) => drill(kind, scope).catch(fail);
     window.openStaleDrill = (unit) =>
       drill("pipeline", { unit, ageSubset: "stale" }).catch(fail);
     // Every modal key resolves: a patient list where the server has one, and a
@@ -1730,7 +1974,6 @@
     };
     const actions = {
       emailOwner: (metric) => ["metricOwner", { metric }],
-      emailComplianceSLM: () => ["alertDepartment", {}],
       workNowStale: () => [
         "workNow",
         { kind: "pipeline", scope: { ageSubset: "stale" } },
@@ -1741,11 +1984,12 @@
       ],
       emailReconList: () => ["reconList", { kind: "recon" }],
       emailLostList: () => ["lostList", { kind: "lost" }],
-      emailMissedCaptures: () => ["rowEmail", {}],
-      emailAdvDoctor: () => ["rowEmail", {}],
+      emailMissedCaptures: () => [
+        "rowEmail",
+        { rowRecipient: "Operations Head" },
+      ],
+      emailAdvDoctor: () => ["rowEmail", { rowRecipient: "Doctor" }],
       emailNeverCalled: () => ["rowEmail", { kind: "neverCalled" }],
-      emailAllHco: () => ["hco", {}],
-      emailHcoDirect: () => ["hco", {}],
     };
     Object.entries(actions).forEach(
       ([fn, plan]) =>
@@ -1754,6 +1998,30 @@
             ...plan(typeof argument === "string" ? argument : undefined),
           ).catch(fail)),
     );
+    // Compliance alerts and row emails carry what the row showed; the composer never sends itself.
+    window.octaAlert = (action, items) =>
+      composeAction(action, { items }).catch(fail);
+    window.octaRowEmail = (rowRecipient, item, unit) =>
+      composeAction("rowEmail", {
+        rowRecipient,
+        items: [item],
+        ...(unit ? { unit } : {}),
+      }).catch(fail);
+    window.emailHcoDirect = (unit, line) =>
+      composeAction("hco", {
+        ...(unit ? { unit } : {}),
+        ...(line ? { items: [{ line }] } : {}),
+      }).catch(fail);
+    // One personalised email per HCO, each on its own unit, in one review window.
+    window.emailAllHco = async (units = []) => {
+      const list = units.length ? units : [undefined];
+      let host;
+      for (const unit of list)
+        host = await composeAction("hco", {
+          ...(unit ? { unit } : {}),
+          ...(host ? { host } : {}),
+        }).catch(fail);
+    };
     window.testException = () =>
       compose("", "OCTA action — " + activeView(), "").catch(fail);
     window.sendMail = (to, subject, body) =>
@@ -1952,6 +2220,8 @@
     composeAction,
     exportView,
     reports,
+    // A page filter on Conversion or SLM recounts from another page's table.
+    loadSection: (view) => loadOtherSection(view),
   };
   let staffRequest = 0;
   async function staffDirectory() {

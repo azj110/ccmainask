@@ -75,13 +75,19 @@ const SERVICES = [
   "opp",
   "procedure",
 ] as const;
+// One owner per unit and metric (PRD). OPP and LINAC stay out: launch excludes them.
 const OWNER_PAGES = {
   capture: "compliance",
   advisory: "conversion",
   conversion: "conversion",
+  pet: "conversion",
+  ct: "conversion",
+  mri: "conversion",
+  pharm: "conversion",
+  lab: "conversion",
   pipeline: "pipeline",
 };
-const ownerSchema = z.object({
+export const ownerSchema = z.object({
   name: z.string().max(128),
   role: z.string().max(128),
   title: z.string().max(128).optional(),

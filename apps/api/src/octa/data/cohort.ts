@@ -125,6 +125,11 @@ const eligible = (field: string) =>
 // limited relationship: no blank row, so a doctor absent from doc is dropped, and a doctor survives
 // if any of its doc rows does. That differs from visits and admissions on purpose.
 export const LEAD_DOC_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE ${eligible("LOWER(bi_doc)")} GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)`;
+/**
+ * The page tables' department and doctor label per captured doctor: one single mapped value or
+ * nothing, so a list narrowed by a label holds exactly the rows that table row counted.
+ */
+export const LEAD_LABEL_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(REGEXP_REPLACE(TRIM(octa_doc),' +',' ')) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doctor FROM care.doc GROUP BY 1,2`;
 export const LEAD_PAGE_DOCTORS = `lead_doc AS (${LEAD_DOC_SELECT})`;
 
 // One row per doc unit with labels; a unit without any keeps zero counts, read as unmapped.
