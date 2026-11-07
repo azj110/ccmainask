@@ -10851,7 +10851,7 @@ const sortableTable = (table) =>
   table.tHead &&
   table.tBodies[0] &&
   !table.classList.contains("metric-tbl") &&
-  !table.classList.contains("matrix-tbl") &&
+  table.tHead.rows.length < 2 &&
   !table.querySelector("th[onclick]") &&
   !table.tBodies[0].querySelector("input,select,textarea");
 function cellSortValue(cell) {
