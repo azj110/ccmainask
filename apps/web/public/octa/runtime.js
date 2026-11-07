@@ -1297,7 +1297,6 @@
       const r = await request(api + "/doctor?" + q);
       v.replaceChildren();
       const NA = "Not available";
-      const LATER = "Not available yet";
       const single = r.units?.length === 1;
       const shownName = r.name || me.profile.doctorName;
       secTitle(shownName + (single ? " · " + r.units[0].name : ""));
@@ -1342,10 +1341,10 @@
       const card = (parent, label, value, note) => {
         const c = element("div", null, parent, { className: "doc-tile" });
         element("div", label, c, { className: "dt-k" });
-        element("div", value, c, {
-          className: value === NA || value === LATER ? "dt-v dt-na" : "dt-v",
+        c.figure = element("div", value, c, {
+          className: value === NA ? "dt-v dt-na" : "dt-v",
         });
-        element("div", note || "", c, { className: "dt-s" });
+        c.note = element("div", note || "", c, { className: "dt-s" });
         return c;
       };
       const opLabel = (service) =>
@@ -1382,7 +1381,10 @@
             );
         }
         secTitle("Procedure Mix — advised vs completed");
-        const mix = element("table", null, v, { className: "tbl" });
+        // Its own frame, so a phone scrolls the table and not the page.
+        const mixFrame = element("div", null, v);
+        mixFrame.style.overflowX = "auto";
+        const mix = element("table", null, mixFrame, { className: "tbl" });
         const head = element("tr", null, element("thead", null, mix));
         ["Procedure", "Advised", "Completed", "Completed %"].forEach((h) =>
           element("th", h, head),
@@ -1492,13 +1494,13 @@
             ).catch(fail),
         });
         const paintCompliance = (figures) => {
-          const value = complianceCard.querySelector(".dt-v");
-          const note = complianceCard.querySelector(".dt-s");
-          value.textContent = figures?.billed
+          complianceCard.figure.textContent = figures?.billed
             ? Math.round((figures.captured / figures.billed) * 100) + "%"
             : NA;
-          value.classList.toggle("dt-na", !figures?.billed);
-          note.textContent = figures?.billed
+          complianceCard.figure.className = figures?.billed
+            ? "dt-v"
+            : "dt-v dt-na";
+          complianceCard.note.textContent = figures?.billed
             ? figures.captured.toLocaleString("en-IN") +
               " captured of " +
               figures.billed.toLocaleString("en-IN") +
@@ -1522,6 +1524,7 @@
         DOCTOR_LISTS.forEach(([kind, text]) =>
           element("option", text, choice, { value: kind }),
         );
+        choice.value = DOCTOR_LISTS[0][0];
         const chosenScope = () => {
           const text = DOCTOR_LISTS.find(([k]) => k === choice.value)[1];
           return doctorListScope(unit.key, shownName, text + " — " + shownName);

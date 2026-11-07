@@ -223,7 +223,7 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
           units: [
             {
               name: units[0].label,
-              unitId: units[0].key,
+              key: units[0].key,
               metrics: { D4: { value: { volume: 3, olderOpen } } },
             },
           ],
@@ -348,9 +348,19 @@ it.each([17, 0, null])(
       .querySelectorAll(".doc-tile")
       .find((c) => c.textContent.includes("Open 90 days or more"))!;
     expect(card.textContent).toContain(String(count ?? "Not available"));
-    await card.querySelector("button")!.onclick!();
+    await card
+      .querySelectorAll("button")
+      .find((b) => b.textContent.includes("older open"))!.onclick!();
     expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/olderOpen");
     expect(calls.at(-1)!.searchParams.get("unit")).toBeTruthy();
+    // His own sign-in names nobody: the server binds him.
+    expect(calls.at(-1)!.searchParams.has("doctor")).toBe(false);
+    expect(calls.at(-1)!.searchParams.has("doctorLabel")).toBe(false);
+    expect(
+      view
+        .querySelectorAll("button")
+        .filter((b) => /Download|Email/.test(b.textContent)),
+    ).toHaveLength(0);
   },
 );
 it("keeps day 90 out of operational age bands", async () => {
@@ -385,14 +395,21 @@ it("requests all-unit detail without naming a unit and preserves filters after s
   });
 });
 it("never broadens a selected-doctor card into an unfiltered admin drill", async () => {
-  const { context, document } = await boot();
+  const { context, document, calls } = await boot();
   await context.go("doctor", { name: "Synthetic Doctor" });
-  expect(document.getElementById("view-doctor")!.textContent).toContain(
-    "Open 90 days or more",
-  );
-  expect(
-    document.getElementById("view-doctor")!.querySelectorAll("button"),
-  ).toHaveLength(0);
+  const view = document.getElementById("view-doctor")!;
+  expect(view.textContent).toContain("Open 90 days or more");
+  const drills = view
+    .querySelectorAll("button")
+    .filter((b) => b.textContent.startsWith("View "));
+  expect(drills.length).toBeGreaterThan(1);
+  for (const button of drills) {
+    await button.onclick!();
+    const drill = calls.at(-1)!;
+    expect(drill.pathname).toContain("/uat/api/octa/drill/");
+    expect(drill.searchParams.get("doctorLabel")).toBe("Synthetic Doctor");
+    expect(drill.searchParams.get("casemix")).toBe("All");
+  }
 });
 it("preserves native hidden semantics over authored layout", () => {
   expect(script("octa.css")).toMatch(
