@@ -486,6 +486,21 @@ describe("the later reads", () => {
       expect(patch.scorecards[0]!.mom).toBeUndefined();
     });
   });
+  it("flags revenue as the leads' own where a selected unit has no billing feed", () => {
+    const flag = (unitKeys: string[]) =>
+      (
+        buildPagePayload(
+          { generatedAt: "2026-11-07T00:00:00.000Z", units: [] },
+          { ...march, unitKeys },
+          { ...profile, unitKeys },
+          "MoM",
+          "2026-11-07",
+        ).db.conversion as { revenueFromLeads: boolean }
+      ).revenueFromLeads;
+    expect(flag(["raipur"])).toBe(true);
+    expect(flag(["hitech"])).toBe(false);
+    expect(flag(["hitech", "raipur"])).toBe(true);
+  });
   it("asks for the headline part only where a trend reads it", () => {
     const parts = (base: "op" | "advised") =>
       lateRequests(base, "admin").map((r) => r.part ?? r.detail);

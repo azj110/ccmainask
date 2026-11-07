@@ -99,6 +99,9 @@ beforeEach(() => {
   source.drill
     .mockReset()
     .mockImplementation(async (sql: string, params: unknown[]) => {
+      // An aggregate always answers with one row. No row reads as a failed read, whose page-level
+      // notice raced the first check in boot().
+      if (sql.includes(" surgical,")) return [{ surgical: 2, medical: 1 }];
       const paged = / OFFSET \$\d+$/.test(sql);
       const limit = Number(params.at(paged ? -2 : -1)),
         offset = paged ? Number(params.at(-1)) : 0;
@@ -547,6 +550,11 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
     },
     { timeout: 3000, interval: 10 },
   );
+  // Asked again now every read has landed: a late failure can't slip past the check above.
+  expect(
+    page.children[0]?.textContent,
+    JSON.stringify(calls.map((c) => [c.url.pathname, c.status])),
+  ).toBe("");
   return { context, document, calls, nav, page, blobs, confirmations };
 }
 

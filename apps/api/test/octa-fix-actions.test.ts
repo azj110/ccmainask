@@ -1586,6 +1586,17 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
     ui.run("funnelStage('admitted','Converted')");
     expect(ui.calls[0]).toEqual(["list", "admitted", { title: "Converted" }]);
   });
+  it("names the Hospital Actuals revenue as lead revenue where there is no billing feed", () => {
+    const ui = bootWith((() => {}) as never);
+    const card = (fromLeads: boolean) => {
+      ui.run(
+        "DB.conversion.revenueFromLeads=" + fromLeads + ";renderConversion()",
+      );
+      return String(ui.node("view-conversion").innerHTML);
+    };
+    expect(card(true)).toContain('<span class="ha-k">Lead revenue</span>');
+    expect(card(false)).toContain('<span class="ha-k">Revenue</span>');
+  });
   it("makes a Top 5 row open its patients, and names what has no source", () => {
     const ui = bootWith((() => {}) as never);
     const list = ui.run(

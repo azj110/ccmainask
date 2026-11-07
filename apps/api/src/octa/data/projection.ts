@@ -341,6 +341,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
           .map((r) => [...r])
       : [];
   if (pages.includes("conversion")) {
+    shell.db.conversion.revenueFromLeads = full.db.conversion.revenueFromLeads;
     shell.db.conversion.depts = rows(full.db.conversion.depts, 16, 1);
     shell.db.conversion.cardiologyDoctors = rows(
       full.db.conversion.cardiologyDoctors,

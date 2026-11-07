@@ -980,6 +980,10 @@ export function buildPayload(
           revenue: get("revenueL"),
         },
         opdRevenueL: null,
+        // A unit with no billing feed has only its leads' revenue, so the page says so.
+        revenueFromLeads: filter.unitKeys.some(
+          (key) => !UNIT_BY_KEY.get(key)?.master,
+        ),
         pipelineValueL: get("pipelineValueL"),
         attribution: {
           tracked: get("admitted"),

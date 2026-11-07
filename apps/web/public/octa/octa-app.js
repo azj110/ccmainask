@@ -2352,7 +2352,7 @@ function renderConversion() {
           <div class="ha-metrics">
             <div class="ha-m"><span class="ha-k">Actual Admissions</span><span class="ha-v">${fmtIN(k.hisAdm)}</span></div>
             <div class="ha-m"><span class="ha-k">OP → IP %</span><span class="ha-v">${octaPctText(k.opip)}${octaCaveat(P.meta.opipNote)}</span></div>
-            <div class="ha-m"><span class="ha-k">Revenue</span><span class="ha-v">₹${fmtIN(k.revenue)} L</span></div>
+            <div class="ha-m"><span class="ha-k">${cv.revenueFromLeads === true ? "Lead revenue" : "Revenue"}</span><span class="ha-v">₹${fmtIN(k.revenue)} L</span></div>
           </div>
           <button class="ha-recon" onclick="openModal('reconcile')">⇄ Reconcile admission data</button>
         </div>
