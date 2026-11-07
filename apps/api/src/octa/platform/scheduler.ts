@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   automaticEmailsSince,
   deps,
+  emailLink,
   escapeHtml,
   istDate,
   istParts,
@@ -490,7 +491,7 @@ export async function runScheduledWork(
             date: istDate(new Date(f.createdAt)),
             sender: owner.displayName,
             count: f.count === undefined ? "the selected" : String(f.count),
-            link: deps.appUrl,
+            link: emailLink(),
           };
           // The stored request subject was free text, so it never goes into a nudge.
           return {

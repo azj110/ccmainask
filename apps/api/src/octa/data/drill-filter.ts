@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import type { DataFilter } from "./engine.js";
 
@@ -34,6 +35,88 @@ export const adviceFlagSchema = z.enum(["ct", "mri", "pet", "pharm", "lab"]);
 // A segment label from cohort.lostReasonGroup. The grouping is open-ended, so a value is checked
 // only at this boundary and compared with that same expression: an unknown one matches no rows.
 export const reasonGroupSchema = departmentSchema.refine((v) => v.length > 0);
+// v21's Lead Age bands on a list without the pipeline's own age subsets.
+export const leadAgeSchema = z.enum(["0-7", "8-14", "15-30", "over30"]);
+export const leadAgeBounds: Record<
+  z.infer<typeof leadAgeSchema>,
+  readonly [number, number]
+> = {
+  "0-7": [0, 7],
+  "8-14": [8, 14],
+  "15-30": [15, 30],
+  over30: [31, 1000000],
+};
+export const admissionTypeSchema = z.enum([
+  "Medical",
+  "Surgical",
+  "Unclassified",
+]);
+export const estimateGivenSchema = z.enum(["Yes", "No"]);
+/** The filters inside a patient-list popup, beyond those the file routes already had. */
+export const listFilterFields = {
+  /** The payor name the row shows. CTI and Non-CTI stay the payor filter's own rule. */
+  payorName: labelSchema.optional(),
+  admissionType: admissionTypeSchema.optional(),
+  estimateGiven: estimateGivenSchema.optional(),
+  leadAge: leadAgeSchema.optional(),
+  /** Raw captured department on any list and any number of units. */
+  listDepartment: labelSchema.optional(),
+  /** A mapped list's own status or conversion type, and its admission source. */
+  listStatus: labelSchema.optional(),
+  listSource: labelSchema.optional(),
+};
+export type ListFilters = {
+  payorName?: string | undefined;
+  admissionType?: z.infer<typeof admissionTypeSchema> | undefined;
+  estimateGiven?: z.infer<typeof estimateGivenSchema> | undefined;
+  leadAge?: z.infer<typeof leadAgeSchema> | undefined;
+  listDepartment?: string | undefined;
+  listStatus?: string | undefined;
+  listSource?: string | undefined;
+};
+export const uhidSchema = z.string().min(1).max(64);
+export const uhidsSchema = z.array(uhidSchema).min(1).max(10000);
+/** What a list can sort on. The server sorts, because a page holds only part of the list. */
+export const LIST_SORT_KEYS = [
+  "date",
+  "uhid",
+  "name",
+  "unit",
+  "department",
+  "doctor",
+  "slm",
+  "payor",
+  "leadAge",
+  "estimate",
+  "reason",
+  "status",
+  "lastActivity",
+  "remarks",
+  "nextFollowUp",
+] as const;
+/** Never sortable on a masked read: the order would reveal what is hidden. */
+export const MASKED_SORT_KEYS: readonly string[] = [
+  "uhid",
+  "name",
+  "remarks",
+  "reason",
+];
+export const listSortSchema = z.enum(LIST_SORT_KEYS);
+export const listSortDirSchema = z.enum(["asc", "desc"]);
+/** The query the list route adds to the drill route; everything else passes through to it. */
+export const listQueryFields = {
+  ...listFilterFields,
+  sortBy: listSortSchema.optional(),
+  sortDir: listSortDirSchema.optional(),
+  view: z.literal("summary").optional(),
+};
+/** Carries those, one request at a time, past the drill route's own query check. They only narrow. */
+export const listRequest = new AsyncLocalStorage<{
+  narrowing: ListFilters;
+  sortBy?: z.infer<typeof listSortSchema>;
+  sortDir?: z.infer<typeof listSortDirSchema>;
+  view?: "summary";
+}>();
 /** List narrowing shared by the file routes, export and email attachments. */
 /** Email attachments stay out of SLM-name narrowing: rows reach an SLM only by the Settings mapping. */
 export const mailNarrowingFields = {
@@ -44,12 +127,13 @@ export const mailNarrowingFields = {
   doctorLabel: labelSchema.optional(),
   service: labelSchema.optional(),
   adviceFlag: adviceFlagSchema.optional(),
+  ...listFilterFields,
 };
 export const narrowingFields = {
   ...mailNarrowingFields,
   slm: labelSchema.optional(),
 };
-export type Narrowing = {
+export type Narrowing = ListFilters & {
   challenge?: string | undefined;
   reasonGroup?: string | undefined;
   procedure?: string | undefined;
@@ -68,10 +152,29 @@ export const CAPTURED_LIST_KINDS: readonly string[] = [
   "advised",
   "admitted",
 ];
+/** Lists with a source to filter, or one wired to arrive with its mapping. */
+export const LIST_FILTER_KINDS: readonly string[] = [
+  ...CAPTURED_LIST_KINDS,
+  "recon",
+  "neverCalled",
+  "calls",
+  "converted",
+];
 /** A filter the rows can't honor is refused, never ignored: the file would hold the broader list. */
 export const narrowingFits = (kind: string, n: Narrowing): boolean =>
   (n.challenge === undefined || ["pipeline", "olderOpen"].includes(kind)) &&
   (n.reasonGroup === undefined || kind === "lost") &&
+  ((n.payorName === undefined &&
+    n.admissionType === undefined &&
+    n.estimateGiven === undefined &&
+    n.listDepartment === undefined) ||
+    LIST_FILTER_KINDS.includes(kind)) &&
+  // The pipeline has its own age subsets, and an older-open lead is always 90 days or more.
+  (n.leadAge === undefined ||
+    (LIST_FILTER_KINDS.includes(kind) &&
+      !["pipeline", "olderOpen"].includes(kind))) &&
+  ((n.listStatus === undefined && n.listSource === undefined) ||
+    ["recon", "calls", "converted"].includes(kind)) &&
   (n.procedure === undefined || kind === "opp") &&
   (n.slm === undefined || CAPTURED_LIST_KINDS.includes(kind)) &&
   (n.service === undefined || kind === "advised") &&
@@ -88,8 +191,22 @@ export const narrowingOf = (n: Narrowing) => ({
   ...(n.slm !== undefined ? { slm: n.slm } : {}),
   ...(n.service !== undefined ? { service: n.service } : {}),
   ...(n.adviceFlag !== undefined ? { adviceFlag: n.adviceFlag } : {}),
+  ...(n.payorName !== undefined ? { payorName: n.payorName } : {}),
+  ...(n.admissionType !== undefined ? { admissionType: n.admissionType } : {}),
+  ...(n.estimateGiven !== undefined ? { estimateGiven: n.estimateGiven } : {}),
+  ...(n.leadAge !== undefined ? { leadAge: n.leadAge } : {}),
+  ...(n.listDepartment !== undefined
+    ? { listDepartment: n.listDepartment }
+    : {}),
+  ...(n.listStatus !== undefined ? { listStatus: n.listStatus } : {}),
+  ...(n.listSource !== undefined ? { listSource: n.listSource } : {}),
 });
-export type DrillFilter = DataFilter & {
+export type DrillFilter = DataFilter & ListFilters & {
+  /** Ticked rows on a file, and rows unticked after Select All. They only narrow. */
+  uhids?: string[];
+  exceptUhids?: string[];
+  sortBy?: z.infer<typeof listSortSchema>;
+  sortDir?: z.infer<typeof listSortDirSchema>;
   /** Exact recorded challenge, open pipeline lists only. */
   challenge?: z.infer<typeof challengeSchema>;
   /** OPP list only; the source is not validated, so it reads nothing yet. */

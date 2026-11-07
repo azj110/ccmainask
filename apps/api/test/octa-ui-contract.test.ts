@@ -495,7 +495,9 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
         ...options.headers,
       });
       const response = await (mutation ? req.send(options.body) : req);
-      calls.push({ url, status: response.status, body: response.body });
+      // The tiles' own read runs beside the rows; these tests follow the rows.
+      if (url.searchParams.get("view") !== "summary")
+        calls.push({ url, status: response.status, body: response.body });
       inflight--;
       return {
         ok: response.status < 400,
@@ -1086,7 +1088,7 @@ it.each([0, 10000, 10001])(
       });
     } else {
       expect(ui.calls.at(-1)!.status).toBe(413);
-      expect(ui.page.textContent).toContain("export_limit_exceeded");
+      expect(ui.page.textContent).toContain("too long for one file");
       expect(ui.confirmations).toHaveLength(0);
       expect(ui.blobs).toHaveLength(0);
       expect(ui.document.downloads).toHaveLength(0);
@@ -1153,10 +1155,10 @@ it.each(["revoked", "wrong-unit", "source-unavailable", "size"])(
     await ui.context.downloadPipeUhid();
     expect(ui.page.textContent).toContain(
       {
-        revoked: "export_scope_denied",
-        "wrong-unit": "source_scope_denied",
-        "source-unavailable": "source_unavailable",
-        size: "export_limit_exceeded",
+        revoked: "You don't have access",
+        "wrong-unit": "You don't have access",
+        "source-unavailable": "couldn't be read",
+        size: "too long for one file",
       }[failure]!,
     );
     expect(ui.blobs).toHaveLength(0);
@@ -1168,7 +1170,7 @@ it("shows a real server timeout with no file", async () => {
   source.drill.mockImplementation(() => new Promise(() => {}));
   await ui.context.downloadPipeUhid();
   // Two 10 s limits race here, the export timeout and the source budget. Either is a correct refusal.
-  expect(ui.page.textContent).toMatch(/export_timeout|source_unavailable/);
+  expect(ui.page.textContent).toMatch(/took too long|couldn't be read/);
   expect(ui.blobs).toHaveLength(0);
 }, 35000);
 it("reports a server refusal for reports without a source and exposes all three drill downloads", async () => {
@@ -1182,7 +1184,9 @@ it("reports a server refusal for reports without a source and exposes all three 
     "downloadOppReport",
   ]) {
     await ui.context[fn]();
-    expect(ui.page.textContent).toContain("Download failed");
+    expect(ui.page.textContent).toContain("couldn't be read");
+    expect(ui.page.textContent).not.toContain("Download failed");
+    expect(ui.page.textContent).not.toContain("source_unavailable");
     expect(ui.blobs).toHaveLength(0);
   }
   for (const kind of ["pipeline", "olderOpen", "lost"]) {
@@ -1198,12 +1202,12 @@ it("reports a server refusal for reports without a source and exposes all three 
 });
 
 it.each([
-  ["page", { pages: [] }, "page_scope_denied"],
-  ["unit", { unitKeys: ["banjara"] }, "unit_scope_denied"],
+  ["page", { pages: [] }, "You don't have access"],
+  ["unit", { unitKeys: ["banjara"] }, "You don't have access"],
   [
     "role",
     { role: "doctor", doctorName: "Synthetic doctor" },
-    "export_scope_denied",
+    "You don't have access",
   ],
 ] as const)(
   "rejects %s revocation during export and shows session expiry",
@@ -1245,7 +1249,7 @@ it("sends scoped filters only, reads unmasked for the role and applies the globa
       base: "advised",
       doctor: "Synthetic doctor",
     }),
-  ).rejects.toThrow("source_scope_denied");
+  ).rejects.toThrow("You don't have access");
   expect(load).toHaveBeenCalledWith(
     {
       from: "2026-03-02",
@@ -1284,7 +1288,7 @@ it("shows export failures inside the open drill dialog", async () => {
   await d
     .querySelectorAll("button")
     .find((b) => b.textContent.startsWith("Download Excel"))!.onclick!();
-  expect(d.textContent).toContain("source_unavailable");
+  expect(d.textContent).toContain("couldn't be read");
   expect(ui.blobs).toHaveLength(0);
 });
 it("fails closed on absent consistency metadata and displays a supplied partial reason", async () => {
@@ -1296,7 +1300,7 @@ it("fails closed on absent consistency metadata and displays a supplied partial 
     return response;
   };
   await ui.context.downloadPipeUhid();
-  expect(ui.page.textContent).toContain("consistency metadata");
+  expect(ui.page.textContent).toContain("can't be prepared right now");
   expect(ui.blobs).toHaveLength(0);
   ui.context.fetch = async (...args: unknown[]) => {
     const response = await fetch(...args);
@@ -1394,10 +1398,10 @@ it.each(["pipe-age", "pf-age", "pf-est"])(
     ui.document.body.append(select);
     const before = ui.calls.length;
     await expect(ui.context.OCTA.drill("pipeline")).rejects.toThrow(
-      "No broader rows requested",
+      "so nothing was opened",
     );
     await expect(ui.context.OCTA.exportView("pipeline")).rejects.toThrow(
-      "No broader rows requested",
+      "so nothing was opened",
     );
     expect(ui.calls).toHaveLength(before);
   },
@@ -1458,14 +1462,14 @@ it("does not broaden named subset modals or lost selections", async () => {
   const exported = ui.calls.length;
   runInContext("LOST_FILTERS.dept='Synthetic department'", ui.context);
   await expect(ui.context.OCTA.exportView("lost")).rejects.toThrow(
-    "pending backend support",
+    "so nothing was opened",
   );
   runInContext(
     "LOST_FILTERS.dept='';LOST_SELECTED.add('synthetic-id')",
     ui.context,
   );
   await expect(ui.context.OCTA.exportView("lost")).rejects.toThrow(
-    "pending backend support",
+    "so nothing was opened",
   );
   expect(ui.calls).toHaveLength(exported);
   expect(exported).toBeGreaterThan(before);

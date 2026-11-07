@@ -260,7 +260,9 @@ async function boot() {
               .post(url.pathname.slice(4))
               .send(JSON.parse(options.body!))
           : await request(app).get(url.pathname.slice(4) + url.search);
-      calls.push({ url, status: response.status, body: response.body });
+      // The tiles' own read runs beside the rows; these tests follow the rows.
+      if (url.searchParams.get("view") !== "summary")
+        calls.push({ url, status: response.status, body: response.body });
       return {
         ok: response.status < 400,
         status: response.status,
@@ -411,10 +413,10 @@ it("rejects renderer aliases and post-read revocation without CSV release", asyn
     ui.context.OCTA_RENDER.actionFilters = () => ({ department: "Cardiology" });
     await expect(
       ui.context.OCTA.drill("pipeline", { unit: "Banjara Hills" }),
-    ).rejects.toThrow("alias");
+    ).rejects.toThrow("department filter");
     await expect(
       ui.context.OCTA.exportView("pipeline", { unit: "Banjara Hills" }),
-    ).rejects.toThrow("alias");
+    ).rejects.toThrow("department filter");
     expect(ui.source.query).not.toHaveBeenCalled();
     ui.context.OCTA_RENDER.actionFilters = () => ({});
     ui.source.query.mockImplementationOnce(async () => {
@@ -426,7 +428,7 @@ it("rejects renderer aliases and post-read revocation without CSV release", asyn
         unit: "Banjara Hills",
         department: " Raw Dept ",
       }),
-    ).rejects.toThrow("page_scope_denied");
+    ).rejects.toThrow("You don't have access");
     expect(ui.calls.at(-1)!.status).toBe(403);
     expect(ui.blobs).toHaveLength(0);
     expect(ui.document.downloads).toHaveLength(0);
@@ -446,7 +448,7 @@ it("rejects a mismatched source department without Blob or download", async () =
         unit: "Banjara Hills",
         department: " Raw Dept ",
       }),
-    ).rejects.toThrow("source_scope_denied");
+    ).rejects.toThrow("You don't have access");
     expect(ui.calls.at(-1)!.status).toBe(403);
     expect(ui.blobs).toHaveLength(0);
     expect(ui.document.downloads).toHaveLength(0);

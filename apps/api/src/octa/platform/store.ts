@@ -159,6 +159,23 @@ export function dynamoDb(
   };
 }
 
+/**
+ * The address people open, for every email's link. OCTA_APP_URL is the configuration for it. Without
+ * it ALLOWED_ORIGIN serves, except on the REST API, whose entry forces that to the execute-api host:
+ * no stage path and not the site, so a link there can't open. An empty value means no link is known.
+ */
+export const resolveAppUrl = (
+  env: Record<string, string | undefined>,
+): string => {
+  const configured = env.OCTA_APP_URL?.trim();
+  if (configured) return configured;
+  const origin = env.ALLOWED_ORIGIN?.trim() ?? "";
+  return /.execute-api.[a-z0-9-]+.amazonaws.com/i.test(origin) ? "" : origin;
+};
+/** What an email's {link} says: the site, or plain words when none is configured. */
+export const emailLink = (): string =>
+  deps.appUrl || "your usual Command Center address";
+
 /** Process-wide platform dependencies (octaProfile/audit have fixed signatures, so they can't take ctx). */
 export const deps: {
   db: Db;
@@ -174,7 +191,7 @@ export const deps: {
   },
   sendMail: defaultSendMail,
   now: () => new Date(),
-  appUrl: process.env.ALLOWED_ORIGIN ?? "",
+  appUrl: resolveAppUrl(process.env),
 };
 
 export const istDate = (d: Date) =>

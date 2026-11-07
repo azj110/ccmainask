@@ -87,6 +87,8 @@ const NON_PHI_REASONS = ["Aged out", "Hospital lost"];
 export type PatientRow = Record<string, unknown>;
 export type PatientRead = {
   rows: PatientRow[];
+  /** A mapped list's own columns, after the signed-off ones. */
+  extraFields?: readonly { key: string; label: string }[];
   status: "available" | "partial";
   reason?: string;
 };
@@ -128,6 +130,7 @@ export async function readPatientRows(
   });
   return {
     rows,
+    ...(result.extraFields ? { extraFields: result.extraFields } : {}),
     status: result.status as PatientRead["status"],
     ...(result.reason ? { reason: result.reason } : {}),
   };
@@ -163,10 +166,16 @@ export const patientCell = (
 
 /** Always the 15 agreed columns. Rows carry only whitelisted fields; a field the source omits is blank. */
 export function patientTable(read: PatientRead, patientDetail: boolean): Table {
+  const fields: [string, string][] = [
+    ...PATIENT_FIELDS,
+    ...(read.extraFields ?? []).map(
+      ({ key, label }): [string, string] => [key, label],
+    ),
+  ];
   return {
-    columns: PATIENT_FIELDS.map(([, label]) => label),
+    columns: fields.map(([, label]) => label),
     rows: read.rows.map((row) =>
-      PATIENT_FIELDS.map(([key]) => patientCell(key, row, patientDetail)),
+      fields.map(([key]) => patientCell(key, row, patientDetail)),
     ),
     status: read.status,
     ...(read.reason ? { reason: read.reason } : {}),
@@ -370,6 +379,24 @@ export function exportMeta(input: {
     ...(f.slm !== undefined ? [`SLM=${f.slm}`] : []),
     ...(f.service !== undefined ? [`Service=${f.service}`] : []),
     ...(f.adviceFlag !== undefined ? [`Advised for=${f.adviceFlag}`] : []),
+    ...(f.payorName !== undefined ? [`Payor name=${f.payorName}`] : []),
+    ...(f.admissionType !== undefined
+      ? [`Admission type=${f.admissionType}`]
+      : []),
+    ...(f.estimateGiven !== undefined
+      ? [`Estimate given=${f.estimateGiven}`]
+      : []),
+    ...(f.leadAge !== undefined ? [`Lead age=${f.leadAge}`] : []),
+    ...(f.listDepartment !== undefined
+      ? [`Department=${f.listDepartment}`]
+      : []),
+    ...(f.listStatus !== undefined ? [`Status=${f.listStatus}`] : []),
+    ...(f.listSource !== undefined ? [`Source=${f.listSource}`] : []),
+    // A count only: the rows themselves are the selection.
+    ...(f.uhids !== undefined ? [`Selected patients=${f.uhids.length}`] : []),
+    ...(f.exceptUhids !== undefined
+      ? [`Unticked patients=${f.exceptUhids.length}`]
+      : []),
   ];
   return [
     `Command Center: ${input.title}`,

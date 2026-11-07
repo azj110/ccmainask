@@ -22,7 +22,7 @@ export const ReportDefinitionSchema = z
   .object({
     dataset: z.enum(DATASET_KEYS),
     filters: selectionFiltersSchema
-      .omit({ ownItems: true, uhids: true, columns: true })
+      .omit({ ownItems: true, uhids: true, exceptUhids: true, columns: true })
       .strict()
       .default({ payor: "All", casemix: "All", base: "op" }),
     columns: z.array(z.string().min(1).max(100)).min(1).max(64).optional(),

@@ -210,7 +210,7 @@ it("sends the scope's unit list for All units and refuses PDF except custom", as
   expect(ui.posts[0]!.body.unitKeys).toEqual(["hitech", "nampally"]);
   expect(ui.posts[0]!.body).not.toHaveProperty("unitKey");
   await expect(ui.octa.exportView("flash", {}, "pdf")).rejects.toThrow(
-    "unavailable",
+    "can't be prepared",
   );
 });
 it.each([
@@ -283,14 +283,14 @@ it("emails the open list with its own narrowing", async () => {
   const drill = (
     ui.context.OCTA as { drill: (k: string, s: object) => Promise<void> }
   ).drill;
-  await drill("lost", { reasonGroup: "LAMA" });
+  await drill("pipeline", { challenge: "LAMA", unit: "Hitech City" });
   const email = ui.dialogNodes().find((n) => n.textContent === "Email")!;
   // Nothing goes out here: this only opens the draft for the sender to approve.
   await (email as unknown as { onclick: () => Promise<void> }).onclick();
   expect(ui.posts).toHaveLength(1);
   expect(ui.posts[0]!.body).toMatchObject({
-    action: "lostList",
-    selection: { kind: "lost", filters: { reasonGroup: "LAMA" } },
+    action: "rowEmail",
+    selection: { kind: "pipeline", filters: { challenge: "LAMA" } },
   });
 });
 it("offers Ask for follow-up on open patient rows only", async () => {
@@ -314,7 +314,7 @@ it("offers Ask for follow-up on open patient rows only", async () => {
   await drill("pipeline");
   expect(buttons()).toHaveLength(1);
   await buttons()[0]!.onclick!();
-  expect(ask).toHaveBeenCalledWith("Dept", "Doc");
+  expect(ask).toHaveBeenCalledWith("Dept", "Doc", undefined);
   await drill("lost");
   expect(buttons()).toHaveLength(0);
 });
