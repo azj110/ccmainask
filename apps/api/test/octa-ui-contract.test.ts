@@ -65,6 +65,12 @@ vi.mock("../src/octa/data/drill.js", async (original) => {
 });
 import * as drillModule from "../src/octa/data/drill.js";
 const assets = new URL("../../web/public/octa/", import.meta.url);
+// Each boot makes real HTTP requests in sequence. With every test file running at once, these take
+// seconds of wall clock, so a short deadline here failed on load, not on behaviour. The bounds below
+// only stop a hang: every assertion still has to come true.
+vi.setConfig({ testTimeout: 120_000 });
+const SETTLE = { timeout: 60_000, interval: 10 };
+const SCRIPT_GUARD_MS = 30_000;
 const script = (name: string) => readFileSync(new URL(name, assets), "utf8");
 const originalDeps = { ...deps };
 const records = new Map<string, Item>();
@@ -508,7 +514,7 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
       expect(node.src).toBe("/uat/octa/octa-app.js");
       runInContext(script("octa-app.js"), context, {
         filename: "octa-app.js",
-        timeout: 2000,
+        timeout: SCRIPT_GUARD_MS,
       });
       node.onload?.();
     } catch (error) {
@@ -518,38 +524,32 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
   };
   runInContext(script("octa-rules.js"), context, {
     filename: "octa-rules.js",
-    timeout: 2000,
+    timeout: SCRIPT_GUARD_MS,
   });
   runInContext(script("runtime.js"), context, {
     filename: "runtime.js",
-    timeout: 2000,
+    timeout: SCRIPT_GUARD_MS,
   });
   // Boot deliberately catches errors; inspect its actual status node, not just payload creation.
-  await vi.waitFor(
-    () => {
-      expect(errors).toEqual([]);
-      expect(
-        page.children[0]?.textContent,
-        JSON.stringify(calls.map((c) => [c.url.pathname, c.status])),
-      ).toBe("");
-      expect(page.children[0]?.hidden).toBe(true);
-      expect(typeof context.OCTA_RENDER).toBe("function");
-      expect(
-        document.body
-          .querySelectorAll("button")
-          .some((b) => b.textContent === "Log out"),
-      ).toBe(true);
-    },
-    { timeout: 3000, interval: 10 },
-  );
+  await vi.waitFor(() => {
+    expect(errors).toEqual([]);
+    expect(
+      page.children[0]?.textContent,
+      JSON.stringify(calls.map((c) => [c.url.pathname, c.status])),
+    ).toBe("");
+    expect(page.children[0]?.hidden).toBe(true);
+    expect(typeof context.OCTA_RENDER).toBe("function");
+    expect(
+      document.body
+        .querySelectorAll("button")
+        .some((b) => b.textContent === "Log out"),
+    ).toBe(true);
+  }, SETTLE);
   // Trend history and page tables load after first paint; let them finish.
-  await vi.waitFor(
-    async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(inflight).toBe(0);
-    },
-    { timeout: 3000, interval: 10 },
-  );
+  await vi.waitFor(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(inflight).toBe(0);
+  }, SETTLE);
   // Asked again now every read has landed: a late failure can't slip past the check above.
   expect(
     page.children[0]?.textContent,
@@ -736,13 +736,19 @@ it.each([
 ])("opens %s in the real renderer with its page tables", async (page, text) => {
   const { document, context, calls } = await boot("admin");
   context.go(page);
-  await vi.waitFor(() =>
-    expect(calls.some((c) => c.url.pathname.endsWith("/section/" + page))).toBe(
-      true,
-    ),
+  await vi.waitFor(
+    () =>
+      expect(
+        calls.some((c) => c.url.pathname.endsWith("/section/" + page)),
+      ).toBe(true),
+    SETTLE,
   );
-  await vi.waitFor(() =>
-    expect(document.getElementById("view-" + page)!.innerHTML).toContain(text),
+  await vi.waitFor(
+    () =>
+      expect(document.getElementById("view-" + page)!.innerHTML).toContain(
+        text,
+      ),
+    SETTLE,
   );
 });
 
@@ -1610,10 +1616,12 @@ it("prints Not available, not null or a zero, in the Never called popup", async 
 it("shows Won % under Advised to IP in the SLM report, row and total", async () => {
   const { context } = await boot("admin");
   context.go("slm");
-  await vi.waitFor(() =>
-    expect(
-      runInContext("!!document.querySelector('#tbl-slm-rep tbody')", context),
-    ).toBe(true),
+  await vi.waitFor(
+    () =>
+      expect(
+        runInContext("!!document.querySelector('#tbl-slm-rep tbody')", context),
+      ).toBe(true),
+    SETTLE,
   );
   const html = String(
     runInContext(
@@ -1631,10 +1639,15 @@ it("shows Won % under Advised to IP in the SLM report, row and total", async () 
 it("shows a department with zero billed as Not available, not 0%", async () => {
   const { context } = await boot("admin");
   context.go("compliance");
-  await vi.waitFor(() =>
-    expect(
-      runInContext("!!document.querySelector('#tbl-comp-dept tbody')", context),
-    ).toBe(true),
+  await vi.waitFor(
+    () =>
+      expect(
+        runInContext(
+          "!!document.querySelector('#tbl-comp-dept tbody')",
+          context,
+        ),
+      ).toBe(true),
+    SETTLE,
   );
   const html = String(
     runInContext(
