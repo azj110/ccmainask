@@ -21,7 +21,7 @@ import type { AggregateSource, DataFilter } from "./engine.js";
  * leaves only its own tables unavailable.
  *
  * Definitions follow the Hitech PBIP (table:line in opd_captured.tmdl unless noted):
- * - Coordinator: "captured by", null -> EMR, 'dr' -> 'sadhwini', Text.Proper (:1106-1110)
+ * - Coordinator: "captured by", null -> EMR, the whole value 'dr' -> 'sadhwini', Text.Proper (:1106-1110)
  * - EMR share: captured rows whose "captured by" is null (:1106)
  * - Estimate given: estimate is not blank ('Estimate Status', :767)
  * - Department and doctor labels: doc physical bi_doc and department_bi (doc.tmdl:127-130)
@@ -222,7 +222,7 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<14 THEN '0-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<14 THEN '0-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
   };
 }
 
@@ -243,7 +243,7 @@ function coordinatorSql(filter: DataFilter) {
     t = bind(filter.to);
   return {
     values,
-    sql: `${ctes} SELECT INITCAP(REPLACE(COALESCE(l."captured by",'EMR'),'dr','sadhwini')) coordinator,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(l.uhid) captured FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
+    sql: `${ctes} SELECT INITCAP(CASE WHEN l."captured by"='dr' THEN 'sadhwini' ELSE COALESCE(l."captured by",'EMR') END) coordinator,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(l.uhid) captured FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -299,6 +299,7 @@ function procedureSql(filter: DataFilter) {
  * the advised leads of units that can, and the stage's share is of those.
  */
 function serviceFulfilledSql(filter: DataFilter, inputs?: SavedInputs) {
+  if (!filter.unitKeys.some((key) => UNIT_BY_KEY.get(key)!.master)) return null;
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
   const family = (key: string) => UNIT_BY_KEY.get(key)!.conversionInto ?? key;
@@ -775,8 +776,10 @@ export function createSectionLoader(source: AggregateSource) {
     if (section === "advised") {
       const rows = await read(serviceSql(filter));
       const procedures = await read(procedureSql(filter));
-      const fulfilled = rows
-        ? ((await read(serviceFulfilledSql(filter, inputs)))?.[0] ?? null)
+      // No billing feed in the selection is no source, not a failed read: no statement to run.
+      const fulfilledRead = rows ? serviceFulfilledSql(filter, inputs) : null;
+      const fulfilled = fulfilledRead
+        ? ((await read(fulfilledRead))?.[0] ?? null)
         : null;
       const detail: Record<string, unknown> = {};
       if (rows) {
@@ -785,7 +788,11 @@ export function createSectionLoader(source: AggregateSource) {
           id: string,
           label: string,
           done: string | null,
-          stage: { fulfilled: number | null; fulfilledBase?: number | null },
+          stage: {
+            fulfilled: number | null;
+            fulfilledBase?: number | null;
+            fulfilledReason?: string;
+          },
         ) => {
           const advised = sum(rows, id);
           const share = pct(advised, captured);
@@ -823,6 +830,9 @@ export function createSectionLoader(source: AggregateSource) {
           row(id, "Billed", null, {
             fulfilled: fulfilled ? num(fulfilled, id) : null,
             fulfilledBase: fulfilled ? num(fulfilled, `${id}_base`) : null,
+            ...(rows && !fulfilledRead
+              ? { fulfilledReason: "No billing source for this unit" }
+              : {}),
           });
         available.push("advisedDetail");
       } else unavailable.advisedDetail = FAILED;
@@ -851,6 +861,10 @@ export function createSectionLoader(source: AggregateSource) {
             num(r, "value_l"),
             num(r, "age_days"),
             num(r, "estimate_yes"),
+            num(r, "page_leads"),
+            num(r, "page_value_l"),
+            num(r, "page_age_days"),
+            num(r, "page_estimate_yes"),
           ])
         : null;
       if (rows) {
@@ -896,10 +910,21 @@ export function createSectionLoader(source: AggregateSource) {
       if (cardFilter) {
         // A selected department or doctor reads all its rows; otherwise the page's own cohort.
         const labelled = !!(cardFilter.department || cardFilter.doctor);
-        const kept = cube?.filter(
-          (r) =>
-            matches(r, cardFilter) && (labelled || num(r, "on_page") === 1),
-        );
+        // One group can hold several captured doctors, only some on the page: its own counts say which.
+        const kept = cube
+          ?.filter((r) => matches(r, cardFilter))
+          .map((r) =>
+            labelled
+              ? r
+              : {
+                  ...r,
+                  leads: r.page_leads,
+                  value_l: r.page_value_l,
+                  age_days: r.page_age_days,
+                  estimate_yes: r.page_estimate_yes,
+                },
+          )
+          .filter((r) => labelled || (num(r, "leads") ?? 0) > 0);
         const open = pipelineCards(kept ?? null, {});
         const leads = open.pipeline;
         const band = (...names: string[]) =>

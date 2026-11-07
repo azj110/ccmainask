@@ -75,10 +75,22 @@ SLM Pipeline % shows current pipeline ÷ advised, as v21, and its heading says "
 
 BIC stays green, Lowest stays red, and the best pill stays, as v21. A card's own status colour still needs an approved target: with none it stays neutral, and nothing here changes that.
 
+## Group totals with a unit that has no billing feed
+
+Group and cluster PET, CT, MRI and Lab show the total without a unit that has no billing feed, plainly marked, for example "excludes Raipur", on the tile and the Group and cluster rows. This is a deliberate exception to the all-units-or-nothing rule, for units with no billing feed only. A unit that has a feed but whose read failed still makes the total Not available, so a failed read can never quietly shrink the number. The mark is worded from the data, not from a fixed name, so it stays right if another unit loses its feed or Raipur gains one. Pharmacy is not named in this decision and stays all-or-nothing. No export holds these totals today; a future one must carry the mark.
+
+## Funnel last stage and service card
+
+Both counts stay and neither changes. A funnel's stages count lead rows, the service card counts patient-date pairs, and a short label says which is which.
+
+## Card and list after a refresh
+
+For a few minutes after an hourly refresh a card can be one refresh behind its list. Accepted: each keeps its own time stamp, and nothing is built for it.
+
 ## Target-change notice while automatic emails are off
 
 Automatic emails stay off until go-live. A target saved while they are off sends no notice to the CEO, is audited as `email.target_change_held`, and is never sent later: it is not queued. So Admin saves the launch targets before switch-on with no notice going out.
 
 ## Movement alert history range
 
-The setting is `movement.minUsableWeeks`, 8 to 26, default 10, on Settings and on the server. The floor of 8 stays because with fewer weeks the usual range rests on too little to judge a move by; the screen refuses lower values in words rather than the server ignoring them.
+The setting is `movement.minUsableWeeks`, 8 to 26, default 10, on Settings and on the server. The floor of 8 stays because with fewer weeks the usual range rests on too little to judge a move by; the screen refuses lower values in words rather than the server ignoring them. Confirmed by the owner: it stays unless the owner says otherwise.

@@ -102,8 +102,18 @@ function harness(globalUnit = "Hitech City") {
   const posts: { path: string; body: Record<string, unknown> }[] = [];
   const reply = {
     rows: [
-      { uhid: "A1", department: "Cardiology", doctor: "Dr A", unitKey: "nampally" },
-      { uhid: "A2", department: "Neurology", doctor: "Dr B", unitKey: "nampally" },
+      {
+        uhid: "A1",
+        department: "Cardiology",
+        doctor: "Dr A",
+        unitKey: "nampally",
+      },
+      {
+        uhid: "A2",
+        department: "Neurology",
+        doctor: "Dr B",
+        unitKey: "nampally",
+      },
     ] as Record<string, unknown>[],
     hasMore: true,
     summary: {
@@ -131,7 +141,9 @@ function harness(globalUnit = "Hitech City") {
   ) => {
     if (options.method === "POST") {
       posts.push({ path, body: JSON.parse(options.body ?? "{}") });
-      const status = path.includes("/actions/export") ? (files.status ?? 200) : 200;
+      const status = path.includes("/actions/export")
+        ? (files.status ?? 200)
+        : 200;
       return {
         ok: status < 400,
         status,
@@ -213,14 +225,27 @@ function harness(globalUnit = "Hitech City") {
     nodes().find((n) => n.tag === "select" && n.attrs["aria-label"] === label)!;
   const tile = (label: string) => {
     const shell = nodes().find(
-      (n) => n.className?.startsWith("mk") && n.children[1]?.textContent === label,
+      (n) =>
+        n.className?.startsWith("mk") && n.children[1]?.textContent === label,
     );
     return shell?.children[0]?.textContent;
   };
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
   };
-  return { octa, gets, posts, reply, files, nodes, button, select, tile, settle, dialog };
+  return {
+    octa,
+    gets,
+    posts,
+    reply,
+    files,
+    nodes,
+    button,
+    select,
+    tile,
+    settle,
+    dialog,
+  };
 }
 
 it("shows v21's Lost tiles from the server, not the loaded rows", async () => {
@@ -231,9 +256,12 @@ it("shows v21's Lost tiles from the server, not the loaded rows", async () => {
   expect(ui.tile("Of advised")).toBe("25%");
   expect(ui.tile("Value")).toBe("₹12.50 L");
   expect(ui.tile("Selected")).toBe("0");
-  expect(ui.nodes().map((n) => n.textContent).join(" ")).toContain(
-    "2 leads have no ARPD price",
-  );
+  expect(
+    ui
+      .nodes()
+      .map((n) => n.textContent)
+      .join(" "),
+  ).toContain("2 leads have no ARPD price");
 });
 
 it("shows the pipeline's Value and 14-day count for the whole list", async () => {
@@ -294,24 +322,29 @@ it.each([
   ["Doctor", "doctor", "Dr A"],
   ["Payor", "payorName", "CGHS"],
   ["Admission Type", "admissionType", "Medical"],
-])("%s narrows rows and tiles, and clears the ticks", async (label, key, value) => {
-  const ui = harness();
-  await ui.octa.drill("lost");
-  await ui.settle();
-  const boxes = ui.nodes().filter((n) => n.attrs["aria-label"]?.startsWith("Select A"));
-  boxes[0]!.checked = true;
-  boxes[0]!.onchange!();
-  expect(ui.tile("Selected")).toBe("1");
-  const before = ui.gets.length;
-  const select = ui.select(label);
-  select.value = value;
-  select.onchange!();
-  await ui.settle();
-  const reads = ui.gets.slice(before);
-  expect(reads).toHaveLength(2);
-  for (const read of reads) expect(read.searchParams.get(key)).toBe(value);
-  expect(ui.tile("Selected")).toBe("0");
-});
+])(
+  "%s narrows rows and tiles, and clears the ticks",
+  async (label, key, value) => {
+    const ui = harness();
+    await ui.octa.drill("lost");
+    await ui.settle();
+    const boxes = ui
+      .nodes()
+      .filter((n) => n.attrs["aria-label"]?.startsWith("Select A"));
+    boxes[0]!.checked = true;
+    boxes[0]!.onchange!();
+    expect(ui.tile("Selected")).toBe("1");
+    const before = ui.gets.length;
+    const select = ui.select(label);
+    select.value = value;
+    select.onchange!();
+    await ui.settle();
+    const reads = ui.gets.slice(before);
+    expect(reads).toHaveLength(2);
+    for (const read of reads) expect(read.searchParams.get(key)).toBe(value);
+    expect(ui.tile("Selected")).toBe("0");
+  },
+);
 
 it("sends a Payor group as the CTI rule, not as a name", async () => {
   const ui = harness();
@@ -392,7 +425,10 @@ it("says a refused download in plain words, with no codes", async () => {
     ui.files.status = 503;
     ui.files.body = { error: code, reason: "SLM Lead Status2 mapping" };
     await ui.button("Download Excel").onclick!();
-    const text = ui.nodes().map((n) => n.textContent).join(" ");
+    const text = ui
+      .nodes()
+      .map((n) => n.textContent)
+      .join(" ");
     expect(text).toContain(words);
     expect(text).not.toContain(code);
     expect(text).not.toContain("Download failed");
@@ -439,9 +475,12 @@ it("asks which unit, rather than refusing, for a whole list across units", async
   await ui.settle();
   await ui.button("Email").onclick!();
   expect(ui.posts).toHaveLength(0);
-  expect(ui.nodes().map((n) => n.textContent).join(" ")).toContain(
-    "An email goes to one unit",
-  );
+  expect(
+    ui
+      .nodes()
+      .map((n) => n.textContent)
+      .join(" "),
+  ).toContain("An email goes to one unit");
   const unit = ui.select("Unit");
   unit.value = "nampally";
   unit.onchange!();
@@ -460,9 +499,12 @@ it("needs a tick before Send selected to SPOC, as on v21", async () => {
   await ui.settle();
   await ui.button("✉ Send selected to SPOC").onclick!();
   expect(ui.posts).toHaveLength(0);
-  expect(ui.nodes().map((n) => n.textContent).join(" ")).toContain(
-    "Select at least one lead to send.",
-  );
+  expect(
+    ui
+      .nodes()
+      .map((n) => n.textContent)
+      .join(" "),
+  ).toContain("Select at least one lead to send.");
 });
 
 it("keeps Email hidden on an SLM-narrowed list", async () => {
@@ -490,8 +532,29 @@ it("sorts on the server for a user with ticks, and keeps the ticks", async () =>
   expect(read.searchParams.get("sortBy")).toBe("doctor");
   expect(read.searchParams.get("sortDir")).toBe("desc");
   expect(ui.tile("Selected")).toBe("1");
-  ui.nodes().find((n) => n.tag === "th" && n.textContent === "Doctor")!.onclick!();
+  ui.nodes().find((n) => n.tag === "th" && n.textContent === "Doctor")!
+    .onclick!();
   await ui.settle();
   read = ui.gets.at(-1)!;
   expect(read.searchParams.get("sortDir")).toBe("asc");
+});
+
+it("the email unit picker leaves the open list's filters alone", async () => {
+  const ui = harness("All units");
+  await ui.octa.drill("pipeline");
+  await ui.settle();
+  await ui.button("Email").onclick!();
+  const pick = ui
+    .nodes()
+    .find((n) => n.attrs["aria-label"] === "Unit for this email")!;
+  pick.value = "nampally";
+  const form = ui.nodes().find((n) => n.tag === "form")!;
+  await (form as unknown as { onsubmit: (e: unknown) => unknown }).onsubmit({
+    preventDefault() {},
+  });
+  await ui.settle();
+  expect(
+    ui.posts.find((p) => p.path.includes("/actions/compose"))!.body.unitKey,
+  ).toBe("nampally");
+  expect(ui.select("Unit").value).toBe("");
 });

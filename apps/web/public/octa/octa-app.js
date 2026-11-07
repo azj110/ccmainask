@@ -2132,6 +2132,14 @@ function openSourceSplit(event) {
   const source = event?.target?.closest?.("[data-source]")?.dataset?.source;
   const dept = pf("cf-dept"),
     doc = pf("cf-doctor");
+  // A list can't narrow to one coordinator, so it must not open as if it had.
+  if (pf("cf-coord")) {
+    const note = document.getElementById("split-note");
+    if (note)
+      note.textContent =
+        "This list can't narrow to one coordinator. Clear the Coordinator filter to open it.";
+    return undefined;
+  }
   return window.octaList?.("captured", {
     pageCohort: "all",
     title: source ? source + " captured" : "Captured by source",
@@ -2154,7 +2162,7 @@ function renderCompliance() {
     <div class="ucard amber"><div class="u-lbl">Compliance Rate</div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")}</div><div class="u-sub"><span class="delta-bad"></span></div></div>
     <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">EMR vs OCTA Captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: OCTA Vision AI vs direct EMR entry.">i</span></div>
       ${octaPct == null || emrPct == null ? '<div class="note">Not available</div>' : `<div class="split-kpi"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%">${octaPctText(octaPct)}</div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%">${octaPctText(emrPct)}</div></div>`}
-      <div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i><span>OCTA · ${fmtIN(r.emrOctaSplit.octa)}</span></span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i><span>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></span></div></div>
+      <div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i><span>OCTA · ${fmtIN(r.emrOctaSplit.octa)}</span></span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i><span>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></span></div><div class="note" id="split-note" role="status"></div></div>
     <div class="ucard red" style="cursor:pointer" onclick="openModal('capnotbilled')"><div class="u-lbl">Capture, not billed <span class="info" tabindex="0" data-tip="Patients captured on OCTA but never billed in HIS — recoverable revenue.">i</span></div><div class="u-val">${fmtIN(r.recon.capNotBilled.vol)}</div><div class="u-val2">${r.recon.capNotBilled.leak == null ? "Leakage not available" : fmtIN(r.recon.capNotBilled.leak / 100000, " L leakage →", "₹")}</div></div>
     <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured</div><div class="u-val">${fmtIN(r.recon.billedNotCap.vol)}</div><div class="u-sub">missed digitisation →</div></div>
   </div>
@@ -2904,7 +2912,15 @@ function renderSvcOther(svc) {
           "</div></div>",
       )
       .join("") +
-    "</div></div>";
+    "</div></div>" +
+    // Owner decision 2026-11-07: both counts stay, each says what it counts.
+    '<div class="note" style="margin-top:8px">' +
+    octaText(
+      funnel.fulfilledReason
+        ? "Not available because this unit has no billing feed."
+        : "These stages count lead rows. The service's card counts patient-date pairs, so its % can differ slightly.",
+    ) +
+    "</div>";
 }
 /* ---------------------------------------------------------------------------
    Conversion \u2013 LINAC. Radiotherapy is a conversion service in its own right,
@@ -3502,14 +3518,17 @@ function pipelineView() {
     onlySet({ department: dept, doctor: doc, age, challenge: chal }),
   );
   const labelled = dept || doc;
-  const rows = p.cube.filter(
-    (r) =>
-      (labelled || r[5] === 1) &&
-      (!dept || r[1] === dept) &&
-      (!doc || r[2] === doc) &&
-      (!age || CUBE_AGE_BANDS[age]?.includes(r[4])) &&
-      (!chal || r[3] === chal),
-  );
+  // A group can hold several captured doctors, only some on the page: read its own page counts.
+  const rows = p.cube
+    .filter(
+      (r) =>
+        (!dept || r[1] === dept) &&
+        (!doc || r[2] === doc) &&
+        (!age || CUBE_AGE_BANDS[age]?.includes(r[4])) &&
+        (!chal || r[3] === chal),
+    )
+    .map((r) => (labelled ? r : [...r.slice(0, 6), r[10], r[11], r[12], r[13]]))
+    .filter((r) => labelled || r[6] > 0);
   const leads = (list) => list.reduce((n, r) => n + (r[6] ?? 0), 0);
   const value = (list) => {
     const v = list.map((r) => r[7]).filter(Number.isFinite);
@@ -5198,6 +5217,14 @@ function statusTipOf(key, curr, target, unit, att) {
     : statusLabelOf(key) + ": " + curr + unit + " against " + target + unit;
 }
 // A warning that belongs beside the number, in the reader's sight rather than a footer.
+/* A pooled service figure leaves out units with no billing feed, and says which, from the data. */
+function octaExcludesNote(cell) {
+  return cell?.excludes?.length
+    ? ' <span class="note" style="font-weight:400">excludes ' +
+        octaText(cell.excludes.join(", ")) +
+        "</span>"
+    : "";
+}
 function octaCaveat(note) {
   return note
     ? '<span class="octa-caveat" style="display:block;margin-top:3px;font-size:11px;font-weight:400;line-height:1.3;color:#92400e">⚠ ' +
@@ -7860,7 +7887,9 @@ function mxClusterTable(kpi, unitList) {
           (open ? "▾" : "▸") +
           '</span> <span class="unit-link">' +
           rk.c.name +
-          "</span></td><td>" +
+          "</span>" +
+          octaExcludesNote(P.scopes[rk.c.name]?.matrix?.[kpi.key]) +
+          "</td><td>" +
           pctStr(budget) +
           '</td><td class="mx-metric">' +
           pctStr(rk.v) +
@@ -7940,6 +7969,7 @@ function buildKpiMatrix(unitList, scopeLabel) {
       (view ? "▾" : "▸") +
       "</span> " +
       kpi.label +
+      octaExcludesNote(P.scopes[scopeLabel]?.matrix?.[kpi.key]) +
       "</td>" +
       "<td>" +
       pctStr(budgetMTD) +
@@ -8935,7 +8965,9 @@ function renderAdvised() {
           bestValue: scopeBest({ key: s.id }, getGroup().units).val,
           status: s.status,
           accent: s.accent,
-          info: live.info || v.info || s.sub,
+          info:
+            (live.info || v.info || s.sub) +
+            (ADV_FLAG[s.id] ? " Counts patient-date pairs." : ""),
         });
       })() +
       "</div>",

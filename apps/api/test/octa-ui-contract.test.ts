@@ -42,7 +42,7 @@ vi.mock("pg", () => ({
       end = source.end;
       async query({ text, values }: { text: string; values: unknown[] }) {
         // The list's catalog check: no summary here, so it reads the live view with one statement.
-        if (/pg_class|pg_attribute/.test(text)) return { rows: [] };
+        if (/pg_class|pg_attribute|^WITH d AS/.test(text)) return { rows: [] };
         return { rows: await source.drill(text, values) };
       }
     },

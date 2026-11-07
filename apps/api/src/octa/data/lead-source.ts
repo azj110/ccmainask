@@ -19,8 +19,8 @@ export const LEAD_SOURCE_EXISTS_SQL = `SELECT 1 present FROM pg_class c JOIN pg_
 export const LEAD_SOURCE_SQL = `SELECT TO_CHAR(MAX(refreshed_at),'YYYY-MM-DD"T"HH24:MI:SS"Z"') refreshed_at FROM ${SUMMARY_LEADS}`;
 
 /**
- * What a patient list reads beyond the cards' columns. tools/captured-leads-summary.sql adds them; until
- * the owner has run it, the catalog says they are absent and lists stay on the live view.
+ * What a patient list reads beyond the cards' columns. The refresh procedure in SOURCE_COHORT.md adds
+ * them; until the owner has run it, the catalog says they are absent and lists stay on the live view.
  */
 export const LIST_COLUMNS = [
   "name",

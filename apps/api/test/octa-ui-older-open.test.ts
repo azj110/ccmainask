@@ -408,7 +408,7 @@ it("never broadens a selected-doctor card into an unfiltered admin drill", async
     await button.onclick!();
     const drill = calls.at(-1)!;
     expect(drill.pathname).toContain("/uat/api/octa/drill/");
-    expect(drill.searchParams.get("doctorLabel")).toBe("Synthetic Doctor");
+    expect(drill.searchParams.get("doctor")).toBe("Synthetic Doctor");
     expect(drill.searchParams.get("casemix")).toBe("All");
   }
 });

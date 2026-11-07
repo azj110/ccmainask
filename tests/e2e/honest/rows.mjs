@@ -31,7 +31,6 @@ export function specRows(tree) {
 
 /** Rows this harness cannot drive, and why. Each is a statement to the reader, not a pass. */
 export const SPEC_NOT_REACHABLE = {
-  CL10: "Group queue rows exist only with an approved target; this fixture sets none. The row's handler is checked when one exists.",
   CC9: "Insight lines come from the rule engine and stop at a page (audit C12); the fixture sets no approved targets, so the department-and-expanded drill is not driven.",
   CC13: "Compliance visual is dormant without an approved target; not driven.",
   CC17: "Capacity-gap chart has no bars: deptEcon is empty server side (audit C16).",

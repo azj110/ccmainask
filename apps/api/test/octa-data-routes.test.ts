@@ -121,6 +121,70 @@ async function setup(authenticated = true) {
       `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/octa/${path}`,
     );
 }
+describe("a doctor's compliance on /doctor", () => {
+  const unit = (key: string, label: string, facts: object) => ({
+    key,
+    label,
+    facts,
+    metrics: {},
+  });
+  const banjara = unit("banjara", "Banjara Hills", {
+    billed: 10,
+    conversionBilled: 15,
+    captured: 12,
+  });
+  const copc = unit("copc", "COPC", {
+    billed: 5,
+    conversionBilled: 5,
+    captured: null,
+  });
+  const read = async (unitKeys: string[], units: unknown[]) => {
+    const get = await setup();
+    vi.mocked(octaProfile).mockResolvedValue({
+      ...profile,
+      unitKeys,
+      role: "unit-head",
+    } as never);
+    vi.mocked(loadMetrics).mockResolvedValue({
+      generatedAt: "2026-11-02T00:00:00Z",
+      units,
+      doctorLabels: { banjara: "Dr X" },
+    } as never);
+    return (
+      await (
+        await get("doctor?name=Dr%20X&from=2026-03-01&to=2026-03-31")
+      ).json()
+    ).units;
+  };
+  it("divides Banjara's captures by billed including COPC when the viewer holds COPC", async () => {
+    const units = await read(["banjara", "copc"], [banjara, copc]);
+    expect(units[0].compliance).toEqual({ billed: 15, captured: 12 });
+  });
+  it("won't mix own billed with COPC's captures for a viewer without COPC, and says why", async () => {
+    const units = await read(["banjara"], [banjara, copc]);
+    expect(units).toHaveLength(1);
+    expect(units[0].compliance.billed).toBeNull();
+    expect(units[0].compliance.captured).toBeNull();
+    expect(units[0].compliance.reason).toContain("COPC");
+    expect(JSON.stringify(units)).not.toContain('"billed":5');
+  });
+  it("reads a plain unit's own counts, a zero stays a zero, and the label comes back", async () => {
+    const units = await read(
+      ["hitech"],
+      [
+        unit("hitech", "Hitech City", {
+          billed: 0,
+          conversionBilled: 0,
+          captured: 0,
+        }),
+      ],
+    );
+    expect(units[0].compliance).toEqual({ billed: 0, captured: 0 });
+    const label = await read(["banjara", "copc"], [banjara, copc]);
+    expect(label[0].doctorLabel).toBe("Dr X");
+  });
+});
+
 describe("OCTA data HTTP boundary", () => {
   it("authenticates before loading any metrics", async () => {
     const get = await setup(false);

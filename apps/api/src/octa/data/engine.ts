@@ -67,6 +67,8 @@ export type MetricValue = {
   reason?: string;
   /** Available, with something the reader should know, for example a data-quality count. */
   note?: string;
+  /** A pooled figure that leaves these units out because they have no billing feed. */
+  excludes?: string[];
   numerator?: number;
   denominator?: number;
   /** Audit: whether a saved Settings value or the default source fed this figure. No amounts. */
@@ -85,6 +87,8 @@ export type MetricsUnit = {
   metrics: Record<string, MetricValue>;
   facts: Record<string, number | null>;
   billing?: BillingCoverage;
+  /** On a pooled scope: units the Lab rate leaves out because they have no billing feed. */
+  labExcludes?: string[];
 };
 export type MetricsPeriod = { from: string; to: string; units: MetricsUnit[] };
 export type MetricsResult = {
@@ -94,6 +98,8 @@ export type MetricsResult = {
   leadSource?: LeadSource;
   /** No doctor in the selected units goes by the name asked for, so the figures are nothing to read. */
   doctorMatch?: "none";
+  /** The label a named doctor goes by, per care.doc unit, as the page tables show it. */
+  doctorLabels?: Record<string, string>;
   /** Statements that failed on this read. A later part must not overwrite good figures with their blanks. */
   failed?: string[];
   /** Set when the figure cache is on: how old these figures are and where they came from. */
@@ -2087,12 +2093,18 @@ export const metricsCredentials = async (signal?: AbortSignal) => {
  * Who a name means, unit by unit, and only ever by exact match. A spelling equal to care.doc octa_doc wins;
  * otherwise it is the label the page tables show, a doctor's one department_bi value, compared without
  * case or repeated spaces. Several spellings with one label count as that one row in those tables, so
- * they count as one doctor here. Anything else matches nobody: a wrong doctor's figures are a privacy bug.
+ * they count as one doctor here, however he was named. Anything else matches nobody: a wrong doctor's
+ * figures are a privacy bug. Figures and patient lists both read this.
  */
 export async function resolveDoctor(
   query: AggregateSource,
   filter: DataFilter,
-): Promise<{ filter: DataFilter; matched: boolean }> {
+): Promise<{
+  filter: DataFilter;
+  matched: boolean;
+  labels: Record<string, string>;
+  spellings: string[];
+}> {
   const values: unknown[] = [];
   const bind = (value: unknown) => {
     values.push(value);
@@ -2103,19 +2115,29 @@ export async function resolveDoctor(
   ];
   const name = bind(filter.doctor);
   const rows = await query(
-    `SELECT doc_unit,octa_doc,CASE WHEN octa_doc=${name}::varchar THEN 1 ELSE 0 END exact FROM (SELECT LOWER(TRIM(unit)) doc_unit,octa_doc,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN LOWER(REGEXP_REPLACE(TRIM(MIN(department_bi)),' +',' ')) END lbl FROM care.doc WHERE octa_doc IS NOT NULL AND LOWER(TRIM(unit)) IN (${units.map((u) => `LOWER(${bind(u)}::varchar)`).join(",")}) GROUP BY 1,2) d WHERE octa_doc=${name}::varchar OR lbl=LOWER(REGEXP_REPLACE(TRIM(${name}::varchar),' +',' ')) ORDER BY 1,2`,
+    `WITH d AS (SELECT LOWER(TRIM(unit)) doc_unit,octa_doc,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN LOWER(REGEXP_REPLACE(TRIM(MIN(department_bi)),' +',' ')) END lbl,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END label FROM care.doc WHERE octa_doc IS NOT NULL AND LOWER(TRIM(unit)) IN (${units.map((u) => `LOWER(${bind(u)}::varchar)`).join(",")}) GROUP BY 1,2),
+ hit AS (SELECT DISTINCT doc_unit,lbl FROM d WHERE octa_doc=${name}::varchar AND lbl IS NOT NULL)
+ SELECT d.doc_unit,d.octa_doc,d.label,CASE WHEN d.octa_doc=${name}::varchar THEN 1 ELSE 0 END exact,CASE WHEN h.lbl IS NOT NULL THEN 1 ELSE 0 END shares FROM d LEFT JOIN hit h ON h.doc_unit=d.doc_unit AND h.lbl=d.lbl WHERE d.octa_doc=${name}::varchar OR h.lbl IS NOT NULL OR d.lbl=LOWER(REGEXP_REPLACE(TRIM(${name}::varchar),' +',' ')) ORDER BY 1,2`,
     values,
   );
   const keys: Record<string, string[]> = {};
+  const labels: Record<string, string> = {};
   for (const unit of new Set(rows.map((r) => String(r.doc_unit)))) {
     const own = rows.filter((r) => String(r.doc_unit) === unit);
-    const exact = own.filter((r) => Number(r.exact) === 1);
-    keys[unit] = (exact.length ? exact : own).map((r) => String(r.octa_doc));
+    const named = own.filter(
+      (r) => Number(r.exact) === 1 || Number(r.shares) === 1,
+    );
+    const held = named.length ? named : own;
+    keys[unit] = held.map((r) => String(r.octa_doc));
+    const label = held.find((r) => r.label)?.label;
+    if (label) labels[unit] = String(label);
   }
   const all = Object.values(keys).flat();
   // The name is the spelling everywhere it matched: today's plain statement, and today's cache entry.
   return {
     matched: all.length > 0,
+    labels,
+    spellings: all,
     filter:
       all.length && all.some((s) => s !== filter.doctor)
         ? { ...filter, doctorKeys: keys }
@@ -2142,6 +2164,7 @@ export function metricsRead(
     return {
       ...result,
       ...(named && !named.matched ? { doctorMatch: "none" as const } : {}),
+      ...(named?.matched ? { doctorLabels: named.labels } : {}),
       leadSource: leads.info,
       ...(inputs
         ? { inputSources: inputSources(inputs, filter.unitKeys)! }

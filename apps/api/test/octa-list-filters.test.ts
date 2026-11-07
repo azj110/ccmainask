@@ -1,6 +1,6 @@
 import express from "express";
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDrillLoader,
   createExportLoader,
@@ -44,7 +44,11 @@ vi.mock("../src/redshift-source.js", async (original) => ({
   // The list's catalog check: no summary here, so it reads the live view with one statement.
   withRedshift: (work: (q: unknown) => unknown) =>
     work((sql: string, values: unknown[]) =>
-      /pg_class|pg_attribute/.test(sql) ? [] : fixture.source(sql, values),
+      /pg_class|pg_attribute|^WITH d AS/.test(
+        sql,
+      )
+        ? []
+        : fixture.source(sql, values),
     ),
 }));
 vi.mock("../src/octa/platform-routes.js", () => ({
@@ -54,7 +58,10 @@ vi.mock("../src/octa/platform-routes.js", () => ({
   ConfigurationForbiddenError: class extends Error {},
 }));
 
-type Source = (sql: string, params: unknown[]) => Promise<Record<string, unknown>[]>;
+type Source = (
+  sql: string,
+  params: unknown[],
+) => Promise<Record<string, unknown>[]>;
 const base: DrillFilter = {
   from: "2026-10-01",
   to: "2026-10-31",
@@ -89,7 +96,10 @@ const app = () => {
 /** The list's own text, from FROM to the end of its WHERE. */
 const scopeOf = (sql: string) =>
   sql
-    .replace(/\n\s+LEFT JOIN \(SELECT LOWER\(TRIM\(unit\)\) doc_unit,LOWER\(octa_doc\) k,MAX\(LOWER\(TRIM\(bi_doc\)\)\) dept[\s\S]*?ar\.dept=price_doc\.dept/, "")
+    .replace(
+      /\n\s+LEFT JOIN \(SELECT LOWER\(TRIM\(unit\)\) doc_unit,LOWER\(octa_doc\) k,MAX\(LOWER\(TRIM\(bi_doc\)\)\) dept[\s\S]*?ar\.dept=price_doc\.dept/,
+      "",
+    )
     .split(/\bFROM care\.opd_captured_ultimate c/)[1]!
     .split(/\n\s+(ORDER BY|GROUP BY)/)[0]!;
 
@@ -106,9 +116,24 @@ const FILTER_CASES: [string, string, Partial<DrillFilter>, unknown][] = [
   ["Estimate", "pipeline", { estimateGiven: "Yes" }, "Yes"],
   ["Challenge", "pipeline", { challenge: "Cost" }, "Cost"],
   ["Dept", "pipeline", { listDepartment: "Cardiology" }, "Cardiology"],
-  ["Dept on Captured", "captured", { listDepartment: "Cardiology" }, "Cardiology"],
-  ["Dept on Advised", "advised", { listDepartment: "Cardiology" }, "Cardiology"],
-  ["Dept on Converted", "admitted", { listDepartment: "Cardiology" }, "Cardiology"],
+  [
+    "Dept on Captured",
+    "captured",
+    { listDepartment: "Cardiology" },
+    "Cardiology",
+  ],
+  [
+    "Dept on Advised",
+    "advised",
+    { listDepartment: "Cardiology" },
+    "Cardiology",
+  ],
+  [
+    "Dept on Converted",
+    "admitted",
+    { listDepartment: "Cardiology" },
+    "Cardiology",
+  ],
 ];
 
 describe("a list's rows and tiles read one population", () => {
@@ -126,10 +151,14 @@ describe("a list's rows and tiles read one population", () => {
     if (kind === "lost") {
       // Widened to advised for its share; in_list marks exactly the rows the list holds.
       const list = rowSql.split(" AND c.admission=1 AND ")[1]!.split("\n")[0]!;
-      expect(tileSql).toContain(`CASE WHEN ${list.startsWith('c."admission converted"') ? "c.admission=1 AND " + list.split(" AND " + lostReasonGroup("c."))[0] : list}`);
+      expect(tileSql).toContain(
+        `CASE WHEN ${list.startsWith('c."admission converted"') ? "c.admission=1 AND " + list.split(" AND " + lostReasonGroup("c."))[0] : list}`,
+      );
     } else expect(scopeOf(tileSql)).toBe(scopeOf(rowSql));
     // No identifier ever leaves in the tile read.
-    expect(tileSql.split(/\bFROM care\./)[0]).not.toMatch(/c\.uhid|c\.name|c\.note/);
+    expect(tileSql.split(/\bFROM care\./)[0]).not.toMatch(
+      /c\.uhid|c\.name|c\.note/,
+    );
   });
 
   it("uses the card's rules: CTI, lost-reason grouping, ARPD price", async () => {
@@ -152,7 +181,9 @@ describe("a list's rows and tiles read one population", () => {
       () => undefined,
     );
     const metrics = cards.mock.calls.map((c) => c[0]).join("\n");
-    expect(metrics).toContain(payorIs("CTI", "COALESCE(c.admission_payor,vp.t)"));
+    expect(metrics).toContain(
+      payorIs("CTI", "COALESCE(c.admission_payor,vp.t)"),
+    );
     expect(metrics).toContain(lostReasonGroup());
     expect(metrics).toContain(
       "MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)",
@@ -162,12 +193,59 @@ describe("a list's rows and tiles read one population", () => {
 
 // Synthetic population: list and card are counted from it by the same predicates.
 const POPULATION = [
-  { unit_key: "hitech", dept: "Cardiology", doc: "Dr A", payor: "CGHS", adm: "Medical", est: "Yes", lost: 1, reason: "Aged out", price: 100000, age: 5 },
-  { unit_key: "hitech", dept: "Cardiology", doc: "Dr A", payor: "Cash", adm: "Surgical", est: "No", lost: 1, reason: "Cost", price: 200000, age: 20 },
-  { unit_key: "hitech", dept: "Neurology", doc: "Dr B", payor: "Cash", adm: "Medical", est: "No", lost: 1, reason: "Cost", price: null, age: 40 },
-  { unit_key: "hitech", dept: "Neurology", doc: "Dr B", payor: "CGHS", adm: "Unclassified", est: "Yes", lost: 0, reason: null, price: 300000, age: 9 },
+  {
+    unit_key: "hitech",
+    dept: "Cardiology",
+    doc: "Dr A",
+    payor: "CGHS",
+    adm: "Medical",
+    est: "Yes",
+    lost: 1,
+    reason: "Aged out",
+    price: 100000,
+    age: 5,
+  },
+  {
+    unit_key: "hitech",
+    dept: "Cardiology",
+    doc: "Dr A",
+    payor: "Cash",
+    adm: "Surgical",
+    est: "No",
+    lost: 1,
+    reason: "Cost",
+    price: 200000,
+    age: 20,
+  },
+  {
+    unit_key: "hitech",
+    dept: "Neurology",
+    doc: "Dr B",
+    payor: "Cash",
+    adm: "Medical",
+    est: "No",
+    lost: 1,
+    reason: "Cost",
+    price: null,
+    age: 40,
+  },
+  {
+    unit_key: "hitech",
+    dept: "Neurology",
+    doc: "Dr B",
+    payor: "CGHS",
+    adm: "Unclassified",
+    est: "Yes",
+    lost: 0,
+    reason: null,
+    price: 300000,
+    age: 9,
+  },
 ];
-const NARROW: Record<string, (p: (typeof POPULATION)[number], value: string) => boolean> = {
+const NARROW: Record<
+  string,
+  (p: (typeof POPULATION)[number], value: string) => boolean
+> = {
   payorName: (p, v) => p.payor === v,
   admissionType: (p, v) => p.adm === v,
   listDepartment: (p, v) => p.dept === v,
@@ -219,9 +297,7 @@ describe("tiles reconcile with the card for each filter", () => {
   });
 
   it("a lost reason narrows the list, never the advised it is a share of", async () => {
-    const load = createListSummaryLoader(async () =>
-      group(POPULATION, "Cost"),
-    );
+    const load = createListSummaryLoader(async () => group(POPULATION, "Cost"));
     const r = await load({ ...base, reasonGroup: "Cost" }, "lost", true);
     expect(r.summary).toMatchObject({ total: 2, advised: 4 });
     expect(r.summary!.ofAdvisedPct).toBe(50);
@@ -334,7 +410,9 @@ describe("the list route", () => {
 
   it("adds its filters to the drill route's own read and audits it", async () => {
     await request(app())
-      .get(`/api/octa/list/captured?${q}&listDepartment=Cardiology&payorName=CGHS&sortBy=doctor`)
+      .get(
+        `/api/octa/list/captured?${q}&listDepartment=Cardiology&payorName=CGHS&sortBy=doctor`,
+      )
       .expect(200);
     const [sql, values] = fixture.source.mock.calls[0]!;
     expect(values).toEqual(expect.arrayContaining(["Cardiology", "CGHS"]));
@@ -348,6 +426,43 @@ describe("the list route", () => {
       await request(app())
         .get(`/api/octa/list/${kind}?${q}&listDepartment=Cardiology`)
         .expect(200);
+  });
+  describe("the Compliance split bar's list", () => {
+    const q2 = "from=2026-10-01&to=2026-10-31&unit=hitech";
+    const held = (pages: string[], unitKeys = ["hitech"]) => {
+      fixture.profile = { ...fixture.profile, pages, unitKeys };
+    };
+    afterEach(() => {
+      fixture.profile = {
+        ...fixture.profile,
+        pages: ["pipeline", "conversion", "reports"],
+        unitKeys: ["hitech", "nampally"],
+      };
+    });
+    it("opens for someone with Compliance but not Conversion", async () => {
+      fixture.source.mockResolvedValue([]);
+      held(["compliance"]);
+      await request(app())
+        .get(`/api/octa/list/captured?${q2}&capturedSource=EMR&pageCohort=all`)
+        .expect(200);
+      await request(app())
+        .get(`/api/octa/list/captured?${q2}&pageCohort=all`)
+        .expect(200);
+    });
+    it("stays refused without it, on any other captured list, and outside the user's units", async () => {
+      fixture.source.mockResolvedValue([]);
+      held(["pipeline"]);
+      await request(app())
+        .get(`/api/octa/list/captured?${q2}&capturedSource=EMR`)
+        .expect(403);
+      held(["compliance"]);
+      await request(app()).get(`/api/octa/list/captured?${q2}`).expect(403);
+      await request(app()).get(`/api/octa/list/lost?${q2}`).expect(403);
+      held(["compliance"], ["nampally"]);
+      await request(app())
+        .get(`/api/octa/list/captured?${q2}&capturedSource=EMR`)
+        .expect(403);
+    });
   });
   it("returns tiles and dropdowns with no rows", async () => {
     fixture.source.mockResolvedValue(group(POPULATION));
@@ -364,7 +479,9 @@ describe("the list route", () => {
       .get("/api/octa/list/lost?unit=raipur&listDepartment=X")
       .expect(403);
     await request(app()).get(`/api/octa/list/lost?${q}&nonsense=1`).expect(400);
-    await request(app()).get(`/api/octa/list/lost?${q}&leadAge=bad`).expect(400);
+    await request(app())
+      .get(`/api/octa/list/lost?${q}&leadAge=bad`)
+      .expect(400);
     await request(app())
       .get(`/api/octa/list/lost?${q}&leadAge=0-7&leadAge=8-14`)
       .expect(400);
@@ -475,17 +592,39 @@ describe("lists waiting on a source mapping", () => {
     expect(Object.values(LIST_SOURCES).every((s) => s === null)).toBe(true);
     const source = vi.fn<Source>(async () => []);
     for (const kind of ["recon", "neverCalled", "calls", "converted"]) {
-      expect((await createDrillLoader(source)(base, kind, 1, 10, true)).status).toBe("unavailable");
-      expect((await createExportLoader(source)(base, kind, true)).status).toBe("unavailable");
-      expect((await createListSummaryLoader(source)(base, kind, true)).status).toBe("unavailable");
+      expect(
+        (await createDrillLoader(source)(base, kind, 1, 10, true)).status,
+      ).toBe("unavailable");
+      expect((await createExportLoader(source)(base, kind, true)).status).toBe(
+        "unavailable",
+      );
+      expect(
+        (await createListSummaryLoader(source)(base, kind, true)).status,
+      ).toBe("unavailable");
     }
     expect(source).not.toHaveBeenCalled();
   });
   it("need nothing but that entry: rows, columns, tiles, filter and file all work", async () => {
     const source = vi.fn<Source>(async (sql) =>
       sql.includes("in_list")
-        ? [{ in_list: 1, facet_status: "Never Attempted", facet_unit: "hitech", n: 3, priced: 0, aged14: 1 }]
-        : [{ unit: "hitech", uhid: "SYN-1", callStatus: "Never Attempted", unit_key: "hitech" }],
+        ? [
+            {
+              in_list: 1,
+              facet_status: "Never Attempted",
+              facet_unit: "hitech",
+              n: 3,
+              priced: 0,
+              aged14: 1,
+            },
+          ]
+        : [
+            {
+              unit: "hitech",
+              uhid: "SYN-1",
+              callStatus: "Never Attempted",
+              unit_key: "hitech",
+            },
+          ],
     );
     const sources = { ...LIST_SOURCES, calls: mapping };
     const rows = await createDrillLoader(source, sources)(
@@ -506,7 +645,11 @@ describe("lists waiting on a source mapping", () => {
     expect(sql).toContain("c.advised=1");
     expect(sql).toContain('c.call_status AS "callStatus"');
     expect(values).toContain("Never Attempted");
-    const tiles = await createListSummaryLoader(source, sources)(base, "calls", true);
+    const tiles = await createListSummaryLoader(source, sources)(
+      base,
+      "calls",
+      true,
+    );
     expect(tiles.summary).toMatchObject({
       total: 3,
       byStatus: { "Never Attempted": 3 },
@@ -521,7 +664,9 @@ describe("every email link goes to the site people open", () => {
   const site = "https://site.example.test/uat/";
   const rest = "https://abc1234567.execute-api.ap-south-1.amazonaws.com";
   it("prefers the configured address, on any entry", () => {
-    expect(resolveAppUrl({ OCTA_APP_URL: site, ALLOWED_ORIGIN: rest })).toBe(site);
+    expect(resolveAppUrl({ OCTA_APP_URL: site, ALLOWED_ORIGIN: rest })).toBe(
+      site,
+    );
     expect(resolveAppUrl({ OCTA_APP_URL: site })).toBe(site);
   });
   it("never links to the execute-api host the REST entry forces", () => {

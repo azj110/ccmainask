@@ -43,6 +43,8 @@ CALL care.refresh_captured_leads_summary();
 
 Patient data in the table: `uhid` was already there. `name` and `note` (free-text remarks) are new, so the table now holds patient-identifying columns it did not before. On 2026-11-07, 2 of the 3 database users could read this table and the same 2 could read the live view, so nobody new gains access. Lists stay session-scoped and audited; their rows never reach the figure cache (its `storable` check and the list path both keep them out). 412,603 rows on 2026-11-07, one row per captured lead; `name` averages 7 bytes, `note` 3 (max 584), so the new columns add little.
 
+The procedure above is the text of `tools/captured-leads-summary.sql`, kept here because that file sits outside this repository.
+
 A list's tiles and rows share one statement text and the card's table, so a list reconciles with its card when both read the same refresh. The figure cache serves the last warmed stamp, so for a few minutes after each hourly refresh a card can be one refresh behind its list; each says its own refresh time.
 
 Service windows: a list is window-based only on a service funnel's last stage (`adviceFlag` with `converted`). It reads the same bills and saved window as the service statement, through `serviceCoverage`. Advice-only lists have no window to honor.

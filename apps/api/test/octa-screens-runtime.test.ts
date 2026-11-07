@@ -1019,7 +1019,8 @@ describe("Doctor page (item 6)", () => {
     const text = await open();
     expect(text).toContain("Not available yet because doctors aren't grouped");
     expect(text).toContain("Not available yet because advised procedures");
-    expect(text).toContain("compliance isn't worked out for a doctor sign-in");
+    expect(text).not.toContain("worked out for a doctor sign-in");
+    expect(text).toContain("no billed visits for these dates");
     expect(text).not.toContain("Mapping not validated");
   });
   it("Admin reads the same words, then the source detail", async () => {

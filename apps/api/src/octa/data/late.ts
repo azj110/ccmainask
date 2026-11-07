@@ -28,6 +28,7 @@ export function lateRequests(
 
 const SERVICE_CARDS = ["pet", "ct", "mri", "pharm", "lab"];
 const CURRENT_FIELDS = [
+  "note",
   "currentValue",
   "status",
   "reason",
@@ -115,12 +116,13 @@ function historyCards(part: LatePart, base: "op" | "advised"): string[] {
 }
 /**
  * Row order is payload.ts momRows: first the capture row, read with the leads; then Admission's
- * advised-to-IP (leads) and OP-to-IP (headline), or a service's own conversion.
+ * advised-to-IP (leads), OP-to-IP with ER (no monthly source) and OP-to-IP without ER (headline), or a
+ * service's own conversion.
  */
 function momRowPart(service: string, index: number): LatePart | null {
   if (index === 0) return "leads";
   if (service === "Admission")
-    return index === 1 ? "leads" : index === 2 ? "headline" : null;
+    return index === 1 ? "leads" : index === 3 ? "headline" : null;
   return index === 1 && service !== "USG" ? "service" : null;
 }
 function momCells(card: Scorecard, part: LatePart): MomCells {

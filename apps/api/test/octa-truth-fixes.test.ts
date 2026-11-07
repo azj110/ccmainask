@@ -390,12 +390,12 @@ describe("the later reads", () => {
               Admission: [
                 ["Capture", series("capture"), "pct"],
                 ["Advised to IP", series("conv"), "pct"],
+                ["With ER", null, "Not available"],
                 [
                   "OP to IP",
                   base === "op" ? series("opip") : null,
                   "Not available on Advised base",
                 ],
-                ["With ER", null, "Not available"],
               ],
               LAB: [
                 ["Capture", series("capture"), "pct"],
@@ -477,7 +477,7 @@ describe("the later reads", () => {
         LAB: { 0: ["capture"] },
         USG: { 0: ["capture"] },
       });
-      expect(mom("headline")).toEqual({ Admission: { 2: ["opip"] } });
+      expect(mom("headline")).toEqual({ Admission: { 3: ["opip"] } });
       expect(mom("service")).toEqual({ LAB: { 1: ["lab"] } });
       expect(mom("mom")).toEqual({});
     });

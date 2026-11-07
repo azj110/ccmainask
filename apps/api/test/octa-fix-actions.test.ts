@@ -1086,6 +1086,10 @@ describe("#10 #11 list and section reads", () => {
             value_l: 1.5,
             age_days: 42,
             estimate_yes: 1,
+            page_leads: 3,
+            page_value_l: 1.5,
+            page_age_days: 42,
+            page_estimate_yes: 1,
           },
         ];
       return [];
@@ -1094,7 +1098,7 @@ describe("#10 #11 list and section reads", () => {
     const pipeline = (r.patch.db as { pipeline: Record<string, unknown> })
       .pipeline;
     expect(pipeline.cube).toEqual([
-      ["S", "D", "Dr", "C", "14", 1, 3, 1.5, 42, 1],
+      ["S", "D", "Dr", "C", "14", 1, 3, 1.5, 42, 1, 3, 1.5, 42, 1],
     ]);
     expect(pipeline.challenges).toEqual([["C", 3]]);
     expect(rows.length).toBeLessThanOrEqual(3);
@@ -1318,10 +1322,70 @@ const conversionPayload = (p: never) => {
     },
   });
   db.pipeline.cube = [
-    ["S1", "Cardiology", "Dr A", "Not marked", "0-13", 1, 4, 2, 20, 1],
-    ["S1", "Cardiology", "Dr A", "Estimate", "15-30", 1, 6, 3, 120, 6],
-    ["S2", "Neurology", "Dr C", "Not marked", "14", 0, 2, null, 28, 0],
-    ["S2", "Neurology", "Dr C", "Estimate", "61-89", 1, 3, 1, 210, 1],
+    [
+      "S1",
+      "Cardiology",
+      "Dr A",
+      "Not marked",
+      "0-13",
+      1,
+      4,
+      2,
+      20,
+      1,
+      4,
+      2,
+      20,
+      1,
+    ],
+    [
+      "S1",
+      "Cardiology",
+      "Dr A",
+      "Estimate",
+      "15-30",
+      1,
+      6,
+      3,
+      120,
+      6,
+      6,
+      3,
+      120,
+      6,
+    ],
+    [
+      "S2",
+      "Neurology",
+      "Dr C",
+      "Not marked",
+      "14",
+      0,
+      2,
+      null,
+      28,
+      0,
+      0,
+      null,
+      0,
+      0,
+    ],
+    [
+      "S2",
+      "Neurology",
+      "Dr C",
+      "Estimate",
+      "61-89",
+      1,
+      3,
+      1,
+      210,
+      1,
+      3,
+      1,
+      210,
+      1,
+    ],
   ];
   db.pipeline.vol = 15;
   db.pipeline.slmRows = [];
@@ -2021,5 +2085,18 @@ describe("T10: Apply brings a saved report's columns back", () => {
       "OCTA_RENDER.restoreCustomColumns(['Advised %','Gone','OPD Billed'])",
     );
     expect(ui.run("[...CUSTOM_COLS]")).toEqual([4, 2]);
+  });
+});
+
+describe("the split bar under a Coordinator filter", () => {
+  it("does not open an unfiltered list, and says why", () => {
+    const ui = bootWith(compliancePayload as never);
+    setFilter(ui, "compliance", { "cf-coord": "Ravi" });
+    ui.run("openSourceSplit({})");
+    expect(ui.calls.filter((c) => c[0] === "list")).toEqual([]);
+    expect(String(ui.node("split-note").textContent)).toContain("Coordinator");
+    setFilter(ui, "compliance", { "cf-dept": "Neurology" });
+    ui.run("openSourceSplit({})");
+    expect(ui.calls.filter((c) => c[0] === "list")).toHaveLength(1);
   });
 });

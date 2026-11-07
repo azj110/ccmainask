@@ -250,7 +250,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           ...(q.slm !== undefined ? { slmScoped: true } : {}),
           ...(q.service !== undefined ? { serviceScoped: true } : {}),
           ...(q.payorName !== undefined ? { payorNameScoped: true } : {}),
-          ...(q.admissionType !== undefined ? { admissionTypeScoped: true } : {}),
+          ...(q.admissionType !== undefined
+            ? { admissionTypeScoped: true }
+            : {}),
           ...(q.estimateGiven !== undefined ? { estimateScoped: true } : {}),
           ...(q.leadAge !== undefined ? { leadAgeScoped: true } : {}),
           ...(q.listDepartment !== undefined ? { departmentScoped: true } : {}),
@@ -276,7 +278,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           ...(q.ageSubset ? { ageSubset: q.ageSubset } : {}),
           ...narrowingOf(q),
           ...(q.uhids !== undefined ? { uhids: q.uhids } : {}),
-          ...(q.exceptUhids !== undefined ? { exceptUhids: q.exceptUhids } : {}),
+          ...(q.exceptUhids !== undefined
+            ? { exceptUhids: q.exceptUhids }
+            : {}),
         };
         if (q.format !== "csv") {
           if (!(await authorize())) return;
@@ -390,7 +394,17 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
             typeof row.unit !== "string" ||
             row.unit.trim().toLowerCase() !==
               UNIT_BY_KEY.get(unitKey)!.captured.toLowerCase() ||
-            (q.doctor && row.doctor !== q.doctor) ||
+            // A named doctor can be several spellings of one label; the read resolved which.
+            (q.doctor &&
+              !(result.doctorSpellings ?? [q.doctor]).some(
+                (spelling) =>
+                  (result.doctorSpellings
+                    ? String(row.doctor).trim().toLowerCase()
+                    : row.doctor) ===
+                  (result.doctorSpellings
+                    ? spelling.trim().toLowerCase()
+                    : spelling),
+              )) ||
             (q.department !== undefined && row.department !== q.department)
           )
             throw new ExportFailure("source_scope_denied", 403);

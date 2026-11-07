@@ -513,7 +513,11 @@
       for (const [service, cells] of Object.entries(row.mom || {}))
         for (const [index, values] of Object.entries(cells)) {
           const momRow = scorecard.momRows?.[service]?.[index];
-          if (momRow) momRow[1] = values;
+          if (momRow) {
+            momRow[1] = values;
+            // The row said why it had no figures; now it has them.
+            if (values) momRow[2] = "pct";
+          }
         }
     }
     for (const service of target.advised?.services || [])
@@ -833,6 +837,7 @@
       "capturedSource",
       "converted",
       "pageCohort",
+      "fromDoctorPage",
       "emailAs",
     );
     // The chart's "Details" lists every challenge; only a real value narrows.
@@ -1149,7 +1154,7 @@
       id: "octa-list-stamp",
     });
     const preset = presetLabel(scope);
-    if (preset) {
+    if (preset && !scope.fromDoctorPage) {
       const chip = element("div", null, d, { className: "preset-chip" });
       element("span", "Showing: ", chip);
       element("b", preset, chip);
@@ -1377,9 +1382,25 @@
             ),
           );
           element("button", "Continue", form, { type: "submit" });
+          // The open list keeps its filters. A ticked row in another unit isn't dropped unsaid.
+          const outside = () =>
+            ticked.size
+              ? seenRows.filter(
+                  (row) => ticked.has(row.uhid) && row.unitKey !== pick.value,
+                ).length
+              : 0;
+          let warned = null;
           form.onsubmit = (event) => {
             event.preventDefault();
-            filters.unit = pick.value;
+            const left = outside();
+            if (left && warned !== pick.value) {
+              warned = pick.value;
+              exportStatus.textContent =
+                left +
+                (left === 1 ? " ticked lead is" : " ticked leads are") +
+                " in another unit and won't be in this email. Continue to send the rest, or choose another unit.";
+              return;
+            }
             return composeFor(pick.value);
           };
         },
@@ -1533,9 +1554,14 @@
         );
         if (mine !== generation) return;
         if (r.status === "source_unavailable") {
-          element("div", LIST_WHY[kind] || LIST_READ_FAILED, body, {
-            className: "no-access",
-          });
+          element(
+            "div",
+            r.reason === "No billing source for this unit"
+              ? "Not available because this unit has no billing feed."
+              : LIST_WHY[kind] || LIST_READ_FAILED,
+            body,
+            { className: "no-access" },
+          );
           // Server reasons name source mappings: Admin reads them, nobody else.
           if (me.profile.admin && r.reason)
             element("div", "Source detail: " + r.reason, body, {
@@ -1747,7 +1773,8 @@
     ...DOCTOR_PAGE_CLEARS,
     unit: unitKey,
     casemix: "All", // Hidden on this page, so never applied (PRD).
-    ...(me.profile.role === "doctor" ? {} : { doctorLabel: name }),
+    // The server resolves the name with the same keys as this page's figures.
+    ...(me.profile.role === "doctor" ? {} : { doctor: name, fromDoctorPage: true }),
     title,
     sub,
     ...extra,
@@ -1755,26 +1782,8 @@
   // The figures the Compliance page's doctor row shows, for the same dates, summed over departments.
   // Null when the table has no row for him: that is not a zero.
   async function doctorCompliance(unit, name) {
-    if (unit.compliance) return unit.compliance;
-    // A doctor's sign-in has no unit-wide table to read; his own figure needs unit.compliance.
-    if (me.profile.role === "doctor" || !permitted("compliance")) return null;
-    const q = filterQuery({
-      ...window.OCTA_RENDER.filters(),
-      unit: unit.key,
-      casemix: "All",
-    });
-    const result = await request(api + "/section/compliance?" + q);
-    const groups = result.patch?.db?.compliance?.deptDoctors;
-    if (!groups) return null;
-    const rows = Object.values(groups)
-      .flat()
-      .filter((row) => row[0] === name);
-    if (!rows.length || rows.some((r) => r[1] == null || r[2] == null))
-      return null;
-    return {
-      billed: rows.reduce((total, r) => total + Number(r[1]), 0),
-      captured: rows.reduce((total, r) => total + Number(r[2]), 0),
-    };
+    void name;
+    return unit.compliance ?? null;
   }
   async function doctor(name, options) {
     const v =
@@ -2035,9 +2044,8 @@
               " captured of " +
               figures.billed.toLocaleString("en-IN") +
               " billed"
-            : me.profile.role === "doctor"
-              ? "Not available yet because compliance isn't worked out for a doctor sign-in yet."
-              : "Not available because this doctor has no billed visits on the compliance table for these dates.";
+            : figures?.reason ||
+              "Not available because this doctor has no billed visits for these dates.";
         };
         doctorCompliance(unit, shownName)
           .then(paintCompliance)

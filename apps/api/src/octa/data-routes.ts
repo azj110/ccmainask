@@ -26,6 +26,7 @@ import {
   challengeSchema,
   departmentSchema,
   labelSchema,
+  listRequest,
   narrowingFits,
   procedureSchema,
   reasonGroupSchema,
@@ -225,6 +226,28 @@ const ownSources = <T>(
 const ageFields = (figures: Figures | undefined) =>
   figures ? { figures } : {};
 
+/**
+ * His own, from his scoped facts: a doctor's sign-in cannot read the unit-wide table. Banjara's captures
+ * include COPC's, so its billed must too. A viewer without COPC can't be given that billed, and the
+ * facts hold no Banjara-only captures, so for him it says why rather than mixing the two.
+ */
+function doctorCompliance(u: MetricsUnit, conversionOnlyCopc: boolean) {
+  if (
+    conversionOnlyCopc &&
+    UNITS.some((child) => child.conversionInto === u.key)
+  )
+    return {
+      billed: null,
+      captured: null,
+      reason:
+        "Not available because this unit's captures include COPC, which isn't among your units.",
+    };
+  return {
+    billed: u.facts.conversionBilled ?? u.facts.billed ?? null,
+    captured: u.facts.captured ?? null,
+  };
+}
+
 /** All source reads are session scoped and audit-gated; query values never grant access. */
 export function mountOctaData(app: express.Express, ctx: OctaContext): void {
   for (const mode of ["payload", "doctor", "drill", "section"] as const) {
@@ -347,6 +370,14 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           captured: "conversion",
           // Reached from both the Conversion funnel and the Advised page.
           advised: pages.includes("advised") ? "advised" : "conversion",
+          // The Compliance split bar opens this list too. Only the page changes: unit, doctor and
+          // patient-detail checks are all still this route's, and narrowing never widens them.
+          ...(!pages.includes("conversion") &&
+          pages.includes("compliance") &&
+          (listRequest.getStore()?.narrowing.capturedSource ||
+            listRequest.getStore()?.narrowing.pageCohort === "all")
+            ? { captured: "compliance" }
+            : {}),
           admitted: "conversion",
         };
         const requiredPage =
@@ -739,11 +770,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               .map((u) => ({
                 key: u.key,
                 name: u.label,
-                // His own, from his scoped facts: a doctor's sign-in cannot read the unit-wide table.
-                compliance: {
-                  billed: u.facts.billed ?? null,
-                  captured: u.facts.captured ?? null,
-                },
+                doctorLabel:
+                  result.doctorLabels?.[
+                    UNIT_BY_KEY.get(u.key)!.doc.trim().toLowerCase()
+                  ] ?? null,
+                compliance: doctorCompliance(u, conversionOnlyCopc),
                 metrics: Object.fromEntries(
                   Object.entries(u.metrics)
                     .filter(

@@ -17,7 +17,7 @@ import {
   visitPayorSelect,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
-import type { AggregateSource } from "./engine.js";
+import { resolveDoctor, type AggregateSource } from "./engine.js";
 import { withLeadSource, type LeadSource } from "./lead-source.js";
 import {
   arpdCte,
@@ -136,6 +136,8 @@ export type DrillResult = {
   /** Which copy these rows came from and how fresh it is, worded on screen as the cards' stamp is. */
   leadSource?: LeadSource;
 };
+export const NO_BILLING_FEED = "No billing source for this unit";
+const hasBilling = (key: string) => !!UNIT_BY_KEY.get(key)?.master;
 const BAD_LOST =
   "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
 const AGED =
@@ -218,6 +220,7 @@ function validate(
           "capturedSource",
           "converted",
           "pageCohort",
+          "doctorKeys",
           "uhids",
           "exceptUhids",
           "sortBy",
@@ -313,6 +316,8 @@ function validate(
 // This source receives already-authorized unitKeys/doctor; never infer a COPC rollup or widen scope.
 type SourceRows = Pick<DrillResult, "rows" | "status" | "reason"> & {
   extraFields?: readonly { key: string; label: string }[];
+  /** The captured spellings a named doctor resolved to: a file's rows are checked against them. */
+  doctorSpellings?: string[];
 };
 export const EXPORT_MAX_ROWS = 10000;
 
@@ -381,8 +386,8 @@ export const loadExport = (
   kind: string,
   patientDetail: boolean,
 ) =>
-  fromListSource(kind, (source) =>
-    createExportLoader(source)(filter, kind, patientDetail),
+  fromListSource(kind, filter, (source, resolved) =>
+    createExportLoader(source)(resolved, kind, patientDetail),
   );
 
 /** The list's FROM and WHERE, one text for its rows and its tiles, so the two can't disagree. */
@@ -588,7 +593,16 @@ function listStatement(
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
       AND (${doctor}::varchar IS NOT NULL OR ${anyDoctor ? "1=1" : page})
       AND ${capturedImport("c.")}
-      AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
+      AND ${
+        filter.doctorKeys
+          ? `(${Object.entries(filter.doctorKeys)
+              .map(
+                ([docUnit, spellings]) =>
+                  `(pu.doc_unit=LOWER(${bind(docUnit)}::varchar) AND LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) IN (${spellings.map((s) => `LOWER(REGEXP_REPLACE(TRIM(${bind(s)}::varchar),' +',' '))`).join(",")}))`,
+              )
+              .join(" OR ")})`
+          : `(${doctor}::varchar IS NULL OR c.doctor=${doctor})`
+      }
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
       AND ${where}`;
   // The value tile prices as the Pipeline Value card does: a saved ARPD replaces its care.arpd row.
@@ -648,6 +662,8 @@ async function readRows(
   });
   const mapped = sources[kind];
   if (UNVERIFIED[kind] && !mapped) return unavailable(UNVERIFIED[kind]);
+  if (filter.converted && !filter.unitKeys.some(hasBilling))
+    return unavailable(NO_BILLING_FEED);
   let inputs: SavedInputs | undefined;
   try {
     if (filter.converted) inputs = await savedInputs(filter.unitKeys);
@@ -798,6 +814,8 @@ export function createListSummaryLoader(
     const mapped = sources[kind];
     if (UNVERIFIED[kind] && !mapped)
       return { ...base, status: "unavailable", reason: UNVERIFIED[kind] };
+    if (filter.converted && !filter.unitKeys.some(hasBilling))
+      return { ...base, status: "unavailable", reason: NO_BILLING_FEED };
     let inputs: SavedInputs | undefined;
     try {
       if (filter.converted || VALUE_LISTS.includes(kind))
@@ -910,9 +928,10 @@ export function createListSummaryLoader(
  */
 async function fromListSource<R extends SourceRows | DrillResult>(
   kind: string,
-  read: (source: AggregateSource) => Promise<R>,
+  filter: DrillFilter,
+  read: (source: AggregateSource, filter: DrillFilter) => Promise<R>,
 ): Promise<R> {
-  if (UNVERIFIED[kind] && !LIST_SOURCES[kind]) return read(drillSource);
+  if (UNVERIFIED[kind] && !LIST_SOURCES[kind]) return read(drillSource, filter);
   const work = exportWork.getStore();
   try {
     return await withRequestWork(
@@ -920,8 +939,16 @@ async function fromListSource<R extends SourceRows | DrillResult>(
       () =>
         withRedshift(async (query) => {
           const list = withLeadSource(query, { needsListColumns: true });
-          const result = await read(list.query);
-          return { ...result, leadSource: list.info };
+          // The same keys as the Doctor page's figures, so its lists hold what its tiles count.
+          const named = filter.doctor
+            ? await resolveDoctor(query, filter)
+            : null;
+          const result = await read(list.query, named?.filter ?? filter);
+          return {
+            ...result,
+            leadSource: list.info,
+            ...(named?.matched ? { doctorSpellings: named.spellings } : {}),
+          };
         }),
       work?.signal,
     );
@@ -963,11 +990,11 @@ export const loadDrill = (
   } catch (error) {
     return Promise.reject(error as Error);
   }
-  return fromListSource(kind, (source) =>
+  return fromListSource(kind, narrowed, (source, resolved) =>
     list?.view === "summary"
-      ? createListSummaryLoader(source)(narrowed, kind, patientDetail)
+      ? createListSummaryLoader(source)(resolved, kind, patientDetail)
       : createDrillLoader(source)(
-          narrowed,
+          resolved,
           kind,
           page,
           pageSize,

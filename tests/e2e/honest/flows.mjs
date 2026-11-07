@@ -823,6 +823,47 @@ export const flows = {
       allUnits.slice(0, 200),
       LISTS,
     );
+    // Ticks across two units: the picker says what it leaves out and keeps the list as it was.
+    await closeList(cxo).catch(() => {});
+    await openList(cxo, "pipeline");
+    const boxRows = cxo.locator(`${DLG} tbody tr`);
+    const unitOf = await boxRows.evaluateAll((rows) =>
+      rows.map((r) => r.querySelector("td:nth-child(5)")?.innerText ?? ""),
+    );
+    const firstUnit = unitOf[0];
+    const otherAt = unitOf.findIndex((u) => u !== firstUnit);
+    if (otherAt > 0) {
+      await boxRows.nth(0).locator("input[type=checkbox]").check();
+      await boxRows.nth(otherAt).locator("input[type=checkbox]").check();
+      const before = await cxo
+        .locator(`${DLG} select[aria-label="Unit"]`)
+        .inputValue();
+      await cxo.locator(`${DLG} button:has-text("Email")`).first().click();
+      const pick = cxo.locator(
+        `${DLG} select[aria-label="Unit for this email"]`,
+      );
+      const firstKey = await pick
+        .locator("option")
+        .first()
+        .getAttribute("value");
+      await pick.selectOption(firstKey);
+      await cxo.locator(`${DLG} form button:has-text("Continue")`).click();
+      check(
+        "G13",
+        "Ticks in another unit are named, not dropped silently",
+        /ticked lead/.test(await inner(cxo, DLG)),
+        (await inner(cxo, DLG)).slice(0, 200),
+        LISTS,
+      );
+      check(
+        "G13",
+        "Choosing a unit for an email leaves the list's own Unit filter alone",
+        (await cxo.locator(`${DLG} select[aria-label="Unit"]`).inputValue()) ===
+          before,
+        "",
+        LISTS,
+      );
+    } else check("G13", "Rows from two units to tick", false, "", LISTS);
     await cxo.done();
     // Ticks.
     await openList(page, "lost");
@@ -2857,17 +2898,69 @@ export const flows = {
       window.closeModal?.();
       document.getElementById("octa-dialog")?.close();
     });
-    // A row exists only with an approved target, which this fixture does not set: see rows.mjs.
-    const queueRows = await cxo.locator("#view-group .queue .q-item").count();
-    if (queueRows)
-      check(
-        "CL10",
-        "Group queue row drills",
-        (await cxo.locator("#view-group .queue .q-item[onclick]").count()) ===
-          queueRows,
-        "row has only an email button (audit K15)",
-        PAGES,
-      );
+    // The fixture sets no approved target, so the rule engine lays down no rows: these two are injected,
+    // and the app's own row and handler do the rest.
+    const injectQueue = () =>
+      cxo.evaluate(() => {
+        /* eslint-disable no-undef */
+        getGroup().priorities = [
+          {
+            unit: "GROUP",
+            family: "capture",
+            severity: "RED",
+            headline: "Group row",
+            detail: "Synthetic",
+          },
+          {
+            unit: "Hitech City",
+            family: "capture",
+            severity: "AMBER",
+            headline: "Unit row",
+            detail: "Synthetic",
+          },
+        ];
+        P.config.targetApproved = true;
+        rendered.group = false;
+        go("group", { noPush: true });
+        /* eslint-enable no-undef */
+      });
+    await injectQueue();
+    await cxo.idle();
+    check(
+      "CL10",
+      "Every Group queue row can be pressed",
+      (await cxo.locator("#view-group .queue .q-item[onclick]").count()) === 2,
+      await cxo.locator("#view-group .queue").innerText(),
+      PAGES,
+    );
+    await cxo
+      .locator('#view-group .queue .q-item:has-text("Group row")')
+      .click();
+    await cxo.idle();
+    check(
+      "CL10",
+      "A Group row opens the clusters ranked",
+      (await view(cxo)) === "group" &&
+        (await cxo.locator("#view-group .rank-row").count()) > 0,
+      await view(cxo),
+      PAGES,
+    );
+    await injectQueue();
+    await cxo.idle();
+    await cxo
+      .locator('#view-group .queue .q-item:has-text("Unit row")')
+      .click();
+    await cxo.idle();
+    const unitOpened = await cxo.evaluate(
+      () => window.OCTA_RENDER.filters().unit,
+    );
+    check(
+      "CL10",
+      "A unit's row opens that unit",
+      (await view(cxo)) !== "group" && /Hitech/.test(unitOpened),
+      (await view(cxo)) + " " + unitOpened,
+      PAGES,
+    );
     await go(cxo, "cluster");
     const selector = cxo
       .locator("#view-cluster [onclick=\"setActiveCluster('Odisha')\"]")
@@ -3833,15 +3926,46 @@ export const flows = {
       LISTS,
     );
     await closeList(doc);
+    const own = expected(ledger, "hitech", { doctor: "Dr Asha Rao" });
+    const ownText = await doc.locator("#view-doctor").innerText();
     check(
       "DP-compliance",
-      "Doctor sign-in sees his own compliance figure",
-      /\d+ captured of \d+ billed/.test(
-        await doc.locator("#view-doctor").innerText(),
-      ),
-      "doctor route carries no compliance figure",
+      "Doctor sign-in's compliance tile equals his ledger counts",
+      ownText.includes(`${own.captured} captured of ${own.billed} billed`),
+      own.captured +
+        " of " +
+        own.billed +
+        " :: " +
+        (/\d+ captured of \d+ billed/.exec(ownText)?.[0] ?? "no figure"),
       SPEED,
     );
+    check(
+      "DP-compliance",
+      "No stale note says compliance isn't worked out",
+      !/worked out for a doctor sign-in/.test(ownText),
+      "",
+      DOCTOR,
+    );
+    // A window with no visits: the same page, the server's own answer.
+    await doc.route("**/doctor?*", async (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.set("from", "2020-01-01");
+      url.searchParams.set("to", "2020-01-31");
+      await route.continue({ url: url.toString() });
+    });
+    await go(doc, "doctor");
+    await doc.waitForSelector("#view-doctor .doc-grid").catch(() => {});
+    await doc.idle();
+    const emptyText = await doc.locator("#view-doctor").innerText();
+    check(
+      "DP-compliance",
+      "A doctor with no billed visits reads an honest Not available, not 0%",
+      /no billed visits/.test(emptyText) &&
+        !/\b0% ?\n?.*captured of/.test(emptyText),
+      emptyText.slice(0, 160),
+      DOCTOR,
+    );
+    await doc.unroute("**/doctor?*");
     check(
       "G1",
       "Doctor is never shown Problem Doctors",

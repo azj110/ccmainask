@@ -255,6 +255,10 @@ function statementRows(sql: string, values: unknown[]) {
         value_l: 3.5,
         age_days: 60,
         estimate_yes: 2,
+        page_leads: 6,
+        page_value_l: 3.5,
+        page_age_days: 60,
+        page_estimate_yes: 2,
       },
     ];
   if (sql.includes("stale_avg_age"))

@@ -17,7 +17,7 @@ vi.mock("pg", () => ({
       connect = db.connect;
       // The list's catalog check: no summary here, so it reads the live view with one statement.
       query = (q: { text: string }) =>
-        /pg_class|pg_attribute/.test(q.text)
+        /pg_class|pg_attribute|^WITH d AS/.test(q.text)
           ? Promise.resolve({ rows: [] })
           : db.query(q);
       end = db.end;

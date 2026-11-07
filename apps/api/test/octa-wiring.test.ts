@@ -3,7 +3,12 @@ import {
   createDrillLoader,
   createListSummaryLoader,
 } from "../src/octa/data/drill.js";
-import { metricsRead, type DataFilter } from "../src/octa/data/engine.js";
+import {
+  metricsRead,
+  resolveDoctor,
+  type DataFilter,
+} from "../src/octa/data/engine.js";
+import { poolMetrics } from "../src/octa/data/payload.js";
 import {
   distinctUnitSets,
   WARM_MAX_USER_SETS,
@@ -22,7 +27,11 @@ import { storable } from "../src/octa/data/figure-cache.js";
 import { createSectionLoader } from "../src/octa/data/sections.js";
 import { deps, type Item } from "../src/octa/platform/store.js";
 import { UNIT_BY_KEY } from "../src/octa/units.js";
-import { leadRow, metricFixture } from "./fixtures/metric-sqlite.js";
+import {
+  coveredBilling,
+  leadRow,
+  metricFixture,
+} from "./fixtures/metric-sqlite.js";
 
 const HITECH = UNIT_BY_KEY.get("hitech")!;
 const march = (over: Partial<DataFilter> = {}): DataFilter => ({
@@ -35,8 +44,10 @@ const march = (over: Partial<DataFilter> = {}): DataFilter => ({
   ...over,
 });
 const original = { ...deps };
+const originalConfig = deps.tables.config;
 afterEach(() => {
   Object.assign(deps, original);
+  deps.tables.config = originalConfig;
 });
 
 describe("lists read the hourly table once it carries their columns", () => {
@@ -264,7 +275,8 @@ describe("a clicked doctor label finds that doctor, exactly", () => {
   });
   it("adds spellings that share a label, as the tables do", async () => {
     expect((await captured("Dr B Sen")).n).toBe(2);
-    expect((await captured("dr.b sen")).n).toBe(1);
+    // However he is named: the table row counts both, so his page does.
+    expect((await captured("dr.b sen")).n).toBe(2);
   });
   it("never reads a near match: no doctor is no figures, and says so", async () => {
     for (const name of ["Dr Asha", "Asha Rao", "Dr Asha R", "%Asha%"]) {
@@ -483,5 +495,354 @@ describe("a list's Value tile prices as its card does", () => {
     };
     expect(await tile()).toBe(3);
     f.close();
+  });
+});
+
+describe("every statement sends only the parameters it references", () => {
+  const doctors = () => {
+    const f = metricFixture("2026-04-30");
+    f.insert("doc", [
+      ["HITECH", "Dr ASHA", "dr.asha", "Cardiology", "Dr Asha", "c", "c"],
+      ["HITECH", "Dr ASHA 2", "dr asha", "Cardiology", "Dr Asha", "c", "c"],
+    ]);
+    return f;
+  };
+  it("the fixture itself refuses a parameter a statement doesn't reference, as Redshift does", async () => {
+    const f = doctors();
+    await expect(f.source("SELECT $1::varchar a", ["x", "y"])).rejects.toThrow(
+      /bind message/,
+    );
+    await expect(f.source("SELECT $2::varchar a", ["x"])).rejects.toThrow(
+      /bind message/,
+    );
+    f.close();
+  });
+  const failures = async (
+    filter: Partial<DataFilter>,
+    part: Parameters<typeof metricsRead>[2],
+    periods: Parameters<typeof metricsRead>[1] = false,
+  ) => {
+    const f = doctors();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await metricsRead(
+      march(filter),
+      periods,
+      part,
+      undefined,
+    )(f.source);
+    const logged = errors.mock.calls.flat().map(String);
+    errors.mockRestore();
+    f.close();
+    return { failed: r.failed ?? [], logged };
+  };
+  it.each(["op", "advised"] as const)(
+    "a doctor resolved by label, on the %s base, on every read",
+    async (base) => {
+      for (const payor of ["All", "CTI"] as const)
+        for (const [part, periods] of [
+          ["doctor", false],
+          ["service", false],
+          ["leads", "history"],
+          ["headline", "history"],
+          ["service", "history"],
+          ["mom", true],
+          ["core", false],
+        ] as const) {
+          const r = await failures(
+            { base, payor, doctor: "Dr Asha" },
+            part,
+            periods,
+          );
+          expect([
+            base,
+            payor,
+            part,
+            r.logged.filter((l) => /bind message/.test(l)),
+          ]).toEqual([base, payor, part, []]);
+        }
+    },
+  );
+  it("OP base: a service read for a label-resolved doctor reads and counts his bills", async () => {
+    const f = doctors();
+    f.insert("opvisit", [
+      [HITECH.opvisit, "2026-03-10", "1", "Dr ASHA", "CASH PATIENT"],
+    ]);
+    f.insert("master", [
+      [
+        HITECH.master,
+        "2026-03-11",
+        "Dr ASHA",
+        "1",
+        "CT SCAN",
+        "Radiology",
+        null,
+        null,
+      ],
+    ]);
+    const r = await metricsRead(
+      march({ base: "op", doctor: "Dr Asha" }),
+      false,
+      "service",
+      undefined,
+    )(coveredBilling(f.source));
+    f.close();
+    expect(r.failed ?? []).toEqual([]);
+    expect(r.units[0]!.metrics.D10!.value).toBe(100);
+  });
+});
+
+describe("a doctor's patient lists use the same keys as his figures", () => {
+  const setup = () => {
+    const f = metricFixture("2026-04-30");
+    f.insert("doc", [
+      ["HITECH", "Dr B SEN", "dr.b sen", "Neuro", "Dr B Sen", "n", "n"],
+      ["HITECH", "Dr B SEN 2", "dr b.sen", "Neuro", "Dr B Sen", "n", "n"],
+      ["HITECH", "Dr C", "dr.c", "Neuro", "Dr C", "n", "n"],
+    ]);
+    f.insert("opd_captured_ultimate", [
+      leadRow(HITECH.captured, "dr.b sen", "1"),
+      leadRow(HITECH.captured, "dr b.sen", "2"),
+      leadRow(HITECH.captured, "dr.c", "3"),
+    ]);
+    return f;
+  };
+  const uhids = async (name: string) => {
+    const f = setup();
+    const { filter } = await resolveDoctor(f.source, march({ doctor: name }));
+    const r = await createDrillLoader(f.source)(
+      filter,
+      "captured",
+      1,
+      10,
+      true,
+    );
+    const s = await createListSummaryLoader(f.source)(filter, "captured", true);
+    f.close();
+    expect(s.summary!.total).toBe(r.rows.length);
+    return r.rows.map((row) => (row as { uhid: string }).uhid).sort();
+  };
+  it("by label or by either spelling, the list is the table row's", async () => {
+    expect(await uhids("Dr B Sen")).toEqual(["1", "2"]);
+    expect(await uhids("dr.b sen")).toEqual(["1", "2"]);
+    expect(await uhids("dr b.sen")).toEqual(["1", "2"]);
+    expect(await uhids("Dr C")).toEqual(["3"]);
+  });
+  it("hands back the label, and a near match reads nobody", async () => {
+    const f = setup();
+    expect(
+      (await resolveDoctor(f.source, march({ doctor: "dr.b sen" }))).labels,
+    ).toEqual({ hitech: "Dr B Sen" });
+    const none = await resolveDoctor(f.source, march({ doctor: "Dr B" }));
+    expect(none.matched).toBe(false);
+    f.close();
+    expect(await uhids("Dr B")).toEqual([]);
+  });
+});
+
+describe("owner decision: pooled PET, CT, MRI and Lab leave out a unit with no billing feed", () => {
+  const unit = (key: string, over: Partial<Record<string, unknown>> = {}) => ({
+    key,
+    label: UNIT_BY_KEY.get(key)!.label,
+    facts: { labNumerator: 2, labDenominator: 4, labPct: 50 },
+    metrics: {
+      U16: { value: 50, status: "available", numerator: 2, denominator: 4 },
+    },
+    ...over,
+  });
+  const noFeed = () =>
+    unit("raipur", {
+      facts: { labNumerator: null, labDenominator: null, labPct: null },
+      metrics: {
+        U16: {
+          value: null,
+          status: "no-source",
+          reason: "No billing source for this unit",
+        },
+      },
+    });
+  const raipurLabel = UNIT_BY_KEY.get("raipur")!.label;
+  it("excludes the no-feed unit and names it, from the data", () => {
+    expect(UNIT_BY_KEY.get("raipur")!.master).toBeFalsy();
+    const p = poolMetrics([
+      unit("hitech"),
+      unit("nampally"),
+      noFeed(),
+    ] as never);
+    expect(p.metrics.U16).toMatchObject({
+      value: 50,
+      numerator: 4,
+      denominator: 8,
+      excludes: [raipurLabel],
+    });
+    expect(p.metrics.U16!.note).toContain(raipurLabel);
+    expect(p.facts.labPct).toBe(50);
+    expect(p.labExcludes).toEqual([raipurLabel]);
+  });
+  it("a unit with a feed whose read failed gives Not available, never a smaller total", () => {
+    const failed = unit("nampally", {
+      facts: { labNumerator: null, labDenominator: null, labPct: null },
+      metrics: {
+        U16: {
+          value: null,
+          status: "unavailable",
+          reason: "Service aggregate query failed",
+        },
+      },
+    });
+    const p = poolMetrics([unit("hitech"), failed, noFeed()] as never);
+    expect(p.metrics.U16!.value).toBeNull();
+    expect(p.metrics.U16!.excludes).toBeUndefined();
+    expect(p.facts.labPct).toBeNull();
+  });
+  it("all units present carries no mark; only a no-feed selection stays no total", () => {
+    const p = poolMetrics([unit("hitech"), unit("nampally")] as never);
+    expect(p.metrics.U16!.excludes).toBeUndefined();
+    expect(p.metrics.U16!.note).toBeUndefined();
+    expect(p.labExcludes).toBeUndefined();
+    const lone = poolMetrics([noFeed()] as never);
+    expect(lone.metrics.U16!.value).toBeNull();
+  });
+  it("Pharmacy stays all-or-nothing, as the decision names four services", () => {
+    const row = (key: string, value: number | null, status: string) =>
+      unit(key, {
+        metrics: {
+          U14: {
+            value,
+            status,
+            ...(value === null ? {} : { numerator: 1, denominator: 2 }),
+          },
+        },
+      });
+    const p = poolMetrics([
+      row("hitech", 50, "available"),
+      row("raipur", null, "no-source"),
+    ] as never);
+    expect(p.metrics.U14!.value).toBeNull();
+  });
+});
+
+describe("review findings on the section reads", () => {
+  it("Raipur alone: the funnel's last stage is no source, with no statement and no failed read", async () => {
+    const f = metricFixture("2026-04-30");
+    const raipur = UNIT_BY_KEY.get("raipur")!;
+    f.insert("doc", [[raipur.doc, "A", "dr.a", "C", "DR A", "c", "c"]]);
+    const row = leadRow(raipur.captured, "dr.a", "1");
+    row[15] = 1;
+    f.insert("opd_captured_ultimate", [row]);
+    const section = await createSectionLoader(f.source)(
+      "advised",
+      march({ unitKeys: ["raipur"] }),
+    );
+    const funnel = (
+      section.patch.advised as {
+        detail: Record<string, { funnel: Record<string, unknown> }>;
+      }
+    ).detail.ct!.funnel;
+    expect(funnel).toMatchObject({
+      advised: 1,
+      fulfilled: null,
+      fulfilledReason: "No billing source for this unit",
+    });
+    expect(section.unavailable.advisedDetail).toBeUndefined();
+    expect(f.statements.some((s) => s.sql.includes("JOIN () bu"))).toBe(false);
+    const filter = {
+      ...march({ unitKeys: ["raipur"] }),
+      adviceFlag: "ct",
+      converted: "1",
+      pageCohort: "all",
+    } as never;
+    const list = await createDrillLoader(f.source)(
+      filter,
+      "advised",
+      1,
+      10,
+      true,
+    );
+    expect(list).toMatchObject({
+      status: "unavailable",
+      reason: "No billing source for this unit",
+    });
+    f.close();
+  });
+  it("Hitech and Raipur: the base counts only the units that can show a bill", async () => {
+    const f = metricFixture("2026-04-30");
+    const raipur = UNIT_BY_KEY.get("raipur")!;
+    f.insert("doc", [
+      ["HITECH", "A", "dr.a", "C", "DR A", "c", "c"],
+      [raipur.doc, "A", "dr.r", "C", "DR R", "c", "c"],
+    ]);
+    const a = leadRow(HITECH.captured, "dr.a", "1");
+    a[15] = 1;
+    const b = leadRow(raipur.captured, "dr.r", "2");
+    b[15] = 1;
+    f.insert("opd_captured_ultimate", [a, b]);
+    f.insert("master", [
+      [HITECH.master, "2026-03-11", "A", "1", "CT SCAN", "R", null, null],
+    ]);
+    const section = await createSectionLoader(f.source)(
+      "advised",
+      march({ unitKeys: ["hitech", "raipur"] }),
+    );
+    f.close();
+    const funnel = (
+      section.patch.advised as {
+        detail: Record<string, { funnel: Record<string, unknown> }>;
+      }
+    ).detail.ct!.funnel;
+    expect(funnel).toMatchObject({
+      advised: 2,
+      fulfilled: 1,
+      fulfilledBase: 1,
+    });
+  });
+  it("a Pipeline tile counts only its on-page doctors when one group holds two", async () => {
+    const f = metricFixture("2026-03-31");
+    f.insert("doc", [
+      ["HITECH", "A", "dr.on", "Cardiology", "Same Label", "c", "c"],
+      // Same label through a second key, off the page by its excluded specialty.
+      ["HITECH", "B", "dr.off", "Dental", "Same Label", "c", "c"],
+    ]);
+    f.insert("arpd", [
+      [HITECH.arpd, "cardiology", 100000],
+      [HITECH.arpd, "dental", 900000],
+    ]);
+    f.insert("opd_captured_ultimate", [
+      leadRow(HITECH.captured, "dr.on", "1", { date: "2026-03-10" }),
+      leadRow(HITECH.captured, "dr.off", "2", { date: "2026-03-10" }),
+      leadRow(HITECH.captured, "dr.off", "3", { date: "2026-03-11" }),
+    ]);
+    const list = await createListSummaryLoader(f.source)(
+      march(),
+      "pipeline",
+      true,
+    );
+    const tile = await createSectionLoader(f.source)("pipeline", march(), {
+      cardFilter: { challenge: "(blank)" },
+    });
+    f.close();
+    expect(list.summary!.total).toBe(1);
+    expect(tile.cards!.leads).toBe(list.summary!.total);
+    expect(tile.cards!.valueL).toBe(1);
+  });
+  it("a coordinator's name is changed only when it is wholly 'dr'", async () => {
+    const f = metricFixture("2026-03-31");
+    f.insert("doc", [["HITECH", "A", "dr.a", "C", "DR A", "c", "c"]]);
+    const who = (name: string | null, uhid: string) => {
+      const row = leadRow(HITECH.captured, "dr.a", uhid);
+      row[2] = name;
+      return row;
+    };
+    f.insert("opd_captured_ultimate", [
+      who("chandrakala", "1"),
+      who("dr", "2"),
+      who(null, "3"),
+      who("sandra", "4"),
+    ]);
+    const r = await createSectionLoader(f.source)("compliance", march());
+    f.close();
+    const names = (
+      r.patch.db as { compliance: { coordinators: unknown[][] } }
+    ).compliance.coordinators.map((c) => c[0]);
+    expect(names.sort()).toEqual(["Chandrakala", "Emr", "Sadhwini", "Sandra"]);
   });
 });

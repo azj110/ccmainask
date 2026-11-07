@@ -36,6 +36,26 @@ const monthLabelsFor = (date: string) =>
 
 // Pool source counts, never displayed percentages. A missing eligible child is
 // unavailable; a successful zero denominator still contributes its real counts.
+/**
+ * Owner decision 2026-11-07: the pooled PET, CT, MRI and Lab rates leave out a unit with no billing feed
+ * and say so, an exception to all-or-nothing. A unit with a feed whose read failed still blocks the total,
+ * so a failure can never quietly shrink it. Which unit is read from its definition, never named here.
+ */
+const FEED_ONLY_POOLS: readonly string[] = [
+  "G3",
+  "U15", // PET
+  "G4",
+  "U16", // CT
+  "G5",
+  "U17", // MRI
+];
+const noBillingFeed = (u: Result["units"][number]) =>
+  !UNIT_BY_KEY.get(u.key)?.master;
+const excludedByFeed = (children: Result["units"]) =>
+  children.some((u) => !noBillingFeed(u)) ? children.filter(noBillingFeed) : [];
+export const excludesNote = (labels: string[]) =>
+  `Excludes ${labels.join(", ")}: no billing feed`;
+
 export function poolMetrics(units: Result["units"]): Result["units"][number] {
   const conversion = units.filter(
     (u) =>
@@ -47,7 +67,9 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
   const metrics: Result["units"][number]["metrics"] = {};
   const ids = new Set(units.flatMap((u) => Object.keys(u.metrics)));
   for (const id of ids) {
-    const children = ["C3", "U3", "D1"].includes(id) ? units : conversion;
+    const every = ["C3", "U3", "D1"].includes(id) ? units : conversion;
+    const left = FEED_ONLY_POOLS.includes(id) ? excludedByFeed(every) : [];
+    const children = every.filter((u) => !left.includes(u));
     const rows = children.map((u) => u.metrics[id]);
     const missing = {
       value: null,
@@ -83,12 +105,22 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
     ) {
       const numerator = rows.reduce((n, m) => n + m.numerator!, 0);
       const denominator = rows.reduce((n, m) => n + m.denominator!, 0);
+      const shown = left.length
+        ? {
+            excludes: left.map((u) => u.label),
+            note: excludesNote(left.map((u) => u.label)),
+          }
+        : {};
       metrics[id] = {
         numerator,
         denominator,
         value: pct(numerator, denominator),
         status: denominator ? "available" : "no-data",
         ...caveat,
+        ...shown,
+        ...(left.length && "note" in caveat
+          ? { note: `${shown.note}. ${caveat.note}` }
+          : {}),
       };
     } else if (
       ["C2", "U2", "C3", "U3", "D1", "C7", "U8", "D6", "C8", "U9"].includes(
@@ -166,10 +198,10 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
         ) / facts.pipeline
       : null;
   // Counts, as every other rate here: a pooled percentage cannot be averaged from unit percentages.
-  const labs = conversion.map((u) => [
-    u.facts.labNumerator,
-    u.facts.labDenominator,
-  ]);
+  const labLeft = excludedByFeed(conversion);
+  const labs = conversion
+    .filter((u) => !labLeft.includes(u))
+    .map((u) => [u.facts.labNumerator, u.facts.labDenominator]);
   const labBacked = labs.every(
     ([n, d]) => typeof n === "number" && typeof d === "number",
   );
@@ -183,7 +215,13 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
     labBacked && facts.labDenominator
       ? pct(facts.labNumerator!, facts.labDenominator)
       : null;
-  return { key: "scope", label: "Scope", metrics, facts };
+  return {
+    key: "scope",
+    label: "Scope",
+    metrics,
+    facts,
+    ...(labLeft.length ? { labExcludes: labLeft.map((u) => u.label) } : {}),
+  };
 }
 
 /**
@@ -516,7 +554,11 @@ export function buildPayload(
       const value = cardValue(now, card);
       return {
         key: card.key,
-        note: metric?.note ?? null,
+        note:
+          metric?.note ??
+          (card.key === "lab" && value !== null && now.labExcludes
+            ? excludesNote(now.labExcludes)
+            : null),
         label: card.label(filter.base === "op"),
         series: kpiSeries[card.key]!,
         currentValue: value,
@@ -550,12 +592,22 @@ export function buildPayload(
     const matrix = Object.fromEntries(
       SCORECARDS.map((card) => {
         const value = cmdKpis.find((c) => c.key === card.key)!.currentValue;
+        const pooled = aggregate(result.units, eligible(card));
+        const excludes =
+          value === null
+            ? undefined
+            : card.id
+              ? pooled.metrics[card.id]?.excludes
+              : card.key === "lab"
+                ? pooled.labExcludes
+                : undefined;
         return [
           card.matrix,
           {
             op: filter.base === "op" && value !== null ? value / 100 : null,
             adv:
               filter.base === "advised" && value !== null ? value / 100 : null,
+            ...(excludes?.length ? { excludes } : {}),
           },
         ];
       }),
