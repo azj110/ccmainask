@@ -17,7 +17,7 @@ The HCO contact stays the unit's Unit Head. No change.
 
 The first automatic send starts fresh. Items due before the switch-on moment are skipped, not sent, and audit-logged as `scheduler.skipped`. This covers nudges, the 4-day SLM Head copy and alerts. Scheduled reports resume at their next normal slot. Switching off and on again applies the same rule from the newest switch-on.
 
-An alert is one per unit, metric and IST day with no earlier due time on record, so the switch-on's own IST day counts as due before it: alerts start the next IST day.
+An alert is one per unit, metric and closed Monday to Sunday week (owner decision, D-38 alerts). It falls due when that week closes, on the Monday. The switch-on's own IST day counts as due before it, so a week due on or before that day is skipped, and alerts start with the next week to close.
 
 ## SLM report Advised to IP
 

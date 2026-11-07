@@ -23,8 +23,9 @@ import {
 /**
  * Settings alert rules fired from the scheduler. D-38: "Alerts on unusual movement in either
  * direction". PRD: "Movements are checked, not levels" and "flag only ... moves outside normal
- * variation, otherwise label it noise, and write insufficient history for trend under 12 weeks".
- * D-38 sets neither the baseline nor the sensitivity, so those are the settings below.
+ * variation, otherwise label it noise, and write insufficient history for trend". D-38 sets neither
+ * the baseline nor the sensitivity, so those are the settings below. Owner decision: 10 usable weeks
+ * of the 12 are enough, so one or two broken weeks do not silence a unit.
  *
  * A closed Monday to Sunday week is compared with the weeks before it, so every window holds each
  * day of the week once, and no window holds a day that is still loading. One rule, unit and week
@@ -69,8 +70,10 @@ export const ALERTS_PK = "OCTA#ALERTS";
 
 /** Admin setting: the `movement` key of `octaExceptions`, audited as `settings.update`. */
 export type MovementSettings = {
-  /** Earlier closed weeks forming the usual range. All must be usable. Floor 12 (PRD). */
+  /** Earlier closed weeks the usual range is drawn from. Floor 12 (PRD). */
   lookbackWeeks: number;
+  /** Usable weeks needed among those. Never above the lookback. */
+  minHistoryWeeks: number;
   /** How many robust standard deviations from the median count as unusual. */
   sensitivity: number;
   /** A move smaller than this many percentage points is never unusual. */
@@ -86,6 +89,7 @@ export type MovementSettings = {
 };
 export const MOVEMENT_DEFAULTS: MovementSettings = {
   lookbackWeeks: 12,
+  minHistoryWeeks: 10,
   sensitivity: 3,
   minMovePoints: 3,
   minBase: 30,
@@ -95,6 +99,7 @@ export const MOVEMENT_DEFAULTS: MovementSettings = {
 };
 const BOUNDS: Record<keyof MovementSettings, [number, number]> = {
   lookbackWeeks: [12, 26],
+  minHistoryWeeks: [8, 26],
   sensitivity: [1, 10],
   minMovePoints: [0, 50],
   minBase: [1, 10000],
@@ -104,6 +109,7 @@ const BOUNDS: Record<keyof MovementSettings, [number, number]> = {
 };
 const WHOLE = new Set<keyof MovementSettings>([
   "lookbackWeeks",
+  "minHistoryWeeks",
   "minBase",
   "settlingWeeks",
   "admissionMaturityWeeks",
@@ -123,6 +129,10 @@ export function movementSettings(saved: unknown): MovementSettings {
     )
       settings[key] = value;
   }
+  settings.minHistoryWeeks = Math.min(
+    settings.minHistoryWeeks,
+    settings.lookbackWeeks,
+  );
   return settings;
 }
 
@@ -227,10 +237,10 @@ export function assessMovement(
   const whole = large.filter(
     (w) => w.denominator >= usualBase * settings.minBaseShare,
   );
-  if (whole.length < settings.lookbackWeeks)
+  if (whole.length < settings.minHistoryWeeks)
     return notCompared(
       "insufficient-history",
-      `insufficient history for trend, ${whole.length} of ${settings.lookbackWeeks} complete weeks usable`,
+      `insufficient history for trend, ${whole.length} of the last ${settings.lookbackWeeks} complete weeks usable, ${settings.minHistoryWeeks} needed`,
     );
   if (current.denominator < usualBase * settings.minBaseShare)
     return notCompared(

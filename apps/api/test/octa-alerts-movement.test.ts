@@ -119,13 +119,16 @@ describe("what counts as unusual", () => {
 
 describe("what is never compared", () => {
   it("does not alert under 12 usable weeks, and says so", () => {
-    const verdict = judge(week(40), history(STEADY.slice(0, 11)));
+    const verdict = judge(week(40), history(STEADY.slice(0, 9)));
     expect(verdict).toMatchObject({
       outcome: "not-compared",
       reason: "insufficient-history",
     });
     expect(verdict.line).toContain(
-      "insufficient history for trend, 11 of 12 complete weeks usable",
+      "insufficient history for trend, 9 of the last 12 complete weeks usable, 10 needed",
+    );
+    expect(judge(week(40), history(STEADY.slice(0, 10))).outcome).toBe(
+      "unusual",
     );
   });
   it("never reads a week with no source as a fall to zero", () => {
@@ -147,12 +150,38 @@ describe("what is never compared", () => {
       ).line,
     ).toContain("Billing last landed 30 Sep");
   });
+  const missing = (count: number, status = "no-source") =>
+    history(STEADY).map((w, i) => (i < count ? { ...w, value: 0, status } : w));
   it("does not let a no-source week into the baseline", () => {
-    const past = history(STEADY);
-    past[3] = { ...past[3]!, value: 0, status: "no-source" };
-    expect(judge(week(40), past)).toMatchObject({
+    const withGap = judge(week(70), missing(2));
+    expect(withGap).toMatchObject({ outcome: "unusual" });
+    expect(withGap.outcome === "unusual" && withGap.usual).toBeGreaterThan(79);
+    expect(judge(week(80), missing(2)).outcome).toBe("noise");
+  });
+  it("fires with 2 of the 12 weeks missing and stays quiet with 3", () => {
+    expect(judge(week(40), missing(2)).outcome).toBe("unusual");
+    const verdict = judge(week(40), missing(3));
+    expect(verdict).toMatchObject({
+      outcome: "not-compared",
       reason: "insufficient-history",
     });
+    expect(verdict.line).toContain(
+      "insufficient history for trend, 9 of the last 12 complete weeks usable, 10 needed",
+    );
+  });
+  it("still never compares a no-source week when 10 usable weeks exist", () => {
+    expect(judge(week(0, 500, "no-source"), missing(2))).toMatchObject({
+      outcome: "not-compared",
+      reason: "not-available",
+    });
+  });
+  it("takes the minimum from the Admin", () => {
+    expect(judge(week(40), missing(1), { minHistoryWeeks: 12 })).toMatchObject({
+      reason: "insufficient-history",
+    });
+    expect(judge(week(40), missing(4), { minHistoryWeeks: 8 }).outcome).toBe(
+      "unusual",
+    );
   });
   it("does not compare a figure that is not a number", () => {
     expect(judge(week({ a: 1 }), history(STEADY)).outcome).toBe("not-compared");
@@ -169,9 +198,12 @@ describe("what is never compared", () => {
     expect(judge(week(40, 100), history(STEADY))).toMatchObject({
       reason: "partly-loaded",
     });
-    const past = history(STEADY);
-    past[11] = { ...past[11]!, denominator: 90 };
-    expect(judge(week(40), past)).toMatchObject({
+    const thin = (count: number) =>
+      history(STEADY).map((w, i) =>
+        i < count ? { ...w, denominator: 90 } : w,
+      );
+    expect(judge(week(40), thin(2)).outcome).toBe("unusual");
+    expect(judge(week(40), thin(3))).toMatchObject({
       reason: "insufficient-history",
     });
   });
@@ -183,10 +215,15 @@ describe("settings and windows", () => {
     expect(
       movementSettings({ sensitivity: 4, minMovePoints: 5, lookbackWeeks: 16 }),
     ).toMatchObject({ sensitivity: 4, minMovePoints: 5, lookbackWeeks: 16 });
+    expect(MOVEMENT_DEFAULTS.minHistoryWeeks).toBe(10);
+    expect(movementSettings({ minHistoryWeeks: 11 }).minHistoryWeeks).toBe(11);
+    // Above the lookback it could never be met, which would silence every rule.
+    expect(movementSettings({ minHistoryWeeks: 20 }).minHistoryWeeks).toBe(12);
     expect(
       movementSettings({
         sensitivity: 0,
         lookbackWeeks: 4,
+        minHistoryWeeks: 3,
         minBase: 1.5,
         minBaseShare: "x",
         settlingWeeks: -1,
@@ -556,7 +593,47 @@ describe("scheduled alerts", () => {
       ),
     ).toBe(true);
   });
-  it("keeps a unit whose feed started in August quiet, with the reason, until 12 settled weeks exist", async () => {
+  it("fires for a unit with 2 no-source weeks in its history, not with 3", async () => {
+    const gaps = (count: number) =>
+      reader((_, to) => {
+        const age = (Date.parse(LAST_WEEK) - Date.parse(to)) / (7 * 86_400_000);
+        if (to === LAST_WEEK) return { U4: rate(50) };
+        return age <= count
+          ? { U4: { value: 0, status: "no-source", reason: "No source" } }
+          : {};
+      });
+    seed(rule());
+    const two = await runAlerts(monday, () => true, deliver, gaps(2));
+    expect(two.sent).toBe(SETTLED_UNITS);
+    expect(mail[0]!.html).toMatch(/fell 3\d(\.\d)? points/);
+    rows.clear();
+    mail = [];
+    put({
+      pk: "OCTA#USERS",
+      sk: "USER#owner",
+      user: { role: "cxo", displayName: "O", email: "owner@example.test" },
+      version: 1,
+    } as Item);
+    seed(rule());
+    const three = await runAlerts(monday, () => true, deliver, gaps(3));
+    expect(three.sent).toBe(0);
+    expect(three.notCompared).toBe(10);
+    expect(mail).toEqual([]);
+  });
+  it("reads the Admin's minimum from the saved settings", async () => {
+    seed({ ...rule(), movement: { minHistoryWeeks: 12 } });
+    const read = reader((_, to) =>
+      to === LAST_WEEK
+        ? { U4: rate(50) }
+        : to === "2026-10-18"
+          ? { U4: { value: null, status: "no-source" } }
+          : {},
+    );
+    const r = await runAlerts(monday, () => true, deliver, read);
+    expect(r.sent).toBe(0);
+    expect(r.notCompared).toBe(10);
+  });
+  it("keeps a unit whose feed started in August quiet, with the reason, until 10 settled weeks exist", async () => {
     seed(rule());
     const subjects = () => mail.map((m) => m.subject).join();
     const first = await runAlerts(
@@ -568,23 +645,22 @@ describe("scheduled alerts", () => {
     expect(first.notCompared).toBe(10 - SETTLED_UNITS);
     expect(subjects()).not.toMatch(/Raipur|Indore/);
     // Raipur's feed began on 21 Aug. With 4 settling weeks its first usable week ends 27 Sep, and the
-    // twelfth ends 13 Dec, so the week ending 20 Dec is the first it can be judged on.
+    // tenth ends 29 Nov, so the week ending 6 Dec is the first it can be judged on. Indore's come a week sooner.
     mail = [];
     await runAlerts(
-      new Date("2026-12-14T07:00:00+05:30"),
+      new Date("2026-11-30T07:00:00+05:30"),
       () => true,
       deliver,
-      fallsIn("2026-12-13"),
+      fallsIn("2026-11-29"),
     );
     expect(subjects()).toMatch(/Indore/);
     expect(subjects()).not.toMatch(/Raipur/);
     mail = [];
-    rows.delete(`${ALERTS_PK}|WEEK#2026-12-20`);
     await runAlerts(
-      new Date("2026-12-21T07:00:00+05:30"),
+      new Date("2026-12-07T07:00:00+05:30"),
       () => true,
       deliver,
-      fallsIn("2026-12-20"),
+      fallsIn("2026-12-06"),
     );
     expect(subjects()).toMatch(/Raipur/);
   });
@@ -783,13 +859,25 @@ describe("scheduled alerts", () => {
           ? { U4: { value: null, status: "no-source" } }
           : {},
       );
-      const first = await runAlerts(monday, () => true, deliver, read);
-      expect(first.notCompared).toBe(10);
+      await runAlerts(monday, () => true, deliver, read);
+      const stored = () =>
+        rows.get(`${ALERTS_PK}|WEEK#${gapWeek}`)!.figures as Record<
+          string,
+          Record<string, { status: string }>
+        >;
+      expect(stored().hitech!.U4!.status).toBe("no-source");
       read.mockClear();
       backfilled = true;
-      const next = await runAlerts(later(1), () => true, deliver, read);
+      await runAlerts(
+        new Date(monday.getTime() + 3600_000),
+        () => true,
+        deliver,
+        read,
+      );
+      expect(read).not.toHaveBeenCalled();
+      await runAlerts(later(1), () => true, deliver, read);
       expect(read.mock.calls.map(([f]) => f.to)).toContain(gapWeek);
-      expect(next.noise).toBe(SETTLED_UNITS);
+      expect(stored().hitech!.U4!.status).toBe("available");
     });
   });
 
