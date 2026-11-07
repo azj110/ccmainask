@@ -76,6 +76,8 @@ export const selectionFiltersSchema = z
     departments: z.array(departmentSchema).min(1).max(200).optional(),
     /** Ticked rows. Only narrows the re-query; never grants or adds a row. */
     uhids: z.array(z.string().min(1).max(64)).min(1).max(10000).optional(),
+    /** Rows unticked after Select All. Only narrows the re-query. */
+    exceptUhids: z.array(z.string().min(1).max(64)).min(1).max(10000).optional(),
     columns: z.array(z.string().min(1).max(100)).min(1).max(64).optional(),
   })
   .strict();
@@ -109,7 +111,9 @@ const parseSelection = (input: SelectionInput): Selection => {
     (filters.department !== undefined &&
       !["pipeline", "olderOpen", "lost"].includes(kind)) ||
     (!patient &&
-      (filters.ownItems !== undefined || filters.uhids !== undefined))
+      (filters.ownItems !== undefined ||
+        filters.uhids !== undefined ||
+        filters.exceptUhids !== undefined))
   )
     throw new SelectionRefused("invalid_selection", 400);
   return parsed.data;
@@ -206,14 +210,16 @@ async function readCached(
 }
 
 const narrow = (read: PatientRead, selection: Selection): PatientRead => {
-  const { uhids, departments } = selection.filters;
-  if (!uhids && !departments) return read;
+  const { uhids, exceptUhids, departments } = selection.filters;
+  if (!uhids && !exceptUhids && !departments) return read;
   const ticked = uhids && new Set(uhids);
+  const unticked = exceptUhids && new Set(exceptUhids);
   return {
     ...read,
     rows: read.rows.filter(
       (row) =>
         (!ticked || ticked.has(String(row.uhid))) &&
+        (!unticked || !unticked.has(String(row.uhid))) &&
         (!departments || departments.includes(String(row.department))),
     ),
   };

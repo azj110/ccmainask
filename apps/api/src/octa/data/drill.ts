@@ -2,9 +2,15 @@ import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
 import {
   capturedImport,
+  LEAD_ARPD_SELECT,
   LEAD_DOC_SELECT,
   LEAD_LABEL_SELECT,
   LEAD_PAYOR,
+  LEAD_PRICE_DOC_SELECT,
+  leadAdmissionType,
+  leadChallenge,
+  leadEstimateGiven,
+  leadPayorName,
   lostReasonGroup,
   payorIs,
   visitPayorOn,
@@ -13,15 +19,25 @@ import {
 import { withRedshift } from "../../redshift-source.js";
 import type { AggregateSource } from "./engine.js";
 import {
+  admissionTypeSchema,
   adviceFlagSchema,
   ageSubsetSchema,
   CAPTURED_LIST_KINDS,
   challengeSchema,
   departmentSchema,
+  estimateGivenSchema,
   labelSchema,
+  leadAgeBounds,
+  leadAgeSchema,
+  listRequest,
+  listSortDirSchema,
+  listSortSchema,
+  MASKED_SORT_KEYS,
+  narrowingFits,
   procedureSchema,
   pipelineAgeBounds,
   reasonGroupSchema,
+  uhidsSchema,
   type DrillFilter,
 } from "./drill-filter.js";
 import { UNIT_BY_KEY, UNITS } from "../units.js";
@@ -45,8 +61,64 @@ export const PATIENT_COLUMNS = [
   { key: "nextFollowUp", label: "Next follow-up date" },
 ] as const;
 
+/** A list's own fields, shown after the signed-off ones (v21). Each arrives with its source mapping. */
+export const LIST_EXTRA_COLUMNS: Record<
+  string,
+  readonly { key: string; label: string }[]
+> = {
+  recon: [
+    { key: "admissionSource", label: "Admission source" },
+    { key: "reconcileRemarks", label: "Reconcile remarks" },
+  ],
+  neverCalled: [],
+  calls: [{ key: "callStatus", label: "Follow-up status" }],
+  converted: [{ key: "conversionType", label: "Conversion type" }],
+};
+/**
+ * What a source mapping supplies. relation is a FROM clause aliased c that exposes the captured
+ * columns this file reads (uhid, name, cons_date, location, department, doctor, assigned,
+ * admissiontype, estimate_payors, estimate, challenge, last_activity_date, note, followupdate,
+ * rank_in_concat, "captured by"). population is the list's WHERE predicate on c. extra holds one SQL
+ * expression per LIST_EXTRA_COLUMNS key. status and source back the listStatus and listSource filters.
+ */
+export type ListSource = {
+  relation: string;
+  population: string;
+  extra: Record<string, string>;
+  status?: string;
+  source?: string;
+};
+/**
+ * ==================== PURNIKA'S SOURCE MAPPING GOES HERE ====================
+ * Set a list's entry to its ListSource and nothing else changes: the popup, tiles, filters, sort,
+ * Download, Email and the file's columns all work from this entry. Null keeps the list honestly
+ * unavailable. Never point an entry at a guess.
+ */
+export const LIST_SOURCES: Record<string, ListSource | null> = {
+  recon: null,
+  neverCalled: null,
+  calls: null,
+  converted: null,
+};
+
+export type ListSummary = {
+  /** Every row of the filtered list, the same FROM and WHERE as its rows. */
+  total: number;
+  /** ARPD sum in lakhs, as the Pipeline Value card; null on a list without one or nothing priced. */
+  valueL: number | null;
+  unpriced: number;
+  aged14: number;
+  advised: number | null;
+  ofAdvisedPct: number | null;
+  /** How the list splits by a mapped list's status. */
+  byStatus: Record<string, number>;
+};
+export type ListOptions = Record<string, string[]>;
+
 export type DrillResult = {
-  columns?: typeof PATIENT_COLUMNS;
+  columns?: readonly { key: string; label: string }[];
+  summary?: ListSummary;
+  options?: ListOptions;
   rows: unknown[];
   page: number;
   pageSize: number;
@@ -118,8 +190,45 @@ function validate(
           "slm",
           "service",
           "adviceFlag",
+          "payorName",
+          "admissionType",
+          "estimateGiven",
+          "leadAge",
+          "listDepartment",
+          "listStatus",
+          "listSource",
+          "uhids",
+          "exceptUhids",
+          "sortBy",
+          "sortDir",
         ].includes(key),
     ) ||
+    !narrowingFits(kind, filter) ||
+    (filter.payorName !== undefined &&
+      !labelSchema.safeParse(filter.payorName).success) ||
+    (filter.admissionType !== undefined &&
+      !admissionTypeSchema.safeParse(filter.admissionType).success) ||
+    (filter.estimateGiven !== undefined &&
+      !estimateGivenSchema.safeParse(filter.estimateGiven).success) ||
+    (filter.leadAge !== undefined &&
+      !leadAgeSchema.safeParse(filter.leadAge).success) ||
+    (filter.listDepartment !== undefined &&
+      !labelSchema.safeParse(filter.listDepartment).success) ||
+    (filter.listStatus !== undefined &&
+      !labelSchema.safeParse(filter.listStatus).success) ||
+    (filter.listSource !== undefined &&
+      !labelSchema.safeParse(filter.listSource).success) ||
+    ((filter.uhids !== undefined || filter.exceptUhids !== undefined) &&
+      (!patientDetail ||
+        (filter.uhids !== undefined &&
+          !uhidsSchema.safeParse(filter.uhids).success) ||
+        (filter.exceptUhids !== undefined &&
+          !uhidsSchema.safeParse(filter.exceptUhids).success))) ||
+    (filter.sortBy !== undefined &&
+      (!listSortSchema.safeParse(filter.sortBy).success ||
+        (!patientDetail && MASKED_SORT_KEYS.includes(filter.sortBy)))) ||
+    (filter.sortDir !== undefined &&
+      !listSortDirSchema.safeParse(filter.sortDir).success) ||
     (filter.deptLabel !== undefined &&
       !labelSchema.safeParse(filter.deptLabel).success) ||
     (filter.doctorLabel !== undefined &&
@@ -179,10 +288,15 @@ function validate(
 
 // Cohorts: metric_spec.md + 2026-11-01-metric-decisions.md; SLM gaps: business_decisions_addendum.md.
 // This source receives already-authorized unitKeys/doctor; never infer a COPC rollup or widen scope.
-type SourceRows = Pick<DrillResult, "rows" | "status" | "reason">;
+type SourceRows = Pick<DrillResult, "rows" | "status" | "reason"> & {
+  extraFields?: readonly { key: string; label: string }[];
+};
 export const EXPORT_MAX_ROWS = 10000;
 
-export function createDrillLoader(source: AggregateSource) {
+export function createDrillLoader(
+  source: AggregateSource,
+  sources: Record<string, ListSource | null> = LIST_SOURCES,
+) {
   return async (
     filter: DrillFilter,
     kind: string,
@@ -206,10 +320,11 @@ export function createDrillLoader(source: AggregateSource) {
       patientDetail,
       pageSize + 1,
       (page - 1) * pageSize,
+      sources,
     );
     return {
       ...result,
-      columns: PATIENT_COLUMNS,
+      columns: [...PATIENT_COLUMNS, ...(LIST_EXTRA_COLUMNS[kind] ?? [])],
       rows: result.rows.slice(0, pageSize),
       page,
       pageSize,
@@ -219,31 +334,35 @@ export function createDrillLoader(source: AggregateSource) {
 }
 
 /** One bounded result, including an overflow sentinel; never deduplicate source rows. */
-export function createExportLoader(source: AggregateSource) {
+export function createExportLoader(
+  source: AggregateSource,
+  sources: Record<string, ListSource | null> = LIST_SOURCES,
+) {
   return (
     filter: DrillFilter,
     kind: string,
     patientDetail: boolean,
   ): Promise<SourceRows> =>
-    readRows(source, filter, kind, patientDetail, EXPORT_MAX_ROWS + 1);
+    readRows(
+      source,
+      filter,
+      kind,
+      patientDetail,
+      EXPORT_MAX_ROWS + 1,
+      undefined,
+      sources,
+    );
 }
 export const loadExport = createExportLoader(drillSource);
 
-async function readRows(
-  source: AggregateSource,
+/** The list's FROM and WHERE, one text for its rows and its tiles, so the two can't disagree. */
+function listStatement(
   filter: DrillFilter,
   kind: string,
   patientDetail: boolean,
-  limit: number,
-  offset?: number,
-): Promise<SourceRows> {
-  validate(filter, kind, patientDetail);
-  const unavailable = (reason: string): SourceRows => ({
-    rows: [],
-    status: "unavailable",
-    reason,
-  });
-  if (UNVERIFIED[kind]) return unavailable(UNVERIFIED[kind]);
+  mapped: ListSource | null | undefined,
+  forSummary: boolean,
+) {
   const values: unknown[] = [];
   const bind = (value: unknown) => {
     values.push(value);
@@ -269,7 +388,7 @@ async function readRows(
   const docUnits = filter.unitKeys
     .map((key) => {
       const unit = UNIT_BY_KEY.get(key)!;
-      return `SELECT LOWER(${literal(unit.captured)}) loc,LOWER(${literal(unit.doc)}) doc_unit,${literal(unitKey(key))} unit_key`;
+      return `SELECT LOWER(${literal(unit.captured)}) loc,LOWER(${literal(unit.doc)}) doc_unit,${literal(unitKey(key))} unit_key,${literal(key)} own_key,LOWER(${literal(unit.arpd)}) arpd_unit`;
     })
     .join(" UNION ALL ");
   // Read only when a payor is selected, as on the cards, so All never pays for this join.
@@ -312,7 +431,7 @@ async function readRows(
   const challenge =
     filter.challenge === undefined
       ? ""
-      : ` AND COALESCE(NULLIF(TRIM(c.challenge),''),'(blank)')=${bind(filter.challenge)}::varchar`;
+      : ` AND ${leadChallenge("c.")}=${bind(filter.challenge)}::varchar`;
   const bucket = open
     ? "NULL::varchar"
     : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Hospital lost' END`;
@@ -329,7 +448,9 @@ async function readRows(
       : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
   const identified = (expression: string, cast = "varchar") =>
     patientDetail ? expression : `NULL::${cast}`;
-  const population = open
+  const population = mapped
+    ? mapped.population
+    : open
     ? 'c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0'
     : kind === "captured"
       ? "1=1"
@@ -359,30 +480,118 @@ async function readRows(
     filter.service === undefined
       ? ""
       : ` AND TRIM(c.servicename)=${bind(filter.service)}::varchar`;
-  // First name only (owner decision 2026-11-06): PBI's last-name lookup keys on UHID
-  // and latest date, which octa_care does not hold unique.
+  const reasonFilter = filter.reasonGroup
+    ? ` AND ${lostReasonGroup("c.")}=${bind(filter.reasonGroup)}::varchar`
+    : "";
+  const listed =
+    (filter.payorName === undefined
+      ? ""
+      : ` AND ${leadPayorName("c.")}=${bind(filter.payorName)}::varchar`) +
+    (filter.admissionType === undefined
+      ? ""
+      : ` AND ${leadAdmissionType("c.")}=${bind(filter.admissionType)}::varchar`) +
+    (filter.estimateGiven === undefined
+      ? ""
+      : ` AND ${leadEstimateGiven("c.")}=${bind(filter.estimateGiven)}::varchar`) +
+    (filter.leadAge === undefined
+      ? ""
+      : ` AND current_date-c.cons_date::date BETWEEN ${bind(leadAgeBounds[filter.leadAge][0])}::integer AND ${bind(leadAgeBounds[filter.leadAge][1])}::integer`) +
+    (filter.listDepartment === undefined
+      ? ""
+      : ` AND c.department=${bind(filter.listDepartment)}::varchar`) +
+    (filter.listStatus === undefined || !mapped?.status
+      ? ""
+      : ` AND ${mapped.status}=${bind(filter.listStatus)}::varchar`) +
+    (filter.listSource === undefined || !mapped?.source
+      ? ""
+      : ` AND ${mapped.source}=${bind(filter.listSource)}::varchar`) +
+    (filter.uhids === undefined
+      ? ""
+      : ` AND TRIM(c.uhid::varchar) IN (${filter.uhids.map((u) => bind(u) + "::varchar").join(",")})`) +
+    (filter.exceptUhids === undefined
+      ? ""
+      : ` AND COALESCE(TRIM(c.uhid::varchar),'') NOT IN (${filter.exceptUhids.map((u) => bind(u) + "::varchar").join(",")})`);
+  // Lost's tile needs its share of advised, from one scan: the WHERE widens to advised, and in_list
+  // marks the rows the list holds. A lost reason narrows the list, never the advised it is a share of.
+  const ofAdvised = forSummary && kind === "lost" && !mapped;
+  const where = `${dates}${age}${department}${challenge}${payor}${labels}${slm}${service}${listed}${ofAdvised ? "" : reasonFilter} AND ${ofAdvised ? "c.admission=1" : population}`;
+  const inList = ofAdvised ? `${population}${reasonFilter}` : "1=1";
   // estimate is the numeric column PBI reads for 'Estimate Status'; estimate_payors
   // is PBI's Pipeline_payors with blanks shown as Not Marked (opd_captured.tmdl:767,1112).
-  const sql = `SELECT c.cons_date::date AS date, ${identified("c.uhid::varchar")} AS uhid,
-      ${identified("c.name")} AS name, c.location AS unit, c.department, c.doctor, c.assigned AS slm,
-      c.admissiontype AS casemix, ${reason} AS reason, ${bucket} AS bucket,
-      COALESCE(c.estimate_payors,'Not Marked') AS payor, current_date-c.cons_date::date AS lead_age,
-      c.estimate AS estimate, ${status} AS status, c.last_activity_date AS last_activity,
-      ${identified("c.note")} AS remarks, c.followupdate AS next_follow_up
-      FROM care.opd_captured_ultimate c
+  const scope = `FROM ${mapped?.relation ?? "care.opd_captured_ultimate c"}
       JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))
-      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${labelJoin}${visitPayor}
+      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${labelJoin}${visitPayor}${
+        forSummary
+          ? `
+      LEFT JOIN (${LEAD_PRICE_DOC_SELECT}) price_doc ON price_doc.doc_unit=pu.doc_unit AND price_doc.k=LOWER(c.doctor)
+      LEFT JOIN (${LEAD_ARPD_SELECT}) ar ON ar.arpd_unit=pu.arpd_unit AND ar.dept=price_doc.dept`
+          : ""
+      }
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
       AND (${doctor}::varchar IS NOT NULL OR ${labelled ? "1=1" : page})
       AND ${capturedImport("c.")}
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
-      AND ${dates}${age}${department}${challenge}${payor}${labels}${slm}${service}${
-        filter.reasonGroup
-          ? ` AND ${lostReasonGroup("c.")}=${bind(filter.reasonGroup)}::varchar`
-          : ""
-      } AND ${population}
-      ORDER BY c.cons_date::date DESC, c.location, c.uhid, c.department, c.doctor, c.assigned, c.admissiontype, ${reason}
+      AND ${where}`;
+  return { values, bind, scope, inList, reason, bucket, status, identified };
+}
+
+// The server's sort, ahead of the fixed order that keeps paging stable.
+function sortOrder(filter: DrillFilter, reason: string, status: string) {
+  if (!filter.sortBy) return "";
+  const columns: Record<string, string> = {
+    date: "c.cons_date::date",
+    uhid: "c.uhid",
+    name: "c.name",
+    unit: "c.location",
+    department: "c.department",
+    doctor: "c.doctor",
+    slm: "c.assigned",
+    payor: leadPayorName("c."),
+    leadAge: "current_date-c.cons_date::date",
+    estimate: "c.estimate",
+    reason,
+    status,
+    lastActivity: "c.last_activity_date",
+    remarks: "c.note",
+    nextFollowUp: "c.followupdate",
+  };
+  return `${columns[filter.sortBy]} ${filter.sortDir === "asc" ? "ASC" : "DESC"} NULLS LAST, `;
+}
+
+async function readRows(
+  source: AggregateSource,
+  filter: DrillFilter,
+  kind: string,
+  patientDetail: boolean,
+  limit: number,
+  offset?: number,
+  sources: Record<string, ListSource | null> = LIST_SOURCES,
+): Promise<SourceRows> {
+  validate(filter, kind, patientDetail);
+  const unavailable = (reason: string): SourceRows => ({
+    rows: [],
+    status: "unavailable",
+    reason,
+  });
+  const mapped = sources[kind];
+  if (UNVERIFIED[kind] && !mapped) return unavailable(UNVERIFIED[kind]);
+  const { values, bind, scope, reason, bucket, status, identified } =
+    listStatement(filter, kind, patientDetail, mapped, false);
+  const extras = LIST_EXTRA_COLUMNS[kind] ?? [];
+  const extraSelect = extras
+    .map(({ key }) => `, ${mapped?.extra[key] ?? "NULL::varchar"} AS "${key}"`)
+    .join("");
+  // First name only (owner decision 2026-11-06): PBI's last-name lookup keys on UHID
+  // and latest date, which octa_care does not hold unique.
+  const sql = `SELECT c.cons_date::date AS date, ${identified("c.uhid::varchar")} AS uhid,
+      ${identified("c.name")} AS name, c.location AS unit, pu.own_key AS unit_key, c.department, c.doctor, c.assigned AS slm,
+      c.admissiontype AS casemix, ${reason} AS reason, ${bucket} AS bucket,
+      ${leadPayorName("c.")} AS payor, current_date-c.cons_date::date AS lead_age,
+      c.estimate AS estimate, ${status} AS status, c.last_activity_date AS last_activity,
+      ${identified("c.note")} AS remarks, c.followupdate AS next_follow_up${extraSelect}
+      ${scope}
+      ORDER BY ${sortOrder(filter, reason, status)}c.cons_date::date DESC, c.location, c.uhid, c.department, c.doctor, c.assigned, c.admissiontype, ${reason}
       LIMIT ${bind(limit)}${offset === undefined ? "" : ` OFFSET ${bind(offset)}`}`;
   try {
     const rows = await source(sql, values);
@@ -400,9 +609,11 @@ async function readRows(
             "payor",
             "estimate",
             "status",
+            ...extras.map(({ key }) => key),
           ].includes(key),
         ),
       ),
+      ...(typeof row.unit_key === "string" ? { unitKey: row.unit_key } : {}),
       // Parsed pg DATE is local midnight; a JSON Date would shift IST dates.
       ...(row.date instanceof Date
         ? {
@@ -436,19 +647,171 @@ async function readRows(
           }
         : {}),
     }));
-    return { rows: safeRows, status: "available" };
+    return {
+      rows: safeRows,
+      status: "available",
+      ...(extras.length ? { extraFields: extras } : {}),
+    };
   } catch {
     return unavailable("Drill source unavailable");
   }
 }
+/** Lists with a value tile on v21: the Pipeline Value card's formula, and PBI's Lost Leads arpd. */
+const VALUE_LISTS: readonly string[] = ["pipeline", "olderOpen", "lost"];
+/** The dropdowns each list can fill from its own population. Reason and challenge need patient detail. */
+const LIST_FACETS: Record<string, readonly string[]> = {
+  pipeline: ["unit", "department", "doctor", "payor", "estimate", "challenge"],
+  olderOpen: ["unit", "department", "doctor", "payor", "estimate", "challenge"],
+  lost: ["unit", "department", "doctor", "payor", "admissionType", "reason"],
+  captured: ["unit", "department", "doctor", "payor", "admissionType", "estimate"],
+  advised: ["unit", "department", "doctor", "payor", "admissionType", "estimate"],
+  admitted: ["unit", "department", "doctor", "payor", "admissionType", "estimate"],
+  recon: ["unit", "department", "doctor", "status", "source"],
+  neverCalled: ["unit", "payor"],
+  calls: ["unit", "department", "doctor", "slm", "status"],
+  converted: ["unit", "department", "doctor", "slm", "status"],
+};
+const PATIENT_FACETS: readonly string[] = ["reason", "challenge"];
+// A guard on memory only: groups can't outnumber the population, and a list this varied is unusable.
+const SUMMARY_MAX_GROUPS = 100000;
+
+/**
+ * Tiles and dropdowns for the whole filtered list, from one scan: one row per combination of the
+ * list's facets, aggregated here. No patient identifiers ever leave the database in this read.
+ */
+export function createListSummaryLoader(
+  source: AggregateSource,
+  sources: Record<string, ListSource | null> = LIST_SOURCES,
+) {
+  return async (
+    filter: DrillFilter,
+    kind: string,
+    patientDetail: boolean,
+  ): Promise<DrillResult> => {
+    validate(filter, kind, patientDetail);
+    const base = {
+      columns: [...PATIENT_COLUMNS, ...(LIST_EXTRA_COLUMNS[kind] ?? [])],
+      rows: [],
+      page: 1,
+      pageSize: 100,
+      hasMore: false,
+    };
+    const mapped = sources[kind];
+    if (UNVERIFIED[kind] && !mapped)
+      return { ...base, status: "unavailable", reason: UNVERIFIED[kind] };
+    const { values, bind, scope, inList } = listStatement(
+      filter,
+      kind,
+      patientDetail,
+      mapped,
+      true,
+    );
+    const EXPRESSIONS: Record<string, string> = {
+      unit: "pu.own_key",
+      department: "c.department",
+      doctor: "c.doctor",
+      slm: "COALESCE(NULLIF(TRIM(c.assigned),''),'(unassigned)')",
+      payor: leadPayorName("c."),
+      admissionType: leadAdmissionType("c."),
+      estimate: leadEstimateGiven("c."),
+      challenge: leadChallenge("c."),
+      reason: lostReasonGroup("c."),
+      status: mapped?.status ?? "NULL::varchar",
+      source: mapped?.source ?? "NULL::varchar",
+    };
+    const facets = (LIST_FACETS[kind] ?? []).filter(
+      (name) => patientDetail || !PATIENT_FACETS.includes(name),
+    );
+    const flag = `CASE WHEN ${inList} THEN 1 ELSE 0 END`;
+    const sql = `SELECT ${flag} in_list,${facets
+      .map((f) => `CASE WHEN ${inList} THEN ${EXPRESSIONS[f]} END facet_${f}`)
+      .join(",")},COUNT(*) n,SUM(ar.price) priced_value,COUNT(ar.price) priced,SUM(CASE WHEN current_date-c.cons_date::date>=14 THEN 1 ELSE 0 END) aged14
+      ${scope}
+      GROUP BY ${[0, ...facets].map((_, i) => i + 1).join(",")}
+      LIMIT ${bind(SUMMARY_MAX_GROUPS + 1)}`;
+    try {
+      const rows = await source(sql, values);
+      if (rows.length > SUMMARY_MAX_GROUPS) throw new Error("too many groups");
+      const number = (value: unknown) => {
+        const n = Number(value ?? 0);
+        if (!Number.isFinite(n)) throw new Error("not a number");
+        return n;
+      };
+      const held = rows.filter((row) => number(row.in_list) === 1);
+      const add = (list: typeof rows, key: string) =>
+        list.reduce((sum, row) => sum + number(row[key]), 0);
+      const total = add(held, "n");
+      const priced = add(held, "priced");
+      const everyAdvised = add(rows, "n");
+      const hasValue = VALUE_LISTS.includes(kind);
+      const options: ListOptions = {};
+      for (const facet of facets)
+        options[facet] = [
+          ...new Set(
+            held
+              .map((row) => row[`facet_${facet}`])
+              .filter((v) => typeof v === "string" && v.trim() !== "")
+              .map(String),
+          ),
+        ].sort((a, b) => a.localeCompare(b));
+      const byStatus: Record<string, number> = {};
+      if (facets.includes("status"))
+        for (const row of held) {
+          const name = String(row.facet_status ?? "");
+          if (name) byStatus[name] = (byStatus[name] ?? 0) + number(row.n);
+        }
+      const summary: ListSummary = {
+        total,
+        // Matches the card: nothing open is zero; open leads with no price are not a zero.
+        valueL: !hasValue
+          ? null
+          : total === 0
+            ? 0
+            : priced === 0
+              ? null
+              : add(held, "priced_value") / 1e5,
+        unpriced: hasValue ? total - priced : 0,
+        aged14: add(held, "aged14"),
+        advised: kind === "lost" && !mapped ? everyAdvised : null,
+        ofAdvisedPct:
+          kind === "lost" && !mapped && everyAdvised > 0
+            ? (total / everyAdvised) * 100
+            : null,
+        byStatus,
+      };
+      return { ...base, status: "available", summary, options };
+    } catch {
+      return {
+        ...base,
+        status: "unavailable",
+        reason: "Drill source unavailable",
+      };
+    }
+  };
+}
+
+const readDrill = createDrillLoader(drillSource);
+const readSummary = createListSummaryLoader(drillSource);
 /** Lazy source: imports and unsupported requests never fetch credentials or touch Redshift. */
-export const loadDrill: (
+export const loadDrill = (
   filter: DrillFilter,
   kind: string,
   page: number,
   pageSize: number,
   patientDetail: boolean,
-) => Promise<DrillResult> = createDrillLoader(drillSource);
+): Promise<DrillResult> => {
+  // The list route's additions, if this request came through it. They only narrow.
+  const list = listRequest.getStore();
+  const narrowed = {
+    ...filter,
+    ...list?.narrowing,
+    ...(list?.sortBy ? { sortBy: list.sortBy } : {}),
+    ...(list?.sortDir ? { sortDir: list.sortDir } : {}),
+  };
+  return list?.view === "summary"
+    ? readSummary(narrowed, kind, patientDetail)
+    : readDrill(narrowed, kind, page, pageSize, patientDetail);
+};
 
 export async function drillSource(sql: string, params: unknown[]) {
   const work = exportWork.getStore();

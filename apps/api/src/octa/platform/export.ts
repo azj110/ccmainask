@@ -16,9 +16,12 @@ import { loadExport, EXPORT_MAX_ROWS as MAX_ROWS } from "../data/drill.js";
 import {
   ageSubsetSchema,
   departmentSchema,
+  listQueryFields,
+  listRequest,
   narrowingFields,
   narrowingFits,
   narrowingOf,
+  uhidsSchema,
 } from "../data/drill-filter.js";
 import { UNIT_BY_KEY } from "../units.js";
 import {
@@ -53,6 +56,9 @@ const inputSchema = z
     ageSubset: ageSubsetSchema.optional(),
     department: departmentSchema.optional(),
     ...narrowingFields,
+    /** Ticked rows, or those unticked after Select All. Only narrow; audited as a count. */
+    uhids: uhidsSchema.optional(),
+    exceptUhids: uhidsSchema.optional(),
     /** csv keeps its masked default. xlsx/pdf default to unmasked rows for the role (owner decision). */
     patientDetail: z.boolean().optional(),
     /** Custom report only: grid to read and the named columns to keep. */
@@ -90,9 +96,11 @@ const cell = (value: unknown) => {
  * isolation before claiming snapshot consistency or source/feed completeness.
  */
 export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
+  mountListRoute(app, ctx);
   app.post(
     "/api/octa/actions/export",
-    express.json({ limit: "16kb" }),
+    // Room for every ticked UHID of the largest list a file can hold.
+    express.json({ limit: "1mb" }),
     ctx.guarded(async (req, res) => {
       res.set("Cache-Control", "private, no-store");
       const expiresAt = Math.min(
@@ -174,6 +182,12 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           (q.department !== undefined &&
             (units.length !== 1 || !DEPARTMENT_KINDS.includes(q.kind))) ||
           !narrowingFits(q.kind, q) ||
+          // A ticked row is a patient: only a patient list, read with patient detail, can have one.
+          ((q.uhids !== undefined || q.exceptUhids !== undefined) &&
+            (q.kind === "custom" ||
+              DATASETS[q.kind].shape !== "patient" ||
+              q.patientDetail === false ||
+              q.format === "csv")) ||
           (q.kind !== "custom" &&
             (q.customSource !== undefined || q.columns !== undefined))
         )
@@ -235,6 +249,16 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           ...(q.reasonGroup !== undefined ? { reasonGroupScoped: true } : {}),
           ...(q.slm !== undefined ? { slmScoped: true } : {}),
           ...(q.service !== undefined ? { serviceScoped: true } : {}),
+          ...(q.payorName !== undefined ? { payorNameScoped: true } : {}),
+          ...(q.admissionType !== undefined ? { admissionTypeScoped: true } : {}),
+          ...(q.estimateGiven !== undefined ? { estimateScoped: true } : {}),
+          ...(q.leadAge !== undefined ? { leadAgeScoped: true } : {}),
+          ...(q.listDepartment !== undefined ? { departmentScoped: true } : {}),
+          // A count, never the UHIDs themselves.
+          ...(q.uhids !== undefined ? { selectedCount: q.uhids.length } : {}),
+          ...(q.exceptUhids !== undefined
+            ? { untickedCount: q.exceptUhids.length }
+            : {}),
           format: q.format,
         };
         await bounded(() =>
@@ -251,6 +275,8 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           ...(q.department !== undefined ? { department: q.department } : {}),
           ...(q.ageSubset ? { ageSubset: q.ageSubset } : {}),
           ...narrowingOf(q),
+          ...(q.uhids !== undefined ? { uhids: q.uhids } : {}),
+          ...(q.exceptUhids !== undefined ? { exceptUhids: q.exceptUhids } : {}),
         };
         if (q.format !== "csv") {
           if (!(await authorize())) return;
@@ -448,6 +474,52 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
         res.off("close", disconnected);
         controller.abort();
       }
+    }),
+  );
+}
+
+const listQuery = z.object(listQueryFields).strict();
+/**
+ * A patient list's filters, sort and tiles, on the drill route's own session, scope, page and audit
+ * checks: this strips what that route's query does not know, hands the request to it, and the drill
+ * loader picks the additions up. Each one only narrows or orders what the route has authorized.
+ */
+function mountListRoute(app: express.Express, ctx: OctaContext): void {
+  app.get(
+    "/api/octa/list/:kind",
+    ctx.guarded(async (req, res, next) => {
+      const url = new URL(req.url, "http://list");
+      const added: Record<string, string> = {};
+      for (const key of Object.keys(listQueryFields)) {
+        const value = url.searchParams.getAll(key);
+        if (value.length > 1)
+          return void res.status(400).json({ error: "invalid_query" });
+        if (value[0] !== undefined) added[key] = value[0];
+        url.searchParams.delete(key);
+      }
+      const parsed = listQuery.safeParse(added);
+      if (!parsed.success)
+        return void res.status(400).json({ error: "invalid_query" });
+      const { sortBy, sortDir, view, ...narrowing } = parsed.data;
+      req.url = `${url.pathname.replace("/api/octa/list/", "/api/octa/drill/")}${url.search}`;
+      listRequest.run(
+        {
+          narrowing,
+          ...(sortBy ? { sortBy } : {}),
+          ...(sortDir ? { sortDir } : {}),
+          ...(view ? { view } : {}),
+        },
+        () =>
+          (
+            app as unknown as {
+              handle: (
+                a: express.Request,
+                b: express.Response,
+                c: express.NextFunction,
+              ) => void;
+            }
+          ).handle(req, res, next),
+      );
     }),
   );
 }

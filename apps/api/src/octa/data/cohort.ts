@@ -101,6 +101,24 @@ export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name"))
 export const lostReasonGroup = (prefix = "") =>
   `CASE WHEN ${prefix}lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN ${prefix}lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(NULLIF(TRIM(${prefix}lead_lost_reason),''),'(blank)') END`;
 
+/** What a list calls a lead's admission type: the Case Mix rule, with anything else as Unclassified. */
+export const leadAdmissionType = (prefix = "") =>
+  `CASE WHEN ${prefix}admissiontype='MM' THEN 'Medical' WHEN ${prefix}admissiontype IN ('Surgery','DC') THEN 'Surgical' ELSE 'Unclassified' END`;
+/** The payor name a patient row shows: PBI's Pipeline_payors, blank as Not Marked. */
+export const leadPayorName = (prefix = "") =>
+  `COALESCE(${prefix}estimate_payors,'Not Marked')`;
+/** PBI 'Estimate Status': the estimate is not blank. Sections count it the same way. */
+export const leadEstimateGiven = (prefix = "") =>
+  `CASE WHEN ${prefix}estimate IS NOT NULL THEN 'Yes' ELSE 'No' END`;
+/** A challenge as the pipeline tables label it. */
+export const leadChallenge = (prefix = "") =>
+  `COALESCE(NULLIF(TRIM(${prefix}challenge),''),'(blank)')`;
+/** The card's ARPD price per lead (engine price_doc and ar). One row per key, so a join never fans out. */
+export const LEAD_PRICE_DOC_SELECT =
+  "SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)";
+export const LEAD_ARPD_SELECT =
+  "SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY LOWER(TRIM(unit)),LOWER(TRIM(odep))";
+
 // Shared import eligibility only: ER lookback must NOT inherit report dates,
 // selected doctor/casemix, admission-advice flags or headline exclusions.
 export const capturedImport = (prefix = "") =>
