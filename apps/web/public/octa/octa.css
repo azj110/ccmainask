@@ -5609,3 +5609,381 @@ tbody tr.drill-row td:first-child {
     break-inside: avoid;
   }
 }
+
+/* v21 overlay block (reference OCTA_V21): user pill, sign-in veil, Doctor page. */
+.octa-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+}
+.octa-user .ou-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line, #dfe4ee);
+  background: #fff;
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--navy3, #1b2a4a);
+}
+.octa-user .ou-btn b {
+  font-weight: 650;
+}
+.octa-user .ou-btn span {
+  color: var(--slate2, #6b7a90);
+}
+.octa-menu {
+  position: absolute;
+  right: 0;
+  top: 110%;
+  z-index: 60;
+  background: #fff;
+  border: 1px solid var(--line, #dfe4ee);
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(16, 32, 64, 0.16);
+  min-width: 230px;
+  padding: 6px;
+  display: none;
+}
+.octa-menu.on {
+  display: block;
+}
+.octa-menu .om-h {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--slate2, #6b7a90);
+  padding: 8px 10px 4px;
+}
+.octa-menu .om-d {
+  padding: 2px 10px 8px;
+  font-size: 12.5px;
+}
+.octa-menu .om-d div {
+  color: var(--slate2, #6b7a90);
+}
+.octa-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--navy3, #1b2a4a);
+}
+.octa-menu button:hover {
+  background: #f2f5fa;
+}
+.octa-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line, #dfe4ee);
+  margin: 6px 4px;
+}
+.signin-veil {
+  position: fixed;
+  inset: 0;
+  background: rgba(12, 22, 44, 0.55);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.signin-card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 26px 28px;
+  width: min(440px, 92vw);
+  box-shadow: 0 24px 60px rgba(10, 20, 40, 0.3);
+}
+.signin-card h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  color: var(--navy3, #1b2a4a);
+}
+.signin-card p {
+  margin: 0 0 16px;
+  font-size: 12.5px;
+  color: var(--slate2, #6b7a90);
+}
+.signin-card label {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--slate2, #6b7a90);
+  margin: 10px 0 4px;
+}
+.signin-card input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--line, #dfe4ee);
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: normal;
+  background: #fff;
+}
+.signin-card .si-go {
+  margin-top: 18px;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--navy3, #1b2a4a);
+  color: #fff;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.signin-card .si-error {
+  margin: 10px 0 0;
+  color: var(--red);
+}
+.signin-card .si-error:empty {
+  display: none;
+}
+.no-access {
+  max-width: 560px;
+  margin: 60px auto;
+  text-align: center;
+  color: var(--slate2, #6b7a90);
+  font-size: 13.5px;
+}
+.doc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 12px 0 18px;
+}
+.doc-lower {
+  margin-top: 18px;
+}
+.doc-tile {
+  border: 1px solid var(--line, #dfe4ee);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: #fff;
+}
+.doc-tile .dt-k {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--slate2, #6b7a90);
+}
+.doc-tile .dt-v {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.4px;
+  color: var(--navy3, #1b2a4a);
+  margin-top: 4px;
+}
+.doc-tile .dt-v.dt-na {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--slate2, #6b7a90);
+  margin-top: 10px;
+}
+.doc-tile .dt-s {
+  font-size: 11.5px;
+  color: var(--slate2, #6b7a90);
+  margin-top: 2px;
+}
+.doc-tile .mx-action {
+  margin-top: 8px;
+}
+.doc-cmp {
+  border: 1px solid var(--line, #dfe4ee);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: #fbfcfe;
+  margin-bottom: 16px;
+}
+.doc-na {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--slate2, #6b7a90);
+}
+td.doc-na {
+  padding: 18px 12px;
+  text-align: center;
+}
+.doc-note {
+  margin: 24px auto 0;
+}
+/* Native dialogs wearing the v21 modal: same card, veil and type. */
+dialog.octa-modal {
+  margin: auto;
+  padding: 0;
+  width: min(980px, calc(100vw - 48px));
+  font-family: var(--font-b);
+  color: var(--ink);
+}
+dialog.octa-modal[open] {
+  display: block;
+  overflow: auto !important;
+}
+dialog.octa-modal::backdrop {
+  background: rgba(20, 24, 40, 0.5);
+  backdrop-filter: blur(2px);
+}
+dialog.octa-modal::after {
+  content: "";
+  display: block;
+  height: 20px;
+}
+dialog.octa-modal > .m-hd {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--card);
+  margin-bottom: 16px;
+}
+dialog.octa-modal > :not(.m-hd) {
+  margin-left: 24px;
+  margin-right: 24px;
+}
+dialog.octa-modal > [role="alert"]:empty,
+dialog.octa-modal form > p:empty {
+  display: none;
+}
+dialog.octa-modal > [role="alert"] {
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--slate);
+}
+dialog.octa-modal .m-hd .m-close {
+  cursor: pointer;
+  flex: none;
+}
+dialog.octa-modal .preset-chip {
+  width: fit-content;
+}
+dialog.octa-modal .octa-list {
+  margin-bottom: 12px;
+}
+dialog.octa-modal table {
+  min-width: 0;
+}
+dialog.octa-modal .no-access {
+  margin: 28px auto;
+}
+dialog.octa-modal p,
+dialog.octa-modal li {
+  font-size: 13px;
+  line-height: 1.5;
+}
+dialog.octa-modal ul {
+  margin: 0 24px 12px;
+  padding-left: 18px;
+}
+dialog.octa-modal h3 {
+  font-size: 15px;
+}
+dialog.octa-modal .m-hd h3 {
+  font-size: 19px;
+}
+dialog.octa-modal form label {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--slate2);
+  margin: 10px 0 4px;
+}
+dialog.octa-modal form input:not([type="checkbox"]),
+dialog.octa-modal form textarea,
+dialog.octa-modal form select {
+  display: block;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--paper);
+  font-family: var(--font-b);
+  font-size: 13px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+}
+dialog.octa-modal form textarea {
+  min-height: 140px;
+  resize: vertical;
+}
+dialog.octa-modal form button[type="submit"] {
+  margin: 14px 8px 8px 0;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--navy);
+  color: #fff;
+  font-family: var(--font-b);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+dialog.octa-modal form button[type="submit"]:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+dialog.octa-modal fieldset {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 12px 0;
+  padding: 8px 12px;
+}
+.octa-confirm {
+  max-width: 520px;
+}
+.m-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.octa-notice {
+  padding: 10px 14px;
+  font-size: 12.5px;
+  color: var(--slate);
+}
+.octa-def {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.octa-def-owner {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--slate);
+}
+.k-spark {
+  cursor: pointer;
+}
+.actions-block:has(.queue:empty) {
+  display: none;
+}
+.octa-na {
+  font-family: var(--font-b) !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  line-height: 1.4 !important;
+  color: var(--slate2) !important;
+}
+.octa-confirm p {
+  margin-bottom: 8px;
+}

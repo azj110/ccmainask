@@ -12,7 +12,7 @@
   const page = document.querySelector(".page");
   const notice = document.createElement("div");
   notice.setAttribute("role", "status");
-  notice.style.cssText = "padding:14px;background:#f1f3f7;color:#334155";
+  notice.className = "octa-notice";
   page.prepend(notice);
   const show = (text) => {
     notice.textContent = text;
@@ -75,30 +75,86 @@
     const e = document.createElement(tag);
     if (text != null) e.textContent = text;
     Object.assign(e, attrs);
-    if (tag === "button")
-      e.style.cssText =
-        "padding:7px 12px;margin:6px 6px 6px 0;border:1px solid #dfe4ee;border-radius:6px;background:white;color:#101f4b;cursor:pointer";
+    if (tag === "button" && !e.className) e.className = "mx-action";
     parent?.append(e);
     return e;
   }
-  function modal(title) {
+  // v21 modal chrome on a native dialog: showModal keeps the focus trap and Esc.
+  function modal(title, sub) {
     document.getElementById("octa-dialog")?.remove();
-    const d = element("dialog", null, document.body, { id: "octa-dialog" });
-    d.style.cssText =
-      "margin:auto;font:14px system-ui;color:#101f4b;width:min(960px,92vw);max-height:85vh;overflow:auto;border:1px solid #dfe4ee;border-radius:12px;padding:24px";
-    element("h2", title, d);
-    element("button", "Close", d, { type: "button", onclick: () => d.close() });
+    const d = element("dialog", null, document.body, {
+      id: "octa-dialog",
+      className: "modal octa-modal",
+    });
+    const head = element("div", null, d, { className: "m-hd" });
+    const titles = element("div", null, head);
+    element("h3", title, titles);
+    if (sub) element("div", sub, titles, { className: "m-sub" });
+    const close = element("button", "✕", head, {
+      type: "button",
+      className: "m-close",
+      onclick: () => d.close(),
+    });
+    close.setAttribute("aria-label", "Close");
     d.addEventListener("close", () => d.remove());
+    // The veil closes it, unless a send has disabled the close button.
+    d.addEventListener("click", (e) => {
+      if (e.target === d && !close.disabled) d.close();
+    });
     d.showModal();
     return d;
   }
-  function login(message = "Sign in to OCTA") {
+  // A stacked v21 dialog, so the patient list stays open behind it. Esc means no.
+  function confirmDownload(lines) {
+    return new Promise((resolve) => {
+      const d = element("dialog", null, document.body, {
+        id: "octa-confirm",
+        className: "modal octa-modal octa-confirm",
+      });
+      const head = element("div", null, d, { className: "m-hd" });
+      element("h3", "Download this list?", element("div", null, head));
+      lines.forEach((line) => element("p", line, d));
+      const actions = element("div", null, d, { className: "m-actions" });
+      element("button", "Download", actions, {
+        type: "button",
+        className: "btn-primary",
+        onclick: () => {
+          resolve(true);
+          d.close();
+        },
+      });
+      element("button", "Cancel", actions, {
+        type: "button",
+        onclick: () => {
+          resolve(false);
+          d.close();
+        },
+      });
+      d.addEventListener("close", () => {
+        resolve(false);
+        d.remove();
+      });
+      d.showModal();
+    });
+  }
+  function login(message) {
     page.hidden = true;
-    document.getElementById("octa-login")?.remove();
-    const f = element("form", null, document.body, { id: "octa-login" });
-    f.style.cssText =
-      "max-width:380px;margin:15vh auto;padding:30px;background:white;border:1px solid #dfe4ee;border-radius:12px";
-    element("h2", message, f);
+    document.getElementById("octa-signin")?.remove();
+    const veil = element("div", null, document.body, {
+      id: "octa-signin",
+      className: "signin-veil",
+    });
+    const f = element("form", null, veil, {
+      id: "octa-login",
+      className: "signin-card",
+    });
+    element("h2", "OCTA Command Center", f);
+    element(
+      "p",
+      message ||
+        "Your role and scope come from this sign-in. They cannot be switched inside the product.",
+      f,
+    );
     const field = (label, type, name) => {
       const l = element("label", label, f);
       const i = element("input", null, l, {
@@ -107,14 +163,15 @@
         required: true,
         autocomplete: name === "username" ? "username" : "current-password",
       });
-      i.style.cssText =
-        "display:block;width:100%;margin:8px 0 18px;padding:10px";
       return i;
     };
     const username = field("Username", "text", "username"),
       password = field("Password", "password", "password");
-    const b = element("button", "Sign in", f, { type: "submit" });
-    const error = element("p", "", f);
+    const b = element("button", "Sign in", f, {
+      type: "submit",
+      className: "si-go",
+    });
+    const error = element("p", "", f, { className: "si-error" });
     error.setAttribute("role", "alert");
     f.onsubmit = async (e) => {
       e.preventDefault();
@@ -323,7 +380,7 @@
       payload = full;
       await window.OCTA_RENDER(full, { view: activeView() });
     } catch (e) {
-      if (e.status !== 401) show("Trend history: source not available.");
+      if (e.status !== 401) show("Trend history is not available.");
     }
   }
   async function refetch(filters = {}) {
@@ -540,6 +597,57 @@
       );
     return filters;
   }
+  const DRILL_TITLES = {
+    pipeline: [
+      "Pipeline — UHID-level detail",
+      "Current pipeline snapshot · patient-level open leads",
+    ],
+    olderOpen: [
+      "Older open leads — UHID detail",
+      "Open 90 days or more · outside the pipeline, not Lost",
+    ],
+    lost: ["Lost leads — UHID detail", "Patients lost in this window"],
+    recon: [
+      "Reconcile — admitted without advice",
+      "HIS admissions not present in the admitted-out-of-advised list",
+    ],
+    neverCalled: ["Never called — UHID detail", "No first-touch call yet"],
+    calls: [
+      "Call Coverage — Full Detail",
+      "Advised leads with follow-up status",
+    ],
+    converted: ["Total Leads Converted — Full Detail", "Converted leads"],
+    opp: ["OPP — patient detail", ""],
+  };
+  const COMPOSE_TITLES = {
+    sendLeads: "Send leads to the Operations Head",
+    alertDepartment: "Alert the department SLM",
+    alertCoordinator: "Alert the coordinator",
+    followup: "Ask for follow-up",
+    workNow: "Work now — stale leads by SLM",
+    lostList: "Email the lost leads list",
+    reconList: "Email the reconcile list",
+    rowEmail: "Email this list",
+    hco: "Email the HCO",
+    metricOwner: "Email the metric owner",
+  };
+  const AGE_LABELS = {
+    stale: "14 days or more",
+    "0-14": "0–14 days",
+    "15-30": "15–30 days",
+    "31-60": "31–60 days",
+    "61-89": "61–89 days",
+    over30: "Over 30 days",
+  };
+  // The narrowing that came from the tile or bar the user tapped, in their words.
+  const presetLabel = (scope) =>
+    scope.label ||
+    AGE_LABELS[scope.ageSubset] ||
+    scope.reasonGroup ||
+    (scope.challenge !== "breakdown" && scope.challenge) ||
+    scope.department ||
+    scope.doctor ||
+    "";
   async function drill(kind, scope = {}) {
     if (!me.profile.patientDetail)
       throw new Error("Patient detail is not authorized");
@@ -566,18 +674,97 @@
       !["pipeline", "olderOpen", "lost"].includes(kind)
     )
       throw new Error("Department detail unavailable for this dataset");
-    const d = modal("Patient detail — " + kind);
-    const body = element("div", null, d),
-      next = element("button", "Load more", d, { type: "button" });
-    let pageNo = 1,
-      busy = false;
-    if (
+    const [heading, subheading] = DRILL_TITLES[kind];
+    const d = modal(scope.title || heading, scope.sub || subheading);
+    const canAct =
       me.profile.exportAndEmail &&
       me.profile.role !== "doctor" &&
-      ["pipeline", "olderOpen", "lost"].includes(kind)
-    ) {
-      const exportStatus = element("p", "", d, { role: "alert" });
-      element("button", "Download Excel", d, {
+      ["pipeline", "olderOpen", "lost"].includes(kind);
+    const ticked = new Set();
+    const kpis = element("div", null, d, { className: "m-kpis" });
+    const tile = (label, hot) => {
+      const k = element("div", null, kpis, {
+        className: hot ? "mk hot" : "mk",
+      });
+      const value = element("div", "…", k, { className: "v" });
+      element("div", label, k, { className: "l" });
+      return value;
+    };
+    const inView = tile("Leads in view");
+    const aged = kind === "pipeline" ? tile("Aged 14 d or more", true) : null;
+    const chosen = canAct ? tile("Selected") : null;
+    if (chosen) chosen.textContent = "0";
+    const preset = presetLabel(scope);
+    if (preset) {
+      const chip = element("div", null, d, { className: "preset-chip" });
+      element("span", "Showing: ", chip);
+      element("b", preset, chip);
+      element("span", " · ", chip);
+      element("span", "clear filter ✕", chip, {
+        className: "preset-clear",
+        onclick: () =>
+          drill(kind, scope.unit ? { unit: scope.unit } : {}).catch(fail),
+      });
+    }
+    const bar = element("div", null, d, { className: "m-filterbar" });
+    const controls = [];
+    let seenRows = [];
+    let shown = null;
+    const selectFilter = (key, label, fixed) => {
+      if (filters[key] && !fixed) return null;
+      const select = element("select", null, bar);
+      select.setAttribute("aria-label", label);
+      const add = (value, text) => element("option", text, select, { value });
+      add("", label + ": All");
+      (fixed || []).forEach(([value, text]) => add(value, text));
+      if (filters[key]) select.value = filters[key];
+      select.onchange = () => {
+        if (select.value) filters[key] = select.value;
+        else delete filters[key];
+        ticked.clear();
+        body.replaceChildren();
+        shown = null;
+        seenRows = [];
+        pageNo = 1;
+        load();
+      };
+      controls.push(select);
+      const known = new Set();
+      return (value) => {
+        if (value == null || value === "" || known.has(value)) return;
+        known.add(value);
+        add(value, String(value));
+      };
+    };
+    // Filters are the server's own narrowing, so Download and Email follow them.
+    const fillDepartment =
+      canAct && filterQuery(filters).has("unit")
+        ? selectFilter("department", "Department")
+        : null;
+    const fillDoctor = canAct ? selectFilter("doctor", "Doctor") : null;
+    if (kind === "pipeline")
+      selectFilter("ageSubset", "Lead age", [
+        ["0-14", "0–14 days"],
+        ["15-30", "15–30 days"],
+        ["31-60", "31–60 days"],
+        ["61-89", "61–89 days"],
+        ["stale", "14 days or more"],
+      ]);
+    const fillChallenge =
+      kind === "pipeline" || kind === "olderOpen"
+        ? selectFilter("challenge", "Challenge")
+        : null;
+    const exportStatus = element("p", "", d, { role: "alert" });
+    let emailButton;
+    const syncChosen = () => {
+      if (chosen) chosen.textContent = String(ticked.size);
+      if (emailButton)
+        emailButton.textContent = ticked.size
+          ? "Email selected (" + ticked.size + ")"
+          : "Email";
+    };
+    if (canAct) {
+      element("button", "Download Excel", bar, {
         type: "button",
         onclick: () =>
           exportView(kind, filters).catch((e) => {
@@ -587,12 +774,13 @@
           }),
       });
       // G9: this exact list, drafted for the sender to review. Nothing goes without Send.
-      element("button", "Email", d, {
+      emailButton = element("button", "Email", bar, {
         type: "button",
         onclick: () =>
           composeAction(kind === "lost" ? "lostList" : "rowEmail", {
             kind,
             scope: filters,
+            ...(ticked.size ? { uhids: [...ticked] } : {}),
           }).catch((e) => {
             exportStatus.textContent =
               e.status === 401 ? "Session expired. Sign in again." : e.message;
@@ -600,10 +788,28 @@
           }),
       });
     }
+    const count = element("span", "", bar, { className: "m-count" });
+    const body = element("div", null, d, { className: "tbl-wrap octa-list" }),
+      next = element("button", "Load more", d, { type: "button" });
+    let pageNo = 1,
+      busy = false;
+    const tickOf = canAct
+      ? {
+          key: (row) => row.uhid,
+          has: (id) => ticked.has(id),
+          set: (id, on) => {
+            if (on) ticked.add(id);
+            else ticked.delete(id);
+            syncChosen();
+          },
+        }
+      : undefined;
     const load = async () => {
       if (busy) return;
       busy = true;
       next.disabled = true;
+      controls.forEach((c) => (c.disabled = true));
+      syncChosen();
       try {
         const q = filterQuery(filters);
         if (filters.ageSubset) q.set("ageSubset", filters.ageSubset);
@@ -619,7 +825,15 @@
           api + "/drill/" + encodeURIComponent(kind) + "?" + q,
         );
         if (r.status === "source_unavailable") {
-          element("p", r.reason || "Patient detail source unavailable", body);
+          // Server reasons name source mappings: Admin reads them, nobody else.
+          element(
+            "div",
+            (me.profile.admin && r.reason) || "Not available yet",
+            body,
+            { className: "no-access" },
+          );
+          inView.textContent = "Not available";
+          if (aged) aged.textContent = "Not available";
           next.hidden = true;
           return;
         }
@@ -631,20 +845,12 @@
         )
           throw new Error("Drill response unavailable");
         if (r.status === "partial")
-          element(
-            "p",
-            "Partial data: " +
-              (r.reason || "Some patient detail fields are unavailable"),
-            body,
-            { role: "status" },
-          );
-        table(
-          body,
-          r.columns,
-          r.rows,
+          exportStatus.textContent =
+            "Some patient details are not available for this list.";
+        const followUp =
           me.profile.exportAndEmail &&
-            me.profile.role !== "doctor" &&
-            ["pipeline", "olderOpen"].includes(kind)
+          me.profile.role !== "doctor" &&
+          ["pipeline", "olderOpen"].includes(kind)
             ? (row, cell) =>
                 element("button", "Ask for follow-up", cell, {
                   type: "button",
@@ -653,25 +859,41 @@
                       window.askFollowUp(row.department, row.doctor),
                     ).catch(fail),
                 })
-            : undefined,
-        );
+            : undefined;
+        if (shown) shown.append(r.rows);
+        else shown = table(body, r.columns, r.rows, followUp, tickOf);
+        seenRows = seenRows.concat(r.rows);
+        r.rows.forEach((row) => {
+          fillDepartment?.(row.department);
+          fillDoctor?.(row.doctor);
+          fillChallenge?.(row.reason);
+        });
         pageNo++;
         next.hidden = !r.hasMore;
-        element("p", r.rows.length + " rows loaded", body);
+        const more = r.hasMore ? "+" : "";
+        inView.textContent = seenRows.length + more;
+        if (aged)
+          aged.textContent =
+            seenRows.filter((row) => Number(row.leadAge) >= 14).length + more;
+        count.textContent = r.hasMore
+          ? "Showing first " + seenRows.length + " · more to load"
+          : "Showing " + seenRows.length;
       } catch (e) {
         element("p", e.message, body);
       } finally {
         busy = false;
         next.disabled = false;
+        controls.forEach((c) => (c.disabled = false));
       }
     };
     next.onclick = load;
     await load();
   }
-  function table(parent, columns, rows, rowAction) {
+  // One table for the list: later pages append to it. Returns null when empty.
+  function table(parent, columns, rows, rowAction, tick) {
     if (!rows.length) {
       element("p", "No rows for this selection", parent);
-      return;
+      return null;
     }
     const keys =
       Array.isArray(columns) && columns.length
@@ -682,23 +904,56 @@
     const t = element("table", null, parent);
     t.className = "data-table";
     const h = element("tr", null, element("thead", null, t));
+    const boxes = [];
+    if (tick) {
+      const all = element("input", null, element("th", null, h), {
+        type: "checkbox",
+        onchange: () =>
+          boxes.forEach((box) => {
+            box.checked = all.checked;
+            box.onchange();
+          }),
+      });
+      all.setAttribute("aria-label", "Select all showing");
+    }
     keys.forEach((k) => element("th", typeof k === "string" ? k : k.label, h));
     if (rowAction) element("th", "", h);
     const b = element("tbody", null, t);
-    rows.forEach((row) => {
-      const tr = element("tr", null, b);
-      keys.forEach((k, i) =>
-        element(
-          "td",
-          Array.isArray(row)
+    const DATES = ["date", "lastActivity", "nextFollowUp"];
+    const append = (list) =>
+      list.forEach((row) => {
+        const tr = element("tr", null, b);
+        if (tick) {
+          const cell = element("td", null, tr);
+          const id = tick.key(row);
+          if (id != null) {
+            const box = element("input", null, cell, {
+              type: "checkbox",
+              checked: tick.has(id),
+            });
+            box.setAttribute("aria-label", "Select " + id);
+            box.onchange = () => tick.set(id, box.checked);
+            boxes.push(box);
+          }
+        }
+        keys.forEach((k, i) => {
+          const key = typeof k === "string" ? k : k.key;
+          const value = Array.isArray(row)
             ? row[i]
-            : (row[typeof k === "string" ? k : k.key] ??
-                "Source not available"),
-          tr,
-        ),
-      );
-      if (rowAction) rowAction(row, element("td", null, tr));
-    });
+            : (row[key] ?? "Not available");
+          element(
+            "td",
+            DATES.includes(key) && window.octaDay
+              ? window.octaDay(value)
+              : value,
+            tr,
+            key === "uhid" ? { className: "mono" } : {},
+          );
+        });
+        if (rowAction) rowAction(row, element("td", null, tr));
+      });
+    append(rows);
+    return { append };
   }
   async function doctor(name, options) {
     const v =
@@ -709,10 +964,24 @@
       });
     window.OCTA_RENDER.selectView("doctor", options);
     v.replaceChildren();
-    element("h2", "Doctor", v);
+    // PRD: the Doctor page has neither a Unit nor a Case Mix filter, and a
+    // filter that is hidden is never applied.
+    for (const id of ["gf-unit", "gf-casemix"]) {
+      const hidden = document.getElementById(id);
+      if (hidden) hidden.style.display = "none";
+    }
+    const secTitle = (text, tag = "h2") => {
+      const row = element("div", null, v, { className: "sec-title" });
+      element(tag, text, row);
+      element("div", null, row, { className: "rule" });
+    };
+    secTitle("Doctor");
     if (me.profile.role !== "doctor" && !name) {
       element("p", "Enter a doctor name to request authorized data.", v);
-      const input = element("input", null, v, { type: "text" });
+      const input = element("input", null, v, {
+        type: "text",
+        className: "gf-sel",
+      });
       input.setAttribute("aria-label", "Doctor name");
       element("button", "Load doctor", v, {
         onclick: () => doctor(input.value.trim()),
@@ -721,90 +990,102 @@
     }
     element("p", "Loading…", v);
     try {
-      const q = filterQuery(window.OCTA_RENDER.filters());
+      const q = filterQuery({
+        ...window.OCTA_RENDER.filters(),
+        casemix: "All",
+      });
       if (me.profile.role !== "doctor") q.set("name", name);
       const r = await request(api + "/doctor?" + q);
       v.replaceChildren();
-      element("h2", r.name || me.profile.doctorName, v);
+      const NA = "Not available";
+      const LATER = "Not available yet";
+      const single = r.units?.length === 1;
+      secTitle(
+        (r.name || me.profile.doctorName) +
+          (single ? " · " + r.units[0].name : ""),
+      );
       if (!Array.isArray(r.units)) throw new Error("Doctor data unavailable");
       if (r.status === "source_unavailable")
-        element("p", "Doctor data source unavailable", v);
-      const NA = "Source not available";
+        element("p", "Doctor data is not available.", v);
       const percent = (m) =>
         m?.value == null ? NA : Number(m.value).toFixed(1) + "%";
       const count = (m) =>
         m?.value == null ? NA : Number(m.value).toLocaleString("en-IN");
+      // Server reasons name source mappings: Admin reads them, nobody else.
+      const why = (m) => (me.profile.admin ? m?.reason : undefined);
       const card = (parent, label, value, note) => {
-        const c = element("div", null, parent, { className: "ucard neutral" });
-        element("div", label, c, { className: "u-lbl" });
-        element("div", value, c, { className: "u-val" });
-        if (note) element("div", note, c, { className: "u-sub" });
+        const c = element("div", null, parent, { className: "doc-tile" });
+        element("div", label, c, { className: "dt-k" });
+        element("div", value, c, {
+          className: value === NA || value === LATER ? "dt-v dt-na" : "dt-v",
+        });
+        element("div", note || "", c, { className: "dt-s" });
         return c;
       };
+      const opLabel = (service) =>
+        (r.base === "op" ? "OP to " : "Advised to ") + service;
       for (const unit of r.units) {
-        element("h3", unit.name, v);
+        if (!single) secTitle(unit.name, "h3");
         const m = unit.metrics || {};
-        const grid = element("div", null, v, { className: "grid g-kpi" });
-        card(grid, "OP consults", count(m.D1), m.D1?.reason);
-        card(grid, "Advised", percent(m.D3), m.D3?.reason);
-        card(
-          grid,
-          r.base === "op" ? "OP to IP" : "Advised to IP",
-          percent(m.D2),
-          m.D2?.reason,
-        );
+        const grid = element("div", null, v, { className: "doc-grid" });
+        card(grid, "OP consults", count(m.D1), why(m.D1));
+        card(grid, "Advised", percent(m.D3), why(m.D3));
+        card(grid, opLabel("IP"), percent(m.D2), why(m.D2));
         // PET hides where the hospital does not offer it (PRD Doctor page).
-        if (m.D9)
-          card(
-            grid,
-            r.base === "op" ? "OP to PET" : "Advised to PET",
-            percent(m.D9),
-            m.D9.reason,
-          );
-        card(
-          grid,
-          r.base === "op" ? "OP to CT" : "Advised to CT",
-          percent(m.D10),
-          m.D10?.reason,
+        if (m.D9) card(grid, opLabel("PET"), percent(m.D9), why(m.D9));
+        card(grid, opLabel("CT"), percent(m.D10), why(m.D10));
+        card(grid, opLabel("MRI"), percent(m.D11), why(m.D11));
+        card(grid, opLabel("Pharmacy"), percent(m.D8), why(m.D8));
+        card(grid, "Lost leads", count(m.D6), why(m.D6));
+        const compare = element("div", null, v, { className: "doc-cmp" });
+        element("b", "How You Compare", compare);
+        element("div", why(m.D7) || LATER, compare, { className: "doc-na" });
+        secTitle("Procedure Mix — advised vs completed");
+        const mix = element("table", null, v, { className: "tbl" });
+        const head = element("tr", null, element("thead", null, mix));
+        ["Procedure", "Advised", "Completed", "Completed %"].forEach((h) =>
+          element("th", h, head),
         );
-        card(
-          grid,
-          r.base === "op" ? "OP to MRI" : "Advised to MRI",
-          percent(m.D11),
-          m.D11?.reason,
+        element(
+          "td",
+          why(m.D5) || LATER,
+          element("tr", null, element("tbody", null, mix)),
+          { className: "doc-na", colSpan: 4 },
         );
-        card(
-          grid,
-          r.base === "op" ? "OP to Pharmacy" : "Advised to Pharmacy",
-          percent(m.D8),
-          m.D8?.reason,
-        );
-        card(grid, "Lost leads", count(m.D6), m.D6?.reason);
+        const lower = element("div", null, v, {
+          className: "doc-grid doc-lower",
+        });
         const pipelineCard = card(
-          grid,
+          lower,
           "Open pipeline, as on today",
           m.D4?.value?.volume == null ? NA : String(m.D4.value.volume),
-          m.D4?.reason,
+          why(m.D4),
         );
         element(
           "div",
-          "90+ days source-open: " +
+          "Open 90 days or more: " +
             (m.D4?.value?.olderOpen == null
               ? NA
-              : String(m.D4.value.olderOpen)),
+              : String(m.D4.value.olderOpen)) +
+            ". Counted outside the pipeline, not as Lost.",
           pipelineCard,
-          { className: "u-sub" },
+          { className: "dt-s" },
         );
-        element("p", "Excluded from under-90 pipeline; not Lost", pipelineCard);
         // Other roles select a doctor by name, which the drill API does not accept.
         if (me.profile.role === "doctor")
           element("button", "View older open leads →", pipelineCard, {
             type: "button",
             onclick: () => drill("olderOpen", { unit: unit.name }).catch(fail),
           });
-        card(grid, "Procedure Mix", NA, m.D5?.reason);
-        card(grid, "How You Compare", NA, m.D7?.reason);
+        card(lower, "Prescription compliance", LATER);
       }
+      if (me.profile.role === "doctor")
+        element(
+          "div",
+          "Download and email are not available on a doctor sign-in.",
+          v,
+          { className: "no-access doc-note" },
+        );
     } catch (e) {
       v.replaceChildren();
       element("p", e.message, v);
@@ -819,12 +1100,11 @@
       unitKey: unitKey(),
       page: view === "command" ? "command-center" : view,
     };
-    const d = modal(followup ? "Request follow-up" : "Email composer"),
+    const d = modal(followup ? "Request follow-up" : "New email"),
       f = element("form", null, d);
     const input = (label, value, multi = false) => {
       const l = element("label", label, f),
         e = element(multi ? "textarea" : "input", null, l, { value });
-      e.style.cssText = "display:block;width:100%;margin:8px 0;padding:8px";
       return e;
     };
     const recipients = input("To — one personalized message per recipient", to),
@@ -839,11 +1119,7 @@
       ? element("button", "Check status", f, { type: "button" })
       : null;
     if (check) check.hidden = true;
-    const msg = element(
-      "p",
-      "Recipients must be authorized by the server. Review before sending.",
-      f,
-    );
+    const msg = element("p", "Nothing is sent until you press Send.", f);
     const split = (s) =>
       s
         .split(/[;,]/)
@@ -1026,27 +1302,27 @@
       throw new Error(
         "Download unavailable: missing or unsupported source consistency metadata",
       );
-    const warning =
-      (status === "partial"
-        ? "Partial data: " +
-          (r.headers.get("X-Export-Reason") ||
-            "Some source fields are unavailable; this is not a complete clinical record.") +
-          " "
-        : "") +
-      (consistency === "source-offset-not-snapshot"
-        ? "Source-offset pagination is not a snapshot; rows may change during export. "
-        : "Server consistency: " +
-          consistency +
-          ". Snapshot isolation and source feed completeness are not verified by this UI. ") +
-      (kind === "lost"
-        ? "Dates filter consultation dates, not loss-event dates."
+    // The server has audited this release; the user still decides, in plain words.
+    const notes = [
+      ...(status === "partial"
+        ? ["Some details are not available in this file."]
+        : []),
+      "Records may change while the file is prepared, so it can differ slightly from the screen.",
+      ...(kind === "lost"
+        ? ["Dates here are consultation dates, not the date the lead was lost."]
         : ["pipeline", "olderOpen"].includes(kind)
-          ? "Current source-open cohort (" +
-            (kind === "pipeline" ? "0–89" : "90+") +
-            " days); report dates are not applied, including dates in the filename."
-          : "");
-    show(warning);
-    if (!window.confirm(warning + "\nDownload?")) return;
+          ? [
+              "This is today's open list" +
+                (kind === "pipeline"
+                  ? " (under 90 days)"
+                  : " (90 days or more)") +
+                ". The date filter does not change it, even though the file name shows dates.",
+            ]
+          : []),
+      "This download is recorded in the audit log.",
+    ];
+    show("");
+    if (!(await confirmDownload(notes))) return;
     const url = URL.createObjectURL(await r.blob());
     const a = element("a", null, document.body, {
       href: url,
@@ -1099,6 +1375,8 @@
         },
       };
     }
+    if (selection && options.uhids?.length)
+      selection.filters.uhids = options.uhids;
     const r = await request(api + "/actions/compose", {
       method: "POST",
       body: JSON.stringify({
@@ -1115,8 +1393,7 @@
           : {}),
       }),
     });
-    const d = modal("Email");
-    element("p", "From: " + r.from, d);
+    const d = modal(COMPOSE_TITLES[action] || "Email", "From: " + r.from);
     if (r.summary?.rowCount != null)
       element(
         "p",
@@ -1125,7 +1402,17 @@
       );
     if (r.missing?.length) {
       const list = element("ul", null, d);
-      r.missing.forEach((m) => element("li", m.name + ": " + m.reason, list));
+      r.missing.forEach((m) =>
+        element(
+          "li",
+          m.name +
+            ": " +
+            (/not_configured/.test(m.reason)
+              ? "no email address set up yet"
+              : m.reason),
+          list,
+        ),
+      );
     }
     if (r.blocked) {
       element("p", "Nothing can be sent until the names above are fixed.", d);
@@ -1234,13 +1521,12 @@
       });
   }
   async function reports() {
-    const d = modal("Saved / shared reports"),
+    const d = modal("Saved and shared reports"),
       list = element("div", null, d),
       f = element("form", null, d);
     const field = (label, type = "text") => {
       const l = element("label", label, f);
       const e = element("input", null, l, { type });
-      e.style.cssText = "display:block;margin:8px 0;padding:8px";
       return e;
     };
     const name = field("Report name"),
@@ -1264,7 +1550,7 @@
       }),
       message = element(
         "p",
-        "Schedules are server-managed; saving is not proof of delivery.",
+        "A saved schedule does not confirm that a report was delivered.",
         f,
       );
     const refresh = async () => {
@@ -1393,6 +1679,25 @@
     // Every modal key resolves: a patient list where the server has one, and a
     // plain unavailable message where the source is not validated. A key never
     // silently opens a broader list.
+    const MODAL_TITLES = {
+      capnotbilled: {
+        title: "Recon — captured but not billed",
+        sub: "Direct revenue recovery list",
+      },
+      billednotcap: {
+        title: "Recon — billed but not captured",
+        sub: "OPDs billed in HIS with no OCTA digitisation",
+      },
+      notattempted: {
+        title: "Leads on which call not attempted",
+        sub: "Advised leads with follow-up status",
+      },
+      movehosp: { title: "Moved to another hospital" },
+      stalehot: {
+        title: "Stale high-value leads",
+        sub: "Open 14 days or more",
+      },
+    };
     const MODAL_SOURCE_GAPS = {
       leadsource: "Lead source",
       oppleak: "OPP leakage",
@@ -1408,15 +1713,19 @@
         slmconv: "converted",
         pipefull: "pipeline",
       }[key];
-      if (kind) return drill(kind).catch(fail);
+      if (kind) return drill(kind, { ...MODAL_TITLES[key] }).catch(fail);
       if (key === "movehosp")
-        return drill("lost", { reasonGroup: "Move to Another Hospital" }).catch(
-          fail,
-        );
+        return drill("lost", {
+          reasonGroup: "Move to Another Hospital",
+          ...MODAL_TITLES[key],
+        }).catch(fail);
       if (key === "stalehot")
-        return drill("pipeline", { ageSubset: "stale" }).catch(fail);
-      const d = modal(MODAL_SOURCE_GAPS[key] || "Patient detail");
-      element("p", "Source not available", d);
+        return drill("pipeline", {
+          ageSubset: "stale",
+          ...MODAL_TITLES[key],
+        }).catch(fail);
+      const d = modal(MODAL_SOURCE_GAPS[key] || "Patient list");
+      element("div", "Not available yet", d, { className: "no-access" });
       return Promise.resolve();
     };
     const actions = {
@@ -1494,6 +1803,89 @@
         ? "cluster"
         : "unit";
   }
+  const ROLE_LABELS = {
+    admin: "Administrator",
+    cxo: "Group CEO",
+    "cluster-head": "Cluster Head",
+    "unit-head": "Unit Head",
+    "ops-head": "Operations Head",
+    "opd-manager": "OPD Manager",
+    "slm-head": "SLM Head",
+    finance: "Finance",
+    slm: "SLM",
+    coordinator: "Coordinator",
+    "unit-user": "Unit User",
+    doctor: "Doctor",
+  };
+  const friendlyRole = (role) => ROLE_LABELS[role] || "Team member";
+  // v21's user pill. Settings and the Reports route follow the same access checks.
+  function mountUserMenu() {
+    const chip = document.querySelector(".window-chip");
+    const wrap = element("div", null, null, { className: "octa-user" });
+    (chip?.parentElement || document.querySelector(".mh-title-row"))?.prepend(
+      wrap,
+    );
+    const pill = element("button", null, wrap, {
+      type: "button",
+      className: "ou-btn",
+    });
+    const role = friendlyRole(me.profile.role);
+    element(
+      "b",
+      (me.profile.role === "doctor" && me.profile.doctorName) || me.displayName,
+      pill,
+    );
+    element("span", "· " + role, pill);
+    pill.setAttribute("aria-haspopup", "true");
+    pill.setAttribute("aria-expanded", "false");
+    const menu = element("div", null, wrap, { className: "octa-menu" });
+    const setOpen = (open) => {
+      menu.className = open ? "octa-menu on" : "octa-menu";
+      pill.setAttribute("aria-expanded", String(open));
+    };
+    pill.onclick = (e) => {
+      e.stopPropagation();
+      setOpen(!menu.className.includes(" on"));
+    };
+    document.addEventListener("click", () => setOpen(false));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") setOpen(false);
+    });
+    element("div", "Signed in", menu, { className: "om-h" });
+    const detail = element("div", role, menu, { className: "om-d" });
+    element(
+      "div",
+      me.profile.role === "cxo"
+        ? "Scope: all clusters"
+        : me.profile.role === "cluster-head"
+          ? "Scope: " + (me.clusters?.[0]?.label || "own cluster")
+          : payload.scope.homeUnit,
+      detail,
+    );
+    element("hr", null, menu);
+    if (me.profile.admin && permitted("settings"))
+      element("button", "Settings", menu, {
+        type: "button",
+        onclick: () => window.navTo("settings"),
+      });
+    // Leadership has no tab row and this page has no drill route yet.
+    if (me.tabRow === false && permitted("reports"))
+      element("button", "Reports", menu, {
+        type: "button",
+        onclick: () => window.go("reports"),
+      });
+    element("button", "Log out", menu, {
+      type: "button",
+      onclick: async () => {
+        try {
+          await request("/auth/logout", { method: "POST", body: "{}" });
+          location.reload();
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
   async function boot() {
     try {
       show("Loading session…");
@@ -1533,26 +1925,17 @@
           b.getAttribute("onclick")?.match(/['"]([^'"]+)['"]/)?.[1];
         // Leadership has no tab row and reaches pages by drilling (PRD); Reports
         // has no drill route yet, so it stays on the row until the UI adds one.
-        b.hidden = !permitted(v) || (me.tabRow === false && v !== "reports");
+        b.hidden = !permitted(v) || me.tabRow === false;
       });
+      // v21: leadership has no tab row. A row of one is not a row either.
+      const shownTabs = [...document.querySelectorAll(".nav-btn")].filter(
+        (b) => !b.hidden,
+      );
+      const tabs = document.querySelector("nav.tabs");
+      if (tabs) tabs.hidden = shownTabs.length < 2;
       const brand = document.querySelector(".mh-brand span");
       if (brand) brand.textContent = payload.scope.homeUnit;
-      const menu = element(
-        "div",
-        null,
-        document.querySelector(".mh-title-row"),
-      );
-      element("span", me.displayName + " · " + me.profile.role, menu);
-      element("button", "Sign out", menu, {
-        onclick: async () => {
-          try {
-            await request("/auth/logout", { method: "POST", body: "{}" });
-            location.reload();
-          } catch (e) {
-            fail(e);
-          }
-        },
-      });
+      mountUserMenu();
       show("");
     } catch (e) {
       if (e.status !== 401) fail(e);
@@ -1602,7 +1985,7 @@
         const row = element("tr", null, body);
         [
           record.displayName + " (" + record.userId + ")",
-          record.role,
+          friendlyRole(record.role),
           record.unitKeys?.join(", ") || record.clusterKey || "All units",
           record.pages?.join(", ") || "Role default",
           record.disabled ? "Disabled" : "Enabled",
@@ -1661,7 +2044,11 @@
             " · " +
             String(item.updatedBy ?? "unknown actor") +
             " · " +
-            String(item.updatedAt ?? "unknown time") +
+            String(
+              (item.updatedAt && window.octaDay?.(item.updatedAt)) ??
+                item.updatedAt ??
+                "unknown time",
+            ) +
             " · " +
             approval,
           list,
@@ -1725,7 +2112,7 @@
     roles
       .filter((r) => (r === "admin") === (record.role === "admin"))
       .forEach((r) => {
-        const option = element("option", r, role, { value: r });
+        const option = element("option", friendlyRole(r), role, { value: r });
         option.selected = r === record.role;
       });
     const clusterLabel = element("label", "Cluster ", form);
@@ -1841,6 +2228,32 @@
       b.dataset.savedReports = "true";
     }
   });
+  // Capture phase: a tap on the card's ⓘ, status chip or mini graph must never
+  // fire the card's own navigation.
+  const cardPart = (e) =>
+    e.target?.closest?.(".info[data-tip],.k-status[data-tip],.k-spark");
+  const openCardPart = (part, e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (part.classList.contains("k-spark")) window.octaOpenTrend?.(part);
+    else window.octaShowDefinition?.(part);
+  };
+  document.addEventListener(
+    "click",
+    (e) => {
+      const part = cardPart(e);
+      if (part) openCardPart(part, e);
+    },
+    true,
+  );
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      const part = (e.key === "Enter" || e.key === " ") && cardPart(e);
+      if (part) openCardPart(part, e);
+    },
+    true,
+  );
   window.addEventListener("unhandledrejection", (e) => {
     if (e.reason?.name === "AbortError") return;
     e.preventDefault();

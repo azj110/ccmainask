@@ -174,6 +174,7 @@ function renderPayload(p: unknown) {
     console,
     CustomEvent,
     OCTA_PAYLOAD: p,
+    OCTA_PROFILE: { admin: true },
     OCTARules: { evaluate, evaluateGroup: evaluate },
   });
   context.window = context;
@@ -223,6 +224,7 @@ it("takes persisted configuration through the scoped payload to the actual rende
   expect(JSON.stringify(p)).not.toContain("PRIVATE_UNKNOWN");
   const { document, context, evaluate } = renderPayload(p);
   const html = document.getElementById("view-command").innerHTML;
+  // Admin-only since the look fix; this renderer signs in as Admin.
   expect(html).toContain("Configuration provenance");
   expect(html).toContain("0 fraction");
   expect(html).toContain("s-neutral");

@@ -389,7 +389,7 @@ function syncBackBtn() {
 }
 // D-47: no pipeline figure follows the date filter, so Pipeline shows no date control.
 function pipelineAsOn() {
-  return "Pipeline as on " + dpPretty(P.meta.today, P.meta.today);
+  return "Pipeline as on " + octaDay(P.meta.today);
 }
 function syncPipelineDateControl(v) {
   const onPipeline = v === "pipeline";
@@ -445,6 +445,54 @@ function selectView(v, opts) {
   syncPipelineDateControl(v);
   syncBackBtn();
 }
+/* Section names the reader knows, and the pages each one appears on. Keys left out
+   (settings, contacts, launch-excluded OPP and LINAC) never reach a hospital user. */
+const UNAVAILABLE_SECTIONS = {
+  trends: ["Trend history", ["command", "compliance", "conversion", "advised"]],
+  cmdMom: ["Month-on-month table", ["command"]],
+  reconciliation: [
+    "Capture and billing reconciliation",
+    ["compliance", "conversion"],
+  ],
+  pipelineAgeBuckets: ["Lead age breakdown", ["pipeline"]],
+  slmCallCoverage: ["Call coverage", ["slm"]],
+  slmConverted: ["Organic and inorganic conversions", ["slm"]],
+  focus: ["Top specialties to focus on", ["command"]],
+  diag: ["Metric diagnostics", ["command"]],
+  deptEcon: ["Capacity gap", ["command"]],
+  metricInsights: ["Metric insights", ["command"]],
+  reportsMom: ["Month-on-month report", ["reports"]],
+  reportsFlash: ["Flash report", ["reports"]],
+};
+function unavailableSentence(view) {
+  const keys = Object.keys(P.meta.unavailable || {});
+  const names = keys
+    .filter((key) => UNAVAILABLE_SECTIONS[key]?.[1].includes(view))
+    .map((key) => UNAVAILABLE_SECTIONS[key][0]);
+  if (keys.includes("section:" + view)) names.unshift("This page's tables");
+  return names.length
+    ? "Not available yet: " +
+        names.join(", ") +
+        ". These show as Not available, not as zero."
+    : "";
+}
+/* "Sat, 4 Jul 2026" in hospital time. Anything that isn't a date passes through. */
+const OCTA_DAY = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+function octaDay(value) {
+  const text = String(value ?? "");
+  if (!/^\d{4}-\d{2}-\d{2}/.test(text)) return value;
+  const date = new Date(
+    /^\d{4}-\d{2}-\d{2}$/.test(text) ? text + "T00:00:00+05:30" : text,
+  );
+  return Number.isNaN(date.getTime()) ? value : OCTA_DAY.format(date);
+}
+window.octaDay = octaDay;
 function octaGoCore(v, opts = {}) {
   if (octaLoading) return;
   if (!Object.hasOwn(VIEWMETA, v) || typeof RENDER[v] !== "function") return;
@@ -473,12 +521,11 @@ function octaGoCore(v, opts = {}) {
     rendered[v] = true;
   } else if (v === "settings") window.OCTA?.staffDirectory?.();
   const root = document.getElementById("view-" + v);
-  if (P.meta.unavailable && !root.querySelector(".octa-unavailable")) {
-    const note = document.createElement("p");
-    note.className = "octa-unavailable note";
-    note.textContent =
-      "Partial data: unavailable datasets and targets are not confirmed zero counts. " +
-      Object.keys(P.meta.unavailable).join(", ");
+  const missing = unavailableSentence(v);
+  if (missing && !root.querySelector(".octa-unavailable")) {
+    const note = document.createElement("div");
+    note.className = "octa-unavailable dq";
+    note.textContent = missing;
     root.prepend(note);
   }
   const gf = document.getElementById("gfilters");
@@ -630,6 +677,7 @@ if (typeof Chart !== "undefined") {
 
 /* Reference-only: exact stored units, not approved targets, eligibility or query windows. */
 function configurationReferences(units) {
+  if (window.OCTA_PROFILE?.admin !== true) return "";
   const rows = units.flatMap((u) => {
     const definition = P.scope.units.find((d) => d.name === u.name);
     const config = P.config.effective?.[definition?.unitId]?.["command-center"];
@@ -712,8 +760,12 @@ function renderCommand() {
   <div class="sec-title" style="margin-top:22px"><h2>Insights</h2><div class="rule"></div></div>
   <div id="cmd-insights"></div>
 
-  <div class="sec-title" style="margin-top:22px"><h2>Diagnostics</h2><div class="rule"></div><span class="note">rule families evaluated against approved targets only</span></div>
-  <div id="cmd-diag"></div>
+  ${
+    window.OCTA_PROFILE?.admin === true
+      ? `<div class="sec-title" style="margin-top:22px"><h2>Diagnostics</h2><div class="rule"></div><span class="note">rule families evaluated against approved targets only</span></div>
+  <div id="cmd-diag"></div>`
+      : ""
+  }
 
   <div class="sec-title" style="margin-top:22px"><h2>Compliance</h2><div class="rule"></div></div>
   <div id="cmd-compliance-visual">${diagPanel("compliance")}</div>
@@ -749,8 +801,8 @@ function problemDoctorsSection() {
   const data = P.units[ACTIVE_UNIT]?.problemDoctors;
   if (data?.status !== "available")
     return (
-      '<div class="note">Not available — ' +
-      octaText(data?.reason || "Source not available") +
+      '<div class="note">Not available' +
+      (data?.reason ? " — " + octaText(data.reason) : "") +
       "</div>"
     );
   if (!data.rows.length)
@@ -1416,7 +1468,7 @@ function buildInsightCharts() {
     ownerTag("pipeline") +
     "</div></div>" +
     '<div class="ins-sub">Pipeline as on ' +
-    P.meta.today +
+    octaDay(P.meta.today) +
     " · " +
     fmtIN(DB.pipeline.vol) +
     " leads</div>" +
@@ -1921,7 +1973,7 @@ function renderConversion() {
     <div class="tbl-actionbar conv-actionbar">
       <button class="mx-action" onclick="toggleConvCols()">⚙ Choose columns</button>
       <select class="gf-sel" id="conv-tpl-sel" onchange="applyConvTemplate(this.value)"><option value="">View: All columns</option></select>
-      <button class="mx-action lg" onclick="downloadConvReport()">⬇ Download unavailable</button>
+      <button class="mx-action lg" onclick="downloadConvReport()">⬇ Download Excel</button>
       <span class="note" style="margin-left:6px">click a column header to sort ▲▼</span>
       <div class="conv-col-panel" id="conv-col-panel" style="display:none">
         <div class="ccp-hd">Choose columns to display</div>
@@ -1938,8 +1990,7 @@ function renderConversion() {
 
     <div class="actions-block">
       <div class="sec-title" style="margin:0 0 10px"><h2 style="color:var(--red)">Insights & actionables</h2><div class="rule"></div></div>
-      <div class="queue">
-      </div>
+      <div class="queue"></div>
     </div>
 
   </div>
@@ -2621,7 +2672,7 @@ function fillConversionTable() {
 }
 function olderOpenCard(count) {
   return (
-    '<div class="ucard neutral"><div class="u-lbl">90+ days source-open</div><div class="u-val">' +
+    '<div class="ucard neutral"><div class="u-lbl">Open 90 days or more</div><div class="u-val">' +
     fmtIN(count) +
     '</div><div class="u-sub">Excluded from under-90 pipeline; not Lost</div><button type="button" class="mx-action" onclick="openOlderOpen()">View older open leads →</button></div>'
   );
@@ -2674,8 +2725,7 @@ function renderPipeline() {
 
   <div class="actions-block">
     <div class="sec-title" style="margin:0 0 10px"><h2 style="color:var(--red)">Insights & priority actions</h2><div class="rule"></div><span class="note">rule engine v${(window.OCTARules && OCTARules.version) || "unavailable"} · work top-down to maximise conversion</span></div>
-    <div class="queue">
-    </div>
+    <div class="queue"></div>
   </div>`;
   makeChart("ch-age", {
     type: "bar",
@@ -3646,7 +3696,7 @@ function sendLeads(kind) {
       " leads, " +
       ACTIVE_UNIT +
       ", as on " +
-      P.meta.today +
+      octaDay(P.meta.today) +
       ": " +
       fmtIN(count) +
       ". The full list follows the on-screen filters.",
@@ -3722,7 +3772,7 @@ function renderWorkNow() {
       : '<div class="note">No stale leads</div>');
   octaModal(
     "Work now — stale leads by SLM",
-    "Pipeline as on " + P.meta.today,
+    "Pipeline as on " + octaDay(P.meta.today),
     body,
   );
 }
@@ -4037,6 +4087,45 @@ function kpiStatusOf(curr, target, goodDir, bands = STATUS_BANDS) {
     att,
   };
 }
+/* Gap 13: ⓘ and status chips open the definition; runtime stops the card's own tap. */
+const CARD_OWNERS = [
+  [/^compliance/i, "capture"],
+  [/^advised %/i, "advisory"],
+  [/to ip/i, "conversion"],
+];
+function octaShowDefinition(part) {
+  const card =
+    part.closest(".kcard,.ucard,.ocard,tr,.ins-card") || part.parentElement;
+  const label = card
+    .querySelector(".k-lbl,.u-lbl,.oc-l,.ins-title,td")
+    ?.firstChild?.textContent?.trim();
+  const ownerKey = card.classList.contains("kcard")
+    ? CARD_OWNERS.find(([test]) => test.test(label || ""))?.[1]
+    : null;
+  const owner = ownerKey ? METRIC_OWNERS?.[ownerKey] : null;
+  const chip = part.classList.contains("k-status");
+  octaModal(
+    label || "Definition",
+    chip ? "Status" : "Definition",
+    '<p class="octa-def">' +
+      octaText(part.dataset.tip) +
+      "</p>" +
+      (card.classList.contains("kcard")
+        ? '<div class="octa-def-owner">Metric owner: <b>' +
+          octaText(owner?.role || "Not configured") +
+          "</b></div>"
+        : ""),
+  );
+}
+/* The mini graph opens the card's page in Trendline where that page has one. */
+function octaOpenTrend(part) {
+  const card = part.closest(".kcard");
+  const before = state.view;
+  card?.onclick?.();
+  if (state.view !== before && VIEWMETA[state.view]?.toggle) setMode("trend");
+}
+window.octaShowDefinition = octaShowDefinition;
+window.octaOpenTrend = octaOpenTrend;
 function statusLabelOf(k) {
   return (
     { off: "Off track", watch: "Watch", on: "On track" }[k] || "Not configured"
@@ -4044,7 +4133,7 @@ function statusLabelOf(k) {
 }
 function statusTipOf(key, curr, target, unit, att) {
   return att == null
-    ? "No approved target or status bands configured"
+    ? "No approved target is set for this metric yet, so it shows no status."
     : statusLabelOf(key) + ": " + curr + unit + " against " + target + unit;
 }
 // cfg: {label, value, series, unit, goodDir:'up'|'down', target, targetLabel, bestName, bestValue, status, accent, onclick}
@@ -4791,12 +4880,12 @@ function renderReports() {
     <label>Department</label><select id="rep-dept" onchange="fillReport()"><option value="">All departments</option></select>
     <label>Doctor</label><select id="rep-doctor" onchange="fillReport()"><option value="">All doctors</option></select>
     <label>Range</label><input type="date" class="pf-date" value="${octaText(gstate.dateFrom)}"><span style="color:var(--slate2)">–</span><input type="date" class="pf-date" value="${octaText(gstate.dateTo)}">
-    <button class="btn" style="margin-left:auto" onclick="exportReportXLS()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Download unavailable</button>
+    <button class="btn" style="margin-left:auto" onclick="exportReportXLS()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Download Excel</button>
   </div>
 
   <div class="report-toolbar">
     <button class="btn" onclick="toggleCustomReport()">＋ Create Custom Report</button>
-    <span class="note">pick columns for a matrix table, add an optional chart, view here &amp; downloads unavailable</span>
+    <span class="note">pick columns for a matrix table, add an optional chart, view here &amp; download</span>
   </div>
   <div class="custom-builder" id="custom-builder" style="display:none">
     <div class="cb-hd">Custom Report Builder</div>
@@ -4812,7 +4901,7 @@ function renderReports() {
     </div>
   </div>
   <div id="custom-report" style="display:none">
-    <div class="sec-title" style="margin-top:20px"><h2>Custom Report</h2><div class="rule"></div><button class="mx-action lg" onclick="downloadCustomReport()">Download unavailable</button><button class="mx-action lg" onclick="downloadCustomPDF()">PDF unavailable</button><button class="mx-action" onclick="closeCustomReport()">✕ Close</button></div>
+    <div class="sec-title" style="margin-top:20px"><h2>Custom Report</h2><div class="rule"></div><button class="mx-action lg" onclick="downloadCustomReport()">Download Excel</button><button class="mx-action lg" onclick="downloadCustomPDF()">Download PDF</button><button class="mx-action" onclick="closeCustomReport()">✕ Close</button></div>
     <div id="custom-chart-wrap" style="display:none;margin-bottom:14px"><div class="chart-box tall" style="max-width:860px"><canvas id="custom-chart"></canvas></div></div>
     <div class="tbl-wrap" style="overflow:auto;max-height:560px"><table id="tbl-custom" class="mom-tbl"><thead><tr id="custom-head"></tr></thead><tbody id="custom-body"></tbody></table></div>
   </div>
@@ -4831,7 +4920,7 @@ function renderReports() {
   </tr></thead><tbody></tbody></table></div>
 
   <div class="sec-title" style="margin-top:26px"><h2>MOM Detailed Report</h2><div class="rule"></div><span class="note">month-on-month advised→admitted by doctor · selected reporting window</span></div>
-  <div class="tbl-actionbar"><button class="mx-action lg" onclick="exportMomXLS()">⬇ Download unavailable</button><span class="note" style="margin-left:12px">${MOM_DATA.length} rows · all columns from source tracker</span></div>
+  <div class="tbl-actionbar"><button class="mx-action lg" onclick="exportMomXLS()">⬇ Download Excel</button><span class="note" style="margin-left:12px">${MOM_DATA.length} rows · all columns from source tracker</span></div>
   <div class="tbl-wrap" style="overflow:auto;max-height:680px;border-radius:12px;padding:0"><table id="tbl-mom" class="mom-tbl"><thead><tr>${MOM_HEADERS.map((h, i) => "<th" + (i < 2 ? ' class="mom-sticky"' : "") + ">" + h + "</th>").join("")}</tr></thead><tbody>${momRowsHTML()}</tbody></table></div>`;
   const rd = document.getElementById("rep-dept");
   [...new Set(REPORT_DATA.map((r) => r[0]))].sort().forEach((x) => {
@@ -6023,7 +6112,7 @@ async function loadChangeLog() {
           .map(
             (e) =>
               '<tr><td style="text-align:left">' +
-              octaText(e.at) +
+              octaText(octaDay(e.at)) +
               '</td><td style="text-align:left">' +
               octaText(e.actor) +
               '</td><td style="text-align:left">' +
@@ -8886,7 +8975,7 @@ function focusBody() {
 }
 function focusSection() {
   if (P.config.targetApproved !== true || P.meta.unavailable?.focus)
-    return "<div class=note>Focus priorities unavailable — approved targets and source required</div>";
+    return "<div class=note>Not available yet</div>";
   const tabs = [
     ["compliance", "Compliance"],
     ["admission", "Admission"],
@@ -9085,10 +9174,10 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   if (stamp) {
     const leads = P.meta.leadSource;
     stamp.textContent = [
-      "As of " + P.meta.asOf,
+      "Snapshot · " + octaDay(P.meta.asOf),
       leads && leads.kind === "summary"
         ? "Lead figures refreshed " +
-          (leads.refreshedAt || "at an unknown time") +
+          (octaDay(leads.refreshedAt) || "at an unknown time") +
           (leads.stale ? " (refresh overdue)" : "")
         : "",
       ...(P.meta.notes || []),
@@ -9207,6 +9296,15 @@ function go(view, options) {
     root.querySelectorAll(".kcard.neutral").forEach((el) => {
       el.style.borderColor = "var(--line)";
     });
+    // A missing figure reads as a calm note, never as a headline number.
+    root
+      .querySelectorAll(".u-val,.k-val,.oc-v,.mk .v,.bic-val,.bic-avg,.pl-big")
+      .forEach((el) =>
+        el.classList.toggle(
+          "octa-na",
+          el.textContent.trim() === "Not available",
+        ),
+      );
   }
   return result;
 }

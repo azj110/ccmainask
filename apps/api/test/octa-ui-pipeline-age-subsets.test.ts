@@ -94,7 +94,12 @@ class Element {
   }
   addEventListener() {}
   removeEventListener() {}
-  showModal() {}
+  showModal() {
+    // The fake user always cancels the download confirmation.
+    if (this.id === "octa-confirm")
+      this.querySelectorAll("button").find((b) => b.textContent === "Cancel")!
+        .onclick!();
+  }
   close() {
     this.remove();
   }

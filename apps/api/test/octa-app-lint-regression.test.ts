@@ -82,5 +82,5 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   }
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("08655874f4f03ebb851decb741caf8dd420773012ffb0edb1b19449878c48ab1");
+  ).toBe("40e81046a17d3496d18c2c9857734e04c47cd8f45f2341b99d7fd2863f297f01");
 });

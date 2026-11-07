@@ -253,7 +253,7 @@ it.each([17, 0, null])(
   async (count) => {
     const { context, document, calls } = await boot(count);
     const html = document.getElementById("view-pipeline")!.innerHTML;
-    expect(html).toContain("90+ days source-open");
+    expect(html).toContain("Open 90 days or more");
     expect(html).toContain(
       `<div class="u-val">${count ?? "Not available"}</div>`,
     );
@@ -316,7 +316,7 @@ it.each([17, 0, null])(
     runInContext("renderCommand(); renderGroup();", context);
     for (const view of ["command", "group"]) {
       const html = document.getElementById("view-" + view)!.innerHTML;
-      expect(html).toContain("90+ days source-open");
+      expect(html).toContain("Open 90 days or more");
       const total =
         view === "group" && count != null
           ? runInContext("buildGroup().length", context) * count
@@ -333,14 +333,14 @@ it.each([17, 0, null])(
     const { context, document, calls } = await boot(count, "doctor");
     await context.go("doctor");
     const view = document.getElementById("view-doctor")!;
-    expect(view.textContent).toContain("90+ days source-open");
+    expect(view.textContent).toContain("Open 90 days or more");
     expect(view.textContent).not.toContain("[object Object]");
     expect(view.textContent).toContain("Open pipeline, as on today");
     expect(view.textContent).not.toMatch(/\bD\d+\b/);
     const card = view
-      .querySelectorAll(".ucard")
-      .find((c) => c.textContent.includes("90+ days source-open"))!;
-    expect(card.textContent).toContain(String(count ?? "Source not available"));
+      .querySelectorAll(".doc-tile")
+      .find((c) => c.textContent.includes("Open 90 days or more"))!;
+    expect(card.textContent).toContain(String(count ?? "Not available"));
     await card.querySelector("button")!.onclick!();
     expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/olderOpen");
     expect(calls.at(-1)!.searchParams.get("unit")).toBeTruthy();
@@ -381,7 +381,7 @@ it("never broadens a selected-doctor card into an unfiltered admin drill", async
   const { context, document } = await boot();
   await context.go("doctor", { name: "Synthetic Doctor" });
   expect(document.getElementById("view-doctor")!.textContent).toContain(
-    "90+ days source-open",
+    "Open 90 days or more",
   );
   expect(
     document.getElementById("view-doctor")!.querySelectorAll("button"),
@@ -426,7 +426,8 @@ it("shows the partial drill reason alongside available rows", async () => {
   const { context, document } = await boot();
   await context.openOlderOpen();
   const text = document.getElementById("octa-dialog")!.textContent;
-  expect(text).toContain("Partial data: Unmapped patient fields <synthetic>");
+  expect(text).toContain("Some patient details are not available");
+  expect(text).not.toContain("Unmapped patient fields");
   expect(text).toContain("90");
 });
 it("sets the doctor heading and refreshes the selected filter dates", async () => {

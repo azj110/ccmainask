@@ -326,7 +326,13 @@ class Element {
   }
   addEventListener() {}
   removeEventListener() {}
-  showModal() {}
+  showModal() {
+    if (this.id !== "octa-confirm") return;
+    const yes = this.document.answerConfirm?.(this.textContent);
+    this.querySelectorAll("button").find(
+      (b) => b.textContent === (yes ? "Download" : "Cancel"),
+    )!.onclick!();
+  }
   click() {
     this.document.downloads.push(this);
   }
@@ -365,6 +371,7 @@ class MiniDocument {
   head = this.body;
   documentElement = this.body;
   loadScript?: (element: Element) => void;
+  answerConfirm?: (text: string) => boolean;
   listeners = new Map<string, (() => void)[]>();
   createElement(tag: string) {
     return new Element(tag.toUpperCase(), this);
@@ -484,6 +491,7 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
     },
   });
   context.window = context;
+  document.answerConfirm = (text) => context.confirm(text);
   document.loadScript = (node) => {
     try {
       expect(node.src).toBe("/uat/octa/octa-app.js");
@@ -518,7 +526,7 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
       expect(
         document.body
           .querySelectorAll("button")
-          .some((b) => b.textContent === "Sign out"),
+          .some((b) => b.textContent === "Log out"),
       ).toBe(true);
     },
     { timeout: 3000, interval: 10 },
@@ -979,13 +987,12 @@ it.each([
     expect(ui.calls.at(-1)!.status).toBe(200);
     expect(ui.blobs).toHaveLength(1);
     expect(ui.blobs[0]!.type).toContain("spreadsheetml");
-    for (const text of [ui.confirmations[0], ui.page.textContent]) {
-      expect(text).toContain("single-query-source-snapshot-unverified");
-      expect(text).toContain(
-        "Snapshot isolation and source feed completeness are not verified",
-      );
-      expect(text).not.toContain("Source-offset pagination");
-    }
+    // V13: the confirmation is plain words; the audit keeps the exact label.
+    const asked = ui.confirmations[0]!;
+    expect(asked).toContain("Records may change while the file is prepared");
+    expect(asked).toContain("recorded in the audit log");
+    expect(asked).not.toContain("single-query-source-snapshot-unverified");
+    expect(asked).not.toContain("Source-offset pagination");
     expect(source.drill).toHaveBeenCalledTimes(1);
     const [sql, params] = source.drill.mock.calls[0];
     expect(sql).toMatch(/^SELECT /);
@@ -1076,7 +1083,7 @@ it("shows partial metadata before download and supports cancel", async () => {
     reason: "Synthetic partial reason",
   });
   const confirm = vi.fn((text: string) => {
-    expect(text).toContain("Partial data:");
+    expect(text).toContain("Some details are not available");
     expect(ui.blobs).toHaveLength(0);
     return false;
   });
@@ -1086,7 +1093,6 @@ it("shows partial metadata before download and supports cancel", async () => {
     expect(ui.calls.at(-1)!.status).toBe(200);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(ui.page.textContent).toContain("Partial data:");
     expect(ui.blobs).toHaveLength(0);
     expect(ui.document.downloads).toHaveLength(0);
   } finally {
@@ -1280,6 +1286,9 @@ it("fails closed on absent consistency metadata and displays a supplied partial 
   };
   await ui.context.downloadPipeUhid();
   expect(ui.confirmations.at(-1)).toContain(
+    "Some details are not available in this file.",
+  );
+  expect(ui.confirmations.at(-1)).not.toContain(
     "Synthetic field mapping unavailable",
   );
   expect(ui.blobs).toHaveLength(1);
@@ -1381,8 +1390,8 @@ it("does not broaden named subset modals or lost selections", async () => {
   for (const key of ["capnotbilled", "billednotcap"]) {
     await ui.context.openModal(key);
     const d = ui.document.getElementById("octa-dialog")!;
-    expect(d.textContent).toContain("not validated");
-    expect(d.textContent).not.toContain("rows loaded");
+    expect(d.textContent).toContain("Not available yet");
+    expect(d.textContent).not.toContain("not validated");
     expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/recon");
   }
   // No list exists for these: an explicit state, and no request at all.
@@ -1390,7 +1399,7 @@ it("does not broaden named subset modals or lost selections", async () => {
   for (const key of ["leadsource", "oppleak", "unknown"]) {
     await ui.context.openModal(key);
     expect(ui.document.getElementById("octa-dialog")!.textContent).toContain(
-      "Source not available",
+      "Not available yet",
     );
   }
   expect(ui.calls).toHaveLength(requests);
@@ -1484,10 +1493,10 @@ it("accepts server consistency labels without asserting snapshot proof", async (
   };
   await ui.context.downloadPipeUhid();
   expect(ui.blobs).toHaveLength(1);
-  expect(ui.confirmations[0]).toContain("source-single-result");
-  expect(ui.confirmations[0]).toContain("Synthetic unavailable fields");
-  expect(ui.confirmations[0]).toContain("not verified");
-  expect(ui.confirmations[0]).toContain("report dates are not applied");
+  expect(ui.confirmations[0]).not.toContain("source-single-result");
+  expect(ui.confirmations[0]).not.toContain("Synthetic unavailable fields");
+  expect(ui.confirmations[0]).toContain("Some details are not available");
+  expect(ui.confirmations[0]).toContain("The date filter does not change it");
 });
 
 it("never clears the global payor with empty legacy lost filters", async () => {

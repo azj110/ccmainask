@@ -68,7 +68,17 @@ class Element {
   }
   setAttribute() {}
   addEventListener() {}
-  showModal() {}
+  showModal() {
+    if ((this as { id?: string }).id !== "octa-confirm") return;
+    const press = (node: Element): boolean => {
+      if (node.textContent === "Download") {
+        void node.onclick?.();
+        return true;
+      }
+      return node.children.some(press);
+    };
+    press(this as unknown as Element);
+  }
   close() {
     this.remove();
   }

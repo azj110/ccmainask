@@ -52,7 +52,14 @@ function harness(role = "unit-head", exportAndEmail = true) {
       setAttribute() {},
       addEventListener() {},
       removeEventListener() {},
-      showModal() {},
+      showModal() {
+        if (this.id !== "octa-confirm") return;
+        const press = (node: El): boolean =>
+          node.textContent === "Download"
+            ? (node.onclick?.(), true)
+            : node.children.some(press);
+        press(this);
+      },
       close() {},
       remove() {},
       click() {},

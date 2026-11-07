@@ -4,7 +4,7 @@ import { approve, bootApp } from "./octa-interactions-harness.js";
 describe("Command Center sections (PRD D.1)", () => {
   it("emits every section in PRD order", () => {
     const { run, node } = bootApp();
-    run("renderCommand()");
+    run("window.OCTA_PROFILE = { admin: true }; renderCommand()");
     const html = node("view-command").innerHTML as string;
     const at = [
       'class="kgrid kgrid-4"',
@@ -55,11 +55,38 @@ describe("Command Center sections (PRD D.1)", () => {
     );
   });
 
+  it("names missing sections in plain words, only on their own page", () => {
+    const { run } = bootApp((p) => {
+      p.meta.unavailable = { focus: {}, config: {}, opp: {}, slmConverted: {} };
+    });
+    const command = run("unavailableSentence('command')") as string;
+    expect(command).toContain("Top specialties to focus on");
+    expect(command).not.toMatch(/focus,|config|opp|slmConverted/);
+    expect(run("unavailableSentence('reports')")).toBe("");
+  });
+
+  it("writes dates the v21 way, in hospital time", () => {
+    const { run } = bootApp();
+    expect(run("octaDay('2026-07-04')")).toBe("Sat, 4 Jul 2026");
+    expect(run("octaDay('2026-11-01T20:00:00Z')")).toBe("Mon, 2 Nov 2026");
+    expect(run("octaDay('not a date')")).toBe("not a date");
+  });
+
+  it("keeps config keys and provenance from every role but Admin", () => {
+    const { run, node } = bootApp((p) =>
+      approve(p, { COMPLIANCE_TARGET: 0.95 }),
+    );
+    run("window.OCTA_PROFILE = { admin: false }; renderCommand()");
+    const html = node("view-command").innerHTML as string;
+    expect(html).not.toContain('id="cmd-diag"');
+    expect(html).not.toContain("Configuration provenance");
+  });
+
   it("lists every rule family's state in the diagnostic panel", () => {
     const { run, node } = bootApp((p) =>
       approve(p, { COMPLIANCE_TARGET: 0.95 }),
     );
-    run("renderCommand()");
+    run("window.OCTA_PROFILE = { admin: true }; renderCommand()");
     const diag = node("cmd-diag").innerHTML as string;
     expect(diag).toContain("Prescription capture compliance");
     expect(diag).toMatch(/Target not configured/);
