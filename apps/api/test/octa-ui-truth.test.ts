@@ -255,7 +255,9 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     run("VIEWMETA.pipeline.w=pipelineAsOn(); selectView('pipeline')");
     expect(dateControl.style.display).toBe("none");
     expect(node("dp-panel").style.display).toBe("none");
-    expect(node("window-label").innerHTML).toBe("Pipeline as on 2 Nov 2026");
+    expect(node("window-label").innerHTML).toBe(
+      "Pipeline as on Mon, 2 Nov 2026",
+    );
     run("selectView('conversion')");
     expect(dateControl.style.display).toBe("");
   });
@@ -264,7 +266,7 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     const { node, run } = boot();
     run("renderPipeline()");
     expect(node("view-pipeline").innerHTML).toContain(
-      "Pipeline as on 2 Nov 2026 · since inception",
+      "Pipeline as on Mon, 2 Nov 2026 · since inception",
     );
   });
 

@@ -298,7 +298,7 @@ test("v21 is the default page at /uat/ through the real REST adapter and auth", 
     await form.getByRole("button", { name: "Sign in" }).click();
     return (await response).status();
   };
-  const dashboard = page.getByRole("button", { name: "Sign out" });
+  const dashboard = page.locator(".octa-user .ou-btn");
 
   // First visit: v21 markup and its login form, never the React root.
   const first = await page.goto(`${origin}/uat/`);
@@ -346,6 +346,7 @@ test("v21 is the default page at /uat/ through the real REST adapter and auth", 
   expect(await signIn("fixture-admin", passphrase)).toBe(200);
   await expect(dashboard).toBeVisible({ timeout: 60_000 });
   await dashboard.click();
+  await page.getByRole("button", { name: "Log out" }).click();
   await expect(form).toBeVisible();
   await page.reload();
   await expect(form).toBeVisible();

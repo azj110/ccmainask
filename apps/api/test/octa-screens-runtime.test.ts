@@ -267,7 +267,7 @@ describe("role landing (item 1)", () => {
     });
     expect(ui.rendered[0]).toMatchObject({ view, persona });
   });
-  it("gives leadership no tab row but keeps Reports, which has no drill route yet", async () => {
+  it("gives leadership no tab row; Reports moves to the user menu", async () => {
     const ui = await boot({
       role: "cxo",
       pages: ["command-center", "compliance", "reports", "doctor"],
@@ -275,7 +275,7 @@ describe("role landing (item 1)", () => {
       tabRow: false,
     });
     const visible = ui.nav.filter((b) => !b.hidden).map((b) => b.dataset.view);
-    expect(visible).toEqual(["reports"]);
+    expect(visible).toEqual([]);
   });
   it("keeps the operational row and compliance landing", async () => {
     const ui = await boot({
@@ -574,13 +574,13 @@ describe("modal drills (item 6)", () => {
     expect(lastDrill(ui.calls)).toContain("ageSubset=stale");
   });
   it.each(["leadsource", "oppleak", "not-a-modal"])(
-    "%s says Source not available without any request",
+    "%s says Not available yet without any request",
     async (key) => {
       const ui = await start();
       const before = ui.calls.length;
       await (ui.context.openModal as (k: string) => Promise<void>)(key);
       expect(ui.calls).toHaveLength(before);
-      expect(allText(ui.body)).toContain("Source not available");
+      expect(allText(ui.body)).toContain("Not available yet");
     },
   );
   it("opens a drill across the whole scope without naming a unit", async () => {
@@ -592,7 +592,7 @@ describe("modal drills (item 6)", () => {
     await (ui.context.openModal as (k: string) => Promise<void>)("pipefull");
     expect(lastDrill(ui.calls)).not.toContain("unit=");
   });
-  it("shows a missing patient field as Source not available, never a blank or zero", async () => {
+  it("shows a missing patient field as Not available, never a blank or zero", async () => {
     const ui = await boot({
       role: "unit-head",
       pages: ["pipeline"],
@@ -618,7 +618,7 @@ describe("modal drills (item 6)", () => {
     await (ui.context.openModal as (k: string) => Promise<void>)("pipefull");
     const text = allText(ui.body);
     expect(text).toContain("SYNTHETIC-1");
-    expect(text).toContain("Source not available");
+    expect(text).toContain("Not available");
     expect(text).toContain("Remarks");
   });
 });
@@ -684,8 +684,9 @@ describe("Doctor page (item 6)", () => {
     const text = await open();
     expect(text).toContain("12.5%");
     expect(text).toContain("0.0%");
-    expect(text).toContain("Source not available");
-    expect(text).toContain("No billing feed");
+    expect(text).toContain("Not available");
+    // Server reasons name source mappings: not for hospital users.
+    expect(text).not.toContain("No billing feed");
   });
   it("hides PET when the server omits it for that unit", async () => {
     expect(await open()).not.toContain("to PET");
