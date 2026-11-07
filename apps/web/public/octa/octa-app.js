@@ -6615,7 +6615,7 @@ async function saveServiceWindows() {
   }
 }
 
-/* ---- Exception management: per-KPI configuration reference, not an active alert service ---- */
+/* ---- Exception management: each rule alerts.ts runs, its owner and the movement settings ---- */
 const EXC_KPIS = [
   {
     key: "compliance",
