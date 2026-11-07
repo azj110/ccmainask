@@ -185,7 +185,7 @@ describe("U13 availability", () => {
   it("is unavailable when the matrix is missing, as on OP base today", () => {
     const u13 = read(result(null, "unsupported"), [config(0.8)]);
     expect(u13).toMatchObject({ status: "source_unavailable", rows: [] });
-    expect(u13.reason).toBe("Source not available");
+    expect(u13.reason).toBe("Not available");
   });
   it("ranks within a unit, never across All units", () => {
     const two = { ...filter, unitKeys: ["hitech", "nampally"] };

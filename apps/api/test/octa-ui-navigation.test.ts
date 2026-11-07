@@ -62,7 +62,7 @@ it("date preset and comparison override one another; reversed range is disabled 
   run("setSeg('period','YoY',{parentElement:{querySelectorAll:()=>[]}})");
   expect(run("[gstate.dateFrom,gstate.dateTo]")).toEqual([
     "2026-01-01",
-    "2026-12-31",
+    "2026-11-02",
   ]);
   node("date-from").value = "2026-10-01";
   node("date-to").value = "2026-10-30";
@@ -301,10 +301,10 @@ it("league unit and matrix Compliance drill return to their exact parent", async
   await run("drillUnitMetric('Unit A','compliance')");
   expect(run("[state.view,NAV_STACK.length,NAV_STACK[0].v]")).toEqual([
     "compliance",
-    2,
+    1,
     "cluster",
   ]);
-  await run("goBack()");
+  // v21: one Back returns to the matrix, not through the unit's Command Center.
   await run("goBack()");
   expect(run("state.view")).toBe("cluster");
 });

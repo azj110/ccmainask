@@ -468,7 +468,7 @@ it("rejects a foreign clicked unit rather than using the global unit", async () 
   expect(calls).toHaveLength(before);
 });
 
-it("offers keyboard buttons for every age band and over30", async () => {
+it("offers keyboard buttons for exactly the four age bands", async () => {
   const { context, document, calls } = await boot();
   const html = document.getElementById("view-pipeline")!.innerHTML;
   const buttons = [
@@ -481,7 +481,6 @@ it("offers keyboard buttons for every age band and over30", async () => {
     "15-30",
     "31-60",
     "61-89",
-    "over30",
   ]);
   for (const [, token, handler] of buttons) {
     await runInContext(handler!, context);

@@ -169,8 +169,25 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
   return { key: "scope", label: "Scope", metrics, facts };
 }
 
+/**
+ * FILL WHEN THE SOURCE ARRIVES: Performance Matrix Budget, YTD and Landing (no source yet, 2026-11-07).
+ * Return, by unit or scope name ("Group" or a cluster), then matrix key, then Base ("op", "adv"), fractions:
+ * { budgetMtd, budgetYtd, actualYtd, landing }. Anything left out renders "Not available" and Shortfall
+ * follows from what is present. The screen reads this and nothing else, so no UI change is needed.
+ */
+type MatrixPlanRow = {
+  budgetMtd?: number;
+  budgetYtd?: number;
+  actualYtd?: number;
+  landing?: number;
+};
+const matrixPlan = (): Record<
+  string,
+  Record<string, Record<string, MatrixPlanRow>>
+> => ({});
+
 export const ALL_UNITS = "All units";
-const NOT_AVAILABLE = "Source not available";
+const NOT_AVAILABLE = "Not available";
 type Card = {
   key: string;
   label: (op: boolean) => string;
@@ -230,7 +247,7 @@ type DoctorInput = {
   advised: number | null;
   admitted: number | null;
 };
-const SOURCE_NOT_AVAILABLE = "Source not available";
+const SOURCE_NOT_AVAILABLE = "Not available";
 /**
  * U13 Top 5 Problem Doctors (owner decision 2026-11-06):
  * shortfall = max(0, advised x target - admitted from advised), target as a fraction.
@@ -443,14 +460,14 @@ export function buildPayload(
         ["Prescription Capture Compliance", kpiSeries.compliance!, "pct"],
         ["Advised To IP Conversion", history.convPct, "pct"],
         [
+          "OP To IP Conversion % (with ER)",
+          null,
+          "Not available: ER admissions are not split by month yet",
+        ],
+        [
           "OP To IP Conversion % (w/o ER)",
           filter.base === "op" ? kpiSeries.opip! : null,
           "Not available on Advised base: switch Base to OP",
-        ],
-        [
-          "OP To IP Conversion % (with ER)",
-          null,
-          "Not available: ER admissions have no validated monthly OP to IP series",
         ],
       ],
       ...Object.fromEntries(
@@ -858,6 +875,9 @@ export function buildPayload(
       },
       staleLeads: [],
       problemDoctors: problemDoctors(u, keys),
+      // D-26: the league ranks on OP to IP under either Base; U1 reads Advised to IP on the Advised base.
+      leagueOpip:
+        filter.base === "op" ? val(u, "U1") : pct(n("hisAdm"), n("headlineBilled")),
     };
   };
   const units = Object.fromEntries([
@@ -1048,6 +1068,8 @@ export function buildPayload(
       slm: {
         window: window.label,
         cards: {
+          // Workload carried, as on today (D-25).
+          slmRatio: val(home, "U6"),
           captured: get("captured"),
           capPct: val(home, "U4"),
           advised: get("advised"),
@@ -1291,6 +1313,7 @@ export function buildPayload(
       },
       diagCfg: {},
       matrixBudgets: {},
+      matrixPlan: matrixPlan(),
       admPctTarget: null,
       revTargetMult: null,
     },

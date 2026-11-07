@@ -67,11 +67,11 @@ describe("U13 Top 5 Problem Doctors (owner decision 2026-11-06)", () => {
       /Not available.*No approved Advised to IP target/,
     );
   });
-  it("says Source not available for a doctor with a missing input", () => {
+  it("says Not available for a doctor with a missing input", () => {
     const { run } = bootApp(
       served([row({ advised: null, rate: null, shortfall: null, rank: null })]),
     );
-    expect(run("problemDoctorsSection()")).toContain("Source not available");
+    expect(run("problemDoctorsSection()")).toContain("Not available");
   });
   it.each([
     ["neutral", "neutral"],
@@ -93,7 +93,7 @@ describe("Illustrative targets (D-31)", () => {
     const { run } = bootApp();
     const html = run(`BASIS='${basis}';
       kpiCard({label:'x',unit:'%',key:'${key}',series:[],currentValue:50,previousValue:40,goodDir:'up',targetApproved:false,target:null,illustrative:illustrativeTarget('${key}')})`);
-    expect(html).toContain("Illustrative");
+    expect(html).toContain("Benchmark");
     expect(html).toContain(text);
     expect(html).toMatch(/neutral/);
     expect(html).not.toMatch(/k-status[^"]*(red|amber|green)/);
@@ -350,7 +350,7 @@ describe("Conversion tabs and charts", () => {
     run("renderSvcOther('CT')");
     expect(node("svc-other").innerHTML).toContain("25.0%");
     run("renderSvcOther('USG')");
-    expect(node("svc-other").innerHTML).toMatch(/Source not available/);
+    expect(node("svc-other").innerHTML).toMatch(/Not available/);
   });
 
   it("makes bar and doughnut charts drillable, and trend points read in place", () => {
@@ -553,14 +553,34 @@ describe("Settings", () => {
     );
   });
 
-  it("alert test reports either direction against current data, and sends nothing", () => {
+  it("alert test reports the movement rule per unit, caps the range at 100%, and sends nothing", async () => {
     const compose = vi.fn();
-    const { run } = bootApp(undefined, { compose });
-    expect(run("alertWouldFire({dir:'below',thr:90},80)")).toBe(true);
-    expect(run("alertWouldFire({dir:'above',thr:90},95)")).toBe(true);
-    expect(run("alertWouldFire({dir:'above',thr:90},80)")).toBe(false);
-    expect(run("alertWouldFire({dir:'below',thr:90},null)")).toBe(null);
+    const request = vi.fn(async () => ({
+      units: [
+        { label: "Hitech City", outcome: "unusual", line: "Advised to IP rose 6 points: 99% at Hitech City (range 92% to 104.5%)." },
+        { label: "Raipur", outcome: "not-compared", line: "not compared: insufficient history for trend, 5 of 12 complete weeks usable." },
+      ],
+    }));
+    const { run, node } = bootApp(undefined, { compose, request });
+    node("exc-test-advip");
+    await run("octaTestAlert('advip')");
+    const html = node("exc-test-advip").innerHTML as string;
+    expect(html).toContain("Would fire");
+    expect(html).toContain("range 92% to 100%");
+    expect(html).toContain("insufficient history for trend, 5 of 12 complete weeks usable");
+    expect(request).toHaveBeenCalledWith("/api/octa/alerts/preview?rule=advip");
     expect(compose).not.toHaveBeenCalled();
+  });
+
+  it("alert test says so plainly when the server read is not there", async () => {
+    const { run, node } = bootApp(undefined, {
+      request: async () => {
+        throw new Error("404");
+      },
+    });
+    node("exc-test-compliance");
+    await run("octaTestAlert('compliance')");
+    expect(node("exc-test-compliance").innerHTML).toMatch(/Test not available yet/);
   });
 
   it("Add user posts role, unit and page ticks with a long password", async () => {

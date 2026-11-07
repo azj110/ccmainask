@@ -423,7 +423,7 @@ describe("load order and degraded boot (items 8, 9)", () => {
     });
     await vi.waitFor(() =>
       expect(ui.page.children[0]!.textContent).toContain(
-        "Trend history: source not available",
+        "Trend history: not available",
       ),
     );
     const now = cards(ui);
@@ -525,10 +525,10 @@ describe("load order and degraded boot (items 8, 9)", () => {
     });
     await vi.waitFor(() =>
       expect(ui.page.children[0]!.textContent).toContain(
-        "Lab figures: source not available",
+        "Lab figures: not available",
       ),
     );
-    expect(cards(ui).ct!.reason).toBe("Source not available");
+    expect(cards(ui).ct!.reason).toBe("Not available");
     expect(cards(ui).compliance!.currentValue).toBe(55);
   });
   it("ignores an answer that says its source was unavailable", async () => {
@@ -580,7 +580,7 @@ describe("load order and degraded boot (items 8, 9)", () => {
             : undefined,
     });
     expect(ui.rendered[0]).toMatchObject({ view: "settings", detail: "shell" });
-    expect(ui.page.children[0]!.textContent).toContain("Source not available");
+    expect(ui.page.children[0]!.textContent).toContain("Not available");
     expect(ui.page.children[0]!.children[0]!.textContent).toBe("Retry");
     expect(ui.go.mock.calls.map((c) => c[0])).toContain("settings");
   });
@@ -707,7 +707,7 @@ describe("load order and degraded boot (items 8, 9)", () => {
     go("compliance");
     await vi.waitFor(() =>
       expect(ui.page.children[0]!.textContent).toContain(
-        "compliance tables: source not available",
+        "compliance tables: not available",
       ),
     );
     const button = ui.page.children[0]!.children[0]!;

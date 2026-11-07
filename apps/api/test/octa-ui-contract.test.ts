@@ -840,7 +840,7 @@ it("keeps missing conversion and unavailable datasets visible rather than zero",
     context,
   );
   expect(document.getElementById("view-conversion")!.textContent).toMatch(
-    /unavailable/i,
+    /Not available/,
   );
 });
 
