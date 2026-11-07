@@ -47,6 +47,9 @@ export function metricFixture(today?: string) {
       ? null
       : String(value).search(new RegExp(String(pattern))) + 1,
   );
+  db.function("to_char", (value, format) =>
+    value === null || format === null ? null : String(value).slice(0, 10),
+  );
   db.function("initcap", (value) =>
     value === null
       ? null
@@ -143,4 +146,32 @@ export function statementGrid(sql: string, params: unknown[]) {
     to: String(params[Number(m[3]) - 1]),
   }));
   return { unitKeys, windows };
+}
+
+/**
+ * Answers the billing dates statement as if the feed covered every date, and passes the rest on, so a
+ * test about a formula is not also a test about billing coverage (see octa-truth-fixes for those).
+ */
+export function coveredBilling(source: AggregateSource): AggregateSource {
+  return async (sql, params) => {
+    if (!sql.includes("first_billing")) return source(sql, params);
+    const dates = {
+      first_billing: "2000-01-01",
+      last_billing: "2099-12-31",
+      ...(sql.includes("pet_first")
+        ? {
+            pet_first: "2000-01-01",
+            ct_first: "2000-01-01",
+            mri_first: "2000-01-01",
+            pharmacy_first: "2000-01-01",
+            lab_first: "2000-01-01",
+          }
+        : {}),
+    };
+    return statementGrid(sql, params).unitKeys.map((unit_key) => ({
+      unit_key,
+      own: 1,
+      ...dates,
+    }));
+  };
 }

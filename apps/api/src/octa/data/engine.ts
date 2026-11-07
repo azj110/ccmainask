@@ -1,4 +1,5 @@
 import {
+  capturedFeedStart,
   capturedImport,
   COMPANY_TYPE,
   docConflictsSql,
@@ -51,11 +52,19 @@ export type MetricValue = {
   numerator?: number;
   denominator?: number;
 };
+/** What the billing feed holds for a unit. Dates are text, so no clock zone can shift them. */
+export type BillingCoverage = {
+  /** read: the dates below are known. none: the unit has no billing feed. failed: the read failed. */
+  state: "read" | "none" | "failed";
+  first: string | null;
+  last: string | null;
+};
 export type MetricsUnit = {
   key: string;
   label: string;
   metrics: Record<string, MetricValue>;
   facts: Record<string, number | null>;
+  billing?: BillingCoverage;
 };
 export type MetricsPeriod = { from: string; to: string; units: MetricsUnit[] };
 export type MetricsResult = {
@@ -63,6 +72,8 @@ export type MetricsResult = {
   generatedAt: string;
   /** Set by loadMetrics; absent when an injected source answers. */
   leadSource?: LeadSource;
+  /** Statements that failed on this read. A later part must not overwrite good figures with their blanks. */
+  failed?: string[];
   periods?: {
     months: MetricsPeriod[];
     previous: Record<"MoM" | "QoQ" | "YoY", MetricsPeriod>;
@@ -319,8 +330,15 @@ const SERVICES = [
  * view at most once. leadsSql pre-aggregates that one scan to the grain every lead metric can be
  * rolled up from, instead of scanning again for lost reasons, the matrix and the pipeline.
  */
-type QueryKind = "labels" | "visits" | "leads" | "headline" | "service";
-type Period = { from: string; to: string };
+type QueryKind =
+  | "labels"
+  | "visits"
+  | "leads"
+  | "headline"
+  | "service"
+  | "coverage"
+  | "capture";
+type Period = { from: string; to: string; skip?: boolean };
 type Statement = { sql: string; values: unknown[] };
 type Source = {
   op: string;
@@ -368,17 +386,22 @@ class StatementContext {
     return `scope AS (${rows.join(" UNION ALL ")})`;
   }
   windows(): string {
+    // A skipped window keeps its position, so results still line up with the list of windows.
     return `windows AS (${this.periods
-      .map(
-        (p, i) =>
-          `SELECT ${i}::integer period_id,${this.bind(p.from)}::date f,${this.bind(p.to)}::date t`,
+      .flatMap((p, i) =>
+        p.skip
+          ? []
+          : [
+              `SELECT ${i}::integer period_id,${this.bind(p.from)}::date f,${this.bind(p.to)}::date t`,
+            ],
       )
       .join(" UNION ALL ")})`;
   }
   /** Constant range over all windows, so zone maps can skip blocks before the windows join. */
   bounds(): { lo: string; hi: string } {
-    const from = this.periods.map((p) => p.from).sort()[0];
-    const to = this.periods
+    const read = this.periods.filter((p) => !p.skip);
+    const from = read.map((p) => p.from).sort()[0];
+    const to = read
       .map((p) => p.to)
       .sort()
       .at(-1);
@@ -457,9 +480,9 @@ function visitsSql(filter: DataFilter, periods: Period[]): Statement {
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}
  ${HEADLINE_SPECIALTY},
- v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("o.comptype")}),
- a AS (SELECT unit_key,period_id,COUNT(CASE WHEN own=1 THEN registrationno END) billed,COUNT(registrationno) conversion_billed,COUNT(*) headline_op_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown FROM v GROUP BY unit_key,period_id)
- ${ctx.filled(["billed", "conversion_billed", "headline_op_rows", "headline_billed", "op_unknown"])}`,
+ v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN ${doctor.where} AND ${ctx.payor("o.comptype")} THEN 1 ELSE 0 END in_cohort FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
+ a AS (SELECT unit_key,period_id,COUNT(CASE WHEN in_cohort=1 AND own=1 THEN registrationno END) billed,COUNT(CASE WHEN in_cohort=1 THEN registrationno END) conversion_billed,SUM(in_cohort) headline_op_rows,COUNT(CASE WHEN in_cohort=1 AND eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN in_cohort=1 AND registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown,SUM(own) op_feed_rows FROM v GROUP BY unit_key,period_id)
+ ${ctx.filled(["billed", "conversion_billed", "headline_op_rows", "headline_billed", "op_unknown", "op_feed_rows"])}`,
     values: ctx.values,
   };
 }
@@ -477,16 +500,29 @@ function headlineSql(filter: DataFilter, periods: Period[]): Statement {
           cte: `${COMPANY_TYPE},`,
           join: "LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(a.companyname))",
         };
+  // With a filter on, no eligible rows is not the same as no rows loaded, so count the feed itself.
+  const filtered = !!filter.doctor || filter.payor !== "All";
+  const feed = filtered
+    ? `,
+ admission_feed AS (SELECT s.unit_key,w.period_id,COUNT(*) admission_feed_rows FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t WHERE a.admissiondate BETWEEN ${lo} AND ${hi} GROUP BY s.unit_key,w.period_id)`
+    : "";
+  const totals = `SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN eligible=1 THEN registrationno END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown${filtered ? "" : ",COUNT(*) admission_feed_rows"} FROM headline_admissions GROUP BY unit_key,period_id`;
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
- ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)},
- a AS (SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN eligible=1 THEN registrationno END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown FROM headline_admissions GROUP BY unit_key,period_id)
- ${ctx.filled(["headline_admission_rows", "headline_admitted", "his_adm", "er_only", "admission_unknown"])}`,
+ ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}${feed},
+ ${
+   filtered
+     ? `h AS (${totals}),
+ a AS (SELECT f.unit_key,f.period_id,f.admission_feed_rows,h.headline_admission_rows,h.headline_admitted,h.his_adm,h.er_only,h.admission_unknown FROM admission_feed f LEFT JOIN h ON h.unit_key=f.unit_key AND h.period_id=f.period_id)`
+     : `a AS (${totals})`
+ }
+ ${ctx.filled(["headline_admission_rows", "headline_admitted", "his_adm", "er_only", "admission_unknown", "admission_feed_rows"])}`,
     values: ctx.values,
   };
 }
 
 const LEAD_COLUMNS = [
+  "lead_feed_rows",
   "row_count",
   "captured",
   "lead_captured",
@@ -538,6 +574,8 @@ function leadsSql(
   filter: DataFilter,
   periods: Period[],
   snapshot: boolean,
+  /** false: unit totals only, without the doctor grain and its joins. Trends need nothing more. */
+  grain = true,
 ): Statement {
   const ctx = new StatementContext(filter, periods);
   const scope = ctx.scope(["loc", "adm", "op"]);
@@ -547,6 +585,13 @@ function leadsSql(
   const payor = ctx.visitPayor();
   const cohort = ctx.leadCohort();
   const gap = filter.payor !== "All";
+  // With a filter on, no cohort rows does not mean no rows loaded, and counting the whole feed here
+  // would double this statement's rows. Those reads use the feed's start date instead (see below).
+  const filtered =
+    !!filter.doctor || filter.payor !== "All" || filter.casemix !== "All";
+  const columns = filtered
+    ? LEAD_COLUMNS.filter((c) => c !== "lead_feed_rows")
+    : LEAD_COLUMNS;
   const leadPage = filter.doctor
     ? "1"
     : "CASE WHEN ld.k IS NOT NULL THEN 1 ELSE 0 END";
@@ -566,12 +611,17 @@ function leadsSql(
  ranges AS (SELECT DISTINCT s.unit_key,w.period_id,'report'::varchar kind,w.f,w.t FROM scope s CROSS JOIN windows w
  UNION ALL SELECT unit_key,period_id,'capture'::varchar,f,t FROM capture_bounds${gap ? `\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'payor_gap'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w` : ""}${snapshot ? `\n UNION ALL SELECT DISTINCT unit_key,-1,'open'::varchar,${ctx.bind("1900-01-01")}::date,current_date FROM scope` : ""}),
  scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${LEAD_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
- j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,ar.price,md.bi_department,md.bi_doctor FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)
+ j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) ${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
  WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0 AND ${pipelinePage})))),
  a AS (SELECT unit_key,period_id,kind,
- CASE WHEN ${report} AND ${LOST} THEN ${lostReasonGroup()} END reason,
- CASE WHEN kind='report' THEN department END department,CASE WHEN kind='report' THEN doctor END doctor,CASE WHEN kind='report' THEN bi_department END bi_department,CASE WHEN kind='report' THEN bi_doctor END bi_doctor,
+ ${
+   grain
+     ? `CASE WHEN ${report} AND ${LOST} THEN ${lostReasonGroup()} END reason,
+ CASE WHEN kind='report' THEN department END department,CASE WHEN kind='report' THEN doctor END doctor,CASE WHEN kind='report' THEN bi_department END bi_department,CASE WHEN kind='report' THEN bi_doctor END bi_doctor`
+     : "NULL::varchar reason,NULL::varchar department,NULL::varchar doctor,NULL::varchar bi_department,NULL::varchar bi_doctor"
+ },
  COUNT(*) row_count,
+ ${filtered ? "" : "SUM(CASE WHEN kind='report' THEN 1 ELSE 0 END) lead_feed_rows,"}
  COUNT(CASE WHEN kind='report' THEN uhid END) captured,
  COUNT(CASE WHEN ${report} THEN uhid END) lead_captured,
  SUM(CASE WHEN ${report} THEN admission ELSE 0 END) advised,
@@ -601,7 +651,7 @@ function leadsSql(
  SUM(CASE WHEN kind='payor_gap' THEN 1 ELSE 0 END) unknown_payor_leads,
  SUM(CASE WHEN kind='payor_gap' THEN admission ELSE 0 END) unknown_payor_advised
  FROM j GROUP BY unit_key,period_id,kind,${GRAIN_COLUMNS.map((_, i) => i + 4).join(",")})
- SELECT r.unit_key,r.period_id,r.kind,${GRAIN_COLUMNS.map((c) => `a.${c}`).join(",")},${LEAD_COLUMNS.map((c) => `COALESCE(a.${c},0) ${c}`).join(",")},a.pipeline_avg_age,a.pipeline_value_l FROM ranges r LEFT JOIN a ON a.unit_key=r.unit_key AND a.period_id=r.period_id AND a.kind=r.kind ORDER BY 1,2,3`,
+ SELECT r.unit_key,r.period_id,r.kind,${GRAIN_COLUMNS.map((c) => `a.${c}`).join(",")},${columns.map((c) => `COALESCE(a.${c},0) ${c}`).join(",")},a.pipeline_avg_age,a.pipeline_value_l FROM ranges r LEFT JOIN a ON a.unit_key=r.unit_key AND a.period_id=r.period_id AND a.kind=r.kind ORDER BY 1,2,3`,
     values: ctx.values,
   };
 }
@@ -661,6 +711,54 @@ function serviceSql(filter: DataFilter, periods: Period[]): Statement | null {
   };
 }
 
+/**
+ * What care.master holds per unit, as text dates. Reads no bills: revenue and service rates use it to
+ * tell a real zero from days the feed has not reached. withServices adds each service's own dates,
+ * since a unit can bill for months with no pharmacy rows at all (only Hitech has any since March 2026).
+ */
+function coverageSql(
+  filter: DataFilter,
+  withServices: boolean,
+): Statement | null {
+  const unitKeys = filter.unitKeys.filter((k) => UNIT_BY_KEY.get(k)!.master);
+  if (!unitKeys.length) return null;
+  const ctx = new StatementContext(filter, []);
+  const scope = ctx.scope(["mst"], unitKeys);
+  const day = (value: string) => `TO_CHAR(${value},'YYYY-MM-DD')`;
+  const services = withServices
+    ? SERVICES.map(
+        ([name, , predicate]) =>
+          `,${day(`MIN(CASE WHEN ${predicate} THEN m."invoice date" END)`)} ${name}_first`,
+      ).join("")
+    : "";
+  const picked = withServices ? FLAGS.map((n) => `f.${n}_first`) : [];
+  return {
+    sql: `WITH ${scope},
+ f AS (SELECT m."facility name" facility,${day('MIN(m."invoice date")')} first_billing,${day('MAX(m."invoice date")')} last_billing${services} FROM care.master m GROUP BY 1)
+ SELECT ${["s.unit_key", "s.own", "f.first_billing", "f.last_billing", ...picked].join(",")} FROM scope s LEFT JOIN f ON LOWER(TRIM(f.facility))=s.mst ORDER BY 1,2`,
+    values: ctx.values,
+  };
+}
+
+/**
+ * The ER lookback rows that gate the OP headline, as the leads statement counts them, without its
+ * lead columns, so headline history can stand without the whole lead read.
+ */
+function captureSql(filter: DataFilter, periods: Period[]): Statement {
+  const ctx = new StatementContext(filter, periods);
+  const scope = ctx.scope(["loc", "adm"]);
+  const windows = ctx.windows();
+  const { lo, hi } = ctx.bounds();
+  const doctor = ctx.doctorScope("a.doctorname");
+  return {
+    sql: `WITH ${scope},${windows},${doctor.cte}
+ capture_bounds AS (SELECT s.unit_key,w.period_id,MIN(admissiondate)::date-45 f,MAX(admissiondate)::date t FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} GROUP BY s.unit_key,w.period_id),
+ a AS (SELECT r.unit_key,r.period_id,COUNT(*) headline_capture_rows FROM capture_bounds r JOIN scope s ON s.unit_key=r.unit_key JOIN care.opd_captured_ultimate c ON LOWER(TRIM(c.location))=s.loc AND c.cons_date::date BETWEEN r.f AND r.t WHERE ${capturedImport("c.")} GROUP BY r.unit_key,r.period_id)
+ ${ctx.filled(["headline_capture_rows"])}`,
+    values: ctx.values,
+  };
+}
+
 /** Class, SQLSTATE and a message with quoted text and long digit runs removed: driver messages can
  * quote a failing value (for example a UHID in a cast error). Never logs SQL, parameters or rows. */
 function logSourceFailure(kind: QueryKind, error: unknown): void {
@@ -709,8 +807,24 @@ function validate(filter: DataFilter): void {
     throw new Error("Invalid metric filters");
 }
 const QUERY_FAILED = "Aggregate source query failed";
+const OP_FEED_ABSENT = "No OP visit rows for this unit in the selected dates";
+const ADMISSION_FEED_ABSENT =
+  "No admission rows for this unit in the selected dates";
+const LEAD_FEED_ABSENT =
+  "No captured-lead rows for this unit in the selected dates";
+const NO_BILLING_FEED = "No billing source for this unit";
+const SERVICE_LABEL: Record<string, string> = {
+  pet: "PET CT",
+  ct: "CT",
+  mri: "MRI",
+  pharmacy: "pharmacy",
+  lab: "lab",
+};
+/** Shown on a figure that a later request on this page is still fetching. */
+export const LATE_LOADING = "Loading…";
 type Row = Record<string, unknown>;
 const CORE_KINDS = ["labels", "visits", "leads", "headline"] as const;
+const ROW_KINDS = [...CORE_KINDS, "capture"] as const;
 const SNAPSHOT_PERIOD = -1;
 const KEY_COLUMNS = new Set([
   "unit_key",
@@ -747,7 +861,7 @@ function rollup(rows: Row[]): Row {
 }
 function coreRow(batch: Batch, key: string, period: number): Row {
   const merged: Row = {};
-  for (const kind of CORE_KINDS) {
+  for (const kind of ROW_KINDS) {
     const rows = batch(kind, key, period);
     if (!rows || rows instanceof Error) continue;
     const totals = rollup(rows);
@@ -821,8 +935,87 @@ function doctorRows(rows: Row[]): Row[] {
       return 0;
     });
 }
+const istDate = (now: Date) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+const dayBefore = (date: string) =>
+  new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
+/**
+ * The feed's dates for one unit. A window draws on every source behind it, so a unit with a rolled-up
+ * source (Banjara with COPC) is covered only as far as both are. Undefined when not read on this request.
+ */
+function readBillingCoverage(
+  batch: Batch,
+  key: string,
+  period: number,
+): (BillingCoverage & { rows: Row[] }) | undefined {
+  const unit = UNIT_BY_KEY.get(key)!;
+  if (!unit.master) return { state: "none", first: null, last: null, rows: [] };
+  const rows = batch("coverage", key, period);
+  if (rows === undefined) return undefined;
+  if (rows instanceof Error || !rows.length)
+    return { state: "failed", first: null, last: null, rows: [] };
+  const dates = (column: string) =>
+    rows
+      .map((r) => r[column])
+      .filter((v): v is string => typeof v === "string")
+      .sort();
+  const firsts = dates("first_billing");
+  const lasts = dates("last_billing");
+  // A source with no rows at all leaves the whole unit uncovered.
+  return firsts.length === rows.length && lasts.length === rows.length
+    ? { state: "read", first: firsts.at(-1)!, last: lasts[0]!, rows }
+    : { state: "read", first: null, last: lasts[0] ?? null, rows };
+}
+/** Null when billing supports every day of the window, otherwise what to tell the reader. */
+function billingGap(
+  billing: BillingCoverage,
+  window: Period,
+  now = new Date(),
+): string | null {
+  if (billing.state === "none") return NO_BILLING_FEED;
+  if (billing.state === "failed") return "Billing dates could not be read";
+  const { first, last } = billing;
+  if (!first || !last) return "No billing rows for this unit";
+  // Today's bills cannot have landed yet, so a window ending today is covered by yesterday's.
+  const yesterday = dayBefore(istDate(now));
+  const end = window.to > yesterday ? yesterday : window.to;
+  if (window.to < first)
+    return `Billing for this unit starts ${first}, after the selected dates`;
+  if (window.from > last)
+    return `Billing last landed ${last}, before the selected dates`;
+  if (window.from < first)
+    return `Billing for this unit starts ${first}, so it does not cover all the selected dates`;
+  if (end > last)
+    return `Billing last landed ${last}, so it does not cover all the selected dates`;
+  return null;
+}
+/** Why a service rate cannot be stated though the unit bills: it never billed that service in this window. */
+function serviceGap(rows: Row[], name: string, window: Period): string | null {
+  if (!rows.length || !(`${name}_first` in rows[0]!)) return null;
+  const firsts = rows
+    .map((r) => r[`${name}_first`])
+    .filter((v): v is string => typeof v === "string")
+    .sort();
+  if (!firsts.length)
+    return `This unit's billing has no ${SERVICE_LABEL[name]} rows`;
+  return window.to < firsts[0]!
+    ? `${SERVICE_LABEL[name]} billing for this unit starts ${firsts[0]}, after the selected dates`
+    : null;
+}
+
 /** false: current window. true: current and history in one read. "history": history only. */
 export type PeriodRead = boolean | "history";
+/**
+ * Which statements one request runs. No part: everything, for callers that need one complete answer.
+ * core: the page's first paint, without the service statement. service, leads, headline: one piece of
+ * a later read, each with its own budget, so one failing costs only its own figures.
+ */
+export type MetricsPart = "core" | "service" | "leads" | "headline" | "mom";
 
 export function createMetricsLoader(source: AggregateSource) {
   const loadWindow = (
@@ -830,6 +1023,7 @@ export function createMetricsLoader(source: AggregateSource) {
     historical: boolean,
     batch: Batch,
     period: number,
+    part?: MetricsPart,
   ): MetricsResult => {
     const units: MetricsUnit[] = [];
     for (const key of filter.unitKeys) {
@@ -887,6 +1081,10 @@ export function createMetricsLoader(source: AggregateSource) {
       );
       const set = (ids: string[], v: MetricValue) =>
         ids.forEach((id) => (metrics[id] = v));
+      const billing = readBillingCoverage(batch, key, period);
+      const billingWhy = billing
+        ? billingGap(billing, { from: filter.from, to: filter.to })
+        : null;
       metrics.F1 = available({ from: filter.from, to: filter.to });
       metrics.F2 = available(filter.payor);
       metrics.F3 = available(filter.casemix);
@@ -937,6 +1135,30 @@ export function createMetricsLoader(source: AggregateSource) {
       };
       for (const [k, column] of Object.entries(fields))
         facts[k] = number(row, column);
+      // A count over a window its feed has no rows in is not a zero, for a doctor or a payor either.
+      const opFeedAbsent = number(row, "op_feed_rows") === 0;
+      const admissionFeedAbsent = number(row, "admission_feed_rows") === 0;
+      const leadStart = capturedFeedStart(key);
+      // A filtered read has no feed count, so its empty cohort is read against the feed's start date.
+      const leadFeedAbsent =
+        number(row, "lead_feed_rows") === 0 ||
+        (number(row, "lead_feed_rows") === null &&
+          (number(row, "captured") ?? 1) === 0 &&
+          !!leadStart &&
+          filter.to < leadStart);
+      // Revenue is captured-lead, so a unit outside care.master may hold a real figure. Its zero is
+      // not one, and a unit in care.master is only supported as far as that feed reaches.
+      const revenueWhy =
+        billing?.state === "none" && (number(row, "revenue_l") ?? 0) > 0
+          ? null
+          : billingWhy;
+      if (opFeedAbsent)
+        for (const k of ["billed", "conversionBilled", "headlineBilled"])
+          facts[k] = null;
+      if (admissionFeedAbsent) facts.hisAdm = null;
+      if (leadFeedAbsent)
+        for (const k of ["captured", "revenueL"]) facts[k] = null;
+      if (revenueWhy) facts.revenueL = null;
       // Labels that do not map make the page filter meaningless, and INNER semantics would turn
       // every lead into a silent zero. A selected doctor bypasses the filter, so stays computable.
       const labels = failed.has("labels")
@@ -963,14 +1185,19 @@ export function createMetricsLoader(source: AggregateSource) {
       // Nothing loaded for this unit and window is not a zero. The pipeline is an undated snapshot, so stays.
       // A selected doctor with no rows is a real zero, so this reads only the unit as a whole.
       const feedAbsent =
-        !filter.doctor &&
-        [
-          "headline_op_rows",
-          "headline_admission_rows",
-          "headline_capture_rows",
-          "captured",
-        ].every((k) => number(row, k) === 0);
-      if (facts.conversionBilled === null && unit.key !== "banjara")
+        (opFeedAbsent && admissionFeedAbsent && leadFeedAbsent) ||
+        (!filter.doctor &&
+          [
+            "headline_op_rows",
+            "headline_admission_rows",
+            "headline_capture_rows",
+            "captured",
+          ].every((k) => number(row, k) === 0));
+      if (
+        facts.conversionBilled === null &&
+        unit.key !== "banjara" &&
+        !opFeedAbsent
+      )
         facts.conversionBilled = facts.billed;
       // PBI's SUM(arpd1) adds nothing for a blank price. Keep that total; the unpriced count travels with
       // it in C6/U7/D4 and the partial reason. Null only if the count itself is unknown, or nothing is priced.
@@ -1050,7 +1277,14 @@ export function createMetricsLoader(source: AggregateSource) {
             metrics[id] = { ...metrics[id], note: headlineNote };
       metrics.D3 = rate(facts.advised, facts.leadCaptured);
       set(["C7", "U8", "D6"], fact("lost"));
-      set(["C8", "U9"], fact("revenueL"));
+      set(
+        ["C8", "U9"],
+        revenueWhy
+          ? unavailable(revenueWhy, "no-source")
+          : billing || facts.revenueL === null
+            ? fact("revenueL")
+            : unavailable("Billing dates were not read", "no-source"),
+      );
       set(
         ["C9", "U10"],
         facts.medical === null || facts.surgical === null
@@ -1253,6 +1487,8 @@ export function createMetricsLoader(source: AggregateSource) {
           serviceIds,
           unavailable("Source not available for this unit", "no-source"),
         );
+      else if (part === "core")
+        set(serviceIds, unavailable(LATE_LOADING, "pending"));
       else {
         try {
           const rows = batch("service", key, period);
@@ -1275,13 +1511,22 @@ export function createMetricsLoader(source: AggregateSource) {
                 : name === "pharmacy" || name === "lab"
                   ? number(service, `${name}_visits`)
                   : facts.conversionBilled;
+            const noBilling =
+              billingWhy ??
+              serviceGap(billing?.rows ?? [], name, {
+                from: filter.from,
+                to: filter.to,
+              });
             const result =
               (number(service, "master_source_rows") ?? 0) <= 0
                 ? unavailable(
                     "No billing feed rows in selected period",
                     "no-source",
                   )
-                : rate(n, d);
+                : // Rates over days the feed has not reached would read as low, not as missing.
+                  noBilling
+                  ? unavailable(noBilling, "no-source")
+                  : rate(n, d);
             set(ids, result);
             if (name === "lab") {
               facts.labPct =
@@ -1329,6 +1574,35 @@ export function createMetricsLoader(source: AggregateSource) {
           unavailable(FEED_ABSENT_BLOCKER, "unavailable"),
         );
       }
+      if (feedAbsent) {
+        const gone = unavailable(FEED_ABSENT_BLOCKER, "no-source");
+        set(["C3", "U3", "D1", "C4", "U4"], gone);
+        if (!revenueWhy) set(["C8", "U9"], gone);
+        for (const k of ["billed", "conversionBilled", "captured", "revenueL"])
+          facts[k] = null;
+      } else {
+        if (opFeedAbsent) {
+          const gone = unavailable(OP_FEED_ABSENT, "no-source");
+          set(["C3", "U3", "D1", "C4", "U4"], gone);
+        }
+        if (admissionFeedAbsent)
+          set(["C2", "U2"], unavailable(ADMISSION_FEED_ABSENT, "no-source"));
+        if (leadFeedAbsent) {
+          for (const k of WINDOW_LEAD_FACTS) facts[k] = null;
+          set(
+            [
+              ...WINDOW_LEAD_METRICS,
+              "C4",
+              "U4",
+              ...(revenueWhy ? [] : ["C8", "U9"]),
+              ...(filter.base === "advised"
+                ? ["G1", "C1", "U1", "D2", "G8", "C11"]
+                : []),
+            ],
+            unavailable(LEAD_FEED_ABSENT, "no-source"),
+          );
+        }
+      }
       if (filter.casemix !== "All") {
         set(
           ["C2", "U2", "C3", "U3", "D1", "C4", "U4", "X4"],
@@ -1361,7 +1635,21 @@ export function createMetricsLoader(source: AggregateSource) {
         for (const k of Object.keys(facts).filter((k) => k !== "billed"))
           facts[k] = null;
       }
-      units.push({ key, label: unit.label, metrics, facts });
+      units.push({
+        key,
+        label: unit.label,
+        metrics,
+        facts,
+        ...(billing
+          ? {
+              billing: {
+                state: billing.state,
+                first: billing.first,
+                last: billing.last,
+              },
+            }
+          : {}),
+      });
     }
     if (historical) {
       for (const unit of units) {
@@ -1465,22 +1753,59 @@ export function createMetricsLoader(source: AggregateSource) {
     filter: DataFilter,
     periods: Period[],
     snapshot: boolean,
+    part: MetricsPart | undefined,
+    failed: string[],
   ): Promise<Batch> => {
     const results = new Map<QueryKind, Row[] | Error>();
     const service = serviceSql(filter, periods);
-    const statements: [QueryKind, Statement | null][] = [
-      ["labels", labelsSql(filter)],
-      ["visits", visitsSql(filter, periods)],
-      // On the OP base the service read does not touch the view, so it runs before the view reads.
-      ...(filter.base === "op"
-        ? ([["service", service]] as [QueryKind, Statement | null][])
-        : []),
-      ["leads", leadsSql(filter, periods, snapshot)],
-      ["headline", headlineSql(filter, periods)],
-      ...(filter.base === "advised"
-        ? ([["service", service]] as [QueryKind, Statement | null][])
-        : []),
+    const op = filter.base === "op";
+    const labels: [QueryKind, Statement] = ["labels", labelsSql(filter)];
+    const visits: [QueryKind, Statement] = [
+      "visits",
+      visitsSql(filter, periods),
     ];
+    const serviceRead: [QueryKind, Statement | null] = ["service", service];
+    const statements: [QueryKind, Statement | null][] =
+      part === "service"
+        ? [
+            ["coverage", coverageSql(filter, true)],
+            // Only the OP base divides by visits.
+            ...(op ? [visits] : []),
+            serviceRead,
+          ]
+        : part === "leads"
+          ? [labels, visits, ["leads", leadsSql(filter, periods, false, false)]]
+          : part === "mom"
+            ? [labels, ["leads", leadsSql(filter, periods, false)]]
+            : part === "headline"
+              ? [
+                  labels,
+                  visits,
+                  ["capture", captureSql(filter, periods)],
+                  ["headline", headlineSql(filter, periods)],
+                ]
+              : [
+                  labels,
+                  // Core keeps it behind the figures: losing it costs revenue alone, and says so.
+                  ...(part === "core"
+                    ? []
+                    : ([["coverage", coverageSql(filter, true)]] as [
+                        QueryKind,
+                        Statement | null,
+                      ][])),
+                  visits,
+                  // On the OP base the service read does not touch the view, so it runs before the view reads.
+                  ...(op && part !== "core" ? [serviceRead] : []),
+                  ["leads", leadsSql(filter, periods, snapshot)],
+                  ["headline", headlineSql(filter, periods)],
+                  ...(part === "core"
+                    ? ([["coverage", coverageSql(filter, false)]] as [
+                        QueryKind,
+                        Statement | null,
+                      ][])
+                    : []),
+                  ...(!op && part !== "core" ? [serviceRead] : []),
+                ];
     for (const [kind, statement] of statements) {
       if (!statement) continue;
       checkRequest();
@@ -1488,6 +1813,7 @@ export function createMetricsLoader(source: AggregateSource) {
         results.set(kind, await source(statement.sql, statement.values));
       } catch (error) {
         logSourceFailure(kind, error);
+        failed.push(kind);
         results.set(kind, new Error("Metric statement unavailable"));
       }
     }
@@ -1500,6 +1826,7 @@ export function createMetricsLoader(source: AggregateSource) {
           // Labels have no window. Only the current window may read a row that omits one:
           // a history window must not mistake it for its own.
           (kind === "labels" ||
+            kind === "coverage" ||
             (row.period_id === undefined && period === 0 && snapshot) ||
             (row.period_id === undefined && periods.length === 1) ||
             hasPeriod(row, period) ||
@@ -1511,6 +1838,7 @@ export function createMetricsLoader(source: AggregateSource) {
   return async (
     filter: DataFilter,
     includePeriods: PeriodRead = false,
+    part?: MetricsPart,
   ): Promise<MetricsResult> => {
     validate(filter);
     const current = includePeriods !== "history";
@@ -1536,18 +1864,32 @@ export function createMetricsLoader(source: AggregateSource) {
       ...(current ? [{ from: filter.from, to: filter.to }] : []),
       ...history,
     ];
-    const batch = await readBatch(filter, periods, current);
+    // Doctor rows are the costly reading, and MoM shows nine months of them.
+    if (part === "mom")
+      history.forEach((window, index) => {
+        if (index < 4 || index >= 13) window.skip = true;
+      });
+    const failed: string[] = [];
+    const batch = await readBatch(filter, periods, current, part, failed);
     const first = current ? 1 : 0;
-    const result: MetricsResult = current
-      ? loadWindow(filter, false, batch, 0)
-      : { units: [], generatedAt: new Date().toISOString() };
+    const result: MetricsResult = {
+      ...(current
+        ? loadWindow(filter, false, batch, 0, part)
+        : { units: [], generatedAt: new Date().toISOString() }),
+      failed,
+    };
     if (!includePeriods) return result;
     const windows = history.map((window, index) => {
       checkRequest();
       return {
         ...window,
-        units: loadWindow({ ...filter, ...window }, true, batch, index + first)
-          .units,
+        units: loadWindow(
+          { ...filter, ...window },
+          true,
+          batch,
+          index + first,
+          part,
+        ).units,
       };
     });
     const months = windows.slice(0, 13);
@@ -1603,7 +1945,7 @@ export async function logDocConflicts(
             unit: r.doc_unit,
             mapping: r.mapping,
             key: r.k,
-            values: [r.first_value, r.last_value],
+            values: [r.lowest_label, r.highest_label],
             valueCount: Number(r.value_count),
           })),
         }),
@@ -1619,6 +1961,7 @@ let credentials: RedshiftCredentials | undefined;
 export async function loadMetrics(
   filter: DataFilter,
   includePeriods: PeriodRead = false,
+  part?: MetricsPart,
 ): Promise<MetricsResult> {
   checkRequest();
   validate(filter);
@@ -1628,8 +1971,10 @@ export async function loadMetrics(
       const result = await createMetricsLoader(leads.query)(
         filter,
         includePeriods,
+        part,
       );
-      if (includePeriods !== "history") await logDocConflicts(query, filter);
+      // Once per page load, on the first read.
+      if (!part || part === "core") await logDocConflicts(query, filter);
       return { ...result, leadSource: leads.info };
     },
     async (signal) => {

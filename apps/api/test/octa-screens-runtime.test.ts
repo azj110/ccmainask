@@ -150,6 +150,7 @@ async function boot({
     persona?: string;
     detail?: string;
     depts?: unknown;
+    payload?: Record<string, unknown>;
   }[] = [];
   const context = createContext({
     document: dom.document,
@@ -228,6 +229,7 @@ async function boot({
               persona: options.persona,
               detail: p.meta.detail,
               depts: p.db?.compliance?.depts,
+              payload: JSON.parse(JSON.stringify(p)),
             });
             if (options.render !== false && options.view)
               (context.go as (v: string) => void)(options.view);
@@ -329,62 +331,164 @@ describe("load order and degraded boot (items 8, 9)", () => {
     landing: "command-center",
     tabRow: false,
   };
-  it("paints the core read, then replaces it with full history", async () => {
+  const late = [
+    { detail: "service" },
+    { detail: "history", part: "leads" },
+    { detail: "history", part: "headline" },
+  ];
+  const core = () =>
+    payload({
+      meta: {
+        schemaVersion: "v21.1",
+        sourceStatus: "partial",
+        detail: "core",
+        late,
+        freshness: ["Billing last landed 31 Oct 2026."],
+      },
+      cmdKpis: [
+        { key: "compliance", currentValue: 55, series: [null] },
+        { key: "opip", currentValue: 12, series: [null] },
+        { key: "ct", currentValue: null, reason: "Loading…", series: [null] },
+      ],
+    });
+  const answer = (over: Record<string, unknown>) => ({
+    body: {
+      schemaVersion: "v21.1",
+      status: "available",
+      home: {},
+      scorecards: [],
+      services: {},
+      patch: {},
+      available: [],
+      unavailable: {},
+      ...over,
+    },
+  });
+  const cards = (ui: { rendered: { payload?: Record<string, unknown> }[] }) =>
+    Object.fromEntries(
+      (
+        ui.rendered.at(-1)!.payload!.cmdKpis as {
+          key: string;
+          currentValue: number | null;
+          series: unknown[];
+          reason?: string;
+        }[]
+      ).map((c) => [c.key, c]),
+    );
+  const lateFetch =
+    (fail: (path: string) => boolean = () => false) =>
+    (path: string) =>
+      !path.includes("/payload?")
+        ? undefined
+        : path.includes("detail=core")
+          ? { body: core() }
+          : fail(path)
+            ? { status: 504, body: {} }
+            : path.includes("detail=service")
+              ? answer({
+                  home: {
+                    ct: { currentValue: 40, status: "available", reason: null },
+                  },
+                })
+              : path.includes("part=leads")
+                ? answer({
+                    home: { compliance: { series: [50], previousValue: 48 } },
+                    available: ["trends"],
+                  })
+                : answer({ home: { opip: { series: [11] } } });
+  it("reads the late parts one at a time, after paint, in order", async () => {
+    const ui = await boot({ ...leader, fetch: lateFetch() });
+    await vi.waitFor(() => expect(cards(ui).opip!.series).toEqual([11]));
+    const reads = ui.calls.filter((c) => c.includes("/payload?"));
+    expect(reads[0]).toContain("detail=core");
+    expect(reads[1]).toContain("detail=service");
+    expect(reads[2]).toContain("part=leads");
+    expect(reads[3]).toContain("part=headline");
+    expect(reads).toHaveLength(4);
+    expect(reads.some((c) => c.includes("detail=full"))).toBe(false);
+  });
+  it("merges only what each part owns and keeps the current figures", async () => {
+    const ui = await boot({ ...leader, fetch: lateFetch() });
+    await vi.waitFor(() => expect(cards(ui).opip!.series).toEqual([11]));
+    const now = cards(ui);
+    expect(now.compliance!.currentValue).toBe(55);
+    expect(now.compliance!.series).toEqual([50]);
+    expect(now.opip!.currentValue).toBe(12);
+    expect(now.ct!.currentValue).toBe(40);
+  });
+  it("a failed history part leaves the figures, says so plainly, and the others still arrive", async () => {
     const ui = await boot({
       ...leader,
-      fetch: (path) =>
-        path.includes("detail=full")
-          ? {
-              body: payload({
-                meta: {
-                  schemaVersion: "v21.1",
-                  sourceStatus: "partial",
-                  detail: "full",
-                },
-              }),
-            }
-          : undefined,
+      fetch: lateFetch((path) => path.includes("part=leads")),
     });
     await vi.waitFor(() =>
-      expect(ui.rendered.map((r) => r.detail)).toEqual(["core", "full"]),
+      expect(ui.page.children[0]!.textContent).toContain(
+        "Trend history: source not available",
+      ),
     );
-    const payloads = ui.calls.filter((c) => c.includes("/payload?"));
-    expect(payloads[0]).toContain("detail=core");
-    expect(payloads[1]).toContain("detail=full");
-    expect(payloads).toHaveLength(2);
+    const now = cards(ui);
+    expect(now.compliance!.currentValue).toBe(55);
+    expect(now.compliance!.series).toEqual([null]);
+    expect(now.opip!.series).toEqual([11]);
   });
-  it("keeps the painted page when history fails", async () => {
+  it("Retry refetches only what failed", async () => {
+    let broken = true;
+    const ui = await boot({
+      ...leader,
+      fetch: lateFetch((path) => broken && path.includes("part=leads")),
+    });
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.children).toHaveLength(1),
+    );
+    const button = ui.page.children[0]!.children[0]!;
+    expect(button.textContent).toBe("Retry");
+    broken = false;
+    const before = ui.calls.length;
+    await button.onclick!();
+    expect(ui.calls.slice(before)).toHaveLength(1);
+    expect(ui.calls.at(-1)).toContain("part=leads");
+    expect(cards(ui).compliance!.series).toEqual([50]);
+    expect(ui.page.children[0]!.textContent).toBe("");
+  });
+  it("a failed service read stops saying Loading", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: lateFetch((path) => path.includes("detail=service")),
+    });
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.textContent).toContain(
+        "Lab figures: source not available",
+      ),
+    );
+    expect(cards(ui).ct!.reason).toBe("Source not available");
+    expect(cards(ui).compliance!.currentValue).toBe(55);
+  });
+  it("ignores an answer that says its source was unavailable", async () => {
     const ui = await boot({
       ...leader,
       fetch: (path) =>
-        path.includes("detail=full") ? { status: 504, body: {} } : undefined,
+        path.includes("detail=core")
+          ? { body: core() }
+          : path.includes("part=leads")
+            ? {
+                body: {
+                  status: "source_unavailable",
+                  home: { compliance: { currentValue: null, series: [] } },
+                },
+              }
+            : lateFetch()(path),
     });
     await vi.waitFor(() =>
       expect(ui.page.children[0]!.textContent).toMatch(/Trend history/),
     );
-    expect(ui.rendered).toHaveLength(1);
+    expect(cards(ui).compliance!.currentValue).toBe(55);
+    expect(cards(ui).compliance!.series).toEqual([null]);
   });
-  it("does not swap good figures for a full read that lost the source", async () => {
-    const ui = await boot({
-      ...leader,
-      fetch: (path) =>
-        path.includes("detail=full")
-          ? {
-              body: payload({
-                meta: {
-                  schemaVersion: "v21.1",
-                  sourceStatus: "source_unavailable",
-                  detail: "full",
-                },
-              }),
-            }
-          : undefined,
-    });
-    await vi.waitFor(() =>
-      expect(ui.calls.some((c) => c.includes("detail=full"))).toBe(true),
+  it("shows the billing date on screen", async () => {
+    const ui = await boot({ ...leader, fetch: lateFetch() });
+    expect(ui.page.children[1]!.textContent).toBe(
+      "Billing last landed 31 Oct 2026.",
     );
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(ui.rendered).toHaveLength(1);
   });
   it("still boots, including Settings, when the payload request fails outright", async () => {
     const ui = await boot({
@@ -408,7 +512,8 @@ describe("load order and degraded boot (items 8, 9)", () => {
             : undefined,
     });
     expect(ui.rendered[0]).toMatchObject({ view: "settings", detail: "shell" });
-    expect(ui.page.children[0]!.textContent).toBe("");
+    expect(ui.page.children[0]!.textContent).toContain("Source not available");
+    expect(ui.page.children[0]!.children[0]!.textContent).toBe("Retry");
     expect(ui.go.mock.calls.map((c) => c[0])).toContain("settings");
   });
   it("shows the plain failure only when even the shell cannot load", async () => {
@@ -482,7 +587,7 @@ describe("load order and degraded boot (items 8, 9)", () => {
     expect(read).not.toContain("period=");
     expect(read).toContain("casemix=All");
   });
-  it("keeps a table that arrives after the fuller payload replaced the painted one", async () => {
+  it("keeps a table that arrives while a late part merges", async () => {
     let releaseSection = () => {};
     const held = new Promise<void>((resolve) => {
       releaseSection = resolve;
@@ -493,29 +598,16 @@ describe("load order and degraded boot (items 8, 9)", () => {
       landing: "compliance",
       tabRow: true,
       slowSection: held,
-      fetch: (path) =>
-        path.includes("detail=full")
-          ? {
-              body: payload({
-                meta: {
-                  schemaVersion: "v21.1",
-                  sourceStatus: "partial",
-                  detail: "full",
-                },
-              }),
-            }
-          : undefined,
+      fetch: lateFetch(),
     });
-    await vi.waitFor(() =>
-      expect(ui.rendered.some((r) => r.detail === "full")).toBe(true),
-    );
+    await vi.waitFor(() => expect(cards(ui).opip!.series).toEqual([11]));
     releaseSection();
     await vi.waitFor(() =>
       expect(ui.rendered.at(-1)).toMatchObject({
-        detail: "full",
         depts: [["Synthetic", 1, 1]],
       }),
     );
+    expect(cards(ui).opip!.series).toEqual([11]);
   });
   it("marks a failed section and keeps the page", async () => {
     const ui = await boot({
@@ -533,6 +625,64 @@ describe("load order and degraded boot (items 8, 9)", () => {
       expect(ui.rendered.at(-1)).toMatchObject({ view: "compliance" }),
     );
     expect(ui.go.mock.calls.map((c) => c[0])).toContain("compliance");
+  });
+  it("offers Retry for a failed section, asks once until pressed, then refetches it", async () => {
+    let broken = true;
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        broken && path.includes("/section/")
+          ? { status: 503, body: {} }
+          : undefined,
+    });
+    const go = ui.context.go as (v: string) => void;
+    go("compliance");
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.textContent).toContain(
+        "compliance tables: source not available",
+      ),
+    );
+    const button = ui.page.children[0]!.children[0]!;
+    expect(button.textContent).toBe("Retry");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      ui.calls.filter((c) => c.includes("/section/compliance?")),
+    ).toHaveLength(1);
+    broken = false;
+    await button.onclick!();
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({
+        depts: [["Synthetic", 1, 1]],
+      }),
+    );
+    expect(
+      ui.calls.filter((c) => c.includes("/section/compliance?")).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(ui.page.children[0]!.textContent).toBe("");
+  });
+  it("does not offer Retry for a table nobody can load yet", async () => {
+    const ui = await boot({
+      ...leader,
+      fetch: (path) =>
+        path.includes("/section/")
+          ? {
+              body: {
+                status: "partial",
+                patch: {},
+                available: [],
+                unavailable: { focus: "No approved target" },
+              },
+            }
+          : undefined,
+    });
+    (ui.context.go as (v: string) => void)("compliance");
+    await vi.waitFor(() =>
+      expect(ui.calls.some((c) => c.includes("/section/compliance?"))).toBe(
+        true,
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ui.page.children[0]!.children).toHaveLength(0);
   });
 });
 

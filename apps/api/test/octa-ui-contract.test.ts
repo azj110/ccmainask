@@ -9,7 +9,15 @@ import {
   type NonclinicalRuntimeDependencies,
 } from "@aster/runtime";
 import request, { type Response } from "supertest";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   createNonclinicalApp,
   validateNonclinicalApiEnv,
@@ -1145,7 +1153,8 @@ it("shows a real server timeout with no file", async () => {
   const ui = await exportUI();
   source.drill.mockImplementation(() => new Promise(() => {}));
   await ui.context.downloadPipeUhid();
-  expect(ui.page.textContent).toContain("export_timeout");
+  // Two 10 s limits race here, the export timeout and the source budget. Either is a correct refusal.
+  expect(ui.page.textContent).toMatch(/export_timeout|source_unavailable/);
   expect(ui.blobs).toHaveLength(0);
 }, 35000);
 it("reports a server refusal for reports without a source and exposes all three drill downloads", async () => {
@@ -1540,3 +1549,150 @@ it.each(["downloadPipeUhid", "downloadOlderOpen", "downloadLostList"])(
     ).toContain("-banjara-");
   },
 );
+
+it("never prints an invented stale figure in the League row", async () => {
+  const { context } = await boot("admin");
+  runInContext(
+    "Object.values(P.units).forEach(u => { u.staleLeads = []; if (u.ruleInput) u.ruleInput.staleN = null; });",
+    context,
+  );
+  const html = String(
+    runInContext("leagueBody(getGroup().units, 'Group')", context),
+  );
+  expect(html).not.toContain("₹Not availableL");
+  expect(html).not.toMatch(/>0 · /);
+  expect(html).toContain("Not available");
+});
+
+it("prints the unit's real stale count in the League row, with no made-up value", async () => {
+  const { context } = await boot("admin");
+  runInContext(
+    "Object.values(P.units).forEach(u => { if (u.ruleInput) u.ruleInput.staleN = 7; });",
+    context,
+  );
+  const html = String(
+    runInContext("leagueBody(getGroup().units, 'Group')", context),
+  );
+  expect(html).toContain("7 →");
+  expect(html).not.toContain("₹Not availableL");
+});
+
+it("prints Not available, not null, in the Missed captures popup", async () => {
+  const { context, document } = await boot("admin");
+  runInContext(
+    "DB.compliance.recon.billedNotCap = { vol: null, rows: [] }; DB.conversion.cards.capPct = null; openMissedDrill();",
+    context,
+  );
+  const body = document.getElementById("m-body")!.innerHTML;
+  expect(body).not.toContain("null");
+  expect(body).toContain("Not available");
+  expect(document.getElementById("m-sub")!.textContent).not.toContain("null");
+});
+
+it("prints Not available, not null or a zero, in the Never called popup", async () => {
+  const { context, document } = await boot("admin");
+  runInContext("openNeverCalledDrill();", context);
+  const body = document.getElementById("m-body")!.innerHTML;
+  expect(body).not.toContain("null");
+  expect(body).not.toContain("₹0.0L");
+  expect(body).toContain("Not available");
+});
+
+it("does not repeat Won % under Advised to IP in the SLM report", async () => {
+  const { context } = await boot("admin");
+  context.go("slm");
+  await vi.waitFor(() =>
+    expect(
+      runInContext("!!document.querySelector('#tbl-slm-rep tbody')", context),
+    ).toBe(true),
+  );
+  const html = String(
+    runInContext(
+      "DB.slm.report = [['Asha', 10, 8, 4, 50, null, null, 3, null, null]]; DB.slm.reportTotal = { captured: 10, advised: 8, won: 4, wonPct: 50, lost: 0, lostPct: 0, pipe: 3, pipePct: null, rxCap: null }; fillSlmReport(); document.querySelector('#tbl-slm-rep tbody').innerHTML",
+      context,
+    ),
+  );
+  expect(html.match(/50\.00%/g)).toHaveLength(1);
+  expect(html).toContain("Not available");
+  expect(html).not.toContain("<td></td>");
+});
+
+it("shows a department with zero billed as Not available, not 0%", async () => {
+  const { context } = await boot("admin");
+  context.go("compliance");
+  await vi.waitFor(() =>
+    expect(
+      runInContext("!!document.querySelector('#tbl-comp-dept tbody')", context),
+    ).toBe(true),
+  );
+  const html = String(
+    runInContext(
+      "DB.compliance.depts = [['Cardiology', 0, 0, 0]]; DB.compliance.deptDoctors = {}; DB.compliance.coordinators = []; fillComplianceTables(); document.querySelector('#tbl-comp-dept tbody').innerHTML",
+      context,
+    ),
+  );
+  expect(html).not.toContain("<span>0%</span>");
+  expect(html).toContain("<span>Not available</span>");
+});
+
+describe("Nampally's OP to IP warning on screen", () => {
+  const WARNING = "comparable with other units";
+  const seed = (context: object) =>
+    runInContext(
+      "BASIS='op'; Object.entries(P.units).forEach(([n,u]) => { u.matrix.opip = { op: 0.2, adv: null }; (u.cmdKpis || []).forEach(c => { if (c.key === 'opip') c.note = n === 'Nampally' ? \"Nampally: its ER count isn't comparable with other units\" : null; }); });",
+      context,
+    );
+  const allUnits = ["hitech", "nampally"];
+  it("sits on the unit's OP to IP card", async () => {
+    const { context } = await boot("admin", undefined, allUnits);
+    seed(context);
+    const card = String(
+      runInContext(
+        "kpiCard({ label: 'OP to IP %', unit: '%', series: [], currentValue: 20, note: opipNoteOf('Nampally') })",
+        context,
+      ),
+    );
+    expect(card).toContain(WARNING);
+    expect(card).toContain("octa-caveat");
+  });
+  it("sits on the unit's League row and not on another's", async () => {
+    const { context } = await boot("admin", undefined, allUnits);
+    seed(context);
+    const html = String(
+      runInContext("leagueBody(getGroup().units, 'Group')", context),
+    );
+    expect(html.split(WARNING)).toHaveLength(2);
+    const rows = html.split("<tr").filter((row) => row.includes(WARNING));
+    expect(rows[0]).toContain("Nampally");
+  });
+  it("sits on the unit's row in the group matrix", async () => {
+    const { context } = await boot("admin", undefined, allUnits);
+    seed(context);
+    const html = String(
+      runInContext("buildKpiMatrix(getGroup().units, 'Group')", context),
+    );
+    expect(html).toContain(WARNING);
+  });
+  it("sits on the card when the group view opens that unit", async () => {
+    const { context } = await boot("admin", undefined, allUnits);
+    seed(context);
+    const html = String(
+      runInContext(
+        "ACTIVE_UNIT = 'Nampally'; scopedKpiCards('unit', 'Nampally', getGroup().units.filter(u => u.name === 'Nampally'))",
+        context,
+      ),
+    );
+    expect(html).toContain(WARNING);
+  });
+  it("is absent for a unit with no warning", async () => {
+    const { context } = await boot("admin", undefined, allUnits);
+    seed(context);
+    const html = String(
+      runInContext(
+        "ACTIVE_UNIT = 'Hitech City'; scopedKpiCards('unit', 'Hitech City', getGroup().units.filter(u => u.name === 'Hitech City'))",
+        context,
+      ),
+    );
+    expect(html).not.toContain(WARNING);
+  });
+});

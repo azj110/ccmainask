@@ -145,7 +145,7 @@ const mapping = (key: string, value: string) =>
 /** Conflicting care.doc pairs behind headline_unknown: doctor and department labels, no patient data. */
 export const docConflictsSql = (units: string): string => {
   const pair = (name: string, key: string, value: string) =>
-    `SELECT '${name}' mapping,LOWER(TRIM(unit)) doc_unit,LOWER(${key}) k,MIN(LOWER(${value})) first_value,MAX(LOWER(${value})) last_value,COUNT(DISTINCT LOWER(${value})) value_count FROM care.doc WHERE LOWER(TRIM(unit)) IN (${units}) GROUP BY LOWER(TRIM(unit)),LOWER(${key}) HAVING COUNT(DISTINCT LOWER(${value}))>1 OR (COUNT(${value})>0 AND COUNT(${value})<COUNT(*))`;
+    `SELECT '${name}' mapping,LOWER(TRIM(unit)) doc_unit,LOWER(${key}) k,MIN(LOWER(${value})) lowest_label,MAX(LOWER(${value})) highest_label,COUNT(DISTINCT LOWER(${value})) value_count FROM care.doc WHERE LOWER(TRIM(unit)) IN (${units}) GROUP BY LOWER(TRIM(unit)),LOWER(${key}) HAVING COUNT(DISTINCT LOWER(${value}))>1 OR (COUNT(${value})>0 AND COUNT(${value})<COUNT(*))`;
   return [
     pair("op_doc>bi_doc", "op_doc", "bi_doc"),
     pair("octa_doc>op_doc", "octa_doc", "op_doc"),
@@ -211,6 +211,8 @@ const CAPTURED_FEED_START: Record<string, string> = {
   "vizag-healthcity": "2026-08-24",
   bhubaneswar: "2026-08-29",
 };
+export const capturedFeedStart = (unitKey: string): string | undefined =>
+  CAPTURED_FEED_START[unitKey];
 const DAY_MS = 86_400_000;
 /** Facts a reader needs to weigh this unit's headline. They qualify the number; they do not block it. */
 export function headlineCaveats(unitKey: string, from: string): string[] {
@@ -224,7 +226,7 @@ export function headlineCaveats(unitKey: string, from: string): string[] {
   // And Acute Care, which is excluded, and those doctors never match an OP visit.
   if (unitKey === "nampally")
     caveats.push(
-      "Nampally books ER admissions under Emergency And Acute Care, so almost none count as OP conversions",
+      "Nampally books ER admissions under Emergency And Acute Care, so almost none count as OP conversions and its ER count isn't comparable with other units",
     );
   return caveats;
 }

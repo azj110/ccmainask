@@ -3,11 +3,15 @@ import { describe, expect, it } from "vitest";
 import { buildPayload, poolMetrics } from "../src/octa/data/payload.js";
 import { buildPagePayload } from "../src/octa/data/projection.js";
 import {
-  createMetricsLoader,
+  createMetricsLoader as billedLoader,
   type DataFilter,
   type MetricsResult,
 } from "../src/octa/data/engine.js";
 import type { EffectiveConfiguration } from "../src/octa/platform/configuration.js";
+import { coveredBilling } from "./fixtures/metric-sqlite.js";
+
+const createMetricsLoader = (source: Parameters<typeof billedLoader>[0]) =>
+  billedLoader(coveredBilling(source));
 
 // Synthetic aggregates only.
 const counts: Record<string, Record<string, number>> = {

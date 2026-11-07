@@ -836,6 +836,14 @@ export const loadSection = (
   filter: DataFilter,
   options: SectionOptions = {},
 ): Promise<SectionResult> =>
-  withRedshift((query) =>
-    createSectionLoader(withLeadSource(query).query)(section, filter, options),
+  withRedshift(
+    (query) =>
+      createSectionLoader(withLeadSource(query).query)(
+        section,
+        filter,
+        options,
+      ),
+    undefined,
+    // A deadline must fail the next statement, not the request, so finished tables still return.
+    { reserveMs: 1000 },
   );

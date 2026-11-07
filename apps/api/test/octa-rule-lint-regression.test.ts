@@ -66,7 +66,7 @@ it("preserves family text, all six combos and browser/CommonJS evaluation output
     "X-06",
   ]);
   expect(hash(browser.outcomeMatrix())).toBe(
-    "18c7c2c8f9f2b7a914162f9c90b6af7e320b08c9e53ee226edca3eac5baa3cd5",
+    "55436a02d8d707befc0df387550a2467384d5d493f75711dcfeb00ddb75bf237",
   );
   expect(hash(JSON.stringify(outputs))).toBe(
     "76f7c4fe2c79995fdb35de7dcafd14cc67a326fa087fd6c4c33d97c6c5c81b6e",

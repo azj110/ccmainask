@@ -25,9 +25,24 @@ const iso = (value: unknown): string | null => {
 };
 
 /**
+ * Ran out of time, as opposed to the source refusing the read. The live view is the slower read, and
+ * the request has no budget left for it, so a timeout keeps the summary and its refresh time.
+ */
+export function isTimeout(error: unknown): boolean {
+  const e = error as { code?: unknown; name?: unknown; message?: unknown };
+  return (
+    e?.code === "57014" ||
+    e?.name === "AbortError" ||
+    e?.name === "RequestDeadlineError" ||
+    /timeout|budget exhausted/i.test(String(e?.message ?? ""))
+  );
+}
+
+/**
  * Points lead reads at the summary table once it exists and holds rows. Anything else, a missing or
  * empty table, an unreadable catalog or a failed read, falls back to the live view for this load,
- * so an empty table can never show as zero leads. Same column names and predicates on both, so only
+ * so an empty table can never show as zero leads. A timeout is not a failed read: it fails this load's
+ * statement instead of going live. Same column names and predicates on both, so only
  * the table name changes. The drill stays live.
  */
 export function withLeadSource(source: AggregateSource): {
@@ -46,7 +61,8 @@ export function withLeadSource(source: AggregateSource): {
         info.kind = "summary";
         info.refreshedAt = refreshedAt;
         info.stale = Date.now() - Date.parse(refreshedAt) > SUMMARY_STALE_MS;
-      } catch {
+      } catch (error) {
+        if (isTimeout(error)) throw error;
         // An unreadable catalog or summary stays live.
       }
     })());
@@ -58,7 +74,8 @@ export function withLeadSource(source: AggregateSource): {
       if (info.kind === "live") return source(sql, values);
       try {
         return await source(sql.replaceAll(LIVE_LEADS, SUMMARY_LEADS), values);
-      } catch {
+      } catch (error) {
+        if (isTimeout(error)) throw error;
         console.error(
           JSON.stringify({ event: "octa_lead_source_fell_back_to_live" }),
         );

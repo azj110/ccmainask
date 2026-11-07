@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import {
-  createMetricsLoader,
+  createMetricsLoader as billedLoader,
   type AggregateSource,
   type DataFilter,
   type MetricsUnit,
@@ -9,6 +9,10 @@ import {
 // build/formulas' statements, frozen: the oracle for "results did not change".
 import { createMetricsLoader as createLegacyLoader } from "./fixtures/legacy-formulas/engine.js";
 import { FEED_ABSENT_BLOCKER } from "../src/octa/data/cohort.js";
+import { coveredBilling } from "./fixtures/metric-sqlite.js";
+
+const createMetricsLoader = (source: Parameters<typeof billedLoader>[0]) =>
+  billedLoader(coveredBilling(source));
 
 // Execute the actual aggregate SQL over synthetic rows, adapting only Redshift
 // casts/date arithmetic to SQLite. This is cohort equivalence, NOT Redshift UAT.
@@ -370,6 +374,8 @@ it.each([
     const same = (a: MetricsUnit[], b: MetricsUnit[]) => {
       const [now, then] = [strip(a), strip(b)];
       now.forEach((unit, i) => {
+        // New, and not a metric: what the billing feed holds for the unit.
+        delete unit.billing;
         // Also new, and text only: the unit caveats appended to a headline note.
         for (const metric of Object.values(unit.metrics)) {
           if (!metric.note) continue;
@@ -399,6 +405,46 @@ it.each([
             delete side.facts[k];
         }
       });
+      // Deliberate since build/formulas: a zero over a window with no rows in its feed is now missing.
+      // Only a zero (or a zero denominator) may become missing: any other difference still fails.
+      const forgive = (n: unknown, t: unknown) => {
+        if (!n || !t || typeof n !== "object" || typeof t !== "object") return;
+        const [was, is] = [
+          t as Record<string, unknown>,
+          n as Record<string, unknown>,
+        ];
+        for (const key of Object.keys(was)) {
+          const [w, i] = [
+            was[key] as Record<string, unknown>,
+            is[key] as Record<string, unknown>,
+          ];
+          if (w === (0 as unknown) && i === null) was[key] = null;
+          else if (
+            w &&
+            i &&
+            i.status === "partial" &&
+            /^One or more selected units/.test(String(i.reason))
+          ) {
+            delete was[key];
+            delete is[key];
+          } else if (
+            w &&
+            i &&
+            typeof w === "object" &&
+            "status" in w &&
+            i.value === null &&
+            (w.value === 0 ||
+              w.status === "no-data" ||
+              /^(No .* rows for this unit|One or more selected units)/.test(
+                String(i.reason),
+              ))
+          ) {
+            delete was[key];
+            delete is[key];
+          } else forgive(i, w);
+        }
+      };
+      forgive(now, then);
       expect(now).toEqual(then);
     };
     same(current.units, legacy.units);

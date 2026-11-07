@@ -167,6 +167,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
   if (pages.includes("command-center") || pages.includes("settings"))
     shell.metricOwners = full.metricOwners;
   shell.meta.metrics = {};
+  shell.meta.opipNote = full.meta.opipNote;
   shell.focus = {} as typeof shell.focus;
   let available = false;
   for (const page of pages) {
@@ -254,6 +255,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       card.statusBands = original.statusBands;
       card.reason =
         typeof original.reason === "string" ? original.reason : null;
+      card.note = typeof original.note === "string" ? original.note : null;
       card.status = ["available", "no-data", "partial", "rolled-up"].includes(
         original.status,
       )

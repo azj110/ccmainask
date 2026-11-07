@@ -16,7 +16,9 @@ import {
   METRIC_IDS,
   type DataFilter,
   type MetricsResult,
+  type MetricsPart,
   type MetricsUnit,
+  type PeriodRead,
 } from "./data/engine.js";
 import {
   adviceFlagSchema,
@@ -31,6 +33,12 @@ import {
 } from "./data/drill-filter.js";
 import { loadDrill } from "./data/drill.js";
 import { buildPagePayload, payloadPages } from "./data/projection.js";
+import {
+  latePatch,
+  lateUnavailable,
+  type LatePart,
+  type LateRequest,
+} from "./data/late.js";
 import {
   loadSection,
   SECTION_PAGES,
@@ -57,10 +65,18 @@ const fields = {
 };
 const common = z.object(fields).strict();
 // shell: data-free page structure, no source access. core: current window only.
-// full: core plus trend history. The browser asks for core, then full after paint.
+// full: core plus trend history in one read, which needs more than one budget. The browser asks for
+// core, then meta.late one at a time: service, the current window's service figures, and history, one
+// part of the trends. Each answers only for its own figures.
 const payloadQuery = common
-  .extend({ detail: z.enum(["shell", "core", "full"]).default("full") })
-  .strict();
+  .extend({
+    detail: z
+      .enum(["shell", "core", "full", "service", "history"])
+      .default("full"),
+    part: z.enum(["leads", "headline", "service", "mom"]).optional(),
+  })
+  .strict()
+  .refine((q) => (q.detail === "history") === (q.part !== undefined));
 const doctorQuery = common
   .extend({ name: z.string().trim().min(1).max(200).optional() })
   .strict();
@@ -160,10 +176,13 @@ function hideCombinedOpdVolume(
  */
 export function loadScopedMetrics(
   filter: DataFilter,
-  includePeriods: boolean,
+  includePeriods: PeriodRead,
   load: typeof loadMetrics = loadMetrics,
+  part?: MetricsPart,
 ): Promise<MetricsResult> {
-  return load(filter, includePeriods);
+  return part
+    ? load(filter, includePeriods, part)
+    : load(filter, includePeriods);
 }
 
 type EffectiveTarget = { approval?: string; value?: unknown } | undefined;
@@ -533,6 +552,47 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           });
           return;
         }
+        if (detailLevel === "service" || detailLevel === "history") {
+          const late: LateRequest = {
+            detail: detailLevel as LateRequest["detail"],
+            ...("part" in q && q.part ? { part: q.part as LatePart } : {}),
+          };
+          const part = late.part ?? "service";
+          let answer;
+          try {
+            // MoM rows list the current window's doctors, so it reads that window as well.
+            const metrics = await requestWait(() =>
+              loadScopedMetrics(
+                { ...filter, unitKeys: sourceUnits },
+                detailLevel === "service"
+                  ? false
+                  : part === "mom"
+                    ? true
+                    : "history",
+                loadMetrics,
+                part,
+              ),
+            );
+            if (metrics.failed?.length)
+              answer = lateUnavailable(late.detail, late.part);
+            else {
+              const payload = buildPagePayload(
+                metrics,
+                filter,
+                profile,
+                q.period,
+                today,
+                configuration,
+              );
+              if (conversionOnlyCopc) hideCombinedOpdVolume(payload);
+              answer = latePatch(payload, late, q.base);
+            }
+          } catch {
+            answer = lateUnavailable(late.detail, late.part);
+          }
+          res.json(answer);
+          return;
+        }
         const dataFree = (): MetricsResult => ({
           generatedAt: new Date().toISOString(),
           units: filter.unitKeys.map(unavailableUnit),
@@ -547,6 +607,8 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                 ? loadScopedMetrics(
                     { ...filter, unitKeys: sourceUnits },
                     detailLevel === "full",
+                    loadMetrics,
+                    detailLevel === "core" ? "core" : undefined,
                   )
                 : loadMetrics({ ...filter, unitKeys: sourceUnits }, false),
             );

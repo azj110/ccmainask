@@ -13,10 +13,52 @@
   const notice = document.createElement("div");
   notice.setAttribute("role", "status");
   notice.className = "octa-notice";
+  // Dates the data reaches, and today's loading state, beside every page's figures.
   page.prepend(notice);
+  let freshness;
+  const showFreshness = (p) => {
+    const text = (p?.meta?.freshness || []).join(" ");
+    if (!freshness && !text) return;
+    if (!freshness) {
+      freshness = document.createElement("div");
+      freshness.setAttribute("role", "status");
+      freshness.style.cssText = "padding:4px 14px;color:#475569;font-size:12px";
+      page.prepend(freshness);
+      page.prepend(notice);
+    }
+    freshness.textContent = text;
+    freshness.hidden = !text;
+  };
+  // A failed load stays named on screen with its own Retry until it loads or the filters change.
+  const problems = new Map();
+  let noticeText = "";
+  const paintNotice = () => {
+    const list = [...problems.entries()];
+    // Setting the text also clears any Retry button from the last paint.
+    notice.textContent = [noticeText, ...list.map(([, x]) => x.text)]
+      .filter(Boolean)
+      .join(" ");
+    notice.hidden = !notice.textContent;
+    for (const [key, x] of list) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = list.length > 1 ? "Retry " + x.label : "Retry";
+      b.style.cssText = "margin-left:8px;cursor:pointer";
+      b.onclick = () => {
+        problems.delete(key);
+        paintNotice();
+        return x.retry();
+      };
+      notice.append(b);
+    }
+  };
   const show = (text) => {
-    notice.textContent = text;
-    notice.hidden = !text;
+    noticeText = text;
+    paintNotice();
+  };
+  const problem = (key, label, text, retry) => {
+    problems.set(key, { label, text, retry });
+    paintNotice();
   };
   const fail = (e) =>
     show(
@@ -283,8 +325,9 @@
         throw new Error("Payload scope mismatch");
     return p;
   }
-  // Trend history arrives after first paint so a slow read never holds the page.
-  const pendingFull = new WeakMap();
+  // Service figures and trend history arrive after first paint, one read at a time, so a slow read
+  // never holds the page and a failed one never touches figures already on it.
+  const pendingLate = new WeakMap();
   const sections = new WeakMap();
   const SECTION_VIEWS = [
     "compliance",
@@ -356,6 +399,21 @@
     if (id !== generation || sections.get(payload) !== loaded) return;
     loaded.set(view, result);
     applySection(payload, result);
+    // Reasons a read can recover from, not a target nobody has approved.
+    if (
+      Object.values(result.unavailable || {}).includes("Source not available")
+    ) {
+      // Stays marked until Retry: this page's own render would otherwise ask again at once.
+      problem(
+        "section:" + view,
+        view,
+        "The " + view + " tables: source not available.",
+        () => {
+          loaded.delete(view);
+          return loadViewSection(view);
+        },
+      );
+    }
     if (activeView() === view)
       await window.OCTA_RENDER(payload, { view }).catch(fail);
   }
@@ -371,34 +429,85 @@
     if (activeView() === viewing && payload)
       await window.OCTA_RENDER(payload, { view: viewing }).catch(fail);
   }
-  async function loadFullPayload(p) {
-    const filters = pendingFull.get(p);
-    if (!filters || p.meta.sourceStatus === "source_unavailable") return;
-    pendingFull.delete(p);
-    const id = generation;
-    try {
-      const q = filterQuery(filters);
-      q.set("detail", "full");
-      const full = validate(await request(api + "/payload?" + q));
-      if (id !== generation || payload !== p) return;
-      if (full.meta.sourceStatus === "source_unavailable") return;
-      // Tables already loaded for this selection stay valid for the fuller payload.
-      const loaded = sections.get(p);
-      if (loaded) {
-        sections.set(full, loaded);
-        for (const result of loaded.values())
-          if (result) applySection(full, result);
-      }
-      payload = full;
-      await window.OCTA_RENDER(full, { view: activeView() });
-    } catch (e) {
-      if (e.status !== 401) show("Trend history is not available.");
+  function applyCards(cards, patch) {
+    for (const card of cards || [])
+      if (patch?.[card.key]) Object.assign(card, patch[card.key]);
+  }
+  function applyLate(target, late) {
+    applyCards(target.cmdKpis, late.home);
+    for (const row of late.scorecards || []) {
+      const scorecard = target[row.scope]?.[row.name];
+      if (!scorecard) continue;
+      applyCards(scorecard.cmdKpis, row.cards);
+      merge(scorecard, row.patch || {});
     }
+    for (const service of target.advised?.services || [])
+      if (late.services?.[service.id])
+        Object.assign(service, late.services[service.id]);
+    merge(target, late.patch || {});
+    for (const key of late.available || [])
+      if (target.meta.unavailable) delete target.meta.unavailable[key];
+  }
+  // A card still waiting when its read failed must stop saying it is loading.
+  function stopLoading(value) {
+    if (!value || typeof value !== "object") return;
+    for (const [key, item] of Object.entries(value)) {
+      if (item === "Loading…" && (key === "reason" || key === "sub"))
+        value[key] = "Source not available";
+      else stopLoading(item);
+    }
+  }
+  async function loadLate(p, filters, parts) {
+    const id = generation;
+    const failed = [];
+    for (const part of parts) {
+      let late;
+      try {
+        const q = filterQuery(filters);
+        q.set("detail", part.detail);
+        if (part.part) q.set("part", part.part);
+        late = await request(api + "/payload?" + q);
+        validate({ ...p, lateCheck: late });
+      } catch (e) {
+        if (e.status === 401) return;
+        late = null;
+      }
+      if (id !== generation || payload !== p) return;
+      if (late?.status === "available") {
+        applyLate(p, late);
+        showFreshness(p);
+      } else {
+        failed.push(part);
+        if (part.detail === "service") stopLoading(p);
+      }
+      await window.OCTA_RENDER(p, { view: activeView() }).catch(fail);
+      if (id !== generation || payload !== p) return;
+    }
+    const retry = (detail, label, text) => {
+      const parts = failed.filter((x) => x.detail === detail);
+      if (parts.length)
+        problem("late:" + detail, label, text, () =>
+          loadLate(p, filters, parts),
+        );
+    };
+    retry(
+      "service",
+      "figures",
+      "CT, MRI, PET, Pharmacy and Lab figures: source not available.",
+    );
+    retry("history", "trends", "Trend history: source not available.");
+  }
+  function startLate(p) {
+    const filters = pendingLate.get(p);
+    if (!filters || p.meta.sourceStatus === "source_unavailable") return;
+    pendingLate.delete(p);
+    return loadLate(p, filters, p.meta.late || []);
   }
   async function refetch(filters = {}) {
     const id = ++generation;
     controller?.abort();
     controller = new AbortController();
+    problems.clear();
     show("Loading…");
     document
       .querySelectorAll(".view")
@@ -413,7 +522,8 @@
       );
       if (id !== generation) throw new DOMException("Superseded", "AbortError");
       payload = p;
-      pendingFull.set(p, filters);
+      pendingLate.set(p, filters);
+      showFreshness(p);
       show(
         p.meta.sourceStatus === "source_unavailable"
           ? "Source not available. Figures below are not confirmed zero counts."
@@ -434,8 +544,16 @@
           if (id !== generation)
             throw new DOMException("Superseded", "AbortError");
           payload = p;
-          show(
+          showFreshness(p);
+          show("");
+          problem(
+            "core",
+            "page",
             "Source not available. Figures below are not confirmed zero counts.",
+            async () => {
+              const fresh = await refetch(filters);
+              await window.OCTA_RENDER(fresh, { view: activeView() });
+            },
           );
           return p;
         } catch (fallback) {
@@ -2485,7 +2603,7 @@
     dialog.showModal();
   }
   document.addEventListener("octa:rendered", () => {
-    if (payload && pendingFull.has(payload)) void loadFullPayload(payload);
+    if (payload && pendingLate.has(payload)) void startLate(payload);
     const root = document.getElementById("view-reports");
     if (
       root &&

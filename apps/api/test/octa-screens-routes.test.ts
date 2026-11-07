@@ -476,3 +476,80 @@ describe("Doctor page data", () => {
     expect(r.body.units[0].metrics).not.toHaveProperty("D9");
   });
 });
+
+describe("reads after first paint", () => {
+  const history = () => {
+    const month = {
+      from: "2026-03-01",
+      to: "2026-03-31",
+      units: ALL.map((k) => unit(k, 40)),
+    };
+    return {
+      units: [],
+      generatedAt: "2026-11-07T00:00:00.000Z",
+      failed: [],
+      periods: {
+        months: Array.from({ length: 13 }, () => month),
+        previous: { MoM: month, QoQ: month, YoY: month },
+      },
+    } as unknown as MetricsResult;
+  };
+  it("asks the engine for core without the service statement", async () => {
+    await get("payload?detail=core").expect(200);
+    expect(vi.mocked(loadMetrics).mock.calls[0]!.slice(1)).toEqual([
+      false,
+      "core",
+    ]);
+  });
+  it("lists the later reads for the browser", async () => {
+    const { body } = await get("payload?detail=core&base=op").expect(200);
+    expect(body.meta.late).toEqual([
+      { detail: "service" },
+      { detail: "history", part: "leads" },
+      { detail: "history", part: "headline" },
+      { detail: "history", part: "service" },
+      { detail: "history", part: "mom" },
+    ]);
+  });
+  it("answers a history part with history alone, never a current figure", async () => {
+    vi.mocked(loadMetrics).mockResolvedValue(history());
+    const { body } = await get("payload?detail=history&part=leads").expect(200);
+    expect(vi.mocked(loadMetrics).mock.calls.at(-1)!.slice(1)).toEqual([
+      "history",
+      "leads",
+    ]);
+    expect(body.status).toBe("available");
+    expect(body.home.compliance.series.at(-1)).toBe(100);
+    expect(JSON.stringify(body)).not.toContain("currentValue");
+    expect(body.available).toContain("trends");
+  });
+  it("says a part failed, and carries no figures, when a statement failed", async () => {
+    vi.mocked(loadMetrics).mockResolvedValue({
+      ...history(),
+      failed: ["leads"],
+    });
+    const { body } = await get("payload?detail=history&part=leads").expect(200);
+    expect(body).toMatchObject({
+      status: "source_unavailable",
+      home: {},
+      scorecards: [],
+      patch: {},
+    });
+  });
+  it("says a part failed when its read throws", async () => {
+    vi.mocked(loadMetrics).mockRejectedValue(new Error("deadline"));
+    const { body } = await get("payload?detail=service").expect(200);
+    expect(body.status).toBe("source_unavailable");
+  });
+  it("asks the current window for service figures alone", async () => {
+    await get("payload?detail=service").expect(200);
+    expect(vi.mocked(loadMetrics).mock.calls.at(-1)!.slice(1)).toEqual([
+      false,
+      "service",
+    ]);
+  });
+  it("needs a part for history and refuses one elsewhere", async () => {
+    await get("payload?detail=history").expect(400);
+    await get("payload?detail=core&part=leads").expect(400);
+  });
+});

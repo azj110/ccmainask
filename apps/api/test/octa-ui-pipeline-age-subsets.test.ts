@@ -240,6 +240,13 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
           landing: role === "doctor" ? "doctor" : "pipeline",
         };
       else if (url.pathname.endsWith("/payload")) body = p;
+      else if (url.pathname.includes("/section/"))
+        body = {
+          status: "available",
+          patch: {},
+          available: [],
+          unavailable: {},
+        };
       else if (url.pathname.includes("/settings/"))
         body = { version: 0, value: null };
       else if (url.pathname.endsWith("/doctor"))
