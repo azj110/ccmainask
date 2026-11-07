@@ -407,6 +407,11 @@
     if (id !== generation || sections.get(payload) !== loaded) return;
     loaded.set(view, result);
     applySection(payload, result);
+    if (result.figures?.stale)
+      problem("age:" + view, view, result.figures.note, () => {
+        loaded.delete(view);
+        return loadViewSection(view);
+      });
     // Reasons a read can recover from, not a target nobody has approved.
     if (
       Object.values(result.unavailable || {}).includes("Source not available")
@@ -492,6 +497,10 @@
       if (late?.status === "available") {
         applyLate(p, late);
         showFreshness(p);
+        if (late.figures?.stale)
+          problem("age:late", "trends", late.figures.note, () =>
+            loadLate(p, filters, [part]),
+          );
       } else {
         failed.push(part);
         if (part.detail === "service") stopLoading(p);

@@ -23,7 +23,11 @@ export function createScheduledEntry(env: NodeJS.ProcessEnv) {
       remaining === undefined
         ? Infinity
         : Date.now() + Math.max(0, remaining - FINALIZE_MARGIN_MS),
-      () => handleScheduledEvent(event, context),
+      async () =>
+        (event as { job?: unknown }).job === "warm"
+          ? // Loaded here so the reports' cold start and code path do not change.
+            (await import("../data/figure-warm.js")).runWarm()
+          : handleScheduledEvent(event, context),
     );
   };
 }

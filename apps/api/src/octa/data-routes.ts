@@ -39,6 +39,7 @@ import {
   type LatePart,
   type LateRequest,
 } from "./data/late.js";
+import { figuresLine, type Figures } from "./data/figure-cache.js";
 import {
   loadSection,
   SECTION_PAGES,
@@ -186,6 +187,32 @@ export function loadScopedMetrics(
 }
 
 type EffectiveTarget = { approval?: string; value?: unknown } | undefined;
+
+/** Age beside the figures; the source of a Settings-driven value, for this viewer's own units only. */
+function ageAndSource(
+  payload: ReturnType<typeof buildPagePayload>,
+  metrics: MetricsResult,
+  selected: string[],
+): void {
+  if (metrics.figures)
+    payload.meta.freshness = [
+      figuresLine(metrics.figures),
+      ...payload.meta.freshness,
+    ];
+  const sources = ownSources(metrics.inputSources, selected);
+  if (sources)
+    (payload.meta as Record<string, unknown>).inputSources = sources;
+}
+const ownSources = <T,>(
+  sources: Record<string, T> | undefined,
+  selected: string[],
+) =>
+  sources &&
+  Object.fromEntries(
+    Object.entries(sources).filter(([key]) => selected.includes(key)),
+  );
+const ageFields = (figures: Figures | undefined) =>
+  figures ? { figures } : {};
 
 /** All source reads are session scoped and audit-gated; query values never grant access. */
 export function mountOctaData(app: express.Express, ctx: OctaContext): void {
@@ -498,7 +525,12 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             });
             return;
           }
-          res.json(body);
+          res.json({
+            ...body,
+            ...(body.inputSources
+              ? { inputSources: ownSources(body.inputSources, selected) }
+              : {}),
+          });
           return;
         }
         if (mode === "drill") {
@@ -585,7 +617,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                 configuration,
               );
               if (conversionOnlyCopc) hideCombinedOpdVolume(payload);
-              answer = latePatch(payload, late, q.base);
+              ageAndSource(payload, metrics, selected);
+              answer = {
+                ...latePatch(payload, late, q.base),
+                ...ageFields(metrics.figures),
+              };
             }
           } catch {
             answer = lateUnavailable(late.detail, late.part);
@@ -610,7 +646,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                     loadMetrics,
                     detailLevel === "core" ? "core" : undefined,
                   )
-                : loadMetrics({ ...filter, unitKeys: sourceUnits }, false),
+                : loadMetrics(
+                    { ...filter, unitKeys: sourceUnits },
+                    false,
+                    "doctor",
+                  ),
             );
           } catch {
             // Doctor has no page shell to degrade into; the payload does, and
@@ -642,6 +682,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           res.json({
             schemaVersion: "v21.1",
             asOf: result.generatedAt,
+            ...ageFields(result.figures),
             name: doctor,
             base: q.base,
             window: { from, to },
@@ -698,6 +739,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           configuration,
         );
         if (conversionOnlyCopc) hideCombinedOpdVolume(payload);
+        ageAndSource(payload, result, selected);
         res.json({
           ...payload,
           meta: {
