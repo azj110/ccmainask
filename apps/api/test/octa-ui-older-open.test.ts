@@ -193,7 +193,8 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
     addEventListener() {},
     fetch: async (path: string) => {
       const url = new URL(path, "https://example.test");
-      calls.push(url);
+      // The tiles' own read runs beside the rows; these tests follow the rows.
+      if (url.searchParams.get("view") !== "summary") calls.push(url);
       let body: unknown;
       if (url.pathname.endsWith("/auth/session")) body = { principal: {} };
       else if (url.pathname.endsWith("/me"))
@@ -368,8 +369,7 @@ it("requests all-unit detail without naming a unit and preserves filters after s
   );
   const before = calls.length;
   await context.openOlderOpen();
-  // The list's rows, and the read behind its tiles and dropdowns.
-  expect(calls).toHaveLength(before + 2);
+  expect(calls).toHaveLength(before + 1);
   expect(calls.at(-1)!.searchParams.has("unit")).toBe(false);
   runInContext("renderPayload.selectedUnit=P.scope.units[0].name", context);
   await context.openOlderOpen();

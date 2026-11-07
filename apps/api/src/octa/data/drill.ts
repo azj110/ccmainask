@@ -403,11 +403,20 @@ function listStatement(
       ),
     )
     .join(" UNION ALL ");
+  // A visit matches a lead on its own date, so only the list's dates can match: nothing else need be read.
+  const visitWithin =
+    filter.payor === "All"
+      ? ""
+      : kind === "pipeline"
+        ? "o.date::date > current_date-90"
+        : kind === "olderOpen"
+          ? "o.date::date <= current_date-90"
+          : `o.date::date BETWEEN ${bind(filter.from)}::date AND ${bind(filter.to)}::date`;
   const visitPayor =
     filter.payor === "All"
       ? ""
       : `
-      LEFT JOIN (${visitPayorSelect(`(${visitUnits})`)}) vp ON ${visitPayorOn("pu")}`;
+      LEFT JOIN (${visitPayorSelect(`(${visitUnits})`, visitWithin)}) vp ON ${visitPayorOn("pu")}`;
   const payor =
     filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, LEAD_PAYOR)}`;
   const page = open ? "ld.pipeline_page=1" : "ld.k IS NOT NULL";

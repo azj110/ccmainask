@@ -84,8 +84,8 @@ export const LEAD_PAYOR = "COALESCE(c.admission_payor,vp.t)";
  * Visit types per unit, patient and date, where a visit with two types stays NULL rather than picking
  * one. scope is a relation with unit_key and lower-cased op. Metrics and the drill both read this.
  */
-export const visitPayorSelect = (scope: string) =>
-  `SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN ${scope} s ON LOWER(TRIM(o.unitname))=s.op GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date`;
+export const visitPayorSelect = (scope: string, within = "") =>
+  `SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN ${scope} s ON LOWER(TRIM(o.unitname))=s.op${within ? ` WHERE ${within}` : ""} GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date`;
 /** Matches vp to captured row c; alias names the relation holding the row's unit_key. */
 export const visitPayorOn = (alias: string) =>
   `vp.unit_key=${alias}.unit_key AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date`;

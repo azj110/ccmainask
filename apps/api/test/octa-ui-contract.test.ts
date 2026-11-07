@@ -486,7 +486,9 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
         ...options.headers,
       });
       const response = await (mutation ? req.send(options.body) : req);
-      calls.push({ url, status: response.status, body: response.body });
+      // The tiles' own read runs beside the rows; these tests follow the rows.
+      if (url.searchParams.get("view") !== "summary")
+        calls.push({ url, status: response.status, body: response.body });
       inflight--;
       return {
         ok: response.status < 400,
@@ -1309,8 +1311,7 @@ it("requests only the clicked stale unit subset", async () => {
   const ui = await boot("cxo", undefined, ["hitech", "banjara"]);
   const before = ui.calls.length;
   await ui.context.openStaleDrill("Banjara Hills");
-  // The list's rows, and the read behind its tiles and dropdowns.
-  expect(ui.calls).toHaveLength(before + 2);
+  expect(ui.calls).toHaveLength(before + 1);
   expect(ui.calls.at(-1)!.url.searchParams.get("unit")).toBe("banjara");
   expect(ui.calls.at(-1)!.url.searchParams.get("ageSubset")).toBe("stale");
   expect(ui.calls.at(-1)!.status).toBe(200);
@@ -1350,7 +1351,7 @@ it("queries the actual stale-age preset independently of zero or unavailable dis
       .find((s) => s.includes("ageSubset:'stale'"))!;
     const before = ui.calls.length;
     await runInContext(action, ui.context);
-    expect(ui.calls).toHaveLength(before + 2);
+    expect(ui.calls).toHaveLength(before + 1);
     expect(ui.calls.at(-1)!.url.searchParams.get("ageSubset")).toBe("stale");
     expect(ui.calls.at(-1)!.status).toBe(200);
     expect(ui.document.downloads).toHaveLength(0);
@@ -1505,7 +1506,7 @@ it.each(["Estimate coverage"])(
     const before = ui.calls.length;
     await runInContext(action, ui.context);
     // The tile's own denominator is every open lead, so this list is not a broader one.
-    expect(ui.calls.length).toBe(before + 2);
+    expect(ui.calls.length).toBe(before + 1);
     expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/pipeline");
     expect(ui.page.textContent).not.toContain("pending backend support");
     expect(action).toContain("total:null");

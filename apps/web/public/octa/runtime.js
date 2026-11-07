@@ -1088,7 +1088,7 @@
       throw new Error("This list isn't available.");
     const filters = actionFilters(kind, scope);
     if (filters.department !== undefined && !filterQuery(filters).has("unit"))
-      throw new Error("Choose one unit to see a department's list.");
+      throw new Error("Choose one authorized unit for department detail");
     // "All units" is every unit in this user's scope; the server enforces it and
     // audits the unit list. Each row names its unit.
     if (
@@ -1565,8 +1565,8 @@
       }
     };
     next.onclick = load;
-    loadSummary();
-    await load();
+    // Rows show as soon as they arrive; the list has opened once both reads have answered.
+    await Promise.all([loadSummary(), load()]);
   }
   const LIST_SORT_KEYS = [
     "date",
@@ -1620,7 +1620,7 @@
       // The server sorts the whole list; the page-wide sort would reorder only what is loaded.
       if (!sort || !LIST_SORT_KEYS.includes(key)) return;
       th.setAttribute("onclick", "return false");
-      th.classList?.add("sortable");
+      th.className = "sortable";
       element(
         "span",
         sort.by === key ? (sort.dir === "asc" ? " ▲" : " ▼") : " ⇅",
@@ -2035,7 +2035,7 @@
     const filters = actionFilters(kind, scope);
     const q = filterQuery(filters);
     if (filters.department !== undefined && !q.has("unit"))
-      throw new Error("Choose one unit to download a department's list.");
+      throw new Error("Choose one authorized unit for department export");
     const body = {
       format,
       kind,

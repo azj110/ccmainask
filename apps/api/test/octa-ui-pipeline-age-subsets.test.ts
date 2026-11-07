@@ -224,7 +224,8 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
     confirm: () => false,
     fetch: async (path: string, options: { body?: string } = {}) => {
       const url = new URL(path, "https://example.test");
-      calls.push(url);
+      // The tiles' own read runs beside the rows; these tests follow the rows.
+      if (url.searchParams.get("view") !== "summary") calls.push(url);
       let body: unknown;
       if (url.pathname.endsWith("/auth/session")) body = { principal: {} };
       else if (url.pathname.endsWith("/me"))
