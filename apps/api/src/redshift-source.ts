@@ -20,11 +20,12 @@ export function withRedshift<T>(
    * reserveMs keeps that much of the budget back: a statement that runs out rejects on its own,
    * and the run can still return what it has instead of the whole request failing at the deadline.
    */
-  options: { reserveMs?: number } = {},
+  /** budgetMs and statementMs: off the request path, the warmer allows more than a request can. */
+  options: { reserveMs?: number; budgetMs?: number; statementMs?: number } = {},
 ): Promise<T> {
   const controller = new AbortController();
   return withRequestWork(
-    Date.now() + 12000,
+    Date.now() + (options.budgetMs ?? 12000),
     async () => {
       const auth = await requestWait(() =>
         load(requestWork.getStore()!.signal),
@@ -75,7 +76,10 @@ export function withRedshift<T>(
       try {
         await requestWait(() => client.connect());
         return await run(async (text, values) => {
-          const left = checkRequest() - reserve;
+          const left = Math.min(
+            checkRequest() - reserve,
+            options.statementMs ?? Infinity,
+          );
           const started = Date.now();
           if (abandoned || left <= 0)
             throw new Error("Metric budget exhausted");

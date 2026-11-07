@@ -29,6 +29,18 @@ import {
 } from "../../redshift.js";
 import { checkRequest } from "@aster/runtime";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
+import { readFigures, type Figures } from "./figure-cache.js";
+import {
+  arpdCte,
+  canonicalUnits,
+  inputSource,
+  inputSources,
+  savedInputs,
+  serviceDays,
+  type InputSource,
+  type SavedInputs,
+  type ServiceFlag,
+} from "./saved-inputs.js";
 
 export type DataFilter = {
   from: string;
@@ -51,6 +63,8 @@ export type MetricValue = {
   note?: string;
   numerator?: number;
   denominator?: number;
+  /** Audit: whether a saved Settings value or the default source fed this figure. No amounts. */
+  inputSource?: Partial<InputSource> & { service?: string };
 };
 /** What the billing feed holds for a unit. Dates are text, so no clock zone can shift them. */
 export type BillingCoverage = {
@@ -74,6 +88,10 @@ export type MetricsResult = {
   leadSource?: LeadSource;
   /** Statements that failed on this read. A later part must not overwrite good figures with their blanks. */
   failed?: string[];
+  /** Set when the figure cache is on: how old these figures are and where they came from. */
+  figures?: Figures;
+  /** Saved or database, per unit, for the values Settings can override. */
+  inputSources?: Record<string, InputSource>;
   periods?: {
     months: MetricsPeriod[];
     previous: Record<"MoM" | "QoQ" | "YoY", MetricsPeriod>;
@@ -576,6 +594,7 @@ function leadsSql(
   snapshot: boolean,
   /** false: unit totals only, without the doctor grain and its joins. Trends need nothing more. */
   grain = true,
+  inputs?: SavedInputs,
 ): Statement {
   const ctx = new StatementContext(filter, periods);
   const scope = ctx.scope(["loc", "adm", "op"]);
@@ -605,7 +624,7 @@ function leadsSql(
     sql: `WITH ${scope},${windows},${admissionDoctor.cte}${payor.cte}
  ${LEAD_PAGE_DOCTORS},
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)),
- ar AS (SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd WHERE LOWER(TRIM(unit)) IN (SELECT arpd_unit FROM scope) GROUP BY LOWER(TRIM(unit)),LOWER(TRIM(odep))),
+ ${arpdCte("SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd WHERE LOWER(TRIM(unit)) IN (SELECT arpd_unit FROM scope) GROUP BY LOWER(TRIM(unit)),LOWER(TRIM(odep))", snapshot ? inputs : undefined, filter.unitKeys, (v) => ctx.bind(v))},
  matrix_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,${single("bi_doc", "bi_department")},${single("department_bi", "bi_doctor")} FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)),
  capture_bounds AS (SELECT s.unit_key,w.period_id,MIN(admissiondate)::date-45 f,MAX(admissiondate)::date t FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${admissionDoctor.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${admissionDoctor.where} GROUP BY s.unit_key,w.period_id),
  ranges AS (SELECT DISTINCT s.unit_key,w.period_id,'report'::varchar kind,w.f,w.t FROM scope s CROSS JOIN windows w
@@ -657,7 +676,11 @@ function leadsSql(
 }
 
 const FLAGS = SERVICES.map(([name]) => name);
-function serviceSql(filter: DataFilter, periods: Period[]): Statement | null {
+function serviceSql(
+  filter: DataFilter,
+  periods: Period[],
+  inputs?: SavedInputs,
+): Statement | null {
   const unitKeys = filter.unitKeys.filter((k) => UNIT_BY_KEY.get(k)!.master);
   if (!unitKeys.length) return null;
   const ctx = new StatementContext(filter, periods);
@@ -665,12 +688,22 @@ function serviceSql(filter: DataFilter, periods: Period[]): Statement | null {
   const windows = ctx.windows();
   const { lo, hi } = ctx.bounds();
   const advised = filter.base === "advised";
-  const inPeriod = `m."invoice date">=${lo} AND m."invoice date"<${hi}+8`;
+  // A saved window replaces the 7 days for its service. Nothing saved leaves the statement as it was.
+  const saved = serviceDays(inputs, unitKeys);
+  const longest = saved?.longest ?? 7;
+  const within = (flag: string) =>
+    saved
+      ? ` AND b.dt<=a.dt+${saved.limit(flag as ServiceFlag, "a.unit_key", (v) => ctx.bind(v))}`
+      : "";
+  const inPeriod = `m."invoice date">=${lo} AND m."invoice date"<${hi}+${longest + 1}`;
   // Deduplicate patient/date pairs BEFORE joining bills, so duplicate invoices cannot multiply
   // converted visits/advice. Billing-row metrics stay row counts.
-  const bills = `b AS (SELECT s.unit_key,TRIM(m."registration no"::varchar) r,m."invoice date"::date dt,${SERVICES.map(([name, , predicate]) => `MAX(CASE WHEN ${predicate} THEN 1 ELSE 0 END) ${name}`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst WHERE ${inPeriod} AND (${SERVICES.map(([, , predicate]) => predicate).join(" OR ")}) GROUP BY s.unit_key,TRIM(m."registration no"::varchar),m."invoice date"::date)`;
+  // A bill only ever joins to the visits or advice of this read. With a doctor selected those are few,
+  // so reading only those patients' bills gives the same matches for far less.
+  const bills = (only = "") =>
+    `b AS (SELECT s.unit_key,TRIM(m."registration no"::varchar) r,m."invoice date"::date dt,${SERVICES.map(([name, , predicate]) => `MAX(CASE WHEN ${predicate} THEN 1 ELSE 0 END) ${name}`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst WHERE ${inPeriod} AND (${SERVICES.map(([, , predicate]) => predicate).join(" OR ")})${only && ` AND TRIM(m."registration no"::varchar) IN (SELECT r FROM ${only})`} GROUP BY s.unit_key,TRIM(m."registration no"::varchar),m."invoice date"::date)`;
   const matched = (from: string) =>
-    `SELECT a.unit_key,a.period_id,a.r,a.dt,${FLAGS.map((n) => `MAX(CASE WHEN ${from === "advice" ? `a.${n}=1 AND ` : ""}b.${n}=1 THEN 1 ELSE 0 END) ${n}`).join(",")} FROM ${from} a JOIN b ON b.unit_key=a.unit_key AND b.r=a.r AND b.dt BETWEEN a.dt AND a.dt+7 GROUP BY a.unit_key,a.period_id,a.r,a.dt`;
+    `SELECT a.unit_key,a.period_id,a.r,a.dt,${FLAGS.map((n) => `MAX(CASE WHEN ${from === "advice" ? `a.${n}=1 AND ` : ""}b.${n}=1${within(n)} THEN 1 ELSE 0 END) ${n}`).join(",")} FROM ${from} a JOIN b ON b.unit_key=a.unit_key AND b.r=a.r AND b.dt BETWEEN a.dt AND a.dt+${longest} GROUP BY a.unit_key,a.period_id,a.r,a.dt`;
   if (advised) {
     const payor = ctx.visitPayor();
     const cohort = ctx.leadCohort();
@@ -681,8 +714,7 @@ function serviceSql(filter: DataFilter, periods: Period[]): Statement | null {
     ];
     return {
       sql: `WITH ${scope},${windows},${payor.cte}
- ${bills},
- ${advice},
+ ${filter.doctor ? `${advice},\n ${bills("advice")}` : `${bills()},\n ${advice}`},
  am AS (${matched("advice")}),
  ac AS (SELECT a.unit_key,a.period_id,${FLAGS.map((n) => `SUM(a.${n}) ${n}_advised,SUM(COALESCE(m.${n},0)) ${n}_converted`).join(",")} FROM advice a LEFT JOIN am m ON m.unit_key=a.unit_key AND m.period_id=a.period_id AND m.r=a.r AND m.dt=a.dt GROUP BY a.unit_key,a.period_id),
  mc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id),
@@ -697,14 +729,19 @@ function serviceSql(filter: DataFilter, periods: Period[]): Statement | null {
   ];
   const visitDoctor = ctx.doctorScope("o.doctorname");
   const rowDoctor = ctx.doctorScope('m."advising doctor"');
+  const visits = `v AS (SELECT DISTINCT s.unit_key,w.period_id,TRIM(o.registrationno::varchar) r,o.date dt FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${visitDoctor.join} WHERE o.date BETWEEN ${lo} AND ${hi} AND ${visitDoctor.where} AND ${ctx.payor("o.comptype")})`;
+  // With a doctor selected, the name match runs once per distinct name, not once per bill row.
+  const rows = filter.doctor
+    ? `rd AS (SELECT s.unit_key,s.doc_unit,w.period_id,m."advising doctor" d,COUNT(*) n,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${ctx.payor('m."company type"')} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 WHERE ${inPeriod} GROUP BY s.unit_key,s.doc_unit,w.period_id,m."advising doctor"),
+ rc AS (SELECT r.unit_key,r.period_id,SUM(r.n) master_source_rows,${FLAGS.map((n) => `SUM(CASE WHEN sd.op_doc IS NOT NULL THEN r.${n}_rows ELSE 0 END) ${n}_rows`).join(",")} FROM rd r LEFT JOIN selected_doc sd ON sd.doc_unit=r.doc_unit AND sd.op_doc=REGEXP_REPLACE(TRIM(r.d),' +',' ') GROUP BY r.unit_key,r.period_id)`
+    : `rc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${rowDoctor.where} AND ${ctx.payor('m."company type"')} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 ${rowDoctor.join} WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id)`;
   return {
     sql: `WITH ${scope},${windows},${visitDoctor.cte}
- ${bills},
- v AS (SELECT DISTINCT s.unit_key,w.period_id,TRIM(o.registrationno::varchar) r,o.date dt FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${visitDoctor.join} WHERE o.date BETWEEN ${lo} AND ${hi} AND ${visitDoctor.where} AND ${ctx.payor("o.comptype")}),
+ ${filter.doctor ? `${visits},\n ${bills("v")}` : `${bills()},\n ${visits}`},
  vc AS (SELECT unit_key,period_id,COUNT(*) visits FROM v GROUP BY unit_key,period_id),
  vm AS (${matched("v")}),
  bc AS (SELECT unit_key,period_id,${FLAGS.map((n) => `SUM(${n}) ${n}_billed`).join(",")} FROM vm GROUP BY unit_key,period_id),
- rc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${rowDoctor.where} AND ${ctx.payor('m."company type"')} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 ${rowDoctor.join} WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id),
+ ${rows},
  a AS (SELECT rc.unit_key,rc.period_id,rc.master_source_rows,${FLAGS.flatMap((n) => [`rc.${n}_rows`, `vc.visits ${n}_visits`, `bc.${n}_billed`]).join(",")} FROM rc LEFT JOIN vc ON vc.unit_key=rc.unit_key AND vc.period_id=rc.period_id LEFT JOIN bc ON bc.unit_key=rc.unit_key AND bc.period_id=rc.period_id)
  ${ctx.filled(columns)}`,
     values: ctx.values,
@@ -762,6 +799,7 @@ function captureSql(filter: DataFilter, periods: Period[]): Statement {
 /** Class, SQLSTATE and a message with quoted text and long digit runs removed: driver messages can
  * quote a failing value (for example a UHID in a cast error). Never logs SQL, parameters or rows. */
 function logSourceFailure(kind: QueryKind, error: unknown): void {
+  if ((error as Error | null)?.name === "FigureCacheMiss") return;
   const code = (error as { code?: unknown } | null)?.code;
   console.error(
     JSON.stringify({
@@ -1008,6 +1046,14 @@ function serviceGap(rows: Row[], name: string, window: Period): string | null {
     : null;
 }
 
+const SERVICE_METRICS: Record<ServiceFlag, string[]> = {
+  pet: ["G3", "U15", "D9"],
+  ct: ["G4", "U16", "D10"],
+  mri: ["G5", "U17", "D11"],
+  pharmacy: ["G6", "U14", "D8"],
+  lab: [],
+};
+
 /** false: current window. true: current and history in one read. "history": history only. */
 export type PeriodRead = boolean | "history";
 /**
@@ -1015,7 +1061,14 @@ export type PeriodRead = boolean | "history";
  * core: the page's first paint, without the service statement. service, leads, headline: one piece of
  * a later read, each with its own budget, so one failing costs only its own figures.
  */
-export type MetricsPart = "core" | "service" | "leads" | "headline" | "mom";
+export type MetricsPart =
+  | "core"
+  | "service"
+  | "leads"
+  | "headline"
+  | "mom"
+  /** The Doctor page: one budget, only what its D metrics need, its headline before its services. */
+  | "doctor";
 
 export function createMetricsLoader(source: AggregateSource) {
   const loadWindow = (
@@ -1024,6 +1077,7 @@ export function createMetricsLoader(source: AggregateSource) {
     batch: Batch,
     period: number,
     part?: MetricsPart,
+    inputs?: SavedInputs,
   ): MetricsResult => {
     const units: MetricsUnit[] = [];
     for (const key of filter.unitKeys) {
@@ -1743,6 +1797,26 @@ export function createMetricsLoader(source: AggregateSource) {
             );
       }
     }
+    if (inputs && !historical)
+      for (const unit of units) {
+        const source = inputSource(inputs, unit.key);
+        for (const id of ["C6", "U7", "D4"])
+          unit.metrics[id] = {
+            ...unit.metrics[id],
+            inputSource: { arpd: source.arpd },
+          };
+        for (const [flag, ids] of Object.entries(SERVICE_METRICS))
+          for (const id of ids)
+            unit.metrics[id] = {
+              ...unit.metrics[id],
+              inputSource: {
+                service: flag,
+                serviceWindows: {
+                  [flag]: source.serviceWindows[flag as ServiceFlag],
+                } as InputSource["serviceWindows"],
+              },
+            };
+      }
     return { units, generatedAt: new Date().toISOString() };
   };
   /**
@@ -1755,9 +1829,12 @@ export function createMetricsLoader(source: AggregateSource) {
     snapshot: boolean,
     part: MetricsPart | undefined,
     failed: string[],
+    inputs?: SavedInputs,
   ): Promise<Batch> => {
     const results = new Map<QueryKind, Row[] | Error>();
-    const service = serviceSql(filter, periods);
+    // Rows carry their unit, so one spelling of the unit list serves every request for those units.
+    filter = { ...filter, unitKeys: canonicalUnits(filter.unitKeys) };
+    const service = serviceSql(filter, periods, inputs);
     const op = filter.base === "op";
     const labels: [QueryKind, Statement] = ["labels", labelsSql(filter)];
     const visits: [QueryKind, Statement] = [
@@ -1796,7 +1873,7 @@ export function createMetricsLoader(source: AggregateSource) {
                   visits,
                   // On the OP base the service read does not touch the view, so it runs before the view reads.
                   ...(op && part !== "core" ? [serviceRead] : []),
-                  ["leads", leadsSql(filter, periods, snapshot)],
+                  ["leads", leadsSql(filter, periods, snapshot, true, inputs)],
                   ["headline", headlineSql(filter, periods)],
                   ...(part === "core"
                     ? ([["coverage", coverageSql(filter, false)]] as [
@@ -1806,7 +1883,19 @@ export function createMetricsLoader(source: AggregateSource) {
                     : []),
                   ...(!op && part !== "core" ? [serviceRead] : []),
                 ];
-    for (const [kind, statement] of statements) {
+    // The Doctor page: no doctor-by-doctor grain, since its figures are one doctor's, and its headline
+    // ahead of its services, so a slow month costs the services, which say so, and not the headline.
+    const doctorPage: [QueryKind, Statement | null][] = [
+      labels,
+      ["coverage", coverageSql(filter, true)],
+      visits,
+      ["leads", leadsSql(filter, periods, snapshot, false, inputs)],
+      ["headline", headlineSql(filter, periods)],
+      serviceRead,
+    ];
+    for (const [kind, statement] of part === "doctor"
+      ? doctorPage
+      : statements) {
       if (!statement) continue;
       checkRequest();
       try {
@@ -1839,6 +1928,7 @@ export function createMetricsLoader(source: AggregateSource) {
     filter: DataFilter,
     includePeriods: PeriodRead = false,
     part?: MetricsPart,
+    inputs?: SavedInputs,
   ): Promise<MetricsResult> => {
     validate(filter);
     const current = includePeriods !== "history";
@@ -1870,11 +1960,18 @@ export function createMetricsLoader(source: AggregateSource) {
         if (index < 4 || index >= 13) window.skip = true;
       });
     const failed: string[] = [];
-    const batch = await readBatch(filter, periods, current, part, failed);
+    const batch = await readBatch(
+      filter,
+      periods,
+      current,
+      part,
+      failed,
+      inputs,
+    );
     const first = current ? 1 : 0;
     const result: MetricsResult = {
       ...(current
-        ? loadWindow(filter, false, batch, 0, part)
+        ? loadWindow(filter, false, batch, 0, part, inputs)
         : { units: [], generatedAt: new Date().toISOString() }),
       failed,
     };
@@ -1889,6 +1986,7 @@ export function createMetricsLoader(source: AggregateSource) {
           batch,
           index + first,
           part,
+          inputs,
         ).units,
       };
     });
@@ -1957,6 +2055,37 @@ export async function logDocConflicts(
 
 // Cache only a completed value: pending/abandoned SDK work is invocation-local.
 let credentials: RedshiftCredentials | undefined;
+/** Shared with the warmer, so it connects the same way. */
+export const metricsCredentials = async (signal?: AbortSignal) => {
+  const value = credentials ?? (await loadRedshiftCredentials(signal));
+  checkRequest();
+  credentials = value;
+  return value;
+};
+/** One read from any source: the same run() answers a request, a cache replay and the warmer. */
+export function metricsRead(
+  filter: DataFilter,
+  includePeriods: PeriodRead,
+  part: MetricsPart | undefined,
+  inputs: SavedInputs | undefined,
+) {
+  return async (query: AggregateSource): Promise<MetricsResult> => {
+    const leads = withLeadSource(query);
+    const result = await createMetricsLoader(leads.query)(
+      filter,
+      includePeriods,
+      part,
+      inputs,
+    );
+    return {
+      ...result,
+      leadSource: leads.info,
+      ...(inputs
+        ? { inputSources: inputSources(inputs, filter.unitKeys)! }
+        : {}),
+    };
+  };
+}
 /** Lazy connection; importing never loads credentials or source data. */
 export async function loadMetrics(
   filter: DataFilter,
@@ -1965,24 +2094,17 @@ export async function loadMetrics(
 ): Promise<MetricsResult> {
   checkRequest();
   validate(filter);
-  return withRedshift(
-    async (query) => {
-      const leads = withLeadSource(query);
-      const result = await createMetricsLoader(leads.query)(
-        filter,
-        includePeriods,
-        part,
-      );
-      // Once per page load, on the first read.
-      if (!part || part === "core") await logDocConflicts(query, filter);
-      return { ...result, leadSource: leads.info };
+  const inputs = await savedInputs(filter.unitKeys);
+  const { value, figures } = await readFigures(
+    metricsRead(filter, includePeriods, part, inputs),
+    {
+      connect: (work) =>
+        withRedshift(work, metricsCredentials, { reserveMs: 1000 }),
+      // Once per page load, on the first read that reaches the source.
+      ...(!part || part === "core"
+        ? { after: (query: AggregateSource) => logDocConflicts(query, filter) }
+        : {}),
     },
-    async (signal) => {
-      const value = credentials ?? (await loadRedshiftCredentials(signal));
-      checkRequest();
-      credentials = value;
-      return value;
-    },
-    { reserveMs: 1000 },
   );
+  return figures ? { ...value, figures, generatedAt: figures.asOf } : value;
 }

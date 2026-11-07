@@ -237,6 +237,7 @@ describe("OCTA data HTTP boundary", () => {
     expect(loadMetrics).toHaveBeenLastCalledWith(
       expect.objectContaining({ doctor: "Dr Bound" }),
       false,
+      "doctor",
     );
     vi.mocked(octaProfile).mockResolvedValue({ ...profile, role: "doctor" });
     expect((await get("payload")).status).toBe(403);

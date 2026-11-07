@@ -1,4 +1,13 @@
 import { withRedshift } from "../../redshift-source.js";
+import { readFigures, type Figures } from "./figure-cache.js";
+import {
+  arpdCte,
+  canonicalUnits,
+  inputSources,
+  savedInputs,
+  type InputSource,
+  type SavedInputs,
+} from "./saved-inputs.js";
 import { UNIT_BY_KEY, UNITS } from "../units.js";
 import { capturedImport, LEAD_DOC_SELECT, payorIs } from "./cohort.js";
 import { withLeadSource } from "./lead-source.js";
@@ -37,6 +46,38 @@ export type SectionResult = {
   available: string[];
   /** Tables that did not load, with the reason shown to the user. */
   unavailable: Record<string, string>;
+  /** Set when the figure cache is on: how old these figures are. */
+  figures?: Figures;
+  /** On the tables that price leads: saved or database ARPD, per unit. */
+  inputSources?: Record<string, InputSource>;
+  /** With a page filter set: the page's tiles, counted here from the same rows as its tables. */
+  cards?: Record<string, number | null>;
+};
+/** Page filters. These narrow rows already read, so they add no statement and share every cache entry. */
+export type CardFilter = {
+  department?: string;
+  doctor?: string;
+  coordinator?: string;
+  slm?: string;
+};
+const round1 = (n: number | null) =>
+  n === null ? null : Math.round(n * 10) / 10;
+const matches = (row: Row, filter: CardFilter) =>
+  (!filter.department || text(row, "department") === filter.department) &&
+  (!filter.doctor || text(row, "doctor") === filter.doctor) &&
+  (!filter.coordinator || text(row, "coordinator") === filter.coordinator) &&
+  (!filter.slm || text(row, "slm") === filter.slm);
+/** No rows match: a real zero for counts, nothing to divide for rates. */
+const total = (rows: Row[], key: string): number | null =>
+  rows.length ? sum(rows, key) : 0;
+const pipelineCards = (cube: Row[] | null, filter: CardFilter) => {
+  if (!cube) return { pipeline: null, pipelineValueL: null };
+  const rows = cube.filter((r) => matches(r, filter));
+  const values = rows.map((r) => num(r, "value_l")).filter((v) => v !== null);
+  return {
+    pipeline: total(rows, "leads"),
+    pipelineValueL: values.length ? values.reduce((a, b) => a + b, 0) : null,
+  };
 };
 
 type Row = Record<string, unknown>;
@@ -135,16 +176,19 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
   };
 }
 
+const DATABASE_ARPD =
+  "SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY 1,2";
+
 // Snapshot: no report dates anywhere (D-47), same cohort as the engine's p.
-function pipelineSql(filter: DataFilter) {
+function pipelineSql(filter: DataFilter, inputs?: SavedInputs) {
   const values: unknown[] = [];
-  const { ctes } = scopeCtes(filter, values);
+  const { ctes, bind } = scopeCtes(filter, values);
   return {
     values,
     sql: `${ctes},
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
- ar AS (SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY 1,2)
+ ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
  SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) leads,SUM(ar.price)/1e5 value_l,AVG((current_date-l.cons_date::date)::float) avg_age,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN 1 ELSE 0 END) stale,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN ar.price END)/1e5 stale_value_l,AVG(CASE WHEN current_date-l.cons_date::date>=14 THEN (current_date-l.cons_date::date)::float END) stale_avg_age FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
@@ -154,16 +198,16 @@ function pipelineSql(filter: DataFilter) {
  * place when a filter narrows them. No patient identifiers. on_page marks the Pipeline page's own
  * cohort: the headline counts it; a selected department or doctor reads all rows, as its table row does.
  */
-function pipelineCubeSql(filter: DataFilter) {
+function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
   const values: unknown[] = [];
-  const { ctes } = scopeCtes(filter, values);
+  const { ctes, bind } = scopeCtes(filter, values);
   const age = "current_date-l.cons_date::date";
   return {
     values,
     sql: `${ctes},
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
- ar AS (SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY 1,2)
+ ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
  SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<14 THEN '0-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
   };
 }
@@ -348,6 +392,9 @@ function complianceDiag(current: Row[], prior: Row[], target: number) {
  */
 export type SectionOptions = {
   maskOpdVolume?: boolean;
+  cardFilter?: CardFilter;
+  /** Saved Settings values, not the viewer's: see saved-inputs.ts. */
+  inputs?: SavedInputs;
   targets?: {
     compliance?: number | null;
     advised?: number | null;
@@ -358,11 +405,23 @@ export function createSectionLoader(source: AggregateSource) {
   return async (
     section: SectionPage,
     filter: DataFilter,
-    { maskOpdVolume = false, targets = {} }: SectionOptions = {},
+    {
+      maskOpdVolume = false,
+      targets = {},
+      inputs,
+      cardFilter,
+    }: SectionOptions = {},
   ): Promise<SectionResult> => {
+    // Statements group across units, so unit order changes nothing but the cache key.
+    filter = { ...filter, unitKeys: canonicalUnits(filter.unitKeys) };
     const available: string[] = [];
     const unavailable: Record<string, string> = {};
+    let cards: SectionResult["cards"];
     const finish = (patch: Record<string, unknown>): SectionResult => ({
+      ...(cards ? { cards } : {}),
+      ...(inputs && ["pipeline", "reports"].includes(section)
+        ? { inputSources: inputSources(inputs, filter.unitKeys)! }
+        : {}),
       schemaVersion: "v21.1",
       section,
       status: !Object.keys(unavailable).length
@@ -534,6 +593,32 @@ export function createSectionLoader(source: AggregateSource) {
         ]);
         available.push("coordinators");
       } else unavailable.coordinators = FAILED;
+      if (cardFilter && matrix) {
+        // A coordinator's captures come from their own rows; the doctors they captured for bring the OPD.
+        const byCoordinator = cardFilter.coordinator
+          ? (coordinators ?? []).filter((r) => matches(r, cardFilter))
+          : null;
+        const doctors = byCoordinator
+          ? new Set(byCoordinator.map(doctorKey))
+          : null;
+        const rows = matrix.filter((r) =>
+          doctors
+            ? doctors.has(doctorKey(r))
+            : matches(r, { ...cardFilter, coordinator: undefined }),
+        );
+        const billed = total(rows, "billed");
+        const captured = byCoordinator
+          ? total(byCoordinator, "captured")
+          : total(rows, "captured");
+        const emr = byCoordinator ? null : total(rows, "emr");
+        cards = {
+          billed,
+          captured,
+          rate: round1(pct(captured, billed)),
+          emr,
+          octa: emr === null || captured === null ? null : captured - emr,
+        };
+      }
       const diag: Record<string, unknown> = {};
       if (typeof targets.compliance === "number" && matrix) {
         const prior = await read(
@@ -555,6 +640,34 @@ export function createSectionLoader(source: AggregateSource) {
       if (!matrix) return blocked(tables.conversion, FAILED);
       available.push("departmentTables");
       const pipeline = await caseMixPatch();
+      if (cardFilter) {
+        const rows = matrix.filter((r) => matches(r, cardFilter));
+        const billed =
+          lostOpBase || maskOpdVolume ? null : total(rows, "billed");
+        const captured = total(rows, "captured");
+        const advised = total(rows, "advised");
+        const admitted = total(rows, "admitted");
+        const lost = total(rows, "lost");
+        cards = {
+          billed,
+          captured,
+          capPct: round1(pct(captured, billed)),
+          advised,
+          advPct: round1(pct(advised, captured)),
+          admitted,
+          convPct: round1(pct(admitted, advised)),
+          lost,
+          lostPct: round1(pct(lost, advised)),
+          ...pipelineCards(
+            await read(pipelineCubeSql(filter, inputs)),
+            cardFilter,
+          ),
+          // No department or doctor row exists for these.
+          hisAdm: null,
+          opip: null,
+          revenue: null,
+        };
+      }
       return finish({
         db: {
           pipeline,
@@ -666,8 +779,8 @@ export function createSectionLoader(source: AggregateSource) {
       return finish({ advised: { detail } });
     }
     if (section === "pipeline") {
-      const rows = await read(pipelineSql(filter));
-      const cube = await read(pipelineCubeSql(filter));
+      const rows = await read(pipelineSql(filter, inputs));
+      const cube = await read(pipelineCubeSql(filter, inputs));
       const pipeline: Record<string, unknown> = await caseMixPatch();
       // Null, not empty: a failed read must not read as a filter that matched nothing.
       pipeline.cube = cube
@@ -724,6 +837,10 @@ export function createSectionLoader(source: AggregateSource) {
       } else
         unavailable.pipelineAssignments = unavailable.pipelineEstimates =
           FAILED;
+      if (cardFilter) {
+        const open = pipelineCards(cube, cardFilter);
+        cards = { leads: open.pipeline, valueL: open.pipelineValueL };
+      }
       if (cube) {
         pipeline.challenges = [...by(cube, "challenge")]
           .map(([name, group]) => [name, sum(group, "leads")] as const)
@@ -738,7 +855,31 @@ export function createSectionLoader(source: AggregateSource) {
       const rows = await read(slmSql(filter));
       if (!rows) return blocked(tables.slm, FAILED);
       available.push("slmReport");
-      const total = (key: string) => sum(rows, key);
+      if (cardFilter) {
+        const kept = rows.filter((r) => matches(r, cardFilter));
+        const captured = total(kept, "captured");
+        const advised = total(kept, "advised");
+        const won = total(kept, "won");
+        const lost = total(kept, "lost");
+        const open = pipelineCards(
+          await read(pipelineCubeSql(filter, inputs)),
+          cardFilter,
+        );
+        cards = {
+          captured,
+          advised,
+          advPct: round1(pct(advised, captured)),
+          won,
+          wonPct: round1(pct(won, advised)),
+          lost,
+          lostPct: round1(pct(lost, advised)),
+          pipe: total(kept, "pipeline"),
+          // An as-on-today snapshot over a dated cohort: no share, as on the page's own card.
+          pipePct: null,
+          pipeVal: open.pipelineValueL,
+        };
+      }
+      const slmTotal = (key: string) => sum(rows, key);
       return finish({
         db: {
           slm: {
@@ -766,13 +907,13 @@ export function createSectionLoader(source: AggregateSource) {
               num(r, "pipeline"),
             ]),
             reportTotal: {
-              captured: total("captured"),
-              advised: total("advised"),
-              won: total("won"),
-              wonPct: pct(total("won"), total("advised")),
-              lost: total("lost"),
-              lostPct: pct(total("lost"), total("advised")),
-              pipe: total("pipeline"),
+              captured: slmTotal("captured"),
+              advised: slmTotal("advised"),
+              won: slmTotal("won"),
+              wonPct: pct(slmTotal("won"), slmTotal("advised")),
+              lost: slmTotal("lost"),
+              lostPct: pct(slmTotal("lost"), slmTotal("advised")),
+              pipe: slmTotal("pipeline"),
               pipePct: null,
               rxCap: null,
             },
@@ -784,7 +925,7 @@ export function createSectionLoader(source: AggregateSource) {
     const prior = await read(
       matrixSql(filter, previousMonth(filter.from), previousMonth(filter.to)),
     );
-    const open = await read(pipelineSql(filter));
+    const open = await read(pipelineSql(filter, inputs));
     if (!current || !prior || !open) return blocked(tables.reports, FAILED);
     const priorRows = new Map(prior.map((r) => [doctorKey(r), r]));
     const openRows = new Map<string, { leads: number; value: number | null }>();
@@ -830,20 +971,30 @@ export function createSectionLoader(source: AggregateSource) {
   };
 }
 
+/** One section read from any source: the same run() answers a request, a cache replay and the warmer. */
+export const sectionRead =
+  (section: SectionPage, filter: DataFilter, options: SectionOptions) =>
+  (query: AggregateSource): Promise<SectionResult> =>
+    createSectionLoader(withLeadSource(query).query)(section, filter, options);
+
 /** Lazy source: one connection and one database budget for the page's statements. */
-export const loadSection = (
+export const loadSection = async (
   section: SectionPage,
   filter: DataFilter,
   options: SectionOptions = {},
-): Promise<SectionResult> =>
-  withRedshift(
-    (query) =>
-      createSectionLoader(withLeadSource(query).query)(
-        section,
-        filter,
-        options,
-      ),
-    undefined,
-    // A deadline must fail the next statement, not the request, so finished tables still return.
-    { reserveMs: 1000 },
+): Promise<SectionResult> => {
+  const inputs = await savedInputs(filter.unitKeys);
+  const { value, figures } = await readFigures(
+    sectionRead(section, filter, { ...options, inputs }),
+    {
+      connect: (work) =>
+        withRedshift(
+          work,
+          undefined,
+          // A deadline must fail the next statement, not the request, so finished tables still return.
+          { reserveMs: 1000 },
+        ),
+    },
   );
+  return figures ? { ...value, figures } : value;
+};

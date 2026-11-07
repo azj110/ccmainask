@@ -34,6 +34,8 @@ export function isTimeout(error: unknown): boolean {
     e?.code === "57014" ||
     e?.name === "AbortError" ||
     e?.name === "RequestDeadlineError" ||
+    // Not in the cache is no more a refusal than a timeout: the read ends and goes to the source.
+    e?.name === "FigureCacheMiss" ||
     /timeout|budget exhausted/i.test(String(e?.message ?? ""))
   );
 }

@@ -1,0 +1,443 @@
+import { createHash } from "node:crypto";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+} from "@aws-sdk/lib-dynamodb";
+import type { AggregateSource } from "./engine.js";
+import { LEAD_SOURCE_EXISTS_SQL, LEAD_SOURCE_SQL } from "./lead-source.js";
+
+/**
+ * Server-side cache of statement results: the rows one aggregate SQL statement returned, under a hash
+ * of the data stamp, the SQL and its bound values.
+ *
+ * Why statements, not finished answers. Everything above the rows re-runs on every request: the metric
+ * formulas, role projection, COPC masking, targets, the doctor filter. So a hit cannot change a number,
+ * since the same code reads the same rows, and cannot cross a scope, since authorization and masking
+ * sit above it and always run. Every filter, unit list, window and saved Settings value is in the SQL or
+ * its binds, so none can be left out of the key, and changing a formula invalidates by itself. Figures
+ * are served whole from one stamp, never a mix (readFigures). Only aggregates pass through here: the
+ * drill and export have no path to it.
+ */
+const SCHEMA = "v1";
+/** Served without comment beyond its age. Hourly warming keeps entries well inside this. */
+export const FRESH_MS = 3 * 3600 * 1000;
+/** Older than FRESH_MS is shown only if the source failed, and says so. Older than this, never. */
+export const STALE_LIMIT_MS = 12 * 3600 * 1000;
+const TTL_S = (STALE_LIMIT_MS + 3600 * 1000) / 1000;
+const POINTER = `POINTER#${SCHEMA}`;
+const STAMPS_KEPT = 6;
+const STAMP_MEMO_MS = 60_000;
+/** Below DynamoDB's 400 KB item limit with room for the other attributes. */
+export const CHUNK_BYTES = 350 * 1024;
+
+export type StoreItem = {
+  pk: string;
+  ttl: number;
+  data?: Uint8Array;
+  readAt?: number;
+  parts?: number;
+  stamps?: string;
+};
+export type FigureStore = {
+  get(pk: string): Promise<StoreItem | undefined>;
+  put(item: StoreItem): Promise<void>;
+};
+export type Figures = {
+  /** When the oldest figure in this answer was read from the source. */
+  asOf: string;
+  from: "cache" | "source";
+  /** Older than FRESH_MS, or from an earlier load of the data, because the source failed. */
+  stale: boolean;
+  /** Plain words for the screen when stale. */
+  note?: string;
+};
+type StampEntry = { stamp: string; at: number };
+
+export class FigureCacheMiss extends Error {
+  override name = "FigureCacheMiss";
+  constructor() {
+    super("Figure cache miss");
+  }
+}
+
+const STORE_WAIT_MS = 1000;
+function dynamoStore(table: string): FigureStore {
+  const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
+    marshallOptions: { removeUndefinedValues: true },
+  });
+  return {
+    async get(pk) {
+      const r = await client.send(
+        new GetCommand({ TableName: table, Key: { pk } }),
+        { abortSignal: AbortSignal.timeout(STORE_WAIT_MS) },
+      );
+      return r.Item as StoreItem | undefined;
+    },
+    async put(item) {
+      await client.send(new PutCommand({ TableName: table, Item: item }), {
+        abortSignal: AbortSignal.timeout(STORE_WAIT_MS),
+      });
+    },
+  };
+}
+let built: { table: string; store: FigureStore } | undefined;
+/** Swapped by tests. Null: no table configured, so reads go straight to the source as before. */
+export const figureCache: {
+  store: () => FigureStore | null;
+} = {
+  store: () => {
+    const table = process.env.ASTER_OCTA_FIGURE_CACHE_TABLE;
+    if (!table) return null;
+    if (built?.table !== table) built = { table, store: dynamoStore(table) };
+    return built.store;
+  },
+};
+
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+export const statementKey = (stamp: string, sql: string, values: unknown[]) =>
+  `S#${sha(JSON.stringify([SCHEMA, stamp, sql, values]))}`;
+
+/** Never stored, whatever a statement returns. Aggregates carry none of these columns. */
+const PATIENT_COLUMN =
+  /^(uhid|registrationno|registration_no|registration no|r|patient|patient_?name|name|mobile|phone|address|email)$/i;
+/** A value JSON cannot carry exactly (a Date, NaN) would read differently from the source's, so stays out. */
+const exactInJson = (v: unknown) =>
+  v === null ||
+  typeof v === "string" ||
+  typeof v === "boolean" ||
+  (typeof v === "number" && Number.isFinite(v));
+export const storable = (rows: Record<string, unknown>[]) =>
+  Array.isArray(rows) &&
+  rows.every((row) =>
+    Object.entries(row).every(
+      ([k, v]) => !PATIENT_COLUMN.test(k) && exactInJson(v),
+    ),
+  );
+
+function logStoreProblem(error: unknown) {
+  console.error(
+    JSON.stringify({
+      event: "octa_figure_cache_store_failed",
+      errorClass: error instanceof Error ? error.name : typeof error,
+    }),
+  );
+}
+
+type Entry = { rows: Record<string, unknown>[]; readAt: number };
+async function readEntry(
+  store: FigureStore,
+  key: string,
+): Promise<Entry | undefined> {
+  const head = await store.get(key);
+  if (!head?.data || typeof head.readAt !== "number") return undefined;
+  const chunks = [Buffer.from(head.data)];
+  for (let part = 1; part < (head.parts ?? 1); part++) {
+    const next = await store.get(`${key}#${part}`);
+    if (!next?.data) return undefined;
+    chunks.push(Buffer.from(next.data));
+  }
+  return {
+    rows: JSON.parse(gunzipSync(Buffer.concat(chunks)).toString("utf8")),
+    readAt: head.readAt,
+  };
+}
+async function writeEntry(
+  store: FigureStore,
+  key: string,
+  rows: Record<string, unknown>[],
+  readAt: number,
+): Promise<void> {
+  const zipped = gzipSync(JSON.stringify(rows));
+  const ttl = Math.floor(readAt / 1000) + TTL_S;
+  const parts = Math.max(1, Math.ceil(zipped.length / CHUNK_BYTES));
+  // Head last: its presence promises the rest.
+  for (let part = parts - 1; part >= 0; part--) {
+    const data = zipped.subarray(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES);
+    await store.put(
+      part
+        ? { pk: `${key}#${part}`, ttl, data }
+        : { pk: key, ttl, data, readAt, parts },
+    );
+  }
+}
+
+async function readStamps(store: FigureStore): Promise<StampEntry[]> {
+  const item = await store.get(POINTER);
+  if (!item?.stamps) return [];
+  const list = JSON.parse(item.stamps) as StampEntry[];
+  return Array.isArray(list) ? list : [];
+}
+/** Newest first. Two writers can race and lose an entry; the cost is one extra read of the source. */
+export async function publishStamp(
+  store: FigureStore,
+  stamp: string,
+  now: number,
+): Promise<void> {
+  const known = await readStamps(store);
+  if (known.some((s) => s.stamp === stamp)) return;
+  const stamps = [{ stamp, at: now }, ...known]
+    .filter((s) => now - s.at <= STALE_LIMIT_MS)
+    .slice(0, STAMPS_KEPT);
+  await store.put({
+    pk: POINTER,
+    ttl: Math.floor(now / 1000) + TTL_S,
+    stamps: JSON.stringify(stamps),
+  });
+}
+
+/** The feeds' own dates and row counts near the present: a load that replaces today's rows moves them. */
+export const FEED_STAMP_SQL = `SELECT 'op' feed,TO_CHAR(MAX(date),'YYYY-MM-DD') last_day,COUNT(*) n FROM care.opvisit WHERE date>=current_date-3 UNION ALL SELECT 'admission',TO_CHAR(MAX(admissiondate),'YYYY-MM-DD'),COUNT(*) FROM care.admission_report WHERE admissiondate>=current_date-3 UNION ALL SELECT 'billing',TO_CHAR(MAX("invoice date"),'YYYY-MM-DD'),COUNT(*) FROM care.master WHERE "invoice date">=current_date-40 ORDER BY 1`;
+
+/**
+ * Summary refresh time, feed freshness and the source's date (pipeline ages count from current_date).
+ * Null without a summary table: the live view has no refresh time, so nothing can be keyed to one.
+ */
+export async function readDataStamp(
+  query: AggregateSource,
+): Promise<string | null> {
+  try {
+    if (!(await query(LEAD_SOURCE_EXISTS_SQL, []))[0]) return null;
+    const refreshed = (await query(LEAD_SOURCE_SQL, []))[0]?.refreshed_at;
+    if (!refreshed) return null;
+    const feeds = await query(FEED_STAMP_SQL, []);
+    return sha(
+      JSON.stringify([refreshed, feeds, new Date().toISOString().slice(0, 10)]),
+    ).slice(0, 32);
+  } catch {
+    return null;
+  }
+}
+// A page sends several reads in a row, usually to one instance.
+let stampMemo: { stamp: string | null; at: number } | undefined;
+export const forgetStamp = () => {
+  stampMemo = undefined;
+};
+async function currentStamp(query: AggregateSource) {
+  if (stampMemo && Date.now() - stampMemo.at < STAMP_MEMO_MS)
+    return stampMemo.stamp;
+  const stamp = await readDataStamp(query);
+  if (stamp) stampMemo = { stamp, at: Date.now() };
+  return stamp;
+}
+
+export type Tally = {
+  hits: number;
+  reads: number;
+  failures: number;
+  oldest: number;
+};
+export const newTally = (): Tally => ({
+  hits: 0,
+  reads: 0,
+  failures: 0,
+  oldest: Infinity,
+});
+
+/** Answers only from one stamp's entries, younger than maxAge. The first miss ends the whole read. */
+function hitsOnly(
+  store: FigureStore,
+  stamp: string,
+  maxAge: number,
+  tally: Tally,
+): { source: AggregateSource; missed: () => boolean } {
+  let missed = false;
+  return {
+    missed: () => missed,
+    source: async (sql, values) => {
+      if (!missed) {
+        const hit = await readEntry(store, statementKey(stamp, sql, values));
+        if (hit && Date.now() - hit.readAt <= maxAge) {
+          tally.hits++;
+          tally.oldest = Math.min(tally.oldest, hit.readAt);
+          return hit.rows;
+        }
+        missed = true;
+      }
+      throw new FigureCacheMiss();
+    },
+  };
+}
+/** Reuses this stamp's entries; anything else reads the source and, if whole, is stored. */
+export function readThrough(
+  store: FigureStore | null,
+  stamp: string | null,
+  query: AggregateSource,
+  tally: Tally,
+  maxAge = FRESH_MS,
+): AggregateSource {
+  return async (sql, values) => {
+    const key = stamp ? statementKey(stamp, sql, values) : null;
+    if (store && key)
+      try {
+        const hit = await readEntry(store, key);
+        if (hit && Date.now() - hit.readAt <= maxAge) {
+          tally.hits++;
+          tally.oldest = Math.min(tally.oldest, hit.readAt);
+          return hit.rows;
+        }
+      } catch (error) {
+        logStoreProblem(error);
+      }
+    let rows: Record<string, unknown>[];
+    try {
+      rows = await query(sql, values);
+    } catch (error) {
+      // A failed statement stores nothing.
+      tally.failures++;
+      throw error;
+    }
+    const readAt = Date.now();
+    tally.reads++;
+    tally.oldest = Math.min(tally.oldest, readAt);
+    if (store && key && storable(rows))
+      try {
+        await writeEntry(store, key, rows, readAt);
+      } catch (error) {
+        logStoreProblem(error);
+      }
+    return rows;
+  };
+}
+
+/** One whole read from entries alone, or undefined. Never touches the source. */
+export async function readFromStamp<T>(
+  store: FigureStore,
+  stamp: string,
+  maxAge: number,
+  run: (query: AggregateSource) => Promise<T>,
+): Promise<{ value: T; oldest: number } | undefined> {
+  const tally = newTally();
+  const read = hitsOnly(store, stamp, maxAge, tally);
+  let value: T;
+  try {
+    value = await run(read.source);
+  } catch (error) {
+    if (!read.missed()) logStoreProblem(error);
+    return undefined;
+  }
+  return read.missed() ? undefined : { value, oldest: tally.oldest };
+}
+
+const IST_TIME = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const IST_DAY = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  day: "numeric",
+  month: "short",
+});
+const whenText = (at: Date, now: Date) =>
+  IST_DAY.format(at) === IST_DAY.format(now)
+    ? IST_TIME.format(at)
+    : `${IST_DAY.format(at)}, ${IST_TIME.format(at)}`;
+export const figuresLine = (figures: Figures, now = new Date()) =>
+  `Figures as of ${whenText(new Date(figures.asOf), now)}${figures.stale ? ": older than usual, because the source is busy. Reload to try again." : "."}`;
+
+function figuresFrom(oldest: number, from: Figures["from"], stale: boolean) {
+  const figures: Figures = {
+    asOf: new Date(Number.isFinite(oldest) ? oldest : Date.now()).toISOString(),
+    from,
+    stale,
+  };
+  if (stale) figures.note = figuresLine(figures);
+  return figures;
+}
+
+/**
+ * The read path. run() builds an answer from a source, so it can run more than once and always
+ * applies today's code to whichever rows it is given.
+ *
+ * 1. Newest stamp to oldest, entries younger than FRESH_MS: the first stamp that answers the whole read
+ *    wins, with no source access at all, so a busy cluster costs nothing here.
+ * 2. Otherwise read as today, inside the budget, after reading the actual data stamp, so every entry
+ *    stored or reused is under the stamp its data had. That never mixes rows from before and after a load.
+ * 3. If a statement failed or timed out there, the newest stamp that answers the whole read up to
+ *    STALE_LIMIT_MS replaces the partial answer, and says how old it is. Failing that, the honest
+ *    partial or the failure itself, exactly as without a cache.
+ */
+export async function readFigures<T>(
+  run: (query: AggregateSource) => Promise<T>,
+  options: {
+    connect: <R>(work: (query: AggregateSource) => Promise<R>) => Promise<R>;
+    /** Runs on the connection on a source read only. Its failure never counts. */
+    after?: (query: AggregateSource) => Promise<unknown>;
+  },
+): Promise<{ value: T; figures?: Figures }> {
+  const direct = () =>
+    options.connect(async (query) => {
+      const value = await run(query);
+      await options.after?.(query);
+      return { value };
+    });
+  const store = figureCache.store();
+  if (!store) return direct();
+  let stamps: StampEntry[] = [];
+  try {
+    stamps = await readStamps(store);
+  } catch (error) {
+    logStoreProblem(error);
+    return direct();
+  }
+  const fromCache = async (maxAge: number) => {
+    for (const { stamp } of stamps) {
+      const found = await readFromStamp(store, stamp, maxAge, run).catch(
+        () => undefined,
+      );
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const fresh = await fromCache(FRESH_MS);
+  if (fresh)
+    return {
+      value: fresh.value,
+      figures: figuresFrom(fresh.oldest, "cache", false),
+    };
+
+  const tally = newTally();
+  let thrown: unknown;
+  let live: T | undefined;
+  let failedRead: boolean;
+  try {
+    live = await options.connect(async (query) => {
+      const stamp = await currentStamp(query);
+      if (stamp && !stamps.some((s) => s.stamp === stamp))
+        await publishStamp(store, stamp, Date.now()).catch(logStoreProblem);
+      const value = await run(readThrough(store, stamp, query, tally));
+      await options.after?.(query);
+      return value;
+    });
+    failedRead = tally.failures > 0;
+  } catch (error) {
+    thrown = error;
+    failedRead = true;
+  }
+  if (!failedRead)
+    return {
+      value: live as T,
+      figures: figuresFrom(
+        tally.oldest,
+        tally.reads ? "source" : "cache",
+        false,
+      ),
+    };
+  const older = await fromCache(STALE_LIMIT_MS);
+  if (older) {
+    const age = Date.now() - older.oldest;
+    return {
+      value: older.value,
+      figures: figuresFrom(older.oldest, "cache", age > FRESH_MS),
+    };
+  }
+  if (thrown !== undefined) throw thrown;
+  return {
+    value: live as T,
+    figures: figuresFrom(tally.oldest, "source", false),
+  };
+}
