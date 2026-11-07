@@ -69,8 +69,6 @@ export type MetricValue = {
   note?: string;
   /** A pooled figure that leaves these units out because they have no billing feed. */
   excludes?: string[];
-  /** The read answered: this unit has no billing feed, or no bill at all for these dates. Never set on a failure. */
-  noFeed?: boolean;
   numerator?: number;
   denominator?: number;
   /** Audit: whether a saved Settings value or the default source fed this figure. No amounts. */
@@ -1565,13 +1563,12 @@ export function createMetricsLoader(source: AggregateSource) {
         "D10",
         "D11",
       ];
-      if (!unit.master) {
-        set(serviceIds, {
-          ...unavailable("Not available for this unit", "no-source"),
-          noFeed: true,
-        });
-        facts.labNoFeed = 1;
-      } else if (part === "core")
+      if (!unit.master)
+        set(
+          serviceIds,
+          unavailable("Not available for this unit", "no-source"),
+        );
+      else if (part === "core")
         set(serviceIds, unavailable(LATE_LOADING, "pending"));
       else {
         try {
@@ -1601,21 +1598,16 @@ export function createMetricsLoader(source: AggregateSource) {
                 from: filter.from,
                 to: filter.to,
               });
-            // The read answered and the feed holds no bill at all for these dates: no feed, not a failure.
-            const feedEmpty = (number(service, "master_source_rows") ?? 0) <= 0;
-            if (feedEmpty && name === "lab") facts.labNoFeed = 1;
-            const result = feedEmpty
-              ? {
-                  ...unavailable(
+            const result =
+              (number(service, "master_source_rows") ?? 0) <= 0
+                ? unavailable(
                     "No billing feed rows in selected period",
                     "no-source",
-                  ),
-                  noFeed: true,
-                }
-              : // Rates over days the feed has not reached would read as low, not as missing.
-                noBilling
-                ? unavailable(noBilling, "no-source")
-                : rate(n, d);
+                  )
+                : // Rates over days the feed has not reached would read as low, not as missing.
+                  noBilling
+                  ? unavailable(noBilling, "no-source")
+                  : rate(n, d);
             set(ids, result);
             if (name === "lab") {
               facts.labPct =

@@ -651,23 +651,18 @@ describe("owner decision: pooled PET, CT, MRI and Lab leave out a unit with no b
   });
   const noFeed = () =>
     unit("raipur", {
-      facts: {
-        labNumerator: null,
-        labDenominator: null,
-        labPct: null,
-        labNoFeed: 1,
-      },
+      facts: { labNumerator: null, labDenominator: null, labPct: null },
       metrics: {
         U16: {
           value: null,
           status: "no-source",
           reason: "No billing source for this unit",
-          noFeed: true,
         },
       },
     });
   const raipurLabel = UNIT_BY_KEY.get("raipur")!.label;
   it("excludes the no-feed unit and names it, from the data", () => {
+    expect(UNIT_BY_KEY.get("raipur")!.master).toBeFalsy();
     const p = poolMetrics([
       unit("hitech"),
       unit("nampally"),
@@ -695,6 +690,23 @@ describe("owner decision: pooled PET, CT, MRI and Lab leave out a unit with no b
       },
     });
     const p = poolMetrics([unit("hitech"), failed, noFeed()] as never);
+    expect(p.metrics.U16!.value).toBeNull();
+    expect(p.metrics.U16!.excludes).toBeUndefined();
+    expect(p.facts.labPct).toBeNull();
+  });
+  it("a unit with a defined feed but no bills for the dates gives Not available, not a smaller total", () => {
+    expect(UNIT_BY_KEY.get("nampally")!.master).toBeTruthy();
+    const gap = unit("nampally", {
+      facts: { labNumerator: null, labDenominator: null, labPct: null },
+      metrics: {
+        U16: {
+          value: null,
+          status: "no-source",
+          reason: "No billing feed rows in selected period",
+        },
+      },
+    });
+    const p = poolMetrics([unit("hitech"), gap, noFeed()] as never);
     expect(p.metrics.U16!.value).toBeNull();
     expect(p.metrics.U16!.excludes).toBeUndefined();
     expect(p.facts.labPct).toBeNull();
