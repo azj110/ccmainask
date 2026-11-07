@@ -1199,6 +1199,61 @@
     append(rows);
     return { append };
   }
+  // The lists a Doctor page opens, each the server's own list narrowed to this doctor.
+  const DOCTOR_LISTS = [
+    ["pipeline", "Open cases, as on today"],
+    ["olderOpen", "Open 90 days or more"],
+    ["captured", "Captured prescriptions"],
+    ["advised", "Advised patients"],
+    ["admitted", "Converted patients"],
+    ["lost", "Lost leads"],
+  ];
+  // Filters on other pages stay in their hidden selects. None of them is shown here, so none applies.
+  const DOCTOR_PAGE_CLEARS = {
+    deptLabel: "",
+    slm: "",
+    age: "",
+    challenge: "",
+    payorDetail: "",
+    estimate: "",
+  };
+  /**
+   * Everyone else arrives by a page table's doctor name, which is the table's label. A doctor's own
+   * sign-in sends no name at all: the server binds him, and no request can reach a colleague.
+   */
+  const doctorListScope = (unitKey, name, title, sub, extra = {}) => ({
+    ...DOCTOR_PAGE_CLEARS,
+    unit: unitKey,
+    casemix: "All", // Hidden on this page, so never applied (PRD).
+    ...(me.profile.role === "doctor" ? {} : { doctorLabel: name }),
+    title,
+    sub,
+    ...extra,
+  });
+  // The figures the Compliance page's doctor row shows, for the same dates, summed over departments.
+  // Null when the table has no row for him: that is not a zero.
+  async function doctorCompliance(unit, name) {
+    if (unit.compliance) return unit.compliance;
+    // A doctor's sign-in has no unit-wide table to read; his own figure needs unit.compliance.
+    if (me.profile.role === "doctor" || !permitted("compliance")) return null;
+    const q = filterQuery({
+      ...window.OCTA_RENDER.filters(),
+      unit: unit.key,
+      casemix: "All",
+    });
+    const result = await request(api + "/section/compliance?" + q);
+    const groups = result.patch?.db?.compliance?.deptDoctors;
+    if (!groups) return null;
+    const rows = Object.values(groups)
+      .flat()
+      .filter((row) => row[0] === name);
+    if (!rows.length || rows.some((r) => r[1] == null || r[2] == null))
+      return null;
+    return {
+      billed: rows.reduce((total, r) => total + Number(r[1]), 0),
+      captured: rows.reduce((total, r) => total + Number(r[2]), 0),
+    };
+  }
   async function doctor(name, options) {
     const v =
       document.getElementById("view-doctor") ||
@@ -1244,10 +1299,8 @@
       const NA = "Not available";
       const LATER = "Not available yet";
       const single = r.units?.length === 1;
-      secTitle(
-        (r.name || me.profile.doctorName) +
-          (single ? " · " + r.units[0].name : ""),
-      );
+      const shownName = r.name || me.profile.doctorName;
+      secTitle(shownName + (single ? " · " + r.units[0].name : ""));
       if (!Array.isArray(r.units)) throw new Error("Doctor data unavailable");
       if (r.status === "source_unavailable")
         element(
@@ -1310,21 +1363,80 @@
         card(grid, opLabel("MRI"), percent(m.D11), why("D11", m.D11));
         card(grid, opLabel("Pharmacy"), percent(m.D8), why("D8", m.D8));
         card(grid, "Lost leads", count(m.D6), why("D6", m.D6));
-        const compare = element("div", null, v, { className: "doc-cmp" });
-        element("b", "How You Compare", compare);
-        element("div", why("D7", m.D7), compare, { className: "doc-na" });
+        // Group average only: no colleague names, no position. Spec E hides it under two doctors.
+        if (!/fewer than two/i.test(m.D7?.reason ?? "")) {
+          const compare = element("div", null, v, { className: "doc-cmp" });
+          element("b", "How You Compare", compare);
+          if (m.D7?.value == null)
+            element("div", why("D7", m.D7), compare, { className: "doc-na" });
+          else
+            element(
+              "div",
+              opLabel("IP") +
+                ": " +
+                percent(m.D2) +
+                ". Same specialty, whole group: " +
+                percent(m.D7) +
+                ".",
+              compare,
+            );
+        }
         secTitle("Procedure Mix — advised vs completed");
         const mix = element("table", null, v, { className: "tbl" });
         const head = element("tr", null, element("thead", null, mix));
         ["Procedure", "Advised", "Completed", "Completed %"].forEach((h) =>
           element("th", h, head),
         );
-        element(
-          "td",
-          why("D5", m.D5),
-          element("tr", null, element("tbody", null, mix)),
-          { className: "doc-na", colSpan: 4 },
-        );
+        const mixBody = element("tbody", null, mix);
+        // SOURCE SLOT, Procedure Mix: the one place to add it. No advice-to-billing service mapping is
+        // validated (metric D5), so the server sends procedureMix: null and this row says so. When it
+        // sends [{ unitKey, procedure, advised, completed }], each row opens the patients behind it.
+        // Completed counts inside the unit's service window after advice, 7 days by default
+        // (Purnika sign-off item 5, which answers OPEN-4).
+        const mixRows = Array.isArray(r.procedureMix)
+          ? r.procedureMix.filter((row) => row.unitKey === unit.key)
+          : null;
+        if (mixRows === null)
+          element("td", why("D5", m.D5), element("tr", null, mixBody), {
+            className: "doc-na",
+            colSpan: 4,
+          });
+        else if (!mixRows.length)
+          element(
+            "td",
+            "Nothing here for these dates.",
+            element("tr", null, mixBody),
+            {
+              colSpan: 4,
+            },
+          );
+        else
+          mixRows.forEach((row) => {
+            const tr = element("tr", null, mixBody, {
+              onclick: () =>
+                drill(
+                  "advised",
+                  doctorListScope(
+                    unit.key,
+                    shownName,
+                    row.procedure + " — " + shownName,
+                    "Patients advised this procedure",
+                    { service: row.procedure },
+                  ),
+                ).catch(fail),
+            });
+            tr.style.cursor = "pointer";
+            element("td", row.procedure, tr);
+            element("td", count({ value: row.advised }), tr);
+            element("td", count({ value: row.completed }), tr);
+            element(
+              "td",
+              row.advised
+                ? ((row.completed / row.advised) * 100).toFixed(1) + "%"
+                : NA,
+              tr,
+            );
+          });
         const lower = element("div", null, v, {
           className: "doc-grid doc-lower",
         });
@@ -1344,18 +1456,102 @@
           pipelineCard,
           { className: "dt-s" },
         );
-        // Other roles select a doctor by name, which the drill API does not accept.
-        if (me.profile.role === "doctor")
-          element("button", "View older open leads →", pipelineCard, {
+        const open = (kind, label, title, sub) =>
+          element("button", label, pipelineCard, {
             type: "button",
-            onclick: () => drill("olderOpen", { unit: unit.name }).catch(fail),
+            onclick: () =>
+              drill(
+                kind,
+                doctorListScope(unit.key, shownName, title, sub),
+              ).catch(fail),
           });
-        card(
-          lower,
-          "Prescription compliance",
-          LATER,
-          "Not available yet because compliance isn't worked out per doctor yet.",
+        open(
+          "pipeline",
+          "View open cases →",
+          "Open cases — " + shownName,
+          "As on today, under 90 days",
         );
+        open(
+          "olderOpen",
+          "View older open leads →",
+          "Older open leads — " + shownName,
+          "Open 90 days or more · outside the pipeline, not Lost",
+        );
+        const complianceCard = card(lower, "Prescription compliance", "…", "");
+        element("button", "View missed prescriptions →", complianceCard, {
+          type: "button",
+          onclick: () =>
+            drill(
+              "recon",
+              doctorListScope(
+                unit.key,
+                shownName,
+                "Missed prescriptions — " + shownName,
+                "This doctor's patients admitted with no prescription captured",
+              ),
+            ).catch(fail),
+        });
+        const paintCompliance = (figures) => {
+          const value = complianceCard.querySelector(".dt-v");
+          const note = complianceCard.querySelector(".dt-s");
+          value.textContent = figures?.billed
+            ? Math.round((figures.captured / figures.billed) * 100) + "%"
+            : NA;
+          value.classList.toggle("dt-na", !figures?.billed);
+          note.textContent = figures?.billed
+            ? figures.captured.toLocaleString("en-IN") +
+              " captured of " +
+              figures.billed.toLocaleString("en-IN") +
+              " billed"
+            : me.profile.role === "doctor"
+              ? "Not available yet because compliance isn't worked out for a doctor sign-in yet."
+              : "Not available because this doctor has no billed visits on the compliance table for these dates.";
+        };
+        doctorCompliance(unit, shownName)
+          .then(paintCompliance)
+          .catch((e) => {
+            if (e.status !== 401) paintCompliance(null);
+          });
+        // View for everyone he may be shown to; Download and Email for everyone but a doctor (D-24).
+        const lists = element("div", null, v, { className: "doc-lists" });
+        lists.style.cssText =
+          "display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 18px";
+        element("b", "Patient lists", lists);
+        const choice = element("select", null, lists, { className: "gf-sel" });
+        choice.setAttribute("aria-label", "Patient list");
+        DOCTOR_LISTS.forEach(([kind, text]) =>
+          element("option", text, choice, { value: kind }),
+        );
+        const chosenScope = () => {
+          const text = DOCTOR_LISTS.find(([k]) => k === choice.value)[1];
+          return doctorListScope(unit.key, shownName, text + " — " + shownName);
+        };
+        const listStatus = element("span", "", lists);
+        listStatus.setAttribute("role", "alert");
+        const refused = (e) => {
+          listStatus.textContent =
+            e.status === 401 ? "Session expired. Sign in again." : e.message;
+        };
+        element("button", "View patients", lists, {
+          type: "button",
+          onclick: () => drill(choice.value, chosenScope()).catch(refused),
+        });
+        if (me.profile.exportAndEmail && me.profile.role !== "doctor") {
+          element("button", "Download Excel", lists, {
+            type: "button",
+            onclick: () =>
+              exportView(choice.value, chosenScope()).catch(refused),
+          });
+          element("button", "Email", lists, {
+            type: "button",
+            onclick: () =>
+              composeAction(choice.value === "lost" ? "lostList" : "rowEmail", {
+                kind: choice.value,
+                scope: chosenScope(),
+                unit: unit.key,
+              }).catch(refused),
+          });
+        }
       }
       if (me.profile.role === "doctor")
         element(
