@@ -39,7 +39,7 @@ const monthLabelsFor = (date: string) =>
 /**
  * Owner decision 2026-11-07: the pooled PET, CT, MRI and Lab rates leave out a unit with no billing feed
  * and say so, an exception to all-or-nothing. A unit with a feed whose read failed still blocks the total,
- * so a failure can never quietly shrink it. Which unit is read from its definition, never named here.
+ * so a failure can never quietly shrink it. Which units comes from the read's own answer, never a name here.
  */
 const FEED_ONLY_POOLS: readonly string[] = [
   "G3",
@@ -49,10 +49,10 @@ const FEED_ONLY_POOLS: readonly string[] = [
   "G5",
   "U17", // MRI
 ];
-const noBillingFeed = (u: Result["units"][number]) =>
-  !UNIT_BY_KEY.get(u.key)?.master;
-const excludedByFeed = (children: Result["units"]) =>
-  children.some((u) => !noBillingFeed(u)) ? children.filter(noBillingFeed) : [];
+const excludedByFeed = (
+  children: Result["units"],
+  noFeed: (u: Result["units"][number]) => boolean,
+) => (children.some((u) => !noFeed(u)) ? children.filter(noFeed) : []);
 export const excludesNote = (labels: string[]) =>
   `Excludes ${labels.join(", ")}: no billing feed`;
 
@@ -68,7 +68,9 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
   const ids = new Set(units.flatMap((u) => Object.keys(u.metrics)));
   for (const id of ids) {
     const every = ["C3", "U3", "D1"].includes(id) ? units : conversion;
-    const left = FEED_ONLY_POOLS.includes(id) ? excludedByFeed(every) : [];
+    const left = FEED_ONLY_POOLS.includes(id)
+      ? excludedByFeed(every, (u) => u.metrics[id]?.noFeed === true)
+      : [];
     const children = every.filter((u) => !left.includes(u));
     const rows = children.map((u) => u.metrics[id]);
     const missing = {
@@ -198,7 +200,7 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
         ) / facts.pipeline
       : null;
   // Counts, as every other rate here: a pooled percentage cannot be averaged from unit percentages.
-  const labLeft = excludedByFeed(conversion);
+  const labLeft = excludedByFeed(conversion, (u) => u.facts.labNoFeed === 1);
   const labs = conversion
     .filter((u) => !labLeft.includes(u))
     .map((u) => [u.facts.labNumerator, u.facts.labDenominator]);

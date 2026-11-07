@@ -314,6 +314,8 @@ function comparable(units: MetricsUnit[]) {
         [
           "labNumerator",
           "labDenominator",
+          "labNoFeed",
+          "noFeed",
           "headlineConflicts",
           "unknownPayorLeads",
           "unknownPayorAdvised",

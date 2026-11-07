@@ -651,18 +651,23 @@ describe("owner decision: pooled PET, CT, MRI and Lab leave out a unit with no b
   });
   const noFeed = () =>
     unit("raipur", {
-      facts: { labNumerator: null, labDenominator: null, labPct: null },
+      facts: {
+        labNumerator: null,
+        labDenominator: null,
+        labPct: null,
+        labNoFeed: 1,
+      },
       metrics: {
         U16: {
           value: null,
           status: "no-source",
           reason: "No billing source for this unit",
+          noFeed: true,
         },
       },
     });
   const raipurLabel = UNIT_BY_KEY.get("raipur")!.label;
   it("excludes the no-feed unit and names it, from the data", () => {
-    expect(UNIT_BY_KEY.get("raipur")!.master).toBeFalsy();
     const p = poolMetrics([
       unit("hitech"),
       unit("nampally"),

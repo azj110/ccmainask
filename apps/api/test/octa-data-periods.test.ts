@@ -176,6 +176,7 @@ it("retains numeric evidence for weighted rates, including zero, without inventi
     value: null,
     status: "no-source",
     reason: "No billing feed rows in selected period",
+    noFeed: true,
   });
   const missing = (await createMetricsLoader(async () => [{}])(filter)).units[0]
     .metrics.G1;
