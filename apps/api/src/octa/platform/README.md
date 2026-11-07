@@ -69,6 +69,8 @@ Absent or malformed parameter, or a refused login, returns the existing 503. Cre
 
 - The server stamps the moment automatic emails come on. Anything due before it is skipped, not sent, and audited as `scheduler.skipped`; see `docs/decisions/2026-11-07-owner-decisions.md`.
 - Typed email addresses need an approved domain (setting `typedEmailDomains`), checked at compose and send; see the same decision.
+- Settings' alert Test button reads `GET /api/octa/alerts/preview?rule=compliance|ipadvised|advip`: Admin only, sends nothing, stores no verdict. It reads the weeks it holds and, since scheduled reads stop while emails are off, fills those it lacks while time allows, into the same `WEEK#` aggregate rows; the answer says how many of the weeks it holds.
+- A saved Conversion view can be shared with its unit (D-41): `/api/octa/shared-conv-views`, column choices only, under `OCTA#CONVVIEWS#<unitKey>`. Its owner or an Admin changes it; the unit's people read it.
 - Automatic emails are off until an Admin saves Settings > Automatic emails on (setting `automaticEmails`, audited as `settings.update`). While off a run claims nothing and returns `switchedOff: true`, so reports and reminders stay due, and a target change audits `email.target_change_held` and is never sent later (owner decision: not queued, so Admin saves the launch targets before switch-on with no notice). When switched on, whatever is due goes on the next run. Emails from a button always wait for Send.
 
 ## Operating ceilings

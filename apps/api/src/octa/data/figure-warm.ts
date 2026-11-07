@@ -160,16 +160,21 @@ export function warmPlan(now: Date, userUnits: string[][] = []): WarmTask[] {
     },
     section: "compliance",
   });
-  // After every whole-unit read and before last month, so they can only shorten what is optional.
+  // After every whole-unit read of this month, in turn with last month's: the time limit ends a run
+  // wherever it reaches, so neither can starve the other, and the current month is never at risk.
   const seen = new Set(lists.map((list) => list.join()));
   const shared = distinctUnitSets(userUnits).filter(
     (list) => !seen.has(list.join()),
   );
+  const later: WarmTask[] = [];
+  for (let i = 0; i < Math.max(shared.length, lastLists.length); i++) {
+    if (shared[i]) later.push(...tasksFor(shared[i]!, current));
+    if (lastLists[i]) later.push(...tasksFor(lastLists[i]!, last));
+  }
   return [
     ...lists.flatMap((list) => tasksFor(list, current)),
     banjaraOnly(current),
-    ...shared.flatMap((list) => tasksFor(list, current)),
-    ...lastLists.flatMap((list) => tasksFor(list, last)),
+    ...later,
     banjaraOnly(last),
   ];
 }

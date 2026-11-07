@@ -2010,3 +2010,16 @@ describe("#9 charts and tables name what has no source", () => {
     expect(usg).toContain("Not available");
   });
 });
+
+describe("T10: Apply brings a saved report's columns back", () => {
+  it("sets the builder's columns by name, ignoring a column that no longer exists", () => {
+    const ui = bootWith((() => {}) as never);
+    ui.run(
+      "MOM_HEADERS.splice(0,MOM_HEADERS.length,'Dept','Doctor','OPD Billed','Compliance %','Advised %');generateCustomReport=()=>{}",
+    );
+    ui.run(
+      "OCTA_RENDER.restoreCustomColumns(['Advised %','Gone','OPD Billed'])",
+    );
+    expect(ui.run("[...CUSTOM_COLS]")).toEqual([4, 2]);
+  });
+});

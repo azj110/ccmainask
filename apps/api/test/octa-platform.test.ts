@@ -1468,3 +1468,52 @@ describe("Settings alert Test button", () => {
       expect(u).toMatchObject({ outcome: "not-compared", reason: "no-target" });
   });
 });
+
+describe("Sharing a saved Conversion view with its unit (D-41)", () => {
+  const path = "/api/octa/shared-conv-views";
+  const view = { unitKey: "hitech", name: "Cardiology view", hidden: ["c3"] };
+  it("a teammate reads it; another unit does not; only its owner or an Admin changes it", async () => {
+    await seed("uh2", {
+      role: "unit-head",
+      displayName: "UH2",
+      unitKeys: ["hitech"],
+    } as never);
+    await seed("other", {
+      role: "unit-head",
+      displayName: "Other",
+      unitKeys: ["nampally"],
+    } as never);
+    await request(app()).put(path).set(as("uh2")).send(view).expect(204);
+    const read = await request(app())
+      .get(`${path}?unitKey=hitech`)
+      .set(as("boss"))
+      .expect(200);
+    expect(read.body.views).toEqual([
+      { name: view.name, hidden: view.hidden, by: "uh2", mine: false },
+    ]);
+    await request(app())
+      .get(`${path}?unitKey=hitech`)
+      .set(as("other"))
+      .expect(403);
+    await request(app()).put(path).set(as("other")).send(view).expect(403);
+    await request(app())
+      .put(path)
+      .set({ "x-test-user": "uh2" })
+      .send(view)
+      .expect(403);
+    expect(
+      mem
+        .items(deps.tables.config)
+        .filter((i) => i.action === "conversion_view.share"),
+    ).toHaveLength(1);
+    await request(app())
+      .delete(`${path}?unitKey=hitech&name=${encodeURIComponent(view.name)}`)
+      .set(as("boss"))
+      .expect(204);
+    const after = await request(app())
+      .get(`${path}?unitKey=hitech`)
+      .set(as("uh2"))
+      .expect(200);
+    expect(after.body.views).toEqual([]);
+  });
+});

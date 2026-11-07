@@ -5307,7 +5307,9 @@ function kpiCard(cfg) {
       '<div class="k-line k-bic"><span class="k-k">BIC' +
       (isBest ? " \u2014 this unit" : "") +
       '</span><span class="k-v">' +
-      (cfg.bestValue != null ? cfg.bestValue + u : "") +
+      (cfg.bestValue != null
+        ? (u === "%" ? octaPctText(cfg.bestValue) : cfg.bestValue + u)
+        : "") +
       (cfg.bestName && !isBest ? " \u00B7 " + cfg.bestName : "") +
       "</span></div>";
   // period values printed under the trendline, not only on hover
@@ -11154,7 +11156,11 @@ if (typeof MutationObserver !== "undefined") {
       roundShownRates();
     });
   });
-  sortObserver.observe(document.body, { childList: true, subtree: true });
+  sortObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
 }
 
 /* A rate reads to one decimal wherever it is drawn: "36.36363636363637%" is never shown, from any table. */

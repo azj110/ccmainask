@@ -414,3 +414,74 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
     expect(cards.pipe).toBe(detail.reduce((n, r) => n + Number(r[7]), 0));
   });
 });
+
+describe("the Compliance split bar's list (P11)", () => {
+  it("narrows captured by source, counting EMR as the bar does", async () => {
+    const f = metricFixture("2026-04-30");
+    f.insert("doc", [["HITECH", "A", "dr.a", "C", "DR A", "c", "c"]]);
+    const octa = leadRow(HITECH.captured, "dr.a", "1");
+    const emr = leadRow(HITECH.captured, "dr.a", "2");
+    emr[2] = null;
+    // A doctor care.doc does not know: the bar counts every doctor, so the list must too.
+    const stranger = leadRow(HITECH.captured, "dr.unknown", "3");
+    f.insert("opd_captured_ultimate", [octa, emr, stranger]);
+    const uhids = async (over: Record<string, string>) =>
+      (
+        await createDrillLoader(f.source)(
+          { ...march(), ...over } as never,
+          "captured",
+          1,
+          10,
+          true,
+        )
+      ).rows.map((r) => (r as { uhid: string }).uhid);
+    expect(await uhids({ capturedSource: "EMR", pageCohort: "all" })).toEqual([
+      "2",
+    ]);
+    expect(
+      (await uhids({ capturedSource: "OCTA", pageCohort: "all" })).sort(),
+    ).toEqual(["1", "3"]);
+    expect((await uhids({})).sort()).toEqual(["1", "2"]);
+    await expect(
+      createDrillLoader(f.source)(
+        { ...march(), capturedSource: "EMR" } as never,
+        "lost",
+        1,
+        10,
+        true,
+      ),
+    ).rejects.toThrow(/Invalid/);
+    f.close();
+  });
+});
+
+describe("a list's Value tile prices as its card does", () => {
+  it("a saved ARPD replaces care.arpd on the Pipeline list", async () => {
+    const f = metricFixture("2026-03-31");
+    f.insert("doc", [["HITECH", "A", "dr.a", "Cardiology", "DR A", "c", "c"]]);
+    f.insert("arpd", [[HITECH.arpd, "cardiology", 100000]]);
+    f.insert("opd_captured_ultimate", [
+      leadRow(HITECH.captured, "dr.a", "1", { date: "2026-03-10" }),
+    ]);
+    const tile = async () =>
+      (await createListSummaryLoader(f.source)(march(), "pipeline", true))
+        .summary!.valueL;
+    deps.tables.config = "";
+    expect(await tile()).toBe(1);
+    deps.tables.config = "config";
+    deps.db = {
+      ...original.db,
+      get: async (_t: string, pk: string) =>
+        pk === "OCTA#SETTING#arpd"
+          ? ({
+              pk,
+              sk: "CURRENT",
+              version: 1,
+              value: { hitech: { Cardiology: 300000 } },
+            } as Item)
+          : undefined,
+    };
+    expect(await tile()).toBe(3);
+    f.close();
+  });
+});

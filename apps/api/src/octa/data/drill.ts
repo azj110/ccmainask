@@ -20,6 +20,7 @@ import { withRedshift } from "../../redshift-source.js";
 import type { AggregateSource } from "./engine.js";
 import { withLeadSource, type LeadSource } from "./lead-source.js";
 import {
+  arpdCte,
   savedInputs,
   serviceCoverage,
   type SavedInputs,
@@ -581,7 +582,7 @@ function listStatement(
         forSummary
           ? `
       LEFT JOIN (${LEAD_PRICE_DOC_SELECT}) price_doc ON price_doc.doc_unit=pu.doc_unit AND price_doc.k=LOWER(c.doctor)
-      LEFT JOIN (${LEAD_ARPD_SELECT}) ar ON ar.arpd_unit=pu.arpd_unit AND ar.dept=price_doc.dept`
+      LEFT JOIN ar ON ar.arpd_unit=pu.arpd_unit AND ar.dept=price_doc.dept`
           : ""
       }
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
@@ -590,7 +591,21 @@ function listStatement(
       AND (${doctor}::varchar IS NULL OR c.doctor=${doctor})
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
       AND ${where}`;
-  return { values, bind, scope, inList, reason, bucket, status, identified };
+  // The value tile prices as the Pipeline Value card does: a saved ARPD replaces its care.arpd row.
+  const pricing = forSummary
+    ? arpdCte(LEAD_ARPD_SELECT, inputs, filter.unitKeys, bind)
+    : "";
+  return {
+    values,
+    bind,
+    scope,
+    inList,
+    reason,
+    bucket,
+    status,
+    identified,
+    pricing,
+  };
 }
 
 // The server's sort, ahead of the fixed order that keeps paging stable.
@@ -785,7 +800,8 @@ export function createListSummaryLoader(
       return { ...base, status: "unavailable", reason: UNVERIFIED[kind] };
     let inputs: SavedInputs | undefined;
     try {
-      if (filter.converted) inputs = await savedInputs(filter.unitKeys);
+      if (filter.converted || VALUE_LISTS.includes(kind))
+        inputs = await savedInputs(filter.unitKeys);
     } catch {
       return {
         ...base,
@@ -793,7 +809,7 @@ export function createListSummaryLoader(
         reason: "Drill source unavailable",
       };
     }
-    const { values, bind, scope, inList } = listStatement(
+    const { values, bind, scope, inList, pricing } = listStatement(
       filter,
       kind,
       patientDetail,
@@ -818,7 +834,7 @@ export function createListSummaryLoader(
       (name) => patientDetail || !PATIENT_FACETS.includes(name),
     );
     const flag = `CASE WHEN ${inList} THEN 1 ELSE 0 END`;
-    const sql = `SELECT ${flag} in_list,${facets
+    const sql = `WITH ${pricing} SELECT ${flag} in_list,${facets
       .map((f) => `CASE WHEN ${inList} THEN ${EXPRESSIONS[f]} END facet_${f}`)
       .join(
         ",",

@@ -1169,6 +1169,7 @@
     const exportStatus = element("p", "", d, { role: "alert" });
     const refresh = () => {
       generation++;
+      emailUnitForm?.remove?.();
       ticked.clear();
       unticked.clear();
       allTicked = false;

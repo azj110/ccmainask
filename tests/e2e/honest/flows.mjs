@@ -2144,6 +2144,13 @@ export const flows = {
       "scrollY " + scrolled,
       PAGES,
     );
+    // Back to Admission: the rest of this flow reads that service's table.
+    await page
+      .locator(
+        `#view-advised .adv-svc[onclick="selectAdvisedService('opip')"] .k-lbl`,
+      )
+      .click();
+    await page.idle();
     await page
       .locator(`#view-advised .adv-svc[onclick="selectAdvisedService('opip')"]`)
       .click();
