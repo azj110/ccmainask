@@ -35,7 +35,7 @@ const octaCell = (value) =>
     : octaText(value);
 function octaAction(value) {
   const text = String(value || "");
-  return /^(?:go|goService|goAdvisedService|openMatrixKpi|goAdmissionService|goOppService|goLinacService|openModal)\((?:'[a-zA-Z0-9_-]*')?\);?$/.test(
+  return /^(?:go|goService|goAdvisedService|openMatrixKpi|openClusterRank|goAdmissionService|goOppService|goLinacService|openModal)\((?:'[a-zA-Z0-9_-]*')?\);?$/.test(
     text,
   )
     ? octaText(text)
@@ -268,7 +268,7 @@ async function goBack() {
     return;
   }
   const dialog = document.querySelector?.("dialog[open]");
-  if (dialog) {
+  if (typeof dialog?.close === "function") {
     dialog.close();
     return;
   }
@@ -304,7 +304,7 @@ async function goBack() {
       .forEach((b) =>
         b.classList.toggle(
           "on",
-          b.textContent.toUpperCase() === gstate.period.toUpperCase(),
+          b.textContent.trim().toUpperCase() === gstate.period.toUpperCase(),
         ),
       );
     for (const group of ["payor", "casemix"])
@@ -313,8 +313,9 @@ async function goBack() {
         .forEach((b) =>
           b.classList.toggle(
             "on",
-            b.textContent === gstate[group] ||
-              (group === "casemix" && b.textContent.startsWith(gstate[group])),
+            b.textContent.trim() === gstate[group] ||
+              (group === "casemix" &&
+                b.textContent.trim().startsWith(gstate[group])),
           ),
         );
     document
@@ -322,7 +323,8 @@ async function goBack() {
       .forEach((b) =>
         b.classList.toggle(
           "on",
-          b.textContent.toLowerCase() === (BASIS === "adv" ? "advised" : "op"),
+          b.textContent.trim().toLowerCase() ===
+            (BASIS === "adv" ? "advised" : "op"),
         ),
       );
     document
@@ -816,12 +818,8 @@ function renderCommand() {
   <div class="sec-title" style="margin-top:22px"><h2>Insights</h2><div class="rule"></div></div>
   <div id="cmd-insights"></div>
 
-  ${
-    window.OCTA_PROFILE?.admin === true
-      ? `<div class="sec-title" style="margin-top:22px"><h2>Diagnostics</h2><div class="rule"></div><span class="note">rule families evaluated against approved targets only</span></div>
-  <div id="cmd-diag"></div>`
-      : ""
-  }
+  <div class="sec-title" style="margin-top:22px"><h2>Diagnostics</h2><div class="rule"></div><span class="note">each check reads against its saved target</span></div>
+  <div id="cmd-diag"></div>
 
   <div class="sec-title" style="margin-top:22px"><h2>Compliance</h2><div class="rule"></div></div>
   <div id="cmd-compliance-visual">${diagPanel("compliance")}</div>
@@ -1652,13 +1650,29 @@ function octaOpenDepartment(view, dept) {
     if (view === "advised") advDeptExpanded[dept] = true;
   }
   go(view);
-  if (!dept) return;
-  setTimeout(() => {
+  const refill = {
+    compliance: () => fillComplianceTables(),
+    conversion: () => fillConversionTable(),
+  }[view];
+  let tries = 0;
+  const settle = () => {
+    if (state.view !== view) return;
+    const name = dept || worstDepartment(view);
+    if (!name) {
+      if (++tries < 16) setTimeout(settle, 250);
+      return;
+    }
+    if (!dept) {
+      if (view === "compliance") compExpanded[name] = true;
+      if (view === "conversion") CONV_OPEN.depts[name] = true;
+      refill?.();
+    }
     const row = [
       ...document.querySelectorAll("#view-" + view + " tbody tr"),
-    ].find((r) => r.cells[0]?.textContent.includes(dept));
+    ].find((r) => r.cells[0]?.textContent.includes(name));
     row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-  }, 200);
+  };
+  setTimeout(settle, 200);
 }
 function ruleDrill(rule) {
   const a = (rule.actions || [])[0];
@@ -1714,15 +1728,14 @@ function pageInsightBlock(title, families) {
 function ruleActionLinks(rule) {
   return (rule.actions || [])
     .map((a) => {
-      const handler = octaAction(
+      const handler =
         a.kind === "view"
-          ? "octaOpenDepartment('" +
-              a.target +
-              "','" +
-              octaArg(rule.dept || worstDepartment(a.target) || "") +
-              "')"
-          : "openModal('" + a.target + "')",
-      );
+          ? "octaOpenDepartment(&#39;" +
+            octaArg(a.target) +
+            "&#39;,&#39;" +
+            octaArg(rule.dept || worstDepartment(a.target) || "") +
+            "&#39;)"
+          : octaAction("openModal('" + a.target + "')");
       return handler
         ? '<span class="q-link" onclick="event.stopPropagation();' +
             handler +
@@ -1760,9 +1773,26 @@ function ruleBandLabel(state) {
   if (!state || ["NEUTRAL", "UNAVAILABLE"].includes(state.band))
     return state?.data === "MISSING" && !state.missing?.length
       ? "Not available"
-      : "Target not configured";
-  return state.band === "MISSING" ? "Not available" : state.band;
+      : "No target set";
+  if (state.band === "MISSING") return "Not available";
+  return RULE_BAND_WORDS[state.band] || "Not available";
 }
+const RULE_BAND_WORDS = {
+  CRITICAL: "Well off target",
+  BELOW_BAND: "Below the band",
+  WARN: "Off target",
+  LOW_END: "Low end of the band",
+  OK: "On target",
+  WITHIN: "Within the band",
+  DIFFUSE: "Spread evenly",
+  EXCELLENT: "Ahead of target",
+  GOOD: "On target",
+  CLEAN: "Clean",
+  EVEN: "Even",
+  ABOVE_BAND: "Above the band",
+  COMBO: "Combined",
+};
+const RULE_TREND_WORDS = { UP: "Rising", DOWN: "Falling", FLAT: "Steady", IMPROVING: "Improving", WORSENING: "Worsening" };
 const RULE_NEED_WORDS = {
   ADVISED_NORM: "IP advised norm",
   CONVM: "Advised to IP bands",
@@ -1794,7 +1824,7 @@ function rulesNeedLabel(key) {
 function ruleDiagnostics(res) {
   if (typeof OCTARules === "undefined") return "";
   return (
-    '<div class="tbl-wrap"><table><thead><tr><th style="text-align:left">Rule family</th><th>State</th><th>Trend</th><th style="text-align:left">Needs</th></tr></thead><tbody>' +
+    '<div class="tbl-wrap"><table><thead><tr><th style="text-align:left">Check</th><th>State</th><th>Trend</th><th style="text-align:left">Needs</th></tr></thead><tbody>' +
     (OCTARules.FAMILIES || [])
       .map((f) => {
         const state = res?.states?.[f.id];
@@ -1805,7 +1835,9 @@ function ruleDiagnostics(res) {
           octaText(ruleBandLabel(state)) +
           "</td><td>" +
           octaText(
-            !state?.trend || state.trend === "NO_HISTORY" ? "—" : state.trend,
+            !state?.trend || state.trend === "NO_HISTORY"
+              ? "—"
+              : RULE_TREND_WORDS[state.trend] || "—",
           ) +
           '</td><td style="text-align:left">' +
           octaText(
@@ -5735,7 +5767,10 @@ async function openGroupPriority(i) {
   if (!p.unit || p.unit === "GROUP")
     return openClusterRank(FAMILY_MATRIX[p.family] || "compliance");
   await drillUnit(p.unit);
+  const depth = NAV_STACK.length;
   ruleDrill(p);
+  NAV_STACK.length = depth;
+  syncBackBtn();
 }
 
 async function drillUnit(name) {
@@ -6462,24 +6497,8 @@ function renderExceptionRows() {
       .catch(() => {});
   }
   const users = SETTINGS_STATE.users;
-  tb.innerHTML = EXC_KPIS.map((k) => {
+  tb.innerHTML = EXC_KPIS.filter((k) => MOVEMENT_RULES.includes(k.key)).map((k) => {
     const s = st[k.key];
-    const dirSel =
-      '<select id="exc-dir-' +
-      k.key +
-      '" class="exc-sel"><option value="below"' +
-      (s.dir === "below" ? " selected" : "") +
-      '>falls below</option><option value="above"' +
-      (s.dir === "above" ? " selected" : "") +
-      ">exceeds</option></select>";
-    const thrInp =
-      '<input id="exc-thr-' +
-      k.key +
-      '" value="' +
-      octaText(s.thr) +
-      '" class="exc-inp"> <span class="exc-u">' +
-      k.unit +
-      "</span>";
     const usrSel =
       '<select id="exc-usr-' +
       k.key +
@@ -6506,38 +6525,96 @@ function renderExceptionRows() {
     const test =
       '<button class="mx-action" type="button" onclick="octaTestAlert(\'' +
       k.key +
-      '\')">Test</button> <span id="exc-test-' +
-      k.key +
-      '" role="status"></span>';
+      '\')">Test</button>';
     return (
       "<tr><td><b>" +
       k.label +
       "</b></td><td>" +
-      dirSel +
-      '</td><td class="exc-thr-cell">' +
-      thrInp +
-      "</td><td>" +
       usrSel +
       "</td><td>" +
       onChk +
       '</td><td style="text-align:right">' +
       test +
-      "</td></tr>"
+      '</td></tr><tr><td colspan="4" style="padding:0"><div id="exc-test-' +
+      k.key +
+      '" role="status"></div></td></tr>'
     );
   }).join("");
+  renderMovementRows();
+}
+/* The rules alerts.ts runs: metrics with an Admin-approved target at launch. */
+const MOVEMENT_RULES = ["compliance", "ipadvised", "advip"];
+const MOVEMENT_FIELDS = [
+  ["lookbackWeeks", "Earlier complete weeks that make up the usual range", 12, 12, 26, "weeks", true],
+  ["minUsableWeeks", "Fewest of those weeks that must be usable; with fewer it says insufficient history and sends nothing", 10, 1, 26, "weeks", true],
+  ["sensitivity", "How far outside the week-to-week spread counts as unusual (higher means fewer alerts)", 3, 1, 10, "times the spread", false],
+  ["minMovePoints", "A smaller move is never unusual", 3, 0, 50, "points", false],
+  ["minBase", "A week with fewer patients is not compared", 30, 1, 10000, "patients", true],
+  ["minBaseShare", "A week under this share of the usual patient count looks part loaded, so is not compared", 0.5, 0, 1, "share", false],
+  ["settlingWeeks", "Weeks after a unit's lead feed starts that stay out of its usual range", 4, 0, 26, "weeks", true],
+  ["admissionMaturityWeeks", "How long Advised to IP waits before a week is judged, while its patients finish admitting", 4, 0, 13, "weeks", true],
+];
+function renderMovementRows() {
+  const tb = document.getElementById("exc-movement");
+  if (!tb) return;
+  const saved = excState().movement || {};
+  tb.innerHTML = MOVEMENT_FIELDS.map(
+    ([key, label, def, min, max, unit]) =>
+      "<tr><td>" +
+      octaText(label) +
+      '</td><td><input id="mv-' +
+      key +
+      '" class="exc-inp" value="' +
+      octaText(saved[key] ?? def) +
+      '"> <span class="exc-u">' +
+      octaText(unit) +
+      '</span></td><td class="note">Default ' +
+      def +
+      " · from " +
+      min +
+      " to " +
+      max +
+      "</td></tr>",
+  ).join("");
+}
+/* A saved value outside its range would be ignored by the server, so it is refused here, in words. */
+function readMovementRows() {
+  const movement = {};
+  for (const [key, label, , min, max, , whole] of MOVEMENT_FIELDS) {
+    const input = document.getElementById("mv-" + key);
+    if (!input) continue;
+    const value = Number(input.value);
+    if (
+      input.value.trim() === "" ||
+      !Number.isFinite(value) ||
+      value < min ||
+      value > max ||
+      (whole && !Number.isInteger(value))
+    )
+      throw new Error(
+        label + ": enter " + (whole ? "a whole number " : "a number ") + "from " + min + " to " + max + ".",
+      );
+    movement[key] = value;
+  }
+  if (movement.minUsableWeeks > movement.lookbackWeeks)
+    throw new Error(
+      "Usable weeks cannot be more than the weeks that make up the usual range.",
+    );
+  return movement;
 }
 async function saveExceptions() {
   const st = excState();
+  const status = document.getElementById("exc-error");
+  if (status) status.textContent = "";
+  try {
+    st.movement = readMovementRows();
+  } catch (e) {
+    if (status) status.textContent = e.message;
+    return;
+  }
   EXC_KPIS.forEach((k) => {
-    const dir = document.getElementById("exc-dir-" + k.key),
-      thr = document.getElementById("exc-thr-" + k.key),
-      usr = document.getElementById("exc-usr-" + k.key),
+    const usr = document.getElementById("exc-usr-" + k.key),
       on = document.getElementById("exc-on-" + k.key);
-    if (dir) st[k.key].dir = dir.value;
-    if (thr) {
-      const val = parseFloat(thr.value);
-      if (!isNaN(val)) st[k.key].thr = val;
-    }
     if (usr) st[k.key].userId = usr.value;
     if (on) st[k.key].on = on.checked;
   });
@@ -7170,33 +7247,51 @@ async function loadChangeLog() {
     host.textContent = e.message;
   }
 }
-/* D-38: an alert fires on movement in either direction past its threshold. */
-function alertWouldFire(rule, value) {
-  if (!Number.isFinite(value) || !Number.isFinite(rule.thr)) return null;
-  return rule.dir === "above" ? value > rule.thr : value < rule.thr;
-}
-const ALERT_TO_CARD = {
-  compliance: "compliance",
-  ipadvised: "advrate",
-  opip: "opip",
-  oppharm: "pharm",
-};
-/* Shows what would fire against current data. Never sends anything. */
-function octaTestAlert(key) {
-  const st = excState()[key];
-  const thr = parseFloat(document.getElementById("exc-thr-" + key)?.value);
-  const dir = document.getElementById("exc-dir-" + key)?.value || st.dir;
-  const card = activeKpis().find((k) => k.key === ALERT_TO_CARD[key]);
-  const fires = alertWouldFire({ dir, thr }, card?.currentValue);
-  settingNote(
-    "exc-test-" + key,
-    fires === null
-      ? "Not available"
-      : (fires ? "Would fire" : "Would not fire") +
-          " at " +
-          octaFixed(card.currentValue, 1) +
-          "%",
+/* A range is worked out around the usual value, so its ends can pass what a percentage can be. */
+function movementLine(line) {
+  return String(line || "").replace(
+    /range (-?[\d.]+)% to (-?[\d.]+)%/,
+    (_, low, high) =>
+      "range " +
+      Math.max(0, Number(low)) +
+      "% to " +
+      Math.min(100, Number(high)) +
+      "%",
   );
+}
+const MOVEMENT_WORDS = {
+  unusual: "Would fire",
+  noise: "Would not fire",
+  "not-compared": "Not compared",
+};
+/* Shows what the movement rule finds per unit against current data. Never sends anything. */
+async function octaTestAlert(key) {
+  const host = document.getElementById("exc-test-" + key);
+  if (!host) return;
+  host.innerHTML = '<div class="note" style="padding:8px 12px">Reading…</div>';
+  try {
+    const body = await window.OCTA.request(
+      "/api/octa/alerts/preview?rule=" + encodeURIComponent(key),
+    );
+    host.innerHTML =
+      '<table class="mx-unit-tbl"><thead><tr><th style="text-align:left">Unit</th><th>Finding</th><th style="text-align:left">Why</th></tr></thead><tbody>' +
+      (body.units || [])
+        .map(
+          (u) =>
+            '<tr><td style="text-align:left">' +
+            octaText(u.label) +
+            "</td><td>" +
+            octaText(MOVEMENT_WORDS[u.outcome] || "Not available") +
+            '</td><td style="text-align:left">' +
+            octaText(movementLine(u.line)) +
+            "</td></tr>",
+        )
+        .join("") +
+      "</tbody></table>";
+  } catch {
+    host.innerHTML =
+      '<div class="note" style="padding:8px 12px">Test not available yet: it needs the server to read the last 12 complete weeks, and that read is not switched on.</div>';
+  }
 }
 function renderSettings() {
   clearPageFilters();
@@ -7246,9 +7341,12 @@ function renderSettings() {
   <button class="btn" style="margin-top:10px" onclick="saveStatusBands()">Save status bands &amp; diagnostics</button>
   <span id="sb-applied" style="margin-left:12px;font-size:12px;color:var(--green);font-weight:600;display:none">✓ Saved — status chips and service-page insights recomputed.</span>
 
-  <div class="sec-title"><h2>Exception Management</h2><div class="rule"></div><span class="note">fires on movement either way past the threshold · Test shows what would fire now</span></div>
-  <div class="tbl-wrap"><table><thead><tr><th>KPI</th><th>Trigger when</th><th>Threshold</th><th>Notify user</th><th>Alert</th><th></th></tr></thead><tbody id="exc-body"></tbody></table></div>
+  <div class="sec-title"><h2>Exception Management</h2><div class="rule"></div><span class="note">fires on unusual movement either way · Test shows what the rule finds now, per unit</span></div>
+  <p class="note">Each Monday, the week just closed is compared with the 12 complete weeks before it, for every unit with an approved target on that KPI. An alert fires when the week moves outside its usual range, up or down. Smaller moves are noise and send nothing. With fewer than 10 of those 12 weeks usable (Admin value below) it says insufficient history for trend, and sends nothing.</p>
+  <div class="tbl-wrap"><table><thead><tr><th>KPI</th><th>Notify user</th><th>Alert</th><th></th></tr></thead><tbody id="exc-body"></tbody></table></div>
+  <div class="tbl-wrap" style="margin-top:12px"><table class="metric-tbl"><thead><tr><th style="text-align:left">What counts as unusual</th><th>Value</th><th></th></tr></thead><tbody id="exc-movement"></tbody></table></div>
   <button class="btn" style="margin-top:10px" onclick="saveExceptions()">Save exception configuration</button>
+  <span id="exc-error" role="alert" style="margin-left:12px;font-size:12px;color:var(--red)"></span>
   <span id="exc-applied" style="margin-left:12px;font-size:12px;color:var(--green);font-weight:600;display:none">Saved.</span>
 
   <div class="sec-title"><h2>Metric Owners</h2><div class="rule"></div><span class="note">who owns each KPI, per unit — shown as the owner tag on the Command Center &amp; the recipient when an insight is shared</span></div>
@@ -7574,7 +7672,7 @@ function mxClusterTable(kpi, unitList) {
           pctStr(plan.landing ?? null) +
           "</td><td>" +
           shortfallCell(plan.landing ?? null, budget, kpi.goodDir) +
-          '</td></tr><tr id="' +
+          '</td></tr><tr class="matrix-drill" id="' +
           id +
           '" style="display:' +
           (open ? "" : "none") +
@@ -8285,6 +8383,11 @@ function advTopList(rows, accent, unitLbl, clickable, emptyReason) {
 }
 
 /* ---- Department & Doctor Advices Report: matrix with drill-down ---- */
+function advBicText(value, unit) {
+  return value == null || unit === "—"
+    ? "Not available"
+    : octaPercent(value, 1) + " · " + octaText(unit);
+}
 let advDeptExpanded = {};
 let advDoctorExpanded = {};
 function toggleAdvDoctor(key) {
@@ -8365,9 +8468,7 @@ function fillAdvDeptTable(id) {
       showPct(admPct, 0) +
       "</td>" +
       '<td><span class="adv-bic">' +
-      showPct(best) +
-      " · " +
-      octaText(bestUnit) +
+      advBicText(best, bestUnit) +
       "</span></td>" +
       "</tr>";
     if (open) {
@@ -8391,9 +8492,7 @@ function fillAdvDeptTable(id) {
             showPct(r[5]) +
             "</td>" +
             '<td><span class="adv-bic" style="background:#EEF2FA;color:var(--navy3)">' +
-            showPct(r[6]) +
-            " · " +
-            octaText(bestUnit) +
+            advBicText(r[6], bestUnit) +
             "</span></td></tr>" +
             (advDoctorExpanded[dept + "\u0000" + r[1]]
               ? '<tr class="matrix-drill"><td colspan="6" style="text-align:left;padding-left:60px">' +
@@ -8493,8 +8592,7 @@ function renderAdvisedDetail(id) {
     b.bestLbl +
     '</span><span class="adv-bic">' +
     shown(b.bestVal) +
-    " · " +
-    b.bestName +
+    (/not available/i.test(b.bestName || "") ? "" : " · " + b.bestName) +
     "</span></div>" +
     "      </div>" +
     "    </div>" +
@@ -8634,11 +8732,11 @@ function renderAdvised() {
               }
             : {}),
           targetLabel: v.targetLabel,
-          bestName: v.best || s.best,
-          bestValue: v.bestVal != null ? v.bestVal : s.bestVal,
+          bestName: scopeBest({ key: s.id }, getGroup().units).name,
+          bestValue: scopeBest({ key: s.id }, getGroup().units).val,
           status: s.status,
           accent: s.accent,
-          info: v.info || s.sub,
+          info: live.info || v.info || s.sub,
         });
       })() +
       "</div>",
@@ -9667,7 +9765,7 @@ function drillComplianceDept(dept) {
 /* The panel opens with the answer, then the causes that back it. */
 function diagPanel(key) {
   if (!DIAG_DATA[key])
-    return '<div class="note">Not available yet.</div>';
+    return '<div class="note">Diagnosis: not available yet.</div>';
   const d = DIAG_DATA[key];
   if (!d) return "";
   const f = diagFindings(key);
@@ -10257,7 +10355,11 @@ async function drillUnitMetric(unit, kpiKey, ev) {
   state.view = "command";
   await refreshForFilters();
   NAV_STACK.push(from);
+  // One Back returns to the matrix, not through the unit's Command Center.
+  const depth = NAV_STACK.length;
   goService(MATRIX_TO_SERVICE[kpiKey] || "compliance");
+  NAV_STACK.length = depth;
+  syncBackBtn();
 }
 
 /* ---------------------------------------------------------------------------
@@ -10514,7 +10616,7 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
     .forEach((b) =>
       b.classList.toggle(
         "on",
-        b.textContent.toUpperCase() === gstate.period.toUpperCase(),
+        b.textContent.trim().toUpperCase() === gstate.period.toUpperCase(),
       ),
     );
   if (options.persona) gstate.persona = options.persona;
@@ -10867,6 +10969,11 @@ Object.assign(window, {
   toggleAllDept,
   openAllDeptsOpp,
   buildPriorities,
+  openClusterRank,
+  octaOpenDepartment,
+  ruleRowOpen,
+  openGroupPriority,
+  toggleMxCluster,
   toggleCompDept,
   emailComplianceSLM,
   openComplianceAction,

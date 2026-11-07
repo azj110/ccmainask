@@ -22,3 +22,31 @@ An alert is one per unit, metric and IST day with no earlier due time on record,
 ## SLM report Advised to IP
 
 Advised to IP shows the same value as Won % (won ÷ advised), row and total.
+
+## Capacity block priced in rupees
+
+The Compliance opportunity (capacity gap) block stays in rupees, as v21 shows it (owner rule: v21 wins). This is recorded against PRD 407, "priced in compliance points, never in rupees". Focus and insight lines stay in points.
+
+## Pipeline value with no ARPD
+
+With no ARPD, Pipeline value shows Not available. There is no sample value, marked or otherwise. This replaces D-13 and PRD 273, 366 and 434 for launch. Settings says so.
+
+## Settings ARPD and service windows
+
+They will drive the numbers, so they stay on screen, and their wording says what they affect.
+
+## Diagnostics
+
+Diagnostics is visible to every role that sees the Command page, in plain words. A row with no target says so plainly. Raw Configuration provenance and server source details stay Admin-only.
+
+## Movement alert history
+
+An alert needs at least 10 of the 12 complete weeks usable by default, an Admin value under `movement` in `octaExceptions`. Fewer usable weeks read "insufficient history for trend, N of 12 complete weeks usable" and send nothing. This replaces the PRD's "under 12 weeks".
+
+## Launch scope reading
+
+Launch without OPP, Radiation Oncology and LINAC keeps those metrics visibly unavailable (2026-11-06, unchanged). v21 shows their cards, tabs and the LINAC matrix row, so they stay on screen reading Not available. They are hidden only where a unit is set to not run them.
+
+## Command page order
+
+v21 has cards, then month-on-month, then Top 3 specialties. The blocks only the PRD has (priorities, insights, diagnostics, compliance visual, capacity gap) keep their PRD order, between month-on-month and Top 3 specialties. v21 wins on where month-on-month sits; the PRD lists it last.

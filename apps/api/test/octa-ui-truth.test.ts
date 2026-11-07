@@ -134,7 +134,7 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     );
     expect(built).toEqual([]);
     expect(box.children.map((c) => c.textContent)).toEqual([
-      "Source not available",
+      "Not available",
     ]);
     expect(node("chart").style.display).toBe("none");
   });
@@ -159,9 +159,9 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     expect(built.join()).not.toContain("95");
     expect(html).not.toContain("moved to another hospital");
     expect(html).toContain(
-      "where advised leads originate · Source not available",
+      "where advised leads originate · Not available",
     );
-    expect(html).toContain("Source not available. This service");
+    expect(html).toContain("Not available. This service");
     expect(html).toContain("Pipeline · as on today");
     expect(html).toContain("Pipeline value · as on today");
   });
@@ -180,7 +180,7 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     const empty = boot();
     empty.run("mountFiltersFor('pipeline')");
     expect(empty.node("pipe-chal").disabled).toBe(true);
-    expect(empty.node("pipe-chal").title).toBe("Source not available");
+    expect(empty.node("pipe-chal").title).toBe("Not available");
     expect(empty.node("pipe-chal").options).toEqual([]);
     const sourced = boot((payload) => {
       const row = Array(12).fill(null);
@@ -224,7 +224,7 @@ describe("OCTA v21 colours come from approved targets only", () => {
     expect(run("oppBenchmark()")).toBeNull();
     expect(run("oppRows().length")).toBe(0);
     run("renderCapGapBody()");
-    expect(node("capgap-host").innerHTML).toContain("Source not available");
+    expect(node("capgap-host").innerHTML).toContain("Not available");
     expect(node("capgap-host").innerHTML).not.toContain("95");
   });
 

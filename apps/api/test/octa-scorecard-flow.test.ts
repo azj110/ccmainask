@@ -142,7 +142,7 @@ it("takes injected authoritative aggregates through pooled payload and the actua
   expect(html).toContain('class="k-val">40%');
   expect(html).toContain("20.0 pts vs 2025-11-01");
   expect(html).toContain("<td>40.0%</td>");
-  expect(html).toContain("Not configured");
+  expect(html).toContain("No target");
   expect(html).not.toContain("NaN");
   expect(document.getElementById("view-cluster").innerHTML).toContain(
     'class="k-val">62.5%',

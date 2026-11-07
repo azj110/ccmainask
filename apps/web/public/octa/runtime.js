@@ -467,7 +467,7 @@
     if (!value || typeof value !== "object") return;
     for (const [key, item] of Object.entries(value)) {
       if (item === "Loading…" && (key === "reason" || key === "sub"))
-        value[key] = "Source not available";
+        value[key] = "Not available";
       else stopLoading(item);
     }
   }

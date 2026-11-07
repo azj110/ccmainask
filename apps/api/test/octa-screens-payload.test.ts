@@ -257,7 +257,7 @@ describe("the PRD's ten KPI cards (item 3)", () => {
     );
     const lab = pooled.cmdKpis.find((c) => c.key === "lab")!;
     expect(lab.currentValue).toBeNull();
-    expect(lab.reason).toBe("Source not available");
+    expect(lab.reason).toBe("Not available");
   });
   it("shows PET only where configured and pools only PET-enabled units", async () => {
     const result = await load();

@@ -764,7 +764,7 @@ it("the existing priority consumer suppresses unapproved settings before invokin
         OCTARules: { evaluate },
       }),
     );
-    expect(element.textContent).toContain("no approved targets");
+    expect(element.textContent).toContain("targets have not been saved");
     expect(evaluate).not.toHaveBeenCalled();
   }
 });

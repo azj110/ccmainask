@@ -8,13 +8,14 @@ describe("Command Center sections (PRD D.1)", () => {
     const html = node("view-command").innerHTML as string;
     const at = [
       'class="kgrid kgrid-4"',
+      // v21 order: cards, month-on-month, focus. PRD-only blocks keep their PRD order between.
+      'class="cmd-mom-wrap"',
       'id="pri-queue"',
       'id="cmd-insights"',
       'id="cmd-diag"',
       'id="cmd-compliance-visual"',
       'id="insight-grid"',
       'id="cmd-focus"',
-      'class="cmd-mom-wrap"',
     ].map((mark) => {
       const position = html.indexOf(mark);
       expect(position, mark).toBeGreaterThan(-1);
@@ -29,7 +30,7 @@ describe("Command Center sections (PRD D.1)", () => {
     expect(
       String(node("pri-queue").innerHTML) +
         String(node("pri-queue").textContent),
-    ).toMatch(/no approved targets/i);
+    ).toMatch(/targets have not been saved/i);
     expect(node("view-command").innerHTML).not.toContain("sev-red");
     expect(node("view-command").innerHTML).not.toContain("sev-amber");
   });
@@ -48,7 +49,7 @@ describe("Command Center sections (PRD D.1)", () => {
     expect(queue).toMatch(/Capture compliance/);
     expect(queue).toMatch(/sev-red|sev-amber/);
     expect(queue).toMatch(/stale/i);
-    expect(queue).toContain("go(&#39;compliance&#39;)");
+    expect(queue).toContain("octaOpenDepartment(&#39;compliance&#39;");
     // No approved advised norm in this payload, so that family does not speak.
     expect(run("unitRuleResult(ACTIVE_UNIT).states.advisory.band")).toBe(
       "NEUTRAL",
@@ -72,13 +73,14 @@ describe("Command Center sections (PRD D.1)", () => {
     expect(run("octaDay('not a date')")).toBe("not a date");
   });
 
-  it("keeps config keys and provenance from every role but Admin", () => {
+  it("shows Diagnostics to every Command role and keeps provenance Admin-only", () => {
     const { run, node } = bootApp((p) =>
       approve(p, { COMPLIANCE_TARGET: 0.95 }),
     );
     run("window.OCTA_PROFILE = { admin: false }; renderCommand()");
     const html = node("view-command").innerHTML as string;
-    expect(html).not.toContain('id="cmd-diag"');
+    expect(html).toContain('id="cmd-diag"');
+    expect(node("cmd-diag").innerHTML).not.toMatch(/[A-Z]{3,}_[A-Z]{2,}/);
     expect(html).not.toContain("Configuration provenance");
   });
 
@@ -89,7 +91,7 @@ describe("Command Center sections (PRD D.1)", () => {
     run("window.OCTA_PROFILE = { admin: true }; renderCommand()");
     const diag = node("cmd-diag").innerHTML as string;
     expect(diag).toContain("Prescription capture compliance");
-    expect(diag).toMatch(/Target not configured/);
+    expect(diag).toMatch(/No target set/);
   });
 
   it("group view evaluates per-unit approved targets", () => {

@@ -221,6 +221,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       unit.matrix = {};
       // Command Center only, so a doctor account can never receive the list.
       Reflect.deleteProperty(unit, "problemDoctors");
+      Reflect.deleteProperty(unit, "leagueOpip");
     }
   }
   // Copy only generated scorecard numeric leaves; never canonical/source blobs.

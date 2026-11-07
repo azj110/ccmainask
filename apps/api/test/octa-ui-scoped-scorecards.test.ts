@@ -108,7 +108,7 @@ it("renders server-scoped cards, selected-unit series and basis-specific matrix 
   expect(cluster).toContain('class="k-val">67%');
   expect(cluster).toContain("<td>67.0%</td>");
   expect(group).not.toContain('class="k-k">Target');
-  expect(group).toContain("Not configured");
+  expect(group).toContain("No target");
   runInContext("BASIS='adv'; renderGroup(); renderCluster();", context);
   expect(document.getElementById("view-group").innerHTML).toContain(
     'class="k-val">32%',
