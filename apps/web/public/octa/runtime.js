@@ -415,7 +415,7 @@
       problem(
         "section:" + view,
         view,
-        "The " + view + " tables: source not available.",
+        "The " + view + " tables: not available.",
         () => {
           loaded.delete(view);
           return loadViewSection(view);
@@ -512,9 +512,9 @@
     retry(
       "service",
       "figures",
-      "CT, MRI, PET, Pharmacy and Lab figures: source not available.",
+      "CT, MRI, PET, Pharmacy and Lab figures: not available.",
     );
-    retry("history", "trends", "Trend history: source not available.");
+    retry("history", "trends", "Trend history: not available.");
   }
   function startLate(p) {
     const filters = pendingLate.get(p);
@@ -545,7 +545,7 @@
       showFreshness(p);
       show(
         p.meta.sourceStatus === "source_unavailable"
-          ? "Source not available. Figures below are not confirmed zero counts."
+          ? "Not available. Figures below are not confirmed zero counts."
           : "",
       );
       return p;
@@ -568,7 +568,7 @@
           problem(
             "core",
             "page",
-            "Source not available. Figures below are not confirmed zero counts.",
+            "Not available. Figures below are not confirmed zero counts.",
             async () => {
               const fresh = await refetch(filters);
               await window.OCTA_RENDER(fresh, { view: activeView() });

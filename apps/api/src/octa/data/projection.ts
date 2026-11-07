@@ -84,6 +84,7 @@ const PAGE_NUMBERS: Record<string, string[]> = {
       "lostPct",
       "pipe",
       "pipeVal",
+      "slmRatio",
     ].map((k) => `db.slm.cards.${k}`),
   ],
   advised: ["captured", "advised", "fulfilled"].map(
@@ -209,6 +210,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       }
       unit.ruleInput.ageBuckets = copyAgeBuckets(source.ruleInput.ageBuckets);
       unit.problemDoctors = source.problemDoctors;
+      available = copyNumber(source, unit, "leagueOpip") || available;
       for (const key of Object.keys(unit.matrix)) {
         for (const basis of ["op", "adv"])
           available =
