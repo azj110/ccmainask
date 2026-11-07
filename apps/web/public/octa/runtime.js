@@ -440,6 +440,12 @@
       if (!scorecard) continue;
       applyCards(scorecard.cmdKpis, row.cards);
       merge(scorecard, row.patch || {});
+      // Rows of one service come from different reads, so only this read's rows change.
+      for (const [service, cells] of Object.entries(row.mom || {}))
+        for (const [index, values] of Object.entries(cells)) {
+          const momRow = scorecard.momRows?.[service]?.[index];
+          if (momRow) momRow[1] = values;
+        }
     }
     for (const service of target.advised?.services || [])
       if (late.services?.[service.id])
@@ -800,6 +806,23 @@
     converted: ["Total Leads Converted — Full Detail", "Converted leads"],
     opp: ["OPP — patient detail", ""],
   };
+  // Why a list can't open, in words for every role. Server reasons name source
+  // mappings, so they stay an extra line for Admin.
+  const LIST_WHY = {
+    recon:
+      "Not available yet because hospital admissions aren't matched to OCTA leads yet.",
+    neverCalled:
+      "Not available yet because the SLM call records aren't mapped to leads yet.",
+    calls:
+      "Not available yet because the SLM call records aren't mapped to leads yet.",
+    converted:
+      "Not available yet because the source list doesn't yet show how each converted lead came in.",
+    opp: "Not available yet because the OPP services aren't loaded yet.",
+    billed:
+      "Not available because billed visits have no patient details here. Only captured prescriptions can be listed by patient.",
+  };
+  const LIST_READ_FAILED =
+    "Not available right now because the source couldn't be read. Please try again shortly.";
   const COMPOSE_TITLES = {
     sendLeads: "Send leads to the Operations Head",
     alertDepartment: "Alert the department SLM",
@@ -860,10 +883,8 @@
     )
       throw new Error("Department detail unavailable for this dataset");
     const [heading, subheading] = DRILL_TITLES[kind] ?? ["Patient detail", ""];
-    const d = modal(
-      filters.title || scope.title || heading,
-      filters.sub || scope.sub || subheading,
-    );
+    // filters holds scope, so a caller's title and sub are already in it.
+    const d = modal(filters.title || heading, filters.sub ?? subheading);
     if (filters.nothingMatches) {
       element("p", "No records for this selection", d);
       return;
@@ -1034,13 +1055,14 @@
           api + "/drill/" + encodeURIComponent(kind) + "?" + q,
         );
         if (r.status === "source_unavailable") {
+          element("div", LIST_WHY[kind] || LIST_READ_FAILED, body, {
+            className: "no-access",
+          });
           // Server reasons name source mappings: Admin reads them, nobody else.
-          element(
-            "div",
-            (me.profile.admin && r.reason) || "Not available yet",
-            body,
-            { className: "no-access" },
-          );
+          if (me.profile.admin && r.reason)
+            element("div", "Source detail: " + r.reason, body, {
+              className: "m-sub",
+            });
           inView.textContent = "Not available";
           if (aged) aged.textContent = "Not available";
           next.hidden = true;
@@ -2061,8 +2083,14 @@
       },
     };
     const MODAL_SOURCE_GAPS = {
-      leadsource: "Lead source",
-      oppleak: "OPP leakage",
+      leadsource: [
+        "Lead source",
+        "Not available yet because the lead source list isn't mapped yet.",
+      ],
+      oppleak: [
+        "OPP leakage",
+        "Not available yet because the OPP services aren't loaded yet.",
+      ],
     };
     window.openModal = (key) => {
       const kind = {
@@ -2086,8 +2114,12 @@
           ageSubset: "stale",
           ...MODAL_TITLES[key],
         }).catch(fail);
-      const d = modal(MODAL_SOURCE_GAPS[key] || "Patient list");
-      element("div", "Not available yet", d, { className: "no-access" });
+      const [title, why] = MODAL_SOURCE_GAPS[key] || [
+        "Patient list",
+        "Not available yet because this list's source isn't mapped yet.",
+      ];
+      const d = modal(title);
+      element("div", why, d, { className: "no-access" });
       return Promise.resolve();
     };
     const actions = {

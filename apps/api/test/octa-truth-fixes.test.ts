@@ -377,6 +377,115 @@ describe("the later reads", () => {
       f.close();
     }
   });
+  describe("every trend and Month-on-month row reaches the page", () => {
+    const series = (name: string) => [name];
+    const fake = (base: "op" | "advised") =>
+      ({
+        cmdKpis: [],
+        units: {
+          Hitech: {
+            cmdKpis: [],
+            kpiSeries: {},
+            momRows: {
+              Admission: [
+                ["Capture", series("capture"), "pct"],
+                ["Advised to IP", series("conv"), "pct"],
+                [
+                  "OP to IP",
+                  base === "op" ? series("opip") : null,
+                  "Not available on Advised base",
+                ],
+                ["With ER", null, "Not available"],
+              ],
+              LAB: [
+                ["Capture", series("capture"), "pct"],
+                ["To LAB", series("lab"), "pct"],
+                ["Other base", null, "Not available"],
+              ],
+              USG: [
+                ["Capture", series("capture"), "pct"],
+                ["To USG", null, "Not available"],
+              ],
+            },
+          },
+        },
+        scopes: {},
+        advised: { services: [], detail: { opip: { trend: [] } } },
+        cmdMom: { Admission: [], CT: [] },
+        reports: { momHeaders: [], momData: [] },
+        meta: { freshness: [] },
+        db: {
+          compliance: {
+            trend: {
+              capture: series("capture"),
+              billed: series("billed"),
+              captured: series("captured"),
+            },
+          },
+          conversion: {
+            trend: {
+              billed: series("pageBilled"),
+              capPct: series("capPct"),
+              advPct: series("advPct"),
+              lostPct: series("lostPct"),
+              advIP: series("advIP"),
+              opipER: series("opipER"),
+            },
+          },
+          slm: {
+            monthly: {
+              rxCapture: series("capture"),
+              advIP: series("advIP"),
+              opipNoER: series("opip"),
+            },
+          },
+        },
+      }) as unknown as Parameters<typeof latePatch>[0];
+    const mom = (part: "leads" | "headline" | "service" | "mom") =>
+      latePatch(fake("op"), { detail: "history", part }, "op").scorecards[0]!
+        .mom;
+    it.each(["op", "advised"] as const)(
+      "the leads read carries every monthly count and rate it holds, on the %s base",
+      (base) => {
+        const db = latePatch(
+          fake(base),
+          { detail: "history", part: "leads" },
+          base,
+        ).patch.db as {
+          compliance: { trend: Record<string, string[]> };
+          conversion: { trend: Record<string, string[]> };
+          slm: { monthly: Record<string, string[]> };
+        };
+        expect(db.compliance.trend).toEqual({
+          capture: ["capture"],
+          billed: ["billed"],
+          captured: ["captured"],
+        });
+        expect(db.conversion.trend).toEqual({
+          billed: ["pageBilled"],
+          capPct: ["capPct"],
+          advPct: ["advPct"],
+          lostPct: ["lostPct"],
+          advIP: ["advIP"],
+        });
+        expect(db.slm.monthly.advIP).toEqual(["advIP"]);
+      },
+    );
+    it("each Month-on-month row comes from the read that fills it", () => {
+      expect(mom("leads")).toEqual({
+        Admission: { 0: ["capture"], 1: ["conv"] },
+        LAB: { 0: ["capture"] },
+        USG: { 0: ["capture"] },
+      });
+      expect(mom("headline")).toEqual({ Admission: { 2: ["opip"] } });
+      expect(mom("service")).toEqual({ LAB: { 1: ["lab"] } });
+      expect(mom("mom")).toEqual({});
+    });
+    it("a current-window read carries no Month-on-month row", () => {
+      const patch = latePatch(fake("op"), { detail: "service" }, "op");
+      expect(patch.scorecards[0]!.mom).toBeUndefined();
+    });
+  });
   it("asks for the headline part only where a trend reads it", () => {
     const parts = (base: "op" | "advised") =>
       lateRequests(base, "admin").map((r) => r.part ?? r.detail);

@@ -1358,7 +1358,12 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
     expect(ui.calls[0]).toEqual([
       "list",
       "recon",
-      { doctorLabel: "Dr A", title: "Missed prescriptions — Dr A" },
+      {
+        doctorLabel: "Dr A",
+        title: "Missed prescriptions — Dr A",
+        // Its own subtitle: the recon list's default talks about HIS admissions.
+        sub: "This doctor's patients admitted with no prescription captured",
+      },
     ]);
   });
   it("expands a coordinator row to its doctors, each doctor's billed counted once", () => {

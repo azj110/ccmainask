@@ -43,7 +43,10 @@ type Scorecard = {
   cmdKpis?: Card[];
   kpiSeries?: Record<string, unknown>;
   matrix?: Record<string, unknown>;
+  momRows?: Record<string, [string, unknown[] | null, string][]>;
 };
+/** Series by Command MoM service and row position: a row belongs to the read that fills it. */
+type MomCells = Record<string, Record<number, unknown[]>>;
 export type LateResult = {
   schemaVersion: "v21.1";
   detail: LateRequest["detail"];
@@ -56,6 +59,7 @@ export type LateResult = {
     name: string;
     cards: Record<string, Record<string, unknown>>;
     patch: Record<string, unknown>;
+    mom?: MomCells;
   }[];
   services: Record<string, Record<string, unknown>>;
   /** Plain objects, merged into the payload. Never holds a current-window figure of another part. */
@@ -109,6 +113,25 @@ function historyCards(part: LatePart, base: "op" | "advised"): string[] {
     ? ["compliance", "advrate", "opip"]
     : ["compliance", "advrate"];
 }
+/**
+ * Row order is payload.ts momRows: first the capture row, read with the leads; then Admission's
+ * advised-to-IP (leads) and OP-to-IP (headline), or a service's own conversion.
+ */
+function momRowPart(service: string, index: number): LatePart | null {
+  if (index === 0) return "leads";
+  if (service === "Admission")
+    return index === 1 ? "leads" : index === 2 ? "headline" : null;
+  return index === 1 && service !== "USG" ? "service" : null;
+}
+function momCells(card: Scorecard, part: LatePart): MomCells {
+  const cells: MomCells = {};
+  for (const [service, rows] of Object.entries(card.momRows ?? {}))
+    rows.forEach(([, values], index) => {
+      if (values && momRowPart(service, index) === part)
+        (cells[service] ??= {})[index] = values;
+    });
+  return cells;
+}
 const MATRIX_KEY: Record<string, string> = {
   pet: "oppet",
   ct: "opct",
@@ -148,6 +171,7 @@ export function latePatch(
       name,
       cards: cardFields(card.cmdKpis, cards, fields),
       patch: scorecardPatch(card),
+      ...(request.part ? { mom: momCells(card, request.part) } : {}),
     })),
   );
   const services = Object.fromEntries(
@@ -181,18 +205,24 @@ export function latePatch(
         available.push("reportsMom");
       }
     } else if (part === "leads") {
+      // This read holds the visits and the leads, so every monthly count and rate on them is its own.
+      const { billed, capPct, advPct, lostPct, advIP } = db.conversion.trend;
       Object.assign(patch, {
         db: {
-          compliance: { trend: { capture: db.compliance.trend.capture } },
+          compliance: {
+            trend: {
+              capture: db.compliance.trend.capture,
+              billed: db.compliance.trend.billed,
+              captured: db.compliance.trend.captured,
+            },
+          },
           slm: {
             monthly: {
               rxCapture: db.slm.monthly.rxCapture,
-              ...(opipHere ? { advIP: db.slm.monthly.advIP } : {}),
+              advIP: db.slm.monthly.advIP,
             },
           },
-          ...(opipHere
-            ? { conversion: { trend: { advIP: db.conversion.trend.advIP } } }
-            : {}),
+          conversion: { trend: { billed, capPct, advPct, lostPct, advIP } },
         },
       });
     } else if (part === "headline") {

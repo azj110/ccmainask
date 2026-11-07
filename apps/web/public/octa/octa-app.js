@@ -1971,6 +1971,7 @@ function openMissedPrescriptions(doctor) {
   return window.octaList?.("recon", {
     doctorLabel: doctor,
     title: "Missed prescriptions — " + doctor,
+    sub: "This doctor's patients admitted with no prescription captured",
   });
 }
 const compPct = (captured, billed) =>

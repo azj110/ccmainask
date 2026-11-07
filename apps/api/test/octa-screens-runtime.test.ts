@@ -450,6 +450,44 @@ describe("load order and degraded boot (items 8, 9)", () => {
     expect(cards(ui).compliance!.series).toEqual([50]);
     expect(ui.page.children[0]!.textContent).toBe("");
   });
+  it("fills a Month-on-month row from its own read and leaves the others", async () => {
+    const rows = () => [
+      ["Capture", [1], "pct"],
+      ["To LAB", [null], "pct"],
+    ];
+    const ui = await boot({
+      ...leader,
+      fetch: (path) => {
+        if (path.includes("detail=core")) {
+          const body = core() as unknown as {
+            units: Record<string, unknown>;
+          };
+          body.units.Hitech = { momRows: { LAB: rows() } };
+          return { body };
+        }
+        if (path.includes("detail=service"))
+          return answer({
+            scorecards: [
+              {
+                scope: "units",
+                name: "Hitech",
+                cards: {},
+                patch: {},
+                mom: { LAB: { 1: [12] } },
+              },
+            ],
+          });
+        return lateFetch()(path);
+      },
+    });
+    await vi.waitFor(() => expect(cards(ui).opip!.series).toEqual([11]));
+    const units = ui.rendered.at(-1)!.payload!.units as Record<
+      string,
+      { momRows: { LAB: unknown[][] } }
+    >;
+    expect(units.Hitech!.momRows.LAB[1]![1]).toEqual([12]);
+    expect(units.Hitech!.momRows.LAB[0]![1]).toEqual([1]);
+  });
   it("a failed service read stops saying Loading", async () => {
     const ui = await boot({
       ...leader,
@@ -733,6 +771,98 @@ describe("modal drills (item 6)", () => {
       expect(allText(ui.body)).toContain("Not available yet");
     },
   );
+  describe("a list with no source says why, in plain words, for every role", () => {
+    const REASON =
+      "SLM Lead Status2 source mapping and unique-per-day call grain are not validated";
+    const refusing = (role: string, admin: boolean) =>
+      boot({
+        role,
+        pages: ["command-center", "compliance", "conversion", "slm"],
+        landing: "command-center",
+        tabRow: false,
+        fetch: (path) =>
+          path.includes("/drill/")
+            ? {
+                body: {
+                  status: "source_unavailable",
+                  reason: REASON,
+                  rows: [],
+                },
+              }
+            : path.endsWith("/api/octa/me")
+              ? {
+                  body: {
+                    userId: "u1",
+                    displayName: "U",
+                    profile: {
+                      role,
+                      admin,
+                      patientDetail: true,
+                      exportAndEmail: true,
+                    },
+                    pages: [
+                      "command-center",
+                      "compliance",
+                      "conversion",
+                      "slm",
+                    ],
+                    landing: "command-center",
+                    tabRow: false,
+                    units: [{ key: "hitech", label: "Hitech City" }],
+                    clusters: [],
+                  },
+                }
+              : undefined,
+      });
+    const openList = async (role: string, admin: boolean, kind: string) => {
+      const ui = await refusing(role, admin);
+      await (ui.context.octaList as (k: string) => Promise<void>)(kind);
+      await vi.waitFor(() =>
+        expect(allText(ui.body)).toContain("Not available"),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return allText(ui.body);
+    };
+    it.each([
+      ["recon", "hospital admissions aren't matched"],
+      ["neverCalled", "SLM call records"],
+      ["calls", "SLM call records"],
+      ["converted", "converted lead"],
+      ["opp", "OPP services"],
+      ["billed", "billed visits have no patient details"],
+    ])("%s names its reason to a hospital user", async (kind, words) => {
+      for (const role of ["unit-head", "slm", "cxo"]) {
+        const text = await openList(role, false, kind);
+        expect(text).toContain(words);
+        expect(text).not.toContain("Status2");
+        expect(text).not.toContain("not validated");
+        expect(text).not.toContain("source_unavailable");
+      }
+    });
+    it("Admin reads the same words, then the source detail", async () => {
+      const text = await openList("admin", true, "neverCalled");
+      expect(text).toContain("SLM call records");
+      expect(text).toContain("Source detail: " + REASON);
+    });
+    it("a list that has a source says the read failed, not that it isn't mapped", async () => {
+      const text = await openList("unit-head", false, "pipeline");
+      expect(text).toContain("the source couldn't be read");
+      expect(text).not.toContain("Not available yet");
+    });
+    it("a caller's own title and subtitle win; without one the list's own shows", async () => {
+      const ui = await start();
+      const list = ui.context.octaList as (
+        k: string,
+        s?: object,
+      ) => Promise<void>;
+      await list("recon", { title: "Missed — Dr A", sub: "This doctor" });
+      expect(allText(ui.body)).toContain("Missed — Dr A");
+      expect(allText(ui.body)).toContain("This doctor");
+      expect(allText(ui.body)).not.toContain("HIS admissions not present");
+      await list("recon");
+      expect(allText(ui.body)).toContain("HIS admissions not present");
+    });
+  });
   it("opens a drill across the whole scope without naming a unit", async () => {
     const ui = await start();
     (ui.context.OCTA_RENDER as { filters: () => object }).filters = () => ({
