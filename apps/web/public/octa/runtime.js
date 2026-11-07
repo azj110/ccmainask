@@ -67,6 +67,21 @@
         ? "Session expired. Sign in again."
         : e.message || "Data unavailable. Retry.",
     );
+  // What a refused file means, for every role. Codes and source names never reach the screen.
+  function downloadWords(code) {
+    if (code === "export_limit_exceeded")
+      return "This list is too long for one file (more than 10,000 rows). Narrow it with a filter, then download again.";
+    if (code === "export_timeout")
+      return "The file took too long to prepare. Please try again, or narrow the list first.";
+    if (code === "source_unavailable")
+      return "This file can't be prepared right now because the source couldn't be read. Please try again shortly.";
+    if (code === "csrf_denied")
+      return "This page needs a refresh before it can download. Reload it and try again.";
+    if (code === "export_cancelled") return "The download was cancelled.";
+    if (/scope_denied$/.test(code))
+      return "You don't have access to download this list.";
+    return "This file can't be prepared for this selection.";
+  }
   async function request(path, options = {}, raw = false) {
     const mutation = options.method && options.method !== "GET";
     const r = await fetch(base + path, {
@@ -110,12 +125,10 @@
       }
       // The server's own words for the user, where it has them.
       if (typeof detail.message === "string") e.plain = detail.message;
-      if (raw) {
-        if (typeof detail.error === "string")
-          e.message =
-            "Download failed: " +
-            detail.error +
-            (typeof detail.reason === "string" ? ": " + detail.reason : "");
+      if (raw && typeof detail.error === "string") {
+        e.code = detail.error;
+        if (typeof detail.reason === "string") e.reason = detail.reason;
+        e.message = downloadWords(detail.error);
       }
       throw e;
     }
@@ -128,6 +141,32 @@
     if (tag === "button" && !e.className) e.className = "mx-action";
     parent?.append(e);
     return e;
+  }
+  // PRD: with a pop-up open, Back closes it and leaves the user in place. One history entry
+  // stands for whichever pop-up is showing, so replacing one doesn't add a press.
+  let backEntry = false;
+  function trackBackButton(d) {
+    if (!window.history?.pushState || !window.addEventListener) return;
+    if (!backEntry) {
+      window.history.pushState({ octaPopup: true }, "");
+      backEntry = true;
+    }
+    const onBack = () => {
+      backEntry = false;
+      window.removeEventListener("popstate", onBack);
+      if (d.open) d.close();
+    };
+    window.addEventListener("popstate", onBack);
+    d.addEventListener("close", () => {
+      window.removeEventListener("popstate", onBack);
+      // Replaced by another pop-up: that one now owns the entry.
+      queueMicrotask(() => {
+        if (backEntry && !document.getElementById("octa-dialog")) {
+          backEntry = false;
+          window.history.back();
+        }
+      });
+    });
   }
   // v21 modal chrome on a native dialog: showModal keeps the focus trap and Esc.
   function modal(title, sub) {
@@ -147,6 +186,7 @@
     });
     close.setAttribute("aria-label", "Close");
     d.addEventListener("close", () => d.remove());
+    trackBackButton(d);
     // The veil closes it, unless a send has disabled the close button.
     d.addEventListener("click", (e) => {
       if (e.target === d && !close.disabled) d.close();
@@ -679,7 +719,7 @@
     // Legacy department selectors display aliases, not proven raw source values.
     if (Object.hasOwn(selected, "department"))
       throw new Error(
-        "Department alias selection unavailable. No broader rows requested.",
+        "This department filter can't narrow a list here, so nothing was opened.",
       );
     const filters = { ...window.OCTA_RENDER.filters(), ...selected, ...scope };
     // A tile's band and the page's Lead Age filter are both in force: the list holds their overlap.
@@ -729,7 +769,7 @@
         (Object.hasOwn(filters, "ageSubset") && filters.ageSubset !== ageSubset)
       )
         throw new Error(
-          "Unsupported or conflicting pipeline age selection. No broader rows requested.",
+          "This Lead Age selection can't narrow the list, so nothing was opened.",
         );
       filters.ageSubset = ageSubset;
       delete filters.age;
@@ -742,7 +782,7 @@
         ))
     )
       throw new Error(
-        "Invalid pipeline age subset. No broader rows requested.",
+        "This Lead Age selection can't narrow the list, so nothing was opened.",
       );
     supported.push(
       "ageSubset",
@@ -758,6 +798,14 @@
       "adviceFlag",
       "nothingMatches",
       "emptyText",
+      "payorName",
+      "admissionType",
+      "estimateGiven",
+      "leadAge",
+      "listDepartment",
+      "listStatus",
+      "listSource",
+      "emailAs",
     );
     // The chart's "Details" lists every challenge; only a real value narrows.
     if (filters.challenge === "breakdown") delete filters.challenge;
@@ -769,7 +817,7 @@
         /[\x00-\x1f\x7f]/.test(filters.department))
     )
       throw new Error(
-        "Invalid raw department selection. No broader rows requested.",
+        "This department can't narrow the list, so nothing was opened.",
       );
     const unsupported = Object.keys(filters).filter(
       (k) =>
@@ -780,11 +828,7 @@
     );
     if (unsupported.length)
       throw new Error(
-        "Selected list/export unavailable for " +
-          (filters.unit || "current scope") +
-          ": " +
-          unsupported.join(", ") +
-          " filtering pending backend support. No broader rows requested.",
+        "This list can't be narrowed by a filter you have set on the page, so nothing was opened. Clear that filter and try again.",
       );
     return filters;
   }
@@ -865,6 +909,152 @@
     scope.department ||
     scope.doctor ||
     "";
+  const LEAD_AGE_BANDS = [
+    ["0-7", "0–7 days"],
+    ["8-14", "8–14 days"],
+    ["15-30", "15–30 days"],
+    ["over30", "More than 1 month"],
+  ];
+  // Each list's filters and order, from v21. facet names the server's option list for it.
+  const FILTER = {
+    ageSubset: {
+      label: "Lead Age",
+      fixed: [
+        ["0-14", "0–14 days"],
+        ["15-30", "15–30 days"],
+        ["31-60", "31–60 days"],
+        ["61-89", "61–89 days"],
+        ["stale", "14 days or more"],
+      ],
+    },
+    leadAge: { label: "Lead Age", fixed: LEAD_AGE_BANDS },
+    reasonGroup: { label: "Lost Reason", facet: "reason" },
+    listDepartment: { label: "Dept", facet: "department" },
+    doctor: { label: "Doctor", facet: "doctor" },
+    payorName: { label: "Payor", facet: "payor" },
+    admissionType: { label: "Admission Type", facet: "admissionType" },
+    estimateGiven: { label: "Estimate Given", facet: "estimate" },
+    challenge: { label: "Challenge", facet: "challenge" },
+    slm: { label: "SLM", facet: "slm" },
+    listStatus: { label: "Status", facet: "status" },
+    listSource: { label: "Admission Source", facet: "source" },
+  };
+  const FUNNEL_FILTERS = [
+    "leadAge",
+    "listDepartment",
+    "doctor",
+    "payorName",
+    "admissionType",
+    "estimateGiven",
+  ];
+  const LIST_FILTERS = {
+    pipeline: [
+      "ageSubset",
+      "payorName",
+      "estimateGiven",
+      "challenge",
+      "listDepartment",
+      "doctor",
+    ],
+    olderOpen: [
+      "payorName",
+      "estimateGiven",
+      "challenge",
+      "listDepartment",
+      "doctor",
+    ],
+    lost: [
+      "leadAge",
+      "reasonGroup",
+      "listDepartment",
+      "doctor",
+      "payorName",
+      "admissionType",
+    ],
+    captured: FUNNEL_FILTERS,
+    advised: FUNNEL_FILTERS,
+    admitted: FUNNEL_FILTERS,
+    recon: ["listSource", "listDepartment", "doctor", "listStatus"],
+    neverCalled: ["payorName", "leadAge"],
+    calls: ["listDepartment", "doctor", "slm", "listStatus"],
+    converted: ["listDepartment", "doctor", "slm", "listStatus"],
+  };
+  const STATUS_LABEL = {
+    recon: "Reconcile Audit",
+    calls: "Status",
+    converted: "Conversion Type",
+  };
+  // The server's own figures for the whole filtered list. A tile with no figure says so.
+  const money = (value) =>
+    value == null
+      ? "Not available"
+      : "₹" +
+        value.toLocaleString("en-IN", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }) +
+        " L";
+  const byStatus = (name) => (s) => s.byStatus?.[name] ?? 0;
+  const LIST_TILES = {
+    pipeline: [
+      ["Leads in view", (s) => s.total],
+      ["Value", (s) => money(s.valueL)],
+      ["Aged 14 d or more", (s) => s.aged14, true],
+    ],
+    olderOpen: [
+      ["Leads in view", (s) => s.total],
+      ["Value", (s) => money(s.valueL)],
+    ],
+    lost: [
+      ["Lost", (s) => s.total, true],
+      [
+        "Of advised",
+        (s) =>
+          s.ofAdvisedPct == null
+            ? "Not available"
+            : Math.round(s.ofAdvisedPct * 10) / 10 + "%",
+        true,
+      ],
+      ["Value", (s) => money(s.valueL), true],
+    ],
+    recon: [["Outside funnel", (s) => s.total, true]],
+    neverCalled: [
+      ["Never called", (s) => s.total, true],
+      ["Value shown", (s) => money(s.valueL)],
+    ],
+    calls: [
+      ["Total Advised Leads", (s) => s.total],
+      ["Followup Completed", byStatus("Followup Completed")],
+      ["Never Attempted", byStatus("Never Attempted"), true],
+      ["Attempted, Not Completed", byStatus("Attempted But Not Completed"), true],
+    ],
+    converted: [
+      ["Inorganic", byStatus("Inorganic")],
+      ["Organic", byStatus("Organic")],
+    ],
+  };
+  // v21's wording where it names a real action; every other list simply offers Email.
+  const SEND_ACTION = {
+    lost: { label: "✉ Send selected to SPOC", action: "lostList", needsTicks: true },
+    recon: {
+      label: "✉ Send to Ops Head — admitted without advice",
+      action: "reconList",
+    },
+    neverCalled: {
+      label: "✉ Take action — email list to Ops Head",
+      action: "rowEmail",
+      rowRecipient: "Operations Head",
+    },
+  };
+  const LIST_ADDED_KEYS = [
+    "payorName",
+    "admissionType",
+    "estimateGiven",
+    "leadAge",
+    "listDepartment",
+    "listStatus",
+    "listSource",
+  ];
   async function drill(kind, scope = {}) {
     if (!me.profile.patientDetail)
       throw new Error("Patient detail is not authorized");
@@ -884,17 +1074,17 @@
         "admitted",
       ].includes(kind)
     )
-      throw new Error("Drill kind unavailable");
+      throw new Error("This list isn't available.");
     const filters = actionFilters(kind, scope);
     if (filters.department !== undefined && !filterQuery(filters).has("unit"))
-      throw new Error("Choose one authorized unit for department detail");
+      throw new Error("Choose one unit to see a department's list.");
     // "All units" is every unit in this user's scope; the server enforces it and
     // audits the unit list. Each row names its unit.
     if (
       filters.department !== undefined &&
       !["pipeline", "olderOpen", "lost"].includes(kind)
     )
-      throw new Error("Department detail unavailable for this dataset");
+      throw new Error("This list can't be narrowed to a department.");
     const [heading, subheading] = DRILL_TITLES[kind] ?? ["Patient detail", ""];
     // filters holds scope, so a caller's title and sub are already in it.
     const d = modal(filters.title || heading, filters.sub ?? subheading);
@@ -902,18 +1092,12 @@
       element("p", "No records for this selection", d);
       return;
     }
-    const canAct =
-      me.profile.exportAndEmail &&
-      me.profile.role !== "doctor" &&
-      [
-        "pipeline",
-        "olderOpen",
-        "lost",
-        "captured",
-        "advised",
-        "admitted",
-      ].includes(kind);
+    const canAct = me.profile.exportAndEmail && me.profile.role !== "doctor";
+    // Select All means the whole filtered list, not the page that happens to be loaded.
     const ticked = new Set();
+    const unticked = new Set();
+    let allTicked = false;
+    let summary = null;
     const kpis = element("div", null, d, { className: "m-kpis" });
     const tile = (label, hot) => {
       const k = element("div", null, kpis, {
@@ -923,10 +1107,12 @@
       element("div", label, k, { className: "l" });
       return value;
     };
-    const inView = tile("Leads in view");
-    const aged = kind === "pipeline" ? tile("Aged 14 d or more", true) : null;
+    const tiles = (LIST_TILES[kind] ?? [["Leads in view", (s) => s.total]]).map(
+      ([label, read, hot]) => ({ value: tile(label, hot), read }),
+    );
     const chosen = canAct ? tile("Selected") : null;
     if (chosen) chosen.textContent = "0";
+    const unpricedNote = element("div", "", d, { className: "m-sub" });
     const preset = presetLabel(scope);
     if (preset) {
       const chip = element("div", null, d, { className: "preset-chip" });
@@ -939,134 +1125,356 @@
           drill(kind, scope.unit ? { unit: scope.unit } : {}).catch(fail),
       });
     }
-    const bar = element("div", null, d, { className: "m-filterbar" });
+    const bar = element("div", null, d, { className: "stale-filters" });
     const controls = [];
+    const fills = [];
     let seenRows = [];
     let shown = null;
-    const selectFilter = (key, label, fixed) => {
-      if (filters[key] && !fixed) return null;
-      const select = element("select", null, bar);
+    let generation = 0;
+    const exportStatus = element("p", "", d, { role: "alert" });
+    const refresh = () => {
+      generation++;
+      ticked.clear();
+      unticked.clear();
+      allTicked = false;
+      summary = null;
+      body.replaceChildren();
+      shown = null;
+      seenRows = [];
+      pageNo = 1;
+      exportStatus.textContent = "";
+      loadSummary();
+      load();
+    };
+    const baseUnit = filters.unit;
+    const basePayor = filters.payor || "All";
+    // One labelled select. The filter it sets is the server's own, so Download and Email follow it.
+    const selectFilter = (key, label, fixed, facet, change) => {
+      const shell = element("label", label, bar, { className: "sf" });
+      const select = element("select", null, shell);
       select.setAttribute("aria-label", label);
       const add = (value, text) => element("option", text, select, { value });
-      add("", label + ": All");
+      add("", "All");
       (fixed || []).forEach(([value, text]) => add(value, text));
-      if (filters[key]) select.value = filters[key];
+      const current = () =>
+        key === "unit" ? (filterQuery(filters).get("unit") ?? "") : filters[key];
+      if (current()) {
+        if (!(fixed || []).some(([value]) => value === current()))
+          add(current(), AGE_LABELS[current()] || String(current()));
+        select.value = current();
+      }
       select.onchange = () => {
-        if (select.value) filters[key] = select.value;
+        if (change) change(select.value);
+        else if (select.value) filters[key] = select.value;
         else delete filters[key];
-        ticked.clear();
-        body.replaceChildren();
-        shown = null;
-        seenRows = [];
-        pageNo = 1;
-        load();
+        refresh();
       };
       controls.push(select);
-      const known = new Set();
-      return (value) => {
-        if (value == null || value === "" || known.has(value)) return;
-        known.add(value);
-        add(value, String(value));
-      };
+      if (facet)
+        fills.push((options) => {
+          const list = options?.[facet];
+          if (!Array.isArray(list)) return;
+          const known = new Set((fixed || []).map(([value]) => value));
+          // The select in use keeps its choices, so the user can change it without clearing first.
+          const keep = select.value ? [...select.options].map((o) => o.value) : [];
+          const next = [...new Set([...list, ...keep.filter(Boolean)])].sort(
+            (a, b) => String(a).localeCompare(String(b)),
+          );
+          const value = select.value;
+          select.replaceChildren();
+          add("", "All");
+          (fixed || []).forEach(([v, text]) => add(v, text));
+          next
+            .filter((v) => !known.has(v))
+            .forEach((v) =>
+              add(
+                v,
+                key === "unit"
+                  ? (me.units.find((u) => u.key === v)?.label ?? v)
+                  : String(v),
+              ),
+            );
+          select.value = value;
+        });
+      return select;
     };
-    // Filters are the server's own narrowing, so Download and Email follow them.
-    const fillDepartment =
-      canAct && filterQuery(filters).has("unit")
-        ? selectFilter("department", "Department")
+    // Under All units the list can narrow to one, which is also what its Email needs.
+    const unitSelect =
+      !filterQuery(filters).has("unit") && me.units.length > 1
+        ? selectFilter("unit", "Unit", null, "unit", (value) => {
+            filters.unit = value || baseUnit;
+          })
         : null;
-    const fillDoctor = canAct ? selectFilter("doctor", "Doctor") : null;
-    if (kind === "pipeline")
-      selectFilter("ageSubset", "Lead age", [
-        ["0-14", "0–14 days"],
-        ["15-30", "15–30 days"],
-        ["31-60", "31–60 days"],
-        ["61-89", "61–89 days"],
-        ["stale", "14 days or more"],
-      ]);
-    const fillChallenge =
-      kind === "pipeline" || kind === "olderOpen"
-        ? selectFilter("challenge", "Challenge")
-        : null;
-    const exportStatus = element("p", "", d, { role: "alert" });
+    (LIST_FILTERS[kind] ?? []).forEach((key) => {
+      const spec = FILTER[key];
+      // A patient's doctor is bound by sign-in; a tile's preset shows in its chip.
+      if (key === "doctor" && me.profile.role === "doctor") return;
+      if (
+        key === "listDepartment" &&
+        (filters.department !== undefined || filters.deptLabel)
+      )
+        return;
+      if (key === "doctor" && filters.doctorLabel) return;
+      if (filters[key] && !spec.fixed) return;
+      if (key === "payorName") {
+        const groups =
+          basePayor === "All"
+            ? [
+                ["group:CTI", "CTI"],
+                ["group:Non-CTI", "Non-CTI"],
+              ]
+            : [];
+        selectFilter(key, spec.label, groups, spec.facet, (value) => {
+          filters.payor = value.startsWith("group:")
+            ? value.slice("group:".length)
+            : basePayor;
+          if (value && !value.startsWith("group:")) filters.payorName = value;
+          else delete filters.payorName;
+        });
+        return;
+      }
+      selectFilter(
+        key,
+        (key === "listStatus" && STATUS_LABEL[kind]) || spec.label,
+        spec.fixed,
+        spec.facet,
+      );
+    });
+    const selectionCount = () => {
+      const rowsWith = (set) =>
+        seenRows.filter((row) => set.has(row.uhid)).length;
+      if (!allTicked) return rowsWith(ticked);
+      return (summary?.total ?? seenRows.length) - rowsWith(unticked);
+    };
+    const selectionFields = () =>
+      allTicked
+        ? unticked.size
+          ? { exceptUhids: [...unticked] }
+          : {}
+        : ticked.size
+          ? { uhids: [...ticked] }
+          : {};
+    const send = SEND_ACTION[filters.emailAs === "hco" ? "" : kind] ||
+      (filters.emailAs === "hco"
+        ? { label: "✉ Email selected list to HCO", action: "hco" }
+        : null);
     let emailButton;
+    let downloadButton;
     const syncChosen = () => {
-      if (chosen) chosen.textContent = String(ticked.size);
-      if (emailButton)
-        emailButton.textContent = ticked.size
-          ? "Email selected (" + ticked.size + ")"
-          : "Email";
+      if (chosen) chosen.textContent = String(selectionCount());
+      if (emailButton && !send)
+        emailButton.textContent =
+          allTicked || ticked.size
+            ? "Email selected (" + selectionCount() + ")"
+            : "Email";
+    };
+    const setActionsReady = (ready) => {
+      [emailButton, downloadButton].forEach((button) => {
+        if (button) button.disabled = !ready;
+      });
+    };
+    const plainWhy = (e) => {
+      if (e.status === 401) return "Session expired. Sign in again.";
+      return e.code === "source_unavailable" && LIST_WHY[kind]
+        ? LIST_WHY[kind]
+        : e.message;
+    };
+    // The composer writes for one unit. Under All units that is the one the rows belong to.
+    const emailUnit = () => {
+      const named = filterQuery(filters).get("unit");
+      if (named) return named;
+      const units = new Set(
+        allTicked
+          ? (summary?.options?.unit ?? seenRows.map((row) => row.unitKey))
+          : (ticked.size
+              ? seenRows.filter((row) => ticked.has(row.uhid))
+              : seenRows
+            ).map((row) => row.unitKey),
+      );
+      // Rows not loaded yet can hold other units: only the server's list settles an unticked list.
+      const settled =
+        allTicked || ticked.size ? units : new Set(summary?.options?.unit ?? []);
+      return settled.size === 1 ? [...settled][0] : null;
     };
     if (canAct) {
-      element("button", "Download Excel", bar, {
-        type: "button",
-        onclick: () =>
-          exportView(kind, filters).catch((e) => {
-            exportStatus.textContent =
-              e.status === 401 ? "Session expired. Sign in again." : e.message;
-            fail(e);
-          }),
-      });
       // G9: this exact list, drafted for the sender to review. Nothing goes without Send.
       // Not for an SLM-narrowed list: rows reach an SLM only through the Settings mapping.
-      emailButton = element("button", "Email", bar, {
+      emailButton = element("button", send?.label ?? "Email", bar, {
         type: "button",
+        className: "btn-primary",
         hidden: !!filters.slm,
-        onclick: () =>
-          composeAction(kind === "lost" ? "lostList" : "rowEmail", {
-            kind,
-            scope: filters,
-            ...(ticked.size ? { uhids: [...ticked] } : {}),
-          }).catch((e) => {
+        onclick: () => {
+          exportStatus.textContent = "";
+          if (send?.needsTicks && !allTicked && !ticked.size) {
+            exportStatus.textContent = "Select at least one lead to send.";
+            return;
+          }
+          const unit = emailUnit();
+          if (!unit) {
             exportStatus.textContent =
-              e.status === 401 ? "Session expired. Sign in again." : e.message;
+              "This list covers more than one unit. Choose a Unit above, then email it.";
+            unitSelect?.focus?.();
+            return;
+          }
+          const chosenFields = selectionFields();
+          return composeAction(send?.action ?? (kind === "lost" ? "lostList" : "rowEmail"), {
+            kind,
+            unit,
+            scope: { ...filters, unit },
+            ...(send?.rowRecipient ? { rowRecipient: send.rowRecipient } : {}),
+            ...chosenFields,
+          }).catch((e) => {
+            exportStatus.textContent = plainWhy(e);
             fail(e);
+          });
+        },
+      });
+      downloadButton = element("button", "Download Excel", bar, {
+        type: "button",
+        onclick: () =>
+          exportView(kind, filters, "xlsx", selectionFields()).catch((e) => {
+            exportStatus.textContent = plainWhy(e);
+            fail({ ...e, message: plainWhy(e), status: e.status });
           }),
       });
+      setActionsReady(false);
     }
-    const count = element("span", "", bar, { className: "m-count" });
     const body = element("div", null, d, { className: "tbl-wrap octa-list" }),
+      count = element("div", "", d, { className: "ch-sub" }),
       next = element("button", "Load more", d, { type: "button" });
     let pageNo = 1,
       busy = false;
     const tickOf = canAct
       ? {
           key: (row) => row.uhid,
-          has: (id) => ticked.has(id),
+          has: (id) => (allTicked ? !unticked.has(id) : ticked.has(id)),
+          allOn: () => allTicked && !unticked.size,
           set: (id, on) => {
-            if (on) ticked.add(id);
+            if (allTicked) {
+              if (on) unticked.delete(id);
+              else unticked.add(id);
+            } else if (on) ticked.add(id);
             else ticked.delete(id);
+            syncChosen();
+          },
+          setAll: (on) => {
+            allTicked = on;
+            ticked.clear();
+            unticked.clear();
             syncChosen();
           },
         }
       : undefined;
+    const sort = {
+      by: null,
+      dir: "desc",
+      choose: (key) => {
+        sort.dir = sort.by === key && sort.dir === "desc" ? "asc" : "desc";
+        sort.by = key;
+        generation++;
+        body.replaceChildren();
+        shown = null;
+        seenRows = [];
+        pageNo = 1;
+        load();
+      },
+    };
+    const query = (extra) => {
+      const q = filterQuery(filters);
+      if (filters.ageSubset) q.set("ageSubset", filters.ageSubset);
+      if (filters.doctor) q.set("doctor", filters.doctor);
+      if (filters.department !== undefined)
+        q.set("department", filters.department);
+      if (filters.reasonGroup) q.set("reasonGroup", filters.reasonGroup);
+      if (filters.challenge) q.set("challenge", filters.challenge);
+      if (filters.procedure) q.set("procedure", filters.procedure);
+      for (const key of [
+        "deptLabel",
+        "doctorLabel",
+        "slm",
+        "service",
+        "adviceFlag",
+        ...LIST_ADDED_KEYS,
+      ])
+        if (filters[key]) q.set(key, filters[key]);
+      Object.entries(extra).forEach(([key, value]) => q.set(key, value));
+      return q;
+    };
+    const showTiles = () => {
+      if (summary)
+        tiles.forEach(({ value, read }) => {
+          value.textContent = String(read(summary));
+        });
+      unpricedNote.textContent =
+        summary?.unpriced > 0
+          ? summary.unpriced +
+            (summary.unpriced === 1 ? " lead has" : " leads have") +
+            " no ARPD price, so Value counts priced leads only."
+          : "";
+      syncChosen();
+      showCount();
+    };
+    const showCount = () => {
+      if (!seenRows.length) {
+        count.textContent = "";
+        return;
+      }
+      count.textContent =
+        "Showing " +
+        seenRows.length +
+        (summary ? " of " + summary.total : next.hidden ? "" : "+");
+    };
+    // Tiles and dropdowns: one read of the same list. Rows don't wait for it, nor fail with it.
+    const loadSummary = async () => {
+      const mine = generation;
+      try {
+        const r = await request(
+          api +
+            "/list/" +
+            encodeURIComponent(kind) +
+            "?" +
+            query({ view: "summary" }),
+        );
+        if (mine !== generation) return;
+        if (r?.summary) {
+          summary = r.summary;
+          fills.forEach((fill) => fill(r.options));
+          showTiles();
+        } else if (r?.status === "source_unavailable") {
+          tiles.forEach(({ value }) => {
+            value.textContent = "Not available";
+          });
+        }
+      } catch {
+        if (mine === generation)
+          tiles.forEach(({ value }) => {
+            if (value.textContent === "…") value.textContent = "Not available";
+          });
+      }
+    };
     const load = async () => {
       if (busy) return;
       busy = true;
       next.disabled = true;
+      const mine = generation;
       controls.forEach((c) => (c.disabled = true));
       syncChosen();
       try {
-        const q = filterQuery(filters);
-        if (filters.ageSubset) q.set("ageSubset", filters.ageSubset);
-        if (filters.doctor) q.set("doctor", filters.doctor);
-        if (filters.department !== undefined)
-          q.set("department", filters.department);
-        if (filters.reasonGroup) q.set("reasonGroup", filters.reasonGroup);
-        if (filters.challenge) q.set("challenge", filters.challenge);
-        if (filters.procedure) q.set("procedure", filters.procedure);
-        for (const key of [
-          "deptLabel",
-          "doctorLabel",
-          "slm",
-          "service",
-          "adviceFlag",
-        ])
-          if (filters[key]) q.set(key, filters[key]);
-        q.set("page", String(pageNo));
-        q.set("pageSize", "100");
+        const q = query({ page: String(pageNo), pageSize: "100" });
+        if (sort.by) {
+          q.set("sortBy", sort.by);
+          q.set("sortDir", sort.dir);
+        }
+        const needsListRoute =
+          sort.by || LIST_ADDED_KEYS.some((key) => filters[key]);
         const r = await request(
-          api + "/drill/" + encodeURIComponent(kind) + "?" + q,
+          api +
+            (needsListRoute ? "/list/" : "/drill/") +
+            encodeURIComponent(kind) +
+            "?" +
+            q,
         );
+        if (mine !== generation) return;
         if (r.status === "source_unavailable") {
           element("div", LIST_WHY[kind] || LIST_READ_FAILED, body, {
             className: "no-access",
@@ -1076,9 +1484,11 @@
             element("div", "Source detail: " + r.reason, body, {
               className: "m-sub",
             });
-          inView.textContent = "Not available";
-          if (aged) aged.textContent = "Not available";
+          tiles.forEach(({ value }) => {
+            value.textContent = "Not available";
+          });
           next.hidden = true;
+          setActionsReady(false);
           return;
         }
         if (
@@ -1087,7 +1497,8 @@
           r.pageSize !== 100 ||
           typeof r.hasMore !== "boolean"
         )
-          throw new Error("Drill response unavailable");
+          throw new Error(LIST_READ_FAILED);
+        setActionsReady(true);
         if (r.status === "partial")
           exportStatus.textContent =
             "Some patient details are not available for this list.";
@@ -1100,43 +1511,73 @@
                   type: "button",
                   onclick: () =>
                     Promise.resolve(
-                      window.askFollowUp(row.department, row.doctor),
+                      window.askFollowUp(
+                        row.department,
+                        row.doctor,
+                        row.unitKey,
+                      ),
                     ).catch(fail),
                 })
             : undefined;
         if (shown) shown.append(r.rows);
-        else shown = table(body, r.columns, r.rows, followUp, tickOf);
+        else shown = table(body, r.columns, r.rows, followUp, tickOf, sort);
         seenRows = seenRows.concat(r.rows);
-        r.rows.forEach((row) => {
-          fillDepartment?.(row.department);
-          fillDoctor?.(row.doctor);
-          fillChallenge?.(row.reason);
-        });
         pageNo++;
         next.hidden = !r.hasMore;
-        const more = r.hasMore ? "+" : "";
-        inView.textContent = seenRows.length + more;
-        if (aged)
-          aged.textContent =
-            seenRows.filter((row) => Number(row.leadAge) >= 14).length + more;
-        count.textContent = r.hasMore
-          ? "Showing first " + seenRows.length + " · more to load"
-          : "Showing " + seenRows.length;
+        // Until the server's tiles arrive, say only what the rows prove.
+        if (!summary) {
+          const more = r.hasMore ? "+" : "";
+          tiles.forEach(({ value, read }, i) => {
+            if (i === 0 && !["Value"].includes(read.name))
+              value.textContent = seenRows.length + more;
+          });
+        }
+        showCount();
+        syncChosen();
       } catch (e) {
-        element("p", e.message, body);
+        if (mine === generation)
+          element(
+            "p",
+            e.status === 403
+              ? "You don't have access to this list."
+              : e.status === 401
+                ? "Session expired. Sign in again."
+                : LIST_READ_FAILED,
+            body,
+          );
       } finally {
         busy = false;
         next.disabled = false;
         controls.forEach((c) => (c.disabled = false));
+        // A filter changed while this page was on its way: read for the filter now in force.
+        if (mine !== generation) load();
       }
     };
     next.onclick = load;
+    loadSummary();
     await load();
   }
+  const LIST_SORT_KEYS = [
+    "date",
+    "uhid",
+    "name",
+    "unit",
+    "department",
+    "doctor",
+    "slm",
+    "payor",
+    "leadAge",
+    "estimate",
+    "reason",
+    "status",
+    "lastActivity",
+    "remarks",
+    "nextFollowUp",
+  ];
   // One table for the list: later pages append to it. Returns null when empty.
-  function table(parent, columns, rows, rowAction, tick) {
+  function table(parent, columns, rows, rowAction, tick, sort) {
     if (!rows.length) {
-      element("p", "No rows for this selection", parent);
+      element("p", "Nothing here", parent);
       return null;
     }
     const keys =
@@ -1152,15 +1593,31 @@
     if (tick) {
       const all = element("input", null, element("th", null, h), {
         type: "checkbox",
-        onchange: () =>
-          boxes.forEach((box) => {
-            box.checked = all.checked;
-            box.onchange();
-          }),
+        checked: !!tick.allOn?.(),
+        onchange: () => {
+          tick.setAll(all.checked);
+          boxes.forEach(({ id, box }) => {
+            box.checked = tick.has(id);
+          });
+        },
       });
-      all.setAttribute("aria-label", "Select all showing");
+      all.setAttribute("aria-label", "Select all");
     }
-    keys.forEach((k) => element("th", typeof k === "string" ? k : k.label, h));
+    keys.forEach((k) => {
+      const key = typeof k === "string" ? k : k.key;
+      const th = element("th", typeof k === "string" ? k : k.label, h);
+      // The server sorts the whole list; the page-wide sort would reorder only what is loaded.
+      if (!sort || !LIST_SORT_KEYS.includes(key)) return;
+      th.setAttribute("onclick", "return false");
+      th.classList?.add("sortable");
+      element(
+        "span",
+        sort.by === key ? (sort.dir === "asc" ? " ▲" : " ▼") : " ⇅",
+        th,
+        { className: "sort-ar" },
+      );
+      th.onclick = () => sort.choose(key);
+    });
     if (rowAction) element("th", "", h);
     const b = element("tbody", null, t);
     const DATES = ["date", "lastActivity", "nextFollowUp"];
@@ -1176,8 +1633,14 @@
               checked: tick.has(id),
             });
             box.setAttribute("aria-label", "Select " + id);
-            box.onchange = () => tick.set(id, box.checked);
-            boxes.push(box);
+            // One patient can hold several rows: a tick is for the patient.
+            box.onchange = () => {
+              tick.set(id, box.checked);
+              boxes.forEach((other) => {
+                if (other.id === id) other.box.checked = box.checked;
+              });
+            };
+            boxes.push({ id, box });
           }
         }
         keys.forEach((k, i) => {
@@ -1523,6 +1986,13 @@
         "slm",
         "service",
         "adviceFlag",
+        "payorName",
+        "admissionType",
+        "estimateGiven",
+        "leadAge",
+        "listDepartment",
+        "listStatus",
+        "listSource",
       ]
         .filter((key) => filters[key])
         .map((key) => [key, filters[key]]),
@@ -1546,15 +2016,15 @@
     "opportunity",
     "custom",
   ];
-  async function exportView(kind, scope = {}, format = "xlsx") {
+  async function exportView(kind, scope = {}, format = "xlsx", ticks = {}) {
     if (!me.profile.exportAndEmail || me.profile.role === "doctor")
       throw new Error("Export is not authorized");
     if (!EXPORT_KINDS.includes(kind) || (format === "pdf" && kind !== "custom"))
-      throw new Error("Download unavailable for this dataset/format.");
+      throw new Error("This file can't be prepared for this selection.");
     const filters = actionFilters(kind, scope);
     const q = filterQuery(filters);
     if (filters.department !== undefined && !q.has("unit"))
-      throw new Error("Choose one authorized unit for department export");
+      throw new Error("Choose one unit to download a department's list.");
     const body = {
       format,
       kind,
@@ -1574,6 +2044,8 @@
         : {}),
       // The server refuses one of these on a list it can't narrow, so no broader file.
       ...narrowingOf(filters),
+      // Ticks narrow the file as they do the email; the server audits a count only.
+      ...ticks,
       // The builder's ticked columns, in its order: the file holds what the preview shows.
       ...(kind === "custom"
         ? {
@@ -1601,9 +2073,7 @@
       r.headers.get("X-Export-Pagination") !== "complete" ||
       !consistency?.trim()
     )
-      throw new Error(
-        "Download unavailable: missing or unsupported source consistency metadata",
-      );
+      throw new Error("This file can't be prepared right now. Please try again shortly.");
     // The server has audited this release; the user still decides, in plain words.
     const notes = [
       ...(status === "partial"
@@ -1654,16 +2124,26 @@
     const view = activeView();
     if (!permitted(view)) throw new Error("This page is not authorized");
     // A row or league line names its own unit; everywhere else it is the unit in force.
-    const key = options.unit
-      ? me.units.find((u) => u.key === options.unit || u.label === options.unit)
-          ?.key
+    const named =
+      options.unit ??
+      (["All", "All units"].includes(options.scope?.unit)
+        ? undefined
+        : options.scope?.unit);
+    const key = named
+      ? me.units.find((u) => u.key === named || u.label === named)?.key
       : unitKey();
     if (!key) throw new Error("Choose one authorized unit");
     const page = commandPage(view);
     let selection;
     if (options.kind) {
-      const filters = actionFilters(options.kind, options.scope || {});
+      // The attachment is always read for the unit the draft names, never for the page's unit.
+      const filters = actionFilters(options.kind, {
+        ...options.scope,
+        ...(named ? { unit: key } : {}),
+      });
       const q = filterQuery(filters);
+      if (q.has("unit") && q.get("unit") !== key)
+        throw new Error("Choose one authorized unit");
       selection = {
         kind: options.kind,
         filters: {
@@ -1684,6 +2164,8 @@
     }
     if (selection && options.uhids?.length)
       selection.filters.uhids = options.uhids;
+    if (selection && options.exceptUhids?.length)
+      selection.filters.exceptUhids = options.exceptUhids;
     const r = await request(api + "/actions/compose", {
       method: "POST",
       body: JSON.stringify({
@@ -2121,7 +2603,14 @@
     );
     window.octaList = (kind, scope = {}) => drill(kind, scope).catch(fail);
     window.openStaleDrill = (unit) =>
-      drill("pipeline", { unit, ageSubset: "stale" }).catch(fail);
+      drill("pipeline", { unit, ageSubset: "stale", emailAs: "hco" }).catch(fail);
+    // A list's row names its own unit, which under All units is the only one the draft can use.
+    window.askFollowUp = (department, doctor, unit) =>
+      composeAction("followup", {
+        kind: "pipeline",
+        ...(unit ? { unit } : {}),
+        scope: { department, ...(doctor ? { doctor } : {}) },
+      });
     // Every modal key resolves: a patient list where the server has one, and a
     // plain unavailable message where the source is not validated. A key never
     // silently opens a broader list.

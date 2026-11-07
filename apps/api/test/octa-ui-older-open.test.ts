@@ -368,7 +368,8 @@ it("requests all-unit detail without naming a unit and preserves filters after s
   );
   const before = calls.length;
   await context.openOlderOpen();
-  expect(calls).toHaveLength(before + 1);
+  // The list's rows, and the read behind its tiles and dropdowns.
+  expect(calls).toHaveLength(before + 2);
   expect(calls.at(-1)!.searchParams.has("unit")).toBe(false);
   runInContext("renderPayload.selectedUnit=P.scope.units[0].name", context);
   await context.openOlderOpen();

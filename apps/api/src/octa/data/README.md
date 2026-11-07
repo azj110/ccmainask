@@ -41,6 +41,10 @@ This is **not full acceptance of the 56-metric/v21 deliverable**. All 56 ledger 
 
 COPC is included in Banjara conversion only if both units are explicitly in the authorized selection. COPC OPD stays separate; COPC conversion output is rolled-up/null. Banjara-only scope cannot silently read COPC. Current implementation also nulls non-OPD COPC compliance/pipeline metrics; finer conversion-only rollup boundaries need acceptance. Never sum all raw unit fields without respecting these rollup semantics.
 
+## Patient-list filters and tiles
+
+`GET /api/octa/list/:kind` (platform/export.ts) strips the popup filters, sort and `view=summary` from the query and hands the request to the drill route, so every session, unit, page, doctor and audit check is that route's own; `loadDrill` picks the additions up. `view=summary` returns tiles and dropdowns from one aggregate of the same FROM and WHERE as the rows. Value is the card's ARPD sum; Of advised is lost over advised under the same filters, except that a lost reason narrows only the numerator. A mapped list needs only its entry in `LIST_SOURCES` (data/drill.ts).
+
 ## v21 and drill gaps (release blockers)
 
 The payload marks unavailable sections in `meta.unavailable`; empty arrays there are **not** confirmed zero populations. Still missing: 13-month trends, MoM/QoQ/YoY buckets/series, department positional tables, coordinator/EMR split, reconciliation, complete SLM datasets, command KPI cards/MoM, focus/diagnostics/rules, advised service details, OPP/LINAC, department economics, metric owners/insights, reports, configured thresholds, service capabilities, contacts and platform settings. Targets are null, never illustrative thresholds. The top-level shape exists; render-complete exact v21 compatibility remains unproven.
