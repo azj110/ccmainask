@@ -2153,7 +2153,7 @@ function renderCompliance() {
     <div class="ucard teal"><div class="u-lbl">OPD Captured <span class="info" tabindex="0" data-tip="Prescriptions digitised through OCTA.">i</span></div><div class="u-val">${fmtIN(r.captured)}</div><div class="u-sub">via OCTA Vision AI</div></div>
     <div class="ucard amber"><div class="u-lbl">Compliance Rate</div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")}</div><div class="u-sub"><span class="delta-bad"></span></div></div>
     <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">EMR vs OCTA Captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: OCTA Vision AI vs direct EMR entry.">i</span></div>
-      ${octaPct == null || emrPct == null ? '<div class="note">Not available</div>' : `<div class="split-kpi"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%">${octaPct}%</div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%">${emrPct}%</div></div>`}
+      ${octaPct == null || emrPct == null ? '<div class="note">Not available</div>' : `<div class="split-kpi"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%">${octaPctText(octaPct)}</div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%">${octaPctText(emrPct)}</div></div>`}
       <div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i><span>OCTA · ${fmtIN(r.emrOctaSplit.octa)}</span></span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i><span>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></span></div></div>
     <div class="ucard red" style="cursor:pointer" onclick="openModal('capnotbilled')"><div class="u-lbl">Capture, not billed <span class="info" tabindex="0" data-tip="Patients captured on OCTA but never billed in HIS — recoverable revenue.">i</span></div><div class="u-val">${fmtIN(r.recon.capNotBilled.vol)}</div><div class="u-val2">${r.recon.capNotBilled.leak == null ? "Leakage not available" : fmtIN(r.recon.capNotBilled.leak / 100000, " L leakage →", "₹")}</div></div>
     <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured</div><div class="u-val">${fmtIN(r.recon.billedNotCap.vol)}</div><div class="u-sub">missed digitisation →</div></div>
@@ -11169,9 +11169,9 @@ function roundShownRates() {
   document.querySelectorAll?.(".view.on").forEach((root) => {
     const walker = document.createTreeWalker(root, 4);
     for (let node = walker.nextNode(); node; node = walker.nextNode())
-      if (/d.d{3,}s*%/.test(node.nodeValue))
+      if (/\d\.\d{3,}\s*%/.test(node.nodeValue))
         node.nodeValue = node.nodeValue.replace(
-          /(d+.d{3,})(s*%)/g,
+          /(\d+\.\d{3,})(\s*%)/g,
           (_, n, mark) => Math.round(Number(n) * 10) / 10 + mark,
         );
   });
