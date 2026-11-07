@@ -82,6 +82,16 @@ export function metricFixture(today?: string) {
   const statements: { sql: string; params: unknown[] }[] = [];
   const source: AggregateSource = async (text, params) => {
     statements.push({ sql: text, params });
+    // A real server refuses a statement sent a parameter it doesn't reference (08P01), or one it lacks.
+    const named = new Set(
+      [...text.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])),
+    );
+    const unused = params.flatMap((_, i) => (named.has(i + 1) ? [] : [i + 1]));
+    const missing = [...named].filter((n) => n > params.length);
+    if (unused.length || missing.length)
+      throw new Error(
+        `bind message supplies ${params.length} parameters: unreferenced ${unused.join()}, missing ${missing.join()}`,
+      );
     const binds: (string | number | null)[] = [];
     const sql = adaptSql(text, today).replace(/\$(\d+)/g, (_, n) => {
       binds.push(params[Number(n) - 1] as string | number | null);

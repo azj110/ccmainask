@@ -364,6 +364,7 @@ type Source = {
 class StatementContext {
   readonly values: unknown[] = [];
   private doctorBind?: string;
+  private selectedDocCte?: string;
   constructor(
     readonly filter: DataFilter,
     readonly periods: Period[],
@@ -449,9 +450,12 @@ class StatementContext {
   /** Doctor scope as LEFT JOIN + IS NOT NULL: Redshift rejects correlated OR EXISTS. */
   doctorScope(field: string): { cte: string; join: string; where: string } {
     const doctor = this.doctor();
+    // One CTE for the statement, however many fields read it: a second copy's binds would go unreferenced.
+    if (doctor || this.filter.doctorKeys)
+      this.selectedDocCte ??= this.selectedDoc(doctor);
     return doctor || this.filter.doctorKeys
       ? {
-          cte: `${this.selectedDoc(doctor)},`,
+          cte: `${this.selectedDocCte},`,
           join: `LEFT JOIN selected_doc sd ON sd.doc_unit=s.doc_unit AND sd.op_doc=REGEXP_REPLACE(TRIM(${field}),' +',' ')`,
           where: "sd.op_doc IS NOT NULL",
         }
