@@ -1139,6 +1139,11 @@ export const flows = {
       SPEED,
     );
     await go(uh, "compliance");
+    // Leaving a Case Mix page re-reads first, so the control goes when that read lands: wait for it.
+    await uh
+      .locator("#gf-casemix")
+      .waitFor({ state: "hidden", timeout: 5000 })
+      .catch(() => {});
     check(
       "C9",
       "Case Mix hidden on Compliance",
