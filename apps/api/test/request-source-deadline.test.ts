@@ -23,9 +23,28 @@ const sources = {
     createRedshiftSummarySource()({ from: filter.from, to: filter.to }),
 };
 afterEach(() => vi.restoreAllMocks());
+// The clock these tests read is virtual and only moves when a test says so. Real time would make them a
+// race with the machine: on a busy one the work reaches a 100 ms deadline late, or a 250 ms guard fires first.
+// Sockets, pg's stream events and promises stay real.
+const VIRTUAL_CLOCK = {
+  toFake: ["setTimeout", "clearTimeout", "Date"],
+} as Parameters<typeof vi.useFakeTimers>[0];
+afterEach(() => void vi.useRealTimers());
+/** Lets real I/O and every promise run while the virtual clock stands still. */
+const realTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+async function until(what: string, done: () => boolean) {
+  const start = performance.now();
+  while (!done()) {
+    if (performance.now() - start > 60_000)
+      throw new Error("never happened: " + what);
+    await realTurn();
+  }
+}
+
 it.each(Object.keys(sources) as (keyof typeof sources)[])(
   "%s aborts pending SDK credentials at trusted deadline and rejects late work",
   async (kind) => {
+    vi.useFakeTimers(VIRTUAL_CLOCK);
     let signal: AbortSignal | undefined;
     let reject!: (error: Error) => void;
     const send = vi.spyOn(SSMClient.prototype, "send").mockImplementation(((
@@ -40,17 +59,19 @@ it.each(Object.keys(sources) as (keyof typeof sources)[])(
         });
       });
     }) as never);
+    let result = "still pending";
     const work = invocationDeadline.run(Date.now() + 100, sources[kind]).then(
-      () => "success",
-      () => "rejected",
+      () => (result = "success"),
+      () => (result = "rejected"),
     );
     try {
-      const result = await Promise.race([
-        work,
-        new Promise<string>((resolve) =>
-          setTimeout(() => resolve("still pending"), 250),
-        ),
-      ]);
+      await until("credential read", () => send.mock.calls.length > 0);
+      await vi.advanceTimersByTimeAsync(99);
+      await realTurn();
+      expect(result).toBe("still pending");
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await until("rejection", () => result !== "still pending");
       expect(result).toBe("rejected");
       expect(signal?.aborted).toBe(true);
       expect(send).toHaveBeenCalledTimes(1);
@@ -67,10 +88,14 @@ it.each(Object.keys(sources) as (keyof typeof sources)[])(
     const peers = new Set<Socket>();
     let accepted = 0;
     let closedAt = Infinity;
+    let sslRequest = false;
     const server = createServer((socket) => {
       accepted++;
       peers.add(socket);
-      socket.on("data", () => {}); // Consume SSLRequest, intentionally never negotiate TLS.
+      // Consume SSLRequest, intentionally never negotiate TLS.
+      socket.on("data", () => {
+        sslRequest = true;
+      });
       socket.on("error", () => {});
       socket.on("close", () => {
         peers.delete(socket);
@@ -93,15 +118,25 @@ it.each(Object.keys(sources) as (keyof typeof sources)[])(
     const connect = vi.spyOn(pg.Client.prototype, "connect");
     const query = vi.spyOn(pg.Client.prototype, "query");
     const end = vi.spyOn(pg.Client.prototype, "end");
+    vi.useFakeTimers(VIRTUAL_CLOCK);
     const start = Date.now();
     const D = start + 2000; // trusted 3000ms context minus the unchanged 1000ms reserve
+    let result = "still pending";
+    const work = invocationDeadline
+      .run(D, () => withRequestWork(D - 100, sources[kind]))
+      .then(
+        () => (result = "success"),
+        () => (result = "rejected"),
+      );
     try {
-      const result = await invocationDeadline
-        .run(D, () => withRequestWork(D - 100, sources[kind]))
-        .then(
-          () => "success",
-          () => "rejected",
-        );
+      // The handshake is under way: the client has sent its SSLRequest and the server is silent.
+      await until("pg handshake", () => accepted === 1 && sslRequest);
+      await vi.advanceTimersByTimeAsync(D - 100 - start - 1);
+      await realTurn();
+      expect(result).toBe("still pending");
+      expect(peers.size).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await until("rejection", () => result !== "still pending");
       expect(result).toBe("rejected");
       expect(Date.now()).toBeLessThan(D);
       expect(accepted).toBe(1);
@@ -112,15 +147,15 @@ it.each(Object.keys(sources) as (keyof typeof sources)[])(
         connection: { stream: Socket };
       };
       expect(client.connection.stream.destroyed).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(peers.size).toBe(0);
+      // The peer's close is real I/O. The clock has not moved, so it stands for the deadline, before D.
+      await until("peer close", () => peers.size === 0);
       expect(closedAt).toBeLessThan(D);
     } finally {
       for (const peer of peers) peer.destroy();
+      await work;
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   },
-  5000,
 );
 
 it.each(Object.keys(sources) as (keyof typeof sources)[])(
@@ -137,6 +172,7 @@ it.each(Object.keys(sources) as (keyof typeof sources)[])(
 );
 
 it("a timed-out credential promise cannot poison or cancel the next request", async () => {
+  vi.useFakeTimers(VIRTUAL_CLOCK);
   const summary = createRedshiftSummarySource({
     query: async () => ({
       opd_billed: 0,
@@ -158,8 +194,11 @@ it("a timed-out credential promise cannot poison or cancel the next request", as
   const first = invocationDeadline
     .run(Date.now() + 40, () => summary(range))
     .catch(() => "timeout");
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await until("first credential read", () => signals.length === 1);
+  await vi.advanceTimersByTimeAsync(5);
   const second = invocationDeadline.run(Date.now() + 500, () => summary(range));
+  await until("second credential read", () => signals.length === 2);
+  await vi.advanceTimersByTimeAsync(35);
   expect(await first).toBe("timeout");
   expect(signals[0].aborted).toBe(true);
   expect(signals[1].aborted).toBe(false);
@@ -182,7 +221,7 @@ it("a timed-out credential promise cannot poison or cancel the next request", as
     admittedFromAdvised: 0,
   });
   pending[0]({ Parameter: { Value: "{}" } });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await realTurn();
   expect(await summary(range)).toEqual({
     opdBilled: 0,
     admissions: 0,
