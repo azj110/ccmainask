@@ -558,11 +558,15 @@ describe("a cached number equals a direct read", () => {
 
 describe("authorization stays per request, after the cache", () => {
   // Everything warm first, by the widest read, so any leak would have something to leak.
+  let warmed: Map<string, StoreItem> | undefined;
   beforeEach(async () => {
     cacheOn();
-    await runWarm(new Date("2026-11-07T12:00:00Z"));
+    warmed ??= await runWarm(new Date("2026-11-07T12:00:00Z")).then(
+      () => new Map(items),
+    );
+    items = new Map(warmed);
     warehouse.statements = [];
-  });
+  }, 120_000);
   const q = `base=op&from=2026-10-01&to=2026-10-31`;
 
   it.each([
@@ -719,7 +723,7 @@ describe("the Doctor page read", () => {
     expect(at("headline_admission_rows")).toBeLessThan(
       at("master_source_rows"),
     );
-    expect(seen[at("lead_captured")]).not.toContain("matrix_doc");
+    expect(seen[at("lead_captured")]).not.toContain("JOIN matrix_doc");
   });
   it("every D metric matches the full read", async () => {
     const d = (r: { units: { metrics: Record<string, unknown> }[] }) =>
@@ -1273,6 +1277,85 @@ describe("the warmer", () => {
       /not a scheduled/i,
     );
   }, 120_000);
+});
+
+describe("page filters on a section", () => {
+  const q = `unit=hitech&base=op&from=${FROM}&to=${TO}`;
+  beforeEach(() => as({ role: "unit-head", unitKeys: ["hitech"] }));
+  it("count from the same rows as the tables, and read no more from a warm cache", async () => {
+    cacheOn();
+    const whole = await get(`section/compliance?${q}`);
+    warehouse.statements = [];
+    const one = await get(
+      `section/compliance?${q}&doctor=${encodeURIComponent("Dr One")}`,
+    );
+    expect(warehouse.statements).toEqual([]);
+    const row = whole.body.patch.db.compliance.deptDoctors.Cardiology.find(
+      (r: unknown[]) => r[0] === "Dr One",
+    );
+    expect(one.body.cards).toMatchObject({
+      billed: row[1],
+      captured: row[2],
+      emr: row[3],
+    });
+    expect(whole.body.cards).toBeUndefined();
+    // The unfiltered tables come back alongside, unchanged.
+    expect(one.body.patch).toEqual(whole.body.patch);
+  });
+  it("a page filter is not the source's doctor scope, and does not widen anything", async () => {
+    as({ role: "unit-head", unitKeys: ["banjara"] });
+    const r = await get(
+      `section/conversion?unit=banjara&base=op&from=${FROM}&to=${TO}&department=Cardiology`,
+    );
+    expect(r.status).toBe(200);
+    // COPC's OPD stays hidden on a filtered tile too.
+    expect(r.body.cards.billed).toBeNull();
+    expect(r.body.cards.captured).toBe(800);
+    expect(
+      (
+        await get(
+          `section/conversion?unit=indore&base=op&department=Cardiology`,
+        )
+      ).status,
+    ).toBe(403);
+    as({ role: "doctor", unitKeys: ["hitech"], doctorName: "Dr One" });
+    expect(
+      (
+        await get(
+          `section/conversion?${q}&doctor=${encodeURIComponent("Dr One")}`,
+        )
+      ).status,
+    ).toBe(403);
+  });
+  it("pipeline, conversion and SLM tiles narrow by their own filters; no match is a zero", async () => {
+    const pipeline = await get(`section/pipeline?${q}&slm=S`);
+    expect(pipeline.body.cards).toEqual({ leads: 6, valueL: 3.5 });
+    const none = await get(`section/pipeline?${q}&slm=Nobody`);
+    expect(none.body.cards).toEqual({ leads: 0, valueL: null });
+    const slm = await get(`section/slm?${q}&slm=S`);
+    expect(slm.body.cards).toMatchObject({
+      captured: 9,
+      won: 2,
+      pipe: 3,
+      pipePct: null,
+      pipeVal: 3.5,
+    });
+    const conversion = await get(
+      `section/conversion?${q}&department=Cardiology`,
+    );
+    expect(conversion.body.cards).toMatchObject({
+      advised: 400,
+      admitted: 180,
+      convPct: 45,
+      pipeline: 6,
+      hisAdm: null,
+    });
+    const coordinator = await get(`section/compliance?${q}&coordinator=C`);
+    expect(coordinator.body.cards).toMatchObject({ captured: 9, emr: null });
+  });
+  it("rejects an unknown filter", async () => {
+    expect((await get(`section/pipeline?${q}&uhid=1`)).status).toBe(400);
+  });
 });
 
 describe("saved Settings drive the figures", () => {

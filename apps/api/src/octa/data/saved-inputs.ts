@@ -1,5 +1,5 @@
 import { normalizeConfiguration } from "../platform/configuration.js";
-import type { Item } from "../platform/store.js";
+import { deps, type Item } from "../platform/store.js";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
 
 /**
@@ -42,7 +42,6 @@ const SETTING = (key: string) => `OCTA#SETTING#${key}`;
 export async function savedInputs(
   unitKeys: string[],
 ): Promise<SavedInputs | undefined> {
-  const { deps } = await import("../platform/store.js");
   if (!deps.tables.config) return undefined;
   const records: Record<string, Item | undefined> = {};
   for (const key of ["arpd", "serviceWindows", "clusters"])

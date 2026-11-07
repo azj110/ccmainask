@@ -43,6 +43,7 @@ import { figuresLine, type Figures } from "./data/figure-cache.js";
 import {
   loadSection,
   SECTION_PAGES,
+  type CardFilter,
   type SectionOptions,
   type SectionPage,
 } from "./data/sections.js";
@@ -78,6 +79,15 @@ const payloadQuery = common
   })
   .strict()
   .refine((q) => (q.detail === "history") === (q.part !== undefined));
+// Page filters narrow the tiles only. Scope and masking stay as for the unfiltered section.
+const sectionQuery = common
+  .extend({
+    department: labelSchema.optional(),
+    doctor: labelSchema.optional(),
+    coordinator: labelSchema.optional(),
+    slm: labelSchema.optional(),
+  })
+  .strict();
 const doctorQuery = common
   .extend({ name: z.string().trim().min(1).max(200).optional() })
   .strict();
@@ -242,7 +252,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               ? doctorQuery
               : mode === "payload"
                 ? payloadQuery
-                : common
+                : sectionQuery
         ).safeParse(req.query);
         if (!parsed.success) {
           res.status(400).json({ error: "invalid_query" });
@@ -263,10 +273,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         }
         const allowed = profile.unitKeys.filter((k) => UNIT_BY_KEY.has(k));
         const selected = q.unit ? [q.unit] : [...new Set(allowed)];
+        // In a section, doctor is a page filter on row labels, not the source's doctor scope.
         let doctor =
           mode === "doctor" && "name" in q
             ? q.name
-            : "doctor" in q
+            : mode !== "section" && "doctor" in q
               ? q.doctor
               : undefined;
         if (profile.role === "doctor") {
@@ -497,6 +508,17 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               // Unreadable targets leave focus and diagnostics unavailable, never guessed.
             }
           }
+          const pageFilter = Object.fromEntries(
+            (["department", "doctor", "coordinator", "slm"] as const).flatMap(
+              (key) => {
+                const value = (q as Partial<CardFilter>)[key];
+                return value === undefined ? [] : [[key, value]];
+              },
+            ),
+          ) as CardFilter;
+          const cardFilter = Object.keys(pageFilter).length
+            ? pageFilter
+            : undefined;
           let body;
           try {
             body = await requestWait(() =>
@@ -510,7 +532,11 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                       ? selected
                       : sourceUnits,
                 },
-                { maskOpdVolume: conversionOnlyCopc, targets: sectionTargets },
+                {
+                  maskOpdVolume: conversionOnlyCopc,
+                  targets: sectionTargets,
+                  ...(cardFilter ? { cardFilter } : {}),
+                },
               ),
             );
           } catch {
