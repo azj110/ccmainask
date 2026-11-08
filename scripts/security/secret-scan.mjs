@@ -176,6 +176,13 @@ const explicitPlaceholderValues = new Set([
 
 const deterministicFixtureValues = new Set([
   "0123456789abcdef0123456789abcdef",
+  // Fake values in apps/api/test: never real credentials.
+  "synthetic-password",
+  "synthetic-password-1",
+  "logged-password",
+  "wrong-password",
+  "must-not-appear",
+  "correct-horse-battery",
 ]);
 
 const explicitPlaceholderPatterns = [
