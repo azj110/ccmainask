@@ -5987,3 +5987,223 @@ dialog.octa-modal fieldset {
 .octa-confirm p {
   margin-bottom: 8px;
 }
+
+/* ---- Settings page: grouped cards with a sticky section menu ---- */
+#view-settings .set-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+  margin-top: 20px;
+}
+#view-settings .set-nav {
+  position: sticky;
+  top: 64px;
+  max-height: calc(100vh - 84px);
+  overflow-y: auto;
+  padding: 14px 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 2px rgba(33, 39, 52, 0.04);
+}
+#view-settings .set-nav-h {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  color: var(--slate2);
+  padding: 12px 10px 6px;
+}
+#view-settings .set-nav-h:first-child {
+  padding-top: 2px;
+}
+#view-settings .set-nav button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--slate);
+  border-left: 2px solid transparent;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+#view-settings .set-nav button:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+#view-settings .set-nav button.on {
+  background: #edf1fa;
+  color: var(--navy);
+  font-weight: 600;
+  border-left-color: var(--navy);
+}
+#view-settings .set-nav button:focus-visible {
+  outline: 2px solid var(--navy3);
+  outline-offset: 1px;
+}
+#view-settings .set-group + .set-group {
+  margin-top: 34px;
+}
+#view-settings .set-group-h {
+  font-family: var(--font-d);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--navy);
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--navy);
+}
+#view-settings .set-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 3px rgba(33, 39, 52, 0.05);
+  padding: 18px 22px 20px;
+  margin-bottom: 16px;
+  scroll-margin-top: 72px;
+  transition: box-shadow 0.3s;
+}
+#view-settings .set-card.set-flash {
+  box-shadow: 0 0 0 3px rgba(58, 85, 145, 0.25);
+}
+#view-settings .set-card > .sec-title {
+  display: block;
+  margin: 0 0 12px;
+  padding: 0;
+}
+#view-settings .set-card > .sec-title h2 {
+  font-size: 18px;
+  margin: 0;
+}
+#view-settings .set-card > .sec-title .rule {
+  display: none;
+}
+#view-settings .set-card > .sec-title .note {
+  display: block;
+  text-align: left;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--slate);
+}
+#view-settings .set-card p.note,
+#view-settings .set-card > p {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--slate);
+  margin: 0 0 12px;
+  max-width: 900px;
+}
+#view-settings .set-card .tbl-wrap {
+  border-color: var(--line);
+  border-radius: 10px;
+  margin: 4px 0 0;
+}
+#view-settings .set-card table {
+  min-width: 0;
+}
+#view-settings .set-card thead th {
+  background: #f7f8fa;
+  border-bottom: 1px solid var(--line2);
+  position: static;
+}
+#view-settings .set-card tbody tr:hover td {
+  background: #fafbfc;
+}
+#view-settings .set-card input:not([type="checkbox"]):not([type="radio"]),
+#view-settings .set-card select,
+#view-settings .set-card textarea {
+  border: 1px solid var(--line2) !important;
+  border-radius: 8px !important;
+  padding: 7px 10px !important;
+  font-size: 12.5px !important;
+  background: #fff;
+  color: var(--ink);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+#view-settings .set-card input:not([type="checkbox"]):not([type="radio"]):focus,
+#view-settings .set-card select:focus,
+#view-settings .set-card textarea:focus {
+  outline: none;
+  border-color: var(--navy3) !important;
+  box-shadow: 0 0 0 3px rgba(58, 85, 145, 0.15);
+}
+#view-settings .set-card textarea {
+  width: 100%;
+  max-width: 760px;
+}
+#view-settings #add-user-host input:not([type="checkbox"]),
+#view-settings #add-user-host select {
+  width: 100%;
+  max-width: 380px;
+}
+#view-settings #add-user-host td:first-child {
+  width: 260px;
+  color: var(--slate);
+  font-weight: 600;
+}
+#view-settings .set-card label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--slate);
+  margin-right: 8px;
+}
+#view-settings .set-card .btn {
+  margin-top: 14px !important;
+  border-radius: 8px;
+  padding: 9px 16px;
+}
+#view-settings .set-card .btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+@media (max-width: 1100px) {
+  #view-settings .set-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  #view-settings .set-nav {
+    top: 48px;
+    z-index: 30;
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    max-height: none;
+    padding: 8px;
+  }
+  #view-settings .set-nav-h {
+    display: none;
+  }
+  #view-settings .set-nav button {
+    width: auto;
+    white-space: nowrap;
+    border-left: 0;
+    flex: none;
+  }
+}
+@media print {
+  #view-settings .set-nav {
+    display: none;
+  }
+  #view-settings .set-layout {
+    display: block;
+  }
+}
+@media (max-width: 640px) {
+  #view-settings .set-card {
+    padding: 14px 14px 16px;
+  }
+  #view-settings .set-card > .sec-title h2 {
+    font-size: 16px;
+  }
+  #view-settings #add-user-host td:first-child {
+    width: auto;
+  }
+}

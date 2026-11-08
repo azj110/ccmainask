@@ -7611,6 +7611,135 @@ async function octaTestAlert(key) {
       '<div class="note" style="padding:8px 12px">Test not available yet: it needs the server to read the last 12 complete weeks, and that read is not switched on.</div>';
   }
 }
+// Settings layout: each section in a card, grouped, with a sticky menu that jumps to it.
+// It only moves the rendered nodes, so every id, field and handler stays as rendered.
+const SETTINGS_GROUPS = [
+  ["People & access", ["Access control", "Add user", "Clusters"]],
+  [
+    "Targets & rules",
+    [
+      "Rule Engine",
+      "Target version history",
+      "Service windows",
+      "KPI status bands",
+      "Insight diagnostics",
+    ],
+  ],
+  [
+    "Alerts & email",
+    [
+      "Exception Management",
+      "Automatic emails",
+      "Typed email addresses",
+      "SLM routing",
+      "Recipient groups",
+      "Email templates",
+    ],
+  ],
+  ["Units & owners", ["Metric Owners", "PET and OPP capability", "ARPD"]],
+  ["Reference", ["Change log", "KPI Formula Directory"]],
+];
+function settingsLayout(v) {
+  // Cosmetic only: a page without full DOM support (the tests' stand-in) keeps the plain layout.
+  if (
+    !v?.children ||
+    typeof v.querySelector !== "function" ||
+    typeof document.createElement("div").classList?.contains !== "function"
+  )
+    return;
+  const titles = [...v.children].filter((e) =>
+    e.classList?.contains?.("sec-title"),
+  );
+  if (!titles.length) return;
+  const slug = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+  const cards = titles.map((t) => {
+    const name = (t.querySelector("h2")?.textContent || "").trim();
+    const card = document.createElement("section");
+    card.className = "set-card";
+    card.id = "set-" + slug(name);
+    card.setAttribute("aria-label", name);
+    card.dataset.title = name;
+    let n = t.nextSibling;
+    t.before(card);
+    card.append(t);
+    while (n && !(n.nodeType === 1 && n.classList.contains("sec-title"))) {
+      const next = n.nextSibling;
+      card.append(n);
+      n = next;
+    }
+    return card;
+  });
+  const layout = document.createElement("div");
+  layout.className = "set-layout";
+  const nav = document.createElement("nav");
+  nav.className = "set-nav";
+  nav.setAttribute("aria-label", "Settings sections");
+  const main = document.createElement("div");
+  main.className = "set-main";
+  const used = new Set();
+  const groups = SETTINGS_GROUPS.map(([label, names]) => [
+    label,
+    names.map((n) => cards.find((c) => c.dataset.title === n)).filter(Boolean),
+  ]);
+  groups.forEach(([, list]) => list.forEach((c) => used.add(c)));
+  const rest = cards.filter((c) => !used.has(c));
+  if (rest.length) groups.push(["More", rest]);
+  for (const [label, list] of groups) {
+    if (!list.length) continue;
+    const g = document.createElement("div");
+    g.className = "set-group";
+    const h = document.createElement("h3");
+    h.className = "set-group-h";
+    h.textContent = label;
+    g.append(h, ...list);
+    main.append(g);
+    const nh = document.createElement("div");
+    nh.className = "set-nav-h";
+    nh.textContent = label;
+    nav.append(nh);
+    for (const c of list) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = c.dataset.title;
+      b.dataset.target = c.id;
+      b.addEventListener("click", () => {
+        c.scrollIntoView({ behavior: "smooth", block: "start" });
+        c.classList.add("set-flash");
+        setTimeout(() => c.classList.remove("set-flash"), 1200);
+      });
+      nav.append(b);
+    }
+  }
+  layout.append(nav, main);
+  const banner = v.querySelector(":scope > .dq");
+  if (banner) banner.after(layout);
+  else v.prepend(layout);
+  if ("IntersectionObserver" in window) {
+    const mark = (id) =>
+      nav.querySelectorAll("button").forEach((b) => {
+        const on = b.dataset.target === id;
+        b.classList.toggle("on", on);
+        // On a phone the menu is one scrolling row: keep the current item in view.
+        if (on && nav.scrollWidth > nav.clientWidth)
+          nav.scrollLeft =
+            b.offsetLeft - nav.clientWidth / 2 + b.offsetWidth / 2;
+      });
+    const seen = new Map();
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((e) => seen.set(e.target.id, e.isIntersecting));
+        const first = cards.find((c) => seen.get(c.id));
+        if (first) mark(first.id);
+      },
+      { rootMargin: "-90px 0px -55% 0px" },
+    );
+    cards.forEach((c) => io.observe(c));
+  }
+}
 function renderSettings() {
   clearPageFilters();
   const v = document.getElementById("view-settings");
@@ -7712,6 +7841,7 @@ function renderSettings() {
     .join("");
   renderExceptionRows();
   renderOwnerRows();
+  settingsLayout(v);
 }
 async function saveStatusBands() {
   const on = parseFloat((document.getElementById("sb-on") || {}).value);

@@ -3181,7 +3181,7 @@ export const flows = {
     await page.fill("#au-pass", "synthetic-password-1");
     await page.selectOption("#au-role", "cluster-head");
     await page.selectOption("#au-cluster", "odisha");
-    await page.click('button:has-text("Add user")');
+    await page.click('#add-user-host button:has-text("Add user")');
     await page.idle();
     const added = () =>
       [...items.values()].find((i) => i.sk === "USER#new.head");
