@@ -1,10 +1,12 @@
 import type { buildPagePayload } from "./projection.js";
 
 /**
- * What a page reads after first paint, one request at a time, each with its own budget. A failed
+ * What a page reads after first paint, applied in this order, each with its own budget. A failed
  * request costs only its own figures: the browser merges these answers and never swaps its payload.
  * Measured on arete1 (16 windows, all units): visits and service 6.9 s, leads 5.7 s, headline 4.8 s,
- * so they fit a 12 s budget apart and not together. Parallel measured barely better on this cluster.
+ * so they fit a 12 s budget apart and not together. Parallel measured barely better on this cluster,
+ * so the browser keeps at most two in flight (runtime.js loadLate): with the figure cache most answers
+ * are round trips, and a cold page still sends the cluster no more than two reads at once.
  */
 export type LatePart = "leads" | "headline" | "service" | "mom";
 export type LateRequest = { detail: "service" | "history"; part?: LatePart };

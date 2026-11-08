@@ -40,12 +40,11 @@ const base64 =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const DEFAULT_PAGE = "/assets/v21.html";
 
-export function checkedAssets(
-  manifest: unknown,
-): Map<string, { bytes: Buffer; mime: string }> {
+export type Asset = { bytes: Buffer; mime: string; etag: string };
+export function checkedAssets(manifest: unknown): Map<string, Asset> {
   if (!object(manifest) || !object(manifest["/index.html"]))
     throw new Error("Assets unavailable");
-  const assets = new Map<string, { bytes: Buffer; mime: string }>();
+  const assets = new Map<string, Asset>();
   let total = 0;
   for (const [path, value] of Object.entries(manifest)) {
     if (
@@ -75,7 +74,12 @@ export function checkedAssets(
       createHash("sha256").update(bytes).digest("hex") !== value.sha256
     )
       throw new Error("Assets unavailable");
-    assets.set(path, { bytes, mime: value.mime as string });
+    // A strong validator from the build's own hash: the same bytes get the same tag on every instance.
+    assets.set(path, {
+      bytes,
+      mime: value.mime as string,
+      etag: `"${(value.sha256 as string).slice(0, 32)}"`,
+    });
   }
   if (assets.get("/index.html")?.mime !== "text/html; charset=utf-8")
     throw new Error("Assets unavailable");
@@ -89,7 +93,7 @@ export async function adaptRest(
   options: {
     apiId: string;
     digests: readonly [Buffer, Buffer];
-    assets: Map<string, { bytes: Buffer; mime: string }>;
+    assets: Map<string, Asset>;
   },
 ): Promise<RestResponse> {
   try {
@@ -255,13 +259,29 @@ export async function adaptRest(
         input.path === "/" ? DEFAULT_PAGE : input.path,
       );
       if (!asset) return reply(404, "not_found");
+      // The page itself is never kept. Its scripts and styles are kept but always revalidated: a
+      // browser that has them sends If-None-Match and gets 304 and no body, about 1.1 MB less a load.
+      // A new release changes the tag, so the next load after a deploy fetches the new files.
+      const page = input.path === "/" || input.path.endsWith(".html");
+      const matches = (headers["if-none-match"] ?? "")
+        .split(",")
+        .map((tag) => tag.trim().replace(/^W\//, ""))
+        .includes(asset.etag);
+      const common = {
+        "cache-control": [page ? "no-store" : "no-cache"],
+        "x-content-type-options": ["nosniff"],
+        ...(page ? {} : { etag: [asset.etag] }),
+      };
+      if (!page && matches)
+        return {
+          statusCode: 304,
+          multiValueHeaders: common,
+          body: "",
+          isBase64Encoded: false,
+        };
       return {
         statusCode: 200,
-        multiValueHeaders: {
-          "content-type": [asset.mime],
-          "cache-control": ["no-store"],
-          "x-content-type-options": ["nosniff"],
-        },
+        multiValueHeaders: { "content-type": [asset.mime], ...common },
         body: input.httpMethod === "HEAD" ? "" : asset.bytes.toString("base64"),
         isBase64Encoded: input.httpMethod !== "HEAD",
       };

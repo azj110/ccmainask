@@ -77,10 +77,19 @@ describe("OCTA static REST boundary", () => {
       expect(Buffer.from(result.body, "base64").toString()).toBe(
         `static fixture: ${path}`,
       );
+      // body.html is a page fragment: never kept. Scripts and styles are kept and revalidated by tag.
+      const page = path.endsWith(".html");
       expect(result.multiValueHeaders).toEqual({
         "content-type": [assetMime(path)],
-        "cache-control": ["no-store"],
+        "cache-control": [page ? "no-store" : "no-cache"],
         "x-content-type-options": ["nosniff"],
+        ...(page
+          ? {}
+          : {
+              etag: [
+                `"${createHash("sha256").update(`static fixture: ${path}`).digest("hex").slice(0, 32)}"`,
+              ],
+            }),
       });
       const head = await adaptRest(event(path, "HEAD"), invoke, options);
       expect(head.statusCode).toBe(200);

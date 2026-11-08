@@ -89,7 +89,11 @@ it("serves exact license bytes through GET/HEAD without widening REST admission 
     expect(response.statusCode).toBe(200);
     expect(response.multiValueHeaders).toEqual({
       "content-type": [plain],
-      "cache-control": ["no-store"],
+      // Kept by the browser and revalidated by tag, like the scripts it belongs to.
+      "cache-control": ["no-cache"],
+      etag: [
+        `"${createHash("sha256").update(license).digest("hex").slice(0, 32)}"`,
+      ],
       "x-content-type-options": ["nosniff"],
     });
     expect(response.isBase64Encoded).toBe(method === "GET");

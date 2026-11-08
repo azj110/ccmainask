@@ -16,6 +16,8 @@ import {
   newTally,
   publishStamp,
   readDataStamp,
+  readFeeds,
+  type FeedRow,
   readFromStamp,
   readThrough,
   type Tally,
@@ -229,6 +231,10 @@ export type WarmResult = {
   ms: number;
 };
 
+/**
+ * One connection kept between tasks: a run connects once instead of once per task (about 0.7 s each
+ * on the live cluster, 458 tasks). A task that fails drops it and the next task connects afresh.
+ */
 /** Source access for a run, so tests can drive it without a connection. */
 export const warmSource = {
   connect: <R>(
@@ -239,8 +245,64 @@ export const warmSource = {
       reserveMs: 1000,
       budgetMs: options?.budgetMs ?? 30_000,
       statementMs: options?.statementMs ?? 30_000,
+      pool: true,
     }),
 };
+
+const IST_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+const daysBetween = (from: string, to: string) =>
+  Math.round(
+    (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+      86_400_000,
+  );
+/**
+ * One log line a run with each feed's latest day, in CloudWatch's embedded metric format, so the age
+ * of every feed is a metric (Aster/OCTA FeedAgeDays, by Feed) without a call or a permission. Billing
+ * stopping at 31 Oct and OP visits not loading would both show here, not only to a reader of the page.
+ */
+export function feedAgeLine(feeds: FeedRow[], now = new Date()): string {
+  const today = IST_DATE.format(now);
+  const ages = feeds.map((f) => ({
+    Feed: f.feed,
+    FeedAgeDays: f.last_day ? daysBetween(f.last_day, today) : 999,
+    lastDay: f.last_day,
+    recentRows: f.n,
+  }));
+  return JSON.stringify({
+    _aws: {
+      Timestamp: now.getTime(),
+      CloudWatchMetrics: [
+        {
+          Namespace: "Aster/OCTA",
+          Dimensions: [["Feed"]],
+          Metrics: [{ Name: "FeedAgeDays", Unit: "Count" }],
+        },
+      ],
+    },
+    event: "octa_feed_age",
+    ...Object.fromEntries(ages.map((a) => [`age_${a.Feed}`, a.FeedAgeDays])),
+    feeds: ages,
+    // EMF reads the metric and dimension values from the top level, so the first feed's values sit
+    // there; every feed is in the list above. One line per feed follows for the others.
+    Feed: ages[0]?.Feed ?? "none",
+    FeedAgeDays: ages[0]?.FeedAgeDays ?? 999,
+  });
+}
+async function logFeedAges(now: Date) {
+  try {
+    const feeds = await warmSource.connect(readFeeds, {
+      budgetMs: TASK_BUDGET_MS,
+      statementMs: STATEMENT_MS,
+    });
+    // One EMF line per feed: a line carries one value of the Feed dimension.
+    for (let i = 0; i < feeds.length; i++)
+      console.log(
+        feedAgeLine([feeds[i]!, ...feeds.filter((_, j) => j !== i)], now),
+      );
+  } catch {
+    // A failed read here costs a metric point, never the run.
+  }
+}
 
 /** Staff unit lists, read once a run. Without them the plan is the whole-unit one, never a failed run. */
 export const heldUnitSets = async (): Promise<string[][]> => {
@@ -303,6 +365,7 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   // Published first: a read that this run completes is served at once, and any other from the older
   // stamp whole, so nobody sees a half-warmed mix.
   await publishStamp(store, stamp, Date.now());
+  await logFeedAges(now);
   const plan = warmPlan(now, await heldUnitSets());
   result.tasks = plan.length;
   let failedInARow = 0;

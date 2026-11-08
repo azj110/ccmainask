@@ -539,18 +539,33 @@
     const failed = [];
     // Until these settle, and if they fail, the notice with Retry speaks for trends.
     p.meta.lateSettled = false;
-    for (const part of parts) {
-      let late;
-      try {
-        const q = filterQuery(filters);
-        q.set("detail", part.detail);
-        if (part.part) q.set("part", part.part);
-        late = await request(api + "/payload?" + q);
-        validate({ ...p, lateCheck: late });
-      } catch (e) {
-        if (e.status === 401) return;
-        late = null;
-      }
+    // Applied in order, fetched two at a time: the next part is on its way while this one is drawn.
+    // With the figure cache most answers take well under a second, so the wait was mostly round trips.
+    // At most two cold reads from one page reach the cluster at once.
+    const fetchLate = (part) => {
+      const q = filterQuery(filters);
+      q.set("detail", part.detail);
+      if (part.part) q.set("part", part.part);
+      // Never rejects: a prefetched answer may wait a while before it is looked at.
+      return request(api + "/payload?" + q).then(
+        (late) => {
+          try {
+            validate({ ...p, lateCheck: late });
+            return late;
+          } catch {
+            return null;
+          }
+        },
+        (e) => (e.status === 401 ? SESSION_LOST : null),
+      );
+    };
+    let next = parts.length ? fetchLate(parts[0]) : null;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const current = next;
+      next = i + 1 < parts.length ? fetchLate(parts[i + 1]) : null;
+      const late = await current;
+      if (late === SESSION_LOST) return;
       if (id !== generation || payload !== p) return;
       if (late?.status === "available") {
         applyLate(p, late);
@@ -583,6 +598,7 @@
     );
     retry("history", "trends", "Trend history: not available.");
   }
+  const SESSION_LOST = Symbol("session lost");
   function startLate(p) {
     const filters = pendingLate.get(p);
     if (!filters || p.meta.sourceStatus === "source_unavailable") return;

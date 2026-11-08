@@ -195,6 +195,14 @@ export const FEED_STAMP_SQL = `SELECT 'op' feed,TO_CHAR(MAX(date),'YYYY-MM-DD') 
  * Summary refresh time, feed freshness and the source's date (pipeline ages count from current_date).
  * Null without a summary table: the live view has no refresh time, so nothing can be keyed to one.
  */
+export type FeedRow = { feed: string; last_day: string | null; n: number };
+/** The feeds' latest day and recent row count, as FEED_STAMP_SQL returns them. */
+export const readFeeds = async (query: AggregateSource): Promise<FeedRow[]> =>
+  (await query(FEED_STAMP_SQL, [])).map((row) => ({
+    feed: String(row.feed),
+    last_day: row.last_day == null ? null : String(row.last_day),
+    n: Number(row.n),
+  }));
 export async function readDataStamp(
   query: AggregateSource,
 ): Promise<string | null> {

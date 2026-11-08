@@ -123,6 +123,43 @@ describe("REST v1 stage and Basic boundary", () => {
     expect(Buffer.from(asset.body, "base64").toString()).toBe("console.log(1)");
   });
 
+  it("scripts carry a strong ETag and answer 304 without a body when the browser has them; the page is never kept", async () => {
+    const first = await adaptRest(event(), invoke, options);
+    const etag = first.multiValueHeaders.etag?.[0];
+    expect(etag).toMatch(/^"[a-f0-9]{32}"$/);
+    expect(first.multiValueHeaders["cache-control"]).toEqual(["no-cache"]);
+    const input = event();
+    const again = await adaptRest(
+      {
+        ...input,
+        headers: { ...input.headers, "If-None-Match": etag },
+        multiValueHeaders: {
+          ...input.multiValueHeaders,
+          "If-None-Match": [etag],
+        },
+      },
+      invoke,
+      options,
+    );
+    expect(again.statusCode).toBe(304);
+    expect(again.body).toBe("");
+    expect(again.multiValueHeaders.etag).toEqual([etag]);
+    expect(again.multiValueHeaders["content-type"]).toBeUndefined();
+    const other = await adaptRest(
+      {
+        ...input,
+        headers: { ...input.headers, "If-None-Match": '"0000"' },
+        multiValueHeaders: {
+          ...input.multiValueHeaders,
+          "If-None-Match": ['"0000"'],
+        },
+      },
+      invoke,
+      options,
+    );
+    expect(other.statusCode).toBe(200);
+  });
+
   it("preserves repeated query and cookies, strips Basic, and emits separate Set-Cookie", async () => {
     const input = event("/api/v1/summary");
     const result = await adaptRest(
