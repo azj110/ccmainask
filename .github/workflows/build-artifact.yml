@@ -1,0 +1,35 @@
+# Builds the Lambda release ZIP twice on Linux and fails if the two differ. No AWS access, no secrets.
+# Runs on a push to a release/* branch (never main), or by hand with a commit.
+name: build-artifact
+on:
+  push:
+    branches: ["release/**"]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit
+        required: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - run: npm install -g npm@11.9.0
+      - name: Build twice and compare
+        env:
+          SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          cp .github/workflows/build-artifact.sh /tmp/build-artifact.sh
+          bash /tmp/build-artifact.sh --sha "$SHA" --repo "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/out" --verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aster-rest-uat-${{ inputs.sha || github.sha }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 14
