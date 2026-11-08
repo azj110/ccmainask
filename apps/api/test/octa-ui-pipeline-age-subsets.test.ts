@@ -476,12 +476,7 @@ it("offers keyboard buttons for exactly the four age bands", async () => {
       /<button type="button" class="mx-action" data-age-drill="([^"]+)" onclick="([^"]+)">/g,
     ),
   ];
-  expect(buttons.map((m) => m[1])).toEqual([
-    "0-14",
-    "15-30",
-    "31-60",
-    "61-89",
-  ]);
+  expect(buttons.map((m) => m[1])).toEqual(["0-14", "15-30", "31-60", "61-89"]);
   for (const [, token, handler] of buttons) {
     await runInContext(handler!, context);
     expect(calls.at(-1)!.searchParams.get("ageSubset")).toBe(token);

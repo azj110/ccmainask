@@ -469,9 +469,7 @@
         return loadViewSection(view);
       });
     // Reasons a read can recover from, not a target nobody has approved.
-    if (
-      Object.values(result.unavailable || {}).includes("Not available")
-    ) {
+    if (Object.values(result.unavailable || {}).includes("Not available")) {
       // Stays marked until Retry: this page's own render would otherwise ask again at once.
       problem(
         "section:" + view,
@@ -1059,7 +1057,11 @@
       ["Total Advised Leads", (s) => s.total],
       ["Followup Completed", byStatus("Followup Completed")],
       ["Never Attempted", byStatus("Never Attempted"), true],
-      ["Attempted, Not Completed", byStatus("Attempted But Not Completed"), true],
+      [
+        "Attempted, Not Completed",
+        byStatus("Attempted But Not Completed"),
+        true,
+      ],
     ],
     converted: [
       ["Inorganic", byStatus("Inorganic")],
@@ -1068,7 +1070,11 @@
   };
   // v21's wording where it names a real action; every other list simply offers Email.
   const SEND_ACTION = {
-    lost: { label: "✉ Send selected to SPOC", action: "lostList", needsTicks: true },
+    lost: {
+      label: "✉ Send selected to SPOC",
+      action: "lostList",
+      needsTicks: true,
+    },
     recon: {
       label: "✉ Send to Ops Head — admitted without advice",
       action: "reconList",
@@ -1198,7 +1204,9 @@
       add("", "All");
       (fixed || []).forEach(([value, text]) => add(value, text));
       const current = () =>
-        key === "unit" ? (filterQuery(filters).get("unit") ?? "") : filters[key];
+        key === "unit"
+          ? (filterQuery(filters).get("unit") ?? "")
+          : filters[key];
       if (current()) {
         if (!(fixed || []).some(([value]) => value === current()))
           add(current(), AGE_LABELS[current()] || String(current()));
@@ -1217,7 +1225,9 @@
           if (!Array.isArray(list)) return;
           const known = new Set((fixed || []).map(([value]) => value));
           // The select in use keeps its choices, so the user can change it without clearing first.
-          const keep = select.value ? [...select.options].map((o) => o.value) : [];
+          const keep = select.value
+            ? [...select.options].map((o) => o.value)
+            : [];
           const next = [...new Set([...list, ...keep.filter(Boolean)])].sort(
             (a, b) => String(a).localeCompare(String(b)),
           );
@@ -1293,7 +1303,8 @@
         : ticked.size
           ? { uhids: [...ticked] }
           : {};
-    const send = SEND_ACTION[filters.emailAs === "hco" ? "" : kind] ||
+    const send =
+      SEND_ACTION[filters.emailAs === "hco" ? "" : kind] ||
       (filters.emailAs === "hco"
         ? { label: "✉ Email selected list to HCO", action: "hco" }
         : null);
@@ -1333,7 +1344,9 @@
       );
       // Rows not loaded yet can hold other units: only the server's list settles an unticked list.
       const settled =
-        allTicked || ticked.size ? units : new Set(summary?.options?.unit ?? []);
+        allTicked || ticked.size
+          ? units
+          : new Set(summary?.options?.unit ?? []);
       return settled.size === 1 ? [...settled][0] : null;
     };
     if (canAct) {
@@ -1351,13 +1364,18 @@
           }
           const chosenFields = selectionFields();
           const composeFor = (unit) =>
-            composeAction(send?.action ?? (kind === "lost" ? "lostList" : "rowEmail"), {
-              kind,
-              unit,
-              scope: { ...filters, unit },
-              ...(send?.rowRecipient ? { rowRecipient: send.rowRecipient } : {}),
-              ...chosenFields,
-            }).catch((e) => {
+            composeAction(
+              send?.action ?? (kind === "lost" ? "lostList" : "rowEmail"),
+              {
+                kind,
+                unit,
+                scope: { ...filters, unit },
+                ...(send?.rowRecipient
+                  ? { rowRecipient: send.rowRecipient }
+                  : {}),
+                ...chosenFields,
+              },
+            ).catch((e) => {
               exportStatus.textContent = plainWhy(e);
               fail(e);
             });
@@ -1774,7 +1792,9 @@
     unit: unitKey,
     casemix: "All", // Hidden on this page, so never applied (PRD).
     // The server resolves the name with the same keys as this page's figures.
-    ...(me.profile.role === "doctor" ? {} : { doctor: name, fromDoctorPage: true }),
+    ...(me.profile.role === "doctor"
+      ? {}
+      : { doctor: name, fromDoctorPage: true }),
     title,
     sub,
     ...extra,
@@ -2347,7 +2367,9 @@
       r.headers.get("X-Export-Pagination") !== "complete" ||
       !consistency?.trim()
     )
-      throw new Error("This file can't be prepared right now. Please try again shortly.");
+      throw new Error(
+        "This file can't be prepared right now. Please try again shortly.",
+      );
     // The server has audited this release; the user still decides, in plain words.
     const notes = [
       ...(status === "partial"
@@ -2879,7 +2901,9 @@
     );
     window.octaList = (kind, scope = {}) => drill(kind, scope).catch(fail);
     window.openStaleDrill = (unit) =>
-      drill("pipeline", { unit, ageSubset: "stale", emailAs: "hco" }).catch(fail);
+      drill("pipeline", { unit, ageSubset: "stale", emailAs: "hco" }).catch(
+        fail,
+      );
     // A list's row names its own unit, which under All units is the only one the draft can use.
     window.askFollowUp = (department, doctor, unit) =>
       composeAction("followup", {

@@ -77,7 +77,11 @@ export const selectionFiltersSchema = z
     /** Ticked rows. Only narrows the re-query; never grants or adds a row. */
     uhids: z.array(z.string().min(1).max(64)).min(1).max(10000).optional(),
     /** Rows unticked after Select All. Only narrows the re-query. */
-    exceptUhids: z.array(z.string().min(1).max(64)).min(1).max(10000).optional(),
+    exceptUhids: z
+      .array(z.string().min(1).max(64))
+      .min(1)
+      .max(10000)
+      .optional(),
     columns: z.array(z.string().min(1).max(100)).min(1).max(64).optional(),
   })
   .strict();

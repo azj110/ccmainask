@@ -381,6 +381,7 @@ function app() {
 }
 const get = async (path: string) => {
   const r = await request(app()).get(`/api/octa/${path}`);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { status: r.status, body: r.body as Record<string, any> };
 };
 const as = (user: Record<string, unknown>) => {
@@ -402,6 +403,7 @@ const cacheOff = () => {
   figureCache.store = () => null;
 };
 /** Everything a figure is, leaving out only when it was read. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const figuresOnly = (body: Record<string, any>) => {
   const copy = structuredClone(body);
   delete copy.figures;
@@ -743,6 +745,7 @@ describe("the Doctor page read", () => {
   it("reads only this doctor's patients' bills, and leaves unit-wide statements as they were", async () => {
     const service = async (doctor?: string) => {
       const seen: string[] = [];
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { doctor: _drop, ...rest } = filter;
       await createMetricsLoader(async (sql, values) => {
         if (sql.includes("master_source_rows")) seen.push(sql);
@@ -1365,6 +1368,7 @@ describe("page filters on a section", () => {
 describe("saved Settings drive the figures", () => {
   const unit = { role: "unit-head", unitKeys: ["hitech"] };
   const q = `unit=hitech&base=advised&from=${FROM}&to=${TO}`;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pipelineValue = (body: Record<string, any>) =>
     body.db.pipeline.valueLacs;
   beforeEach(() => as(unit));
@@ -1469,6 +1473,7 @@ describe("saved Settings drive the figures", () => {
   it("service window: a save changes the calculation, clearing reverts it, and it is per service", async () => {
     cacheOn();
     const read = () => get(`payload?detail=service&${q}`);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const pharmacy = (b: Record<string, any>) =>
       b.scorecards[0].patch.matrix.oppharm;
     const before = await read();
@@ -1599,6 +1604,7 @@ describe("saved Settings drive the figures", () => {
         return statementRows(sql, values);
       })(section, filter, { targets: { compliance: 0.5 }, inputs: empty });
       expect(withInputs).toEqual(today);
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { inputSources: _ignored, ...rest } = unset;
       expect(rest).toEqual(plain);
     }

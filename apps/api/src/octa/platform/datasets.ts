@@ -168,9 +168,10 @@ export const patientCell = (
 export function patientTable(read: PatientRead, patientDetail: boolean): Table {
   const fields: [string, string][] = [
     ...PATIENT_FIELDS,
-    ...(read.extraFields ?? []).map(
-      ({ key, label }): [string, string] => [key, label],
-    ),
+    ...(read.extraFields ?? []).map(({ key, label }): [string, string] => [
+      key,
+      label,
+    ]),
   ];
   return {
     columns: fields.map(([, label]) => label),

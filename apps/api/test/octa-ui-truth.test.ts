@@ -133,9 +133,7 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
       "makeChart('chart',{type:'line',data:{labels:['A','B'],datasets:[{data:series}]}})",
     );
     expect(built).toEqual([]);
-    expect(box.children.map((c) => c.textContent)).toEqual([
-      "Not available",
-    ]);
+    expect(box.children.map((c) => c.textContent)).toEqual(["Not available"]);
     expect(node("chart").style.display).toBe("none");
   });
 
@@ -158,9 +156,7 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     const html = node("view-conversion").innerHTML;
     expect(built.join()).not.toContain("95");
     expect(html).not.toContain("moved to another hospital");
-    expect(html).toContain(
-      "where advised leads originate · Not available",
-    );
+    expect(html).toContain("where advised leads originate · Not available");
     expect(html).toContain("Not available. This service");
     expect(html).toContain("Pipeline · as on today");
     expect(html).toContain("Pipeline value · as on today");

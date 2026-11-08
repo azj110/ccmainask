@@ -883,7 +883,9 @@ function cmdBlockSummaries() {
     noTargets
       ? "(targets not saved)"
       : "(" +
-          count("#cmd-insights .q-item, #cmd-insights .ins-row, #cmd-insights .insight") +
+          count(
+            "#cmd-insights .q-item, #cmd-insights .ins-row, #cmd-insights .insight",
+          ) +
           ")",
   );
   say("diagnostics", "(" + count("#cmd-diag tbody tr") + " checks)");
@@ -930,9 +932,10 @@ function watchCmdBlocks() {
     }),
   );
   cmdBlockSummaries();
-  const linked = /^#(?:cmdx-)?(priorities|insights|diagnostics|compliance|capacity|doctors)$/.exec(
-    globalThis.location?.hash || "",
-  );
+  const linked =
+    /^#(?:cmdx-)?(priorities|insights|diagnostics|compliance|capacity|doctors)$/.exec(
+      globalThis.location?.hash || "",
+    );
   if (linked) openCmdBlock(linked[1]);
 }
 /* A deep link or drill into a closed block opens it. */
@@ -1734,7 +1737,12 @@ function unitRuleResult(unitName) {
   );
 }
 /* Where a family's numbers live, and the department a drill opens: the one furthest off on the page's own figures. */
-const FAMILY_MATRIX = { compliance: "compliance", advisory: "advised", conversion: "opip", opipBand: "opip" };
+const FAMILY_MATRIX = {
+  compliance: "compliance",
+  advisory: "advised",
+  conversion: "opip",
+  opipBand: "opip",
+};
 function worstDepartment(view) {
   const biggest = (rows, gap) =>
     rows
@@ -1897,7 +1905,13 @@ const RULE_BAND_WORDS = {
   ABOVE_BAND: "Above the band",
   COMBO: "Combined",
 };
-const RULE_TREND_WORDS = { UP: "Rising", DOWN: "Falling", FLAT: "Steady", IMPROVING: "Improving", WORSENING: "Worsening" };
+const RULE_TREND_WORDS = {
+  UP: "Rising",
+  DOWN: "Falling",
+  FLAT: "Steady",
+  IMPROVING: "Improving",
+  WORSENING: "Worsening",
+};
 const RULE_NEED_WORDS = {
   ADVISED_NORM: "IP advised norm",
   CONVM: "Advised to IP bands",
@@ -1914,7 +1928,17 @@ const RULE_NEED_WORDS = {
   ORG: "Organic conversion bands",
   SVC_TARGET: "Service target",
 };
-const RULE_NEED_LEVELS = { LOW: "low", HIGH: "high", RED: "red", WARN: "amber", OK: "green", EXCELLENT: "best", EVEN: "even", L: "", N: "" };
+const RULE_NEED_LEVELS = {
+  LOW: "low",
+  HIGH: "high",
+  RED: "red",
+  WARN: "amber",
+  OK: "green",
+  EXCELLENT: "best",
+  EVEN: "even",
+  L: "",
+  N: "",
+};
 /* The Needs column names a setting in words, never its stored key. */
 function rulesNeedLabel(key) {
   if (SETTINGS_TARGET_LABELS[key]) return SETTINGS_TARGET_LABELS[key];
@@ -1969,7 +1993,8 @@ function buildPriorities() {
   const insights = document.getElementById("cmd-insights");
   // Without approval the engine is never invoked: nothing to evaluate against.
   if (P.config.targetApproved !== true) {
-    el.textContent = "No priorities yet: targets have not been saved in Settings.";
+    el.textContent =
+      "No priorities yet: targets have not been saved in Settings.";
     if (insights)
       insights.innerHTML =
         '<div class="note">No insights yet: targets have not been saved in Settings.</div>';
@@ -2449,11 +2474,7 @@ function alertRows(kind) {
       .sort((a, b) => (a.p ?? 101) - (b.p ?? 101))
       .map((x) => ({
         ...x,
-        line:
-          x.line +
-          ", " +
-          octaPctText(x.p) +
-          " compliance",
+        line: x.line + ", " + octaPctText(x.p) + " compliance",
       })),
   };
 }
@@ -2903,7 +2924,7 @@ function renderSvcOther(svc) {
           SVC_OTHER_IDS[svc] +
           "'," +
           (stage || 0) +
-          ")\"><div class=\"fs-lbl\">" +
+          ')"><div class="fs-lbl">' +
           octaText(label) +
           '</div><div class="fs-val">' +
           fmtIN(value) +
@@ -3347,7 +3368,8 @@ async function shareConvTemplate() {
   };
   const inp = document.getElementById("conv-tpl-name");
   const sel = document.getElementById("conv-tpl-sel");
-  const name = (inp?.value || "").trim() || (sel?.value || "").replace(/^shared:/, "");
+  const name =
+    (inp?.value || "").trim() || (sel?.value || "").replace(/^shared:/, "");
   if (!unitKey) return say("Choose one unit to share a view with it.");
   if (!name) return say("Name the view first.");
   try {
@@ -5207,9 +5229,7 @@ function octaOpenTrend(part) {
 window.octaShowDefinition = octaShowDefinition;
 window.octaOpenTrend = octaOpenTrend;
 function statusLabelOf(k) {
-  return (
-    { off: "Off track", watch: "Watch", on: "On track" }[k] || "No target"
-  );
+  return { off: "Off track", watch: "Watch", on: "On track" }[k] || "No target";
 }
 function statusTipOf(key, curr, target, unit, att) {
   return att == null
@@ -5335,7 +5355,9 @@ function kpiCard(cfg) {
       (isBest ? " \u2014 this unit" : "") +
       '</span><span class="k-v">' +
       (cfg.bestValue != null
-        ? (u === "%" ? octaPctText(cfg.bestValue) : cfg.bestValue + u)
+        ? u === "%"
+          ? octaPctText(cfg.bestValue)
+          : cfg.bestValue + u
         : "") +
       (cfg.bestName && !isBest ? " \u00B7 " + cfg.bestName : "") +
       "</span></div>";
@@ -6146,10 +6168,10 @@ function fillReport() {
     v == null || !Number.isFinite(Number(v))
       ? "Not available"
       : v > 0
-      ? `<span style="color:var(--green)">▲ ${octaFixed(v, 2)}%</span>`
-      : v < 0
-        ? `<span style="color:var(--red)">▼ ${octaFixed(Math.abs(v), 2)}%</span>`
-        : `<span style="color:var(--slate2)">— 0.00%</span>`;
+        ? `<span style="color:var(--green)">▲ ${octaFixed(v, 2)}%</span>`
+        : v < 0
+          ? `<span style="color:var(--red)">▼ ${octaFixed(Math.abs(v), 2)}%</span>`
+          : `<span style="color:var(--slate2)">— 0.00%</span>`;
   const tb = document.querySelector("#tbl-report tbody");
   // group by dept with subtotal rows
   let html = "";
@@ -6720,62 +6742,128 @@ function renderExceptionRows() {
       .catch(() => {});
   }
   const users = SETTINGS_STATE.users;
-  tb.innerHTML = EXC_KPIS.filter((k) => MOVEMENT_RULES.includes(k.key)).map((k) => {
-    const s = st[k.key];
-    const usrSel =
-      '<select id="exc-usr-' +
-      k.key +
-      '" class="exc-sel"><option value="">— select user —</option>' +
-      users
-        .map(
-          (u) =>
-            '<option value="' +
-            octaText(u.userId) +
-            '"' +
-            (s.userId === u.userId ? " selected" : "") +
-            ">" +
-            octaText(u.displayName) +
-            "</option>",
-        )
-        .join("") +
-      "</select>";
-    const onChk =
-      '<label class="exc-toggle"><input type="checkbox" id="exc-on-' +
-      k.key +
-      '" ' +
-      (s.on ? "checked" : "") +
-      "> on</label>";
-    const test =
-      '<button class="mx-action" type="button" onclick="octaTestAlert(\'' +
-      k.key +
-      '\')">Test</button>';
-    return (
-      "<tr><td><b>" +
-      k.label +
-      "</b></td><td>" +
-      usrSel +
-      "</td><td>" +
-      onChk +
-      '</td><td style="text-align:right">' +
-      test +
-      '</td></tr><tr><td colspan="4" style="padding:0"><div id="exc-test-' +
-      k.key +
-      '" role="status"></div></td></tr>'
-    );
-  }).join("");
+  tb.innerHTML = EXC_KPIS.filter((k) => MOVEMENT_RULES.includes(k.key))
+    .map((k) => {
+      const s = st[k.key];
+      const usrSel =
+        '<select id="exc-usr-' +
+        k.key +
+        '" class="exc-sel"><option value="">— select user —</option>' +
+        users
+          .map(
+            (u) =>
+              '<option value="' +
+              octaText(u.userId) +
+              '"' +
+              (s.userId === u.userId ? " selected" : "") +
+              ">" +
+              octaText(u.displayName) +
+              "</option>",
+          )
+          .join("") +
+        "</select>";
+      const onChk =
+        '<label class="exc-toggle"><input type="checkbox" id="exc-on-' +
+        k.key +
+        '" ' +
+        (s.on ? "checked" : "") +
+        "> on</label>";
+      const test =
+        '<button class="mx-action" type="button" onclick="octaTestAlert(\'' +
+        k.key +
+        "')\">Test</button>";
+      return (
+        "<tr><td><b>" +
+        k.label +
+        "</b></td><td>" +
+        usrSel +
+        "</td><td>" +
+        onChk +
+        '</td><td style="text-align:right">' +
+        test +
+        '</td></tr><tr><td colspan="4" style="padding:0"><div id="exc-test-' +
+        k.key +
+        '" role="status"></div></td></tr>'
+      );
+    })
+    .join("");
   renderMovementRows();
 }
 /* The rules alerts.ts runs: metrics with an Admin-approved target at launch. */
 const MOVEMENT_RULES = ["compliance", "ipadvised", "advip"];
 const MOVEMENT_FIELDS = [
-  ["lookbackWeeks", "Earlier complete weeks that make up the usual range", 12, 12, 26, "weeks", true],
-  ["minUsableWeeks", "Fewest of those weeks that must be usable; with fewer it says insufficient history and sends nothing", 10, 8, 26, "weeks", true],
-  ["sensitivity", "How far outside the week-to-week spread counts as unusual (higher means fewer alerts)", 3, 1, 10, "times the spread", false],
-  ["minMovePoints", "A smaller move is never unusual", 3, 0, 50, "points", false],
-  ["minBase", "A week with fewer patients is not compared", 30, 1, 10000, "patients", true],
-  ["minBaseShare", "A week under this share of the usual patient count looks part loaded, so is not compared", 0.5, 0, 1, "share", false],
-  ["settlingWeeks", "Weeks after a unit's lead feed starts that stay out of its usual range", 4, 0, 26, "weeks", true],
-  ["admissionMaturityWeeks", "How long Advised to IP waits before a week is judged, while its patients finish admitting", 4, 0, 13, "weeks", true],
+  [
+    "lookbackWeeks",
+    "Earlier complete weeks that make up the usual range",
+    12,
+    12,
+    26,
+    "weeks",
+    true,
+  ],
+  [
+    "minUsableWeeks",
+    "Fewest of those weeks that must be usable; with fewer it says insufficient history and sends nothing",
+    10,
+    8,
+    26,
+    "weeks",
+    true,
+  ],
+  [
+    "sensitivity",
+    "How far outside the week-to-week spread counts as unusual (higher means fewer alerts)",
+    3,
+    1,
+    10,
+    "times the spread",
+    false,
+  ],
+  [
+    "minMovePoints",
+    "A smaller move is never unusual",
+    3,
+    0,
+    50,
+    "points",
+    false,
+  ],
+  [
+    "minBase",
+    "A week with fewer patients is not compared",
+    30,
+    1,
+    10000,
+    "patients",
+    true,
+  ],
+  [
+    "minBaseShare",
+    "A week under this share of the usual patient count looks part loaded, so is not compared",
+    0.5,
+    0,
+    1,
+    "share",
+    false,
+  ],
+  [
+    "settlingWeeks",
+    "Weeks after a unit's lead feed starts that stay out of its usual range",
+    4,
+    0,
+    26,
+    "weeks",
+    true,
+  ],
+  [
+    "admissionMaturityWeeks",
+    "How long Advised to IP waits before a week is judged, while its patients finish admitting",
+    4,
+    0,
+    13,
+    "weeks",
+    true,
+  ],
 ];
 function renderMovementRows() {
   const tb = document.getElementById("exc-movement");
@@ -6815,7 +6903,14 @@ function readMovementRows() {
       (whole && !Number.isInteger(value))
     )
       throw new Error(
-        label + ": enter " + (whole ? "a whole number " : "a number ") + "from " + min + " to " + max + ".",
+        label +
+          ": enter " +
+          (whole ? "a whole number " : "a number ") +
+          "from " +
+          min +
+          " to " +
+          max +
+          ".",
       );
     movement[key] = value;
   }
@@ -7863,7 +7958,10 @@ function mxClusterTable(kpi, unitList) {
   const ranked = mxRanked(
     CLUSTER_DEFS.filter((c) =>
       unitList.some((u) => c.units.includes(u.name)),
-    ).map((c) => ({ c, v: P.scopes[c.name]?.matrix?.[kpi.key]?.[BASIS] ?? null })),
+    ).map((c) => ({
+      c,
+      v: P.scopes[c.name]?.matrix?.[kpi.key]?.[BASIS] ?? null,
+    })),
     kpi,
   );
   return (
@@ -8900,8 +8998,7 @@ function selectAdvisedService(id) {
     .forEach((el) => el.classList.toggle("on", el.dataset.svc === id));
   renderAdvisedDetail(id);
   const detail = document.getElementById("adv-detail");
-  if (detail?.scrollIntoView)
-    detail.scrollIntoView({ block: "start" });
+  if (detail?.scrollIntoView) detail.scrollIntoView({ block: "start" });
 }
 
 function renderAdvised() {
@@ -9202,7 +9299,9 @@ const DIAG_APPLIES = {
 };
 
 function pctSigned(v) {
-  return v == null ? "Not available" : (v > 0 ? "+" : "") + octaFixed(v, 1) + "%";
+  return v == null
+    ? "Not available"
+    : (v > 0 ? "+" : "") + octaFixed(v, 1) + "%";
 }
 
 function diagMoney(l) {
@@ -10235,11 +10334,13 @@ function cmdMomBody() {
         "<tr><td>" +
         label +
         "</td>" +
-        CMD_MOM_COLS.slice(0, 8).map(function (c, i) {
-          return i < r.length
-            ? "<td>" + fmt(r[i]) + arrow(r[i], r[i + 1], hb) + "</td>"
-            : "<td>--</td>";
-        }).join("") +
+        CMD_MOM_COLS.slice(0, 8)
+          .map(function (c, i) {
+            return i < r.length
+              ? "<td>" + fmt(r[i]) + arrow(r[i], r[i + 1], hb) + "</td>"
+              : "<td>--</td>";
+          })
+          .join("") +
         "</tr>"
       );
     })
@@ -10446,7 +10547,15 @@ function cardTargetFromSettings(key, units) {
   const value = name ? approvedRuleConfig(ACTIVE_UNIT, units)[name] : null;
   return Number.isFinite(value) ? value * 100 : null;
 }
-const CARD_DONE = { opp: "Procedures scheduled", linac: "LINAC / radiotherapy starts", pet: "PET-CT done", ct: "CT done", mri: "MRI done", pharm: "In-house pharmacy fills", lab: "In-house lab orders" };
+const CARD_DONE = {
+  opp: "Procedures scheduled",
+  linac: "LINAC / radiotherapy starts",
+  pet: "PET-CT done",
+  ct: "CT done",
+  mri: "MRI done",
+  pharm: "In-house pharmacy fills",
+  lab: "In-house lab orders",
+};
 function cardInfo(key) {
   if (key === "compliance")
     return "OPD prescriptions captured on OCTA \u00F7 OPD billed in HIS. Benchmark 95%.";
@@ -10457,7 +10566,8 @@ function cardInfo(key) {
       ? "HIS admissions \u00F7 IP-advised patients. Benchmark 80%."
       : "HIS admissions \u00F7 OPD billed.";
   return CARD_DONE[key]
-    ? CARD_DONE[key] + (BASIS === "adv" ? " \u00F7 advised." : " \u00F7 OPD billed.")
+    ? CARD_DONE[key] +
+        (BASIS === "adv" ? " \u00F7 advised." : " \u00F7 OPD billed.")
     : "";
 }
 function activeKpis(
@@ -11102,8 +11212,7 @@ const sortableTable = (table) =>
   !table.tBodies[0].querySelector("input,select,textarea");
 function cellSortValue(cell) {
   const text = (cell?.textContent || "").trim();
-  if (!text || /^(—|--|-|Not available)/.test(text))
-    return null;
+  if (!text || /^(—|--|-|Not available)/.test(text)) return null;
   const number = text.replace(/[₹,\s▲▼]/g, "").match(/^-?\d+(\.\d+)?/);
   return number ? Number(number[0]) : text.toLowerCase();
 }

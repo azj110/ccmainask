@@ -33,17 +33,8 @@
       "Nov 2025"
     ],
     "periodBuckets": {
-      "QoQ": [
-        "Q3 FY25",
-        "Q4 FY25",
-        "Q1 FY26",
-        "Q2 FY26"
-      ],
-      "YoY": [
-        "FY 2024",
-        "FY 2025",
-        "FY 2026"
-      ]
+      "QoQ": ["Q3 FY25", "Q4 FY25", "Q1 FY26", "Q2 FY26"],
+      "YoY": ["FY 2024", "FY 2025", "FY 2026"]
     },
     "viewWindows": {}
   },
@@ -53,9 +44,7 @@
     "clusters": [
       {
         "name": "Contract cluster",
-        "units": [
-          "Contract test unit"
-        ]
+        "units": ["Contract test unit"]
       }
     ],
     "units": [
@@ -245,11 +234,7 @@
     {
       "key": "compliance",
       "label": "Compliance %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 95,
       "targetLabel": "Benchmark",
       "best": "Contract test unit",
@@ -263,11 +248,7 @@
     {
       "key": "advrate",
       "label": "Advised %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 9,
       "targetLabel": "Benchmark",
       "best": "Contract test unit",
@@ -281,11 +262,7 @@
     {
       "key": "opip",
       "label": "OP to IP %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 12,
       "best": "Contract test unit",
       "bestVal": 56,
@@ -298,11 +275,7 @@
     {
       "key": "opp",
       "label": "OP to OPP %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 10,
       "best": "Contract test unit",
       "bestVal": 56,
@@ -315,11 +288,7 @@
     {
       "key": "pet",
       "label": "OP to PET %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 1.2,
       "best": "Contract test unit",
       "bestVal": 56,
@@ -332,11 +301,7 @@
     {
       "key": "ct",
       "label": "OP to CT %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 6,
       "best": "Contract test unit",
       "bestVal": 56,
@@ -349,11 +314,7 @@
     {
       "key": "mri",
       "label": "OP to MRI %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 4,
       "best": "Contract test unit",
       "bestVal": 56,
@@ -366,11 +327,7 @@
     {
       "key": "linac",
       "label": "OP to LINAC %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 0.8,
       "best": "Contract test unit",
       "bestVal": 56,
@@ -383,11 +340,7 @@
     {
       "key": "pharm",
       "label": "OP to Pharmacy %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 70,
       "best": "Contract test unit",
       "bestVal": 56,
@@ -400,11 +353,7 @@
     {
       "key": "lab",
       "label": "OP to Lab %",
-      "series": [
-        12,
-        34,
-        56
-      ],
+      "series": [12, 34, 56],
       "target": 55,
       "best": "Contract test unit",
       "bestVal": 56,
@@ -416,21 +365,7 @@
     }
   ],
   "cmdMom": {
-    "Admission": [
-      [
-        "Capture",
-        [
-          95,
-          98,
-          90,
-          93,
-          91,
-          74,
-          78,
-          72
-        ]
-      ]
-    ]
+    "Admission": [["Capture", [95, 98, 90, 93, 91, 74, 78, 72]]]
   },
   "focus": {},
   "diag": {},
@@ -506,63 +441,24 @@
         "pipelineValueL": 640.74,
         "pipelineWindowN": 68,
         "ageBuckets": [
-          [
-            "0–14 days",
-            208
-          ],
-          [
-            "15–30 days",
-            113
-          ],
-          [
-            "31–60 days",
-            37
-          ],
-          [
-            "61–90 days",
-            0
-          ]
+          ["0–14 days", 208],
+          ["15–30 days", 113],
+          ["31–60 days", 37],
+          ["61–90 days", 0]
         ],
         "staleN": 160,
         "over1moN": 37,
         "estimateYes": 10,
         "challenges": [
-          [
-            "No decision yet",
-            179
-          ],
-          [
-            "Not marked",
-            76
-          ],
-          [
-            "Surgery date set",
-            35
-          ],
-          [
-            "Awaiting test results",
-            24
-          ],
-          [
-            "Awaiting TPA approvals",
-            12
-          ],
-          [
-            "Financial constraints",
-            11
-          ],
-          [
-            "Under MM",
-            8
-          ],
-          [
-            "Contact unavailable",
-            7
-          ],
-          [
-            "Estimate pending",
-            6
-          ]
+          ["No decision yet", 179],
+          ["Not marked", 76],
+          ["Surgery date set", 35],
+          ["Awaiting test results", 24],
+          ["Awaiting TPA approvals", 12],
+          ["Financial constraints", 11],
+          ["Under MM", 8],
+          ["Contact unavailable", 7],
+          ["Estimate pending", 6]
         ],
         "pockets": [],
         "deptConv": [],
@@ -574,16 +470,7 @@
           "n": 1109
         },
         "overCaptureRows": [],
-        "complianceSeries": [
-          95,
-          98,
-          90,
-          93,
-          91,
-          74,
-          78,
-          72
-        ],
+        "complianceSeries": [95, 98, 90, 93, 91, 74, 78, 72],
         "complianceLabels": [
           "Nov 25",
           "Dec 25",
@@ -594,16 +481,7 @@
           "May 26",
           "MTD Jul"
         ],
-        "advIPSeries": [
-          72.8,
-          70.04,
-          70.21,
-          69.96,
-          74.39,
-          75.1,
-          72.51,
-          61.81
-        ],
+        "advIPSeries": [72.8, 70.04, 70.21, 69.96, 74.39, 75.1, 72.51, 61.81],
         "lost": {
           "n": 136,
           "valueL": 232.62,
@@ -613,13 +491,7 @@
         "slmReport": [],
         "inorganicShare": 0.91,
         "fuPerConv": 1,
-        "neverAttSeriesPct": [
-          37,
-          21,
-          14,
-          11,
-          15
-        ],
+        "neverAttSeriesPct": [37, 21, 14, 11, 15],
         "neverAttN": 61,
         "neverAttTotal": 419,
         "neverAttERShare": 0.5,
@@ -643,11 +515,7 @@
         {
           "key": "compliance",
           "label": "Compliance %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 95,
           "targetLabel": "Benchmark",
           "best": "Contract test unit",
@@ -661,11 +529,7 @@
         {
           "key": "advrate",
           "label": "Advised %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 9,
           "targetLabel": "Benchmark",
           "best": "Contract test unit",
@@ -679,11 +543,7 @@
         {
           "key": "opip",
           "label": "OP to IP %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 12,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -696,11 +556,7 @@
         {
           "key": "opp",
           "label": "OP to OPP %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 10,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -713,11 +569,7 @@
         {
           "key": "pet",
           "label": "OP to PET %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 1.2,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -730,11 +582,7 @@
         {
           "key": "ct",
           "label": "OP to CT %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 6,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -747,11 +595,7 @@
         {
           "key": "mri",
           "label": "OP to MRI %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 4,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -764,11 +608,7 @@
         {
           "key": "linac",
           "label": "OP to LINAC %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 0.8,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -781,11 +621,7 @@
         {
           "key": "pharm",
           "label": "OP to Pharmacy %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 70,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -798,11 +634,7 @@
         {
           "key": "lab",
           "label": "OP to Lab %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 55,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -826,11 +658,7 @@
         {
           "key": "compliance",
           "label": "Compliance %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 95,
           "targetLabel": "Benchmark",
           "best": "Contract test unit",
@@ -844,11 +672,7 @@
         {
           "key": "advrate",
           "label": "Advised %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 9,
           "targetLabel": "Benchmark",
           "best": "Contract test unit",
@@ -862,11 +686,7 @@
         {
           "key": "opip",
           "label": "OP to IP %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 12,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -879,11 +699,7 @@
         {
           "key": "opp",
           "label": "OP to OPP %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 10,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -896,11 +712,7 @@
         {
           "key": "pet",
           "label": "OP to PET %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 1.2,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -913,11 +725,7 @@
         {
           "key": "ct",
           "label": "OP to CT %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 6,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -930,11 +738,7 @@
         {
           "key": "mri",
           "label": "OP to MRI %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 4,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -947,11 +751,7 @@
         {
           "key": "linac",
           "label": "OP to LINAC %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 0.8,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -964,11 +764,7 @@
         {
           "key": "pharm",
           "label": "OP to Pharmacy %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 70,
           "best": "Contract test unit",
           "bestVal": 56,
@@ -981,11 +777,7 @@
         {
           "key": "lab",
           "label": "OP to Lab %",
-          "series": [
-            12,
-            34,
-            56
-          ],
+          "series": [12, 34, 56],
           "target": 55,
           "best": "Contract test unit",
           "bestVal": 56,

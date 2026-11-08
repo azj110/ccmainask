@@ -557,8 +557,16 @@ describe("Settings", () => {
     const compose = vi.fn();
     const request = vi.fn(async () => ({
       units: [
-        { label: "Hitech City", outcome: "unusual", line: "Advised to IP rose 6 points: 99% at Hitech City (range 92% to 104.5%)." },
-        { label: "Raipur", outcome: "not-compared", line: "not compared: insufficient history for trend, 5 of 12 complete weeks usable." },
+        {
+          label: "Hitech City",
+          outcome: "unusual",
+          line: "Advised to IP rose 6 points: 99% at Hitech City (range 92% to 104.5%).",
+        },
+        {
+          label: "Raipur",
+          outcome: "not-compared",
+          line: "not compared: insufficient history for trend, 5 of 12 complete weeks usable.",
+        },
       ],
     }));
     const { run, node } = bootApp(undefined, { compose, request });
@@ -567,7 +575,9 @@ describe("Settings", () => {
     const html = node("exc-test-advip").innerHTML as string;
     expect(html).toContain("Would fire");
     expect(html).toContain("range 92% to 100%");
-    expect(html).toContain("insufficient history for trend, 5 of 12 complete weeks usable");
+    expect(html).toContain(
+      "insufficient history for trend, 5 of 12 complete weeks usable",
+    );
     expect(request).toHaveBeenCalledWith("/api/octa/alerts/preview?rule=advip");
     expect(compose).not.toHaveBeenCalled();
   });
@@ -580,7 +590,9 @@ describe("Settings", () => {
     });
     node("exc-test-compliance");
     await run("octaTestAlert('compliance')");
-    expect(node("exc-test-compliance").innerHTML).toMatch(/Test not available yet/);
+    expect(node("exc-test-compliance").innerHTML).toMatch(
+      /Test not available yet/,
+    );
   });
 
   it("Add user posts role, unit and page ticks with a long password", async () => {

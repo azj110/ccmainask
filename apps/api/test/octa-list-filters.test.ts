@@ -44,9 +44,7 @@ vi.mock("../src/redshift-source.js", async (original) => ({
   // The list's catalog check: no summary here, so it reads the live view with one statement.
   withRedshift: (work: (q: unknown) => unknown) =>
     work((sql: string, values: unknown[]) =>
-      /pg_class|pg_attribute|^WITH d AS/.test(
-        sql,
-      )
+      /pg_class|pg_attribute|^WITH d AS/.test(sql)
         ? []
         : fixture.source(sql, values),
     ),

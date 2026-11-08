@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bootApp, type Payload } from "./octa-interactions-harness";
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const unit = (name: string, opip: number, admits: number) => ({
   name,
   unitId: name.toLowerCase(),
@@ -41,7 +42,10 @@ const three = (p: Payload) => {
   p.scopes = {
     East: { cmdKpis: p.cmdKpis, matrix: { compliance: { adv: 0.3, op: 0.3 } } },
     West: { cmdKpis: p.cmdKpis, matrix: { compliance: { adv: 0.1, op: 0.1 } } },
-    Group: { cmdKpis: p.cmdKpis, matrix: { compliance: { adv: 0.2, op: 0.2 } } },
+    Group: {
+      cmdKpis: p.cmdKpis,
+      matrix: { compliance: { adv: 0.2, op: 0.2 } },
+    },
   };
 };
 const order = (html: string) =>
@@ -50,16 +54,18 @@ const order = (html: string) =>
 describe("Cluster League", () => {
   it("ranks on OP to IP under the Advised base, ties to higher admissions (D-26, D-44, scenario 28)", () => {
     const { run } = bootApp(three);
-    expect(order(run("BASIS='adv'; leagueBody(getGroup().units, 'Group')"))).toEqual(
-      ["Gamma", "Beta", "Alpha"],
-    );
+    expect(
+      order(run("BASIS='adv'; leagueBody(getGroup().units, 'Group')")),
+    ).toEqual(["Gamma", "Beta", "Alpha"]);
   });
   it("keeps the tie-break when a column is sorted the other way", () => {
     const { run } = bootApp(three);
     const html = run(
       "LEAGUE_SORT={key:'billed',dir:'asc'}; leagueBody(getGroup().units, 'Group')",
     );
-    expect(order(html).indexOf("Beta")).toBeLessThan(order(html).indexOf("Alpha"));
+    expect(order(html).indexOf("Beta")).toBeLessThan(
+      order(html).indexOf("Alpha"),
+    );
   });
   it("stays grey with no approved target, and never prints a glued missing value", () => {
     const { run } = bootApp(three);
@@ -75,7 +81,8 @@ describe("Performance Matrix", () => {
     const empty = run("buildKpiMatrix(getGroup().units, 'Group')") as string;
     const row = empty.split('class="matrix-row"')[1]!;
     expect(row.match(/Not available/g)!.length).toBeGreaterThanOrEqual(5);
-    const filled = run(`P.config.matrixPlan = { Group: { compliance: { [BASIS]: {
+    const filled =
+      run(`P.config.matrixPlan = { Group: { compliance: { [BASIS]: {
         budgetMtd: 0.95, budgetYtd: 0.9, actualYtd: 0.8, landing: 0.82 } } } };
       buildKpiMatrix(getGroup().units, 'Group')`) as string;
     const line = filled.split('class="matrix-row"')[1]!;
