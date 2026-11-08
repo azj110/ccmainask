@@ -166,8 +166,7 @@ test("traces authenticated browser to API policy and aggregate data for HITECH",
     ),
   ).toBe(false);
 
-  await page.locator(".octa-user .ou-btn").click();
-  await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
   await expectLoginScreen(page);
   await expect(page.getByText("0.25")).toHaveCount(0);
   expect(
