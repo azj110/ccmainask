@@ -1138,6 +1138,7 @@ export function buildPayload(
         caseMix: {
           surgical: { leads: null as number | null },
           medical: { leads: null as number | null },
+          neverCalled: { leads: null as number | null },
         },
       },
       slm: {

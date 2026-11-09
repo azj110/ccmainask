@@ -227,12 +227,15 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
 }
 
 // Both segments always, so one page's Case Mix filter cannot read as a real zero.
+// never_called: open pipeline leads with no call-centre row at all (the neverCalled list, drill.ts).
 function caseMixSql(filter: DataFilter) {
   const values: unknown[] = [];
   const { ctes } = scopeCtes({ ...filter, casemix: "All" }, values);
   return {
     values,
-    sql: `${ctes} SELECT SUM(CASE WHEN admissiontype IN ('Surgery','DC') THEN 1 ELSE 0 END) surgical,SUM(CASE WHEN admissiontype='MM' THEN 1 ELSE 0 END) medical FROM leads WHERE ${OPEN}`,
+    sql: `${ctes},
+ c AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d FROM care.call_center_data WHERE date::date>current_date-90 AND (${CALL_DONE} OR ${CALL_TRIED}) GROUP BY 1,2,3)
+ SELECT SUM(CASE WHEN admissiontype IN ('Surgery','DC') THEN 1 ELSE 0 END) surgical,SUM(CASE WHEN admissiontype='MM' THEN 1 ELSE 0 END) medical,SUM(CASE WHEN c.uhid IS NULL THEN 1 ELSE 0 END) never_called FROM leads l LEFT JOIN c ON c.uhid=TRIM(l.uhid::varchar) AND c.k=${docKeyOf("l.doctor")} AND c.d=l.cons_date::date WHERE ${OPEN}`,
   };
 }
 
@@ -580,6 +583,7 @@ export function createSectionLoader(source: AggregateSource) {
         caseMix: {
           surgical: { leads: num(row, "surgical") },
           medical: { leads: num(row, "medical") },
+          neverCalled: { leads: num(row, "never_called") },
         },
       };
     };

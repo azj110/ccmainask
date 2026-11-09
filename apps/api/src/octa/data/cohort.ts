@@ -33,9 +33,13 @@ const excluded = quoted([...EXCLUDED_SPECIALTIES, ...EXCLUDED_LABEL_ALIASES]);
 
 // Reviewed labels that stay in the cohort. The same sheet keeps Medical and Haemato Oncology as their
 // own lines, neither maps to an excluded name, and PBI's list leaves both in at Hitech.
+// haematology: one Bhubaneswar doctor with one lead (live, 2026-11-09), on neither sheet. Kept in
+// like Haemato Oncology, since the owner keeps haemato-oncology in OP to IP; flipping it to the
+// excluded Oncology/Haematology is a one-line owner call, and moves at most that one lead.
 export const RETAINED_LABELS = [
   "medical oncology",
   "haemato oncology",
+  "haematology",
 ] as const;
 
 // Owner decision: same formulas for all units. But labels differ per unit, and a label the exact

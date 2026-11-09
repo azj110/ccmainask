@@ -344,6 +344,7 @@ const profile = (rows: [string, string | null][]) => {
 };
 
 it("accepts the oncology labels the mapping sheet keeps, and still flags an unreviewed look-alike", () => {
+  // haematology joined RETAINED_LABELS on 2026-11-09; the American spelling stays a variant.
   for (const label of RETAINED_LABELS)
     expect(
       profile([
@@ -359,7 +360,7 @@ it("accepts the oncology labels the mapping sheet keeps, and still flags an unre
     profile([
       ["Bhubaneswar", "Anaesthesiology"],
       ["Bhubaneswar", "Medical Oncology"],
-      ["Bhubaneswar", "Haematology"],
+      ["Bhubaneswar", "Hematology"],
     ]),
   ).toMatchObject({ headline_label_excluded: 1, headline_label_variant: 1 });
   for (const label of ["Anaesthesia", "Oncology", "Diabetes"])

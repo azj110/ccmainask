@@ -36,7 +36,8 @@ const matrix = [
   row("C", "Dental", 10, 10, 10, 10),
 ];
 const route = (sql: string): Record<string, unknown>[] => {
-  if (sql.includes(" surgical,")) return [{ surgical: 7, medical: 3 }];
+  if (sql.includes(" surgical,"))
+    return [{ surgical: 7, medical: 3, never_called: 2 }];
   if (sql.includes(" coordinator,")) return [];
   if (sql.includes(" challenge,")) return [];
   if (sql.includes(") slm,"))
@@ -73,10 +74,15 @@ describe("pipeline contracts", () => {
     });
     expect(
       (r.patch.db as { pipeline: { caseMix: unknown } }).pipeline.caseMix,
-    ).toEqual({ surgical: { leads: 7 }, medical: { leads: 3 } });
+    ).toEqual({
+      surgical: { leads: 7 },
+      medical: { leads: 3 },
+      neverCalled: { leads: 2 },
+    });
     const call = source.mock.calls.find(([sql]) =>
       sql.includes(" surgical,"),
     ) as unknown as [string, unknown[]];
+    expect(call[0]).toContain("care.call_center_data");
     expect(call[1]).toContain("All");
     expect(call[1]).not.toContain("Surgical");
   });

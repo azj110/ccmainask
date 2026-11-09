@@ -346,6 +346,10 @@ it("computes the headline for any unit whose bi_doc labels map to the PBI specia
   expect(
     await unitHeadline(["Medical Oncology", "Haemato Oncology", "Dental"]),
   ).toMatchObject({ value: 50 });
+  // Bhubaneswar's lone haematology doctor stays in, beside Haemato Oncology (2026-11-09).
+  expect(
+    await unitHeadline(["Cardiology", "Dental", "Haematology"]),
+  ).toMatchObject({ value: 50 });
 });
 
 it.each([
@@ -354,7 +358,7 @@ it.each([
   ["no recognised excluded label", ["Cardiology", "Neurology"]],
   ["a variant spelling", ["Cardiology", "Dental", "Dentistry"]],
   ["a split oncology label", ["Cardiology", "Dental", "Oncology"]],
-  ["an unreviewed haematology label", ["Cardiology", "Dental", "Haematology"]],
+  ["an unreviewed hematology spelling", ["Cardiology", "Dental", "Hematology"]],
 ])(
   "keeps a unit explicitly unavailable, not silently unexcluded: %s",
   async (_, labels) => {

@@ -1660,7 +1660,9 @@ function buildInsightCharts() {
     '<div class="pl-list">' +
     sendLeadsItem("surgical", "Surgical leads") +
     sendLeadsItem("medical", "Medical leads") +
-    '<div class="pl-item never"><div class="pl-left"><div class="pl-tag">Never called</div><div class="pl-big">Not available</div><div class="pl-sub">no first-touch yet · highest urgency</div></div><button class="pl-btn ghost" onclick="openNeverCalledDrill()">View &amp; Send list to Ops Head →</button></div>' +
+    '<div class="pl-item never"><div class="pl-left"><div class="pl-tag">Never called</div><div class="pl-big">' +
+    fmtIN(DB.pipeline.caseMix?.neverCalled?.leads) +
+    '</div><div class="pl-sub">no first-touch yet · highest urgency</div></div><button class="pl-btn ghost" onclick="openNeverCalledDrill()">View &amp; Send list to Ops Head →</button></div>' +
     "</div></div>";
   el.innerHTML = compCard + advCard + pipeCard;
   el.classList.add("insight-stack");

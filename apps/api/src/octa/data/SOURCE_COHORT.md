@@ -79,7 +79,7 @@ Decisions from them:
 
 - **Retained, `RETAINED_LABELS`:** Medical Oncology and Haemato Oncology. Neither sheet maps them to an excluded name, the five-unit sheet keeps Medical Oncology as its own line, and PBI's list leaves both in at Hitech. That sheet also says Medical Oncology conversion reflects daycare chemo, so this inflates comparison: an owner question, and it would change Hitech too.
 - **Excluded alias, `EXCLUDED_LABEL_ALIASES`:** `diabetology`, per the sheet's BBSR2 DIABETOLOGY to Endocrinology. Bhubaneswar only. 246 September OP rows.
-- **Still a variant:** `haematology`. One Bhubaneswar doctor, on neither sheet, could be either the excluded Oncology/Haematology or a retained label. No OP or admission rows in any month, so the answer does not change any current number, but it stays a question.
+- **Retained since 2026-11-09:** `haematology`. One Bhubaneswar doctor with one lead, on neither sheet. Left as a variant it blocked every Bhubaneswar conversion figure and, through the all-units pooling rule, the all-units Advised % and Advised to IP % cards. Kept in beside Haemato Oncology; an owner decision to treat it as the excluded Oncology/Haematology is a one-line change in `RETAINED_LABELS`.
 
 Structure differences that do not block, and are noted on the metric (`headlineCaveats`):
 
