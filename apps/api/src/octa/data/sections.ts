@@ -292,6 +292,8 @@ export const monthKeysFor = (date: string) =>
     };
   });
 /**
+ * UHID is text on the summary table and a number on the call-centre table: both sides are compared
+ * as text, as every other UHID join here does, since an implicit cast matched nothing (2026-11-09).
  * Call coverage and the organic/inorganic split by consult month, the 13 months ending at the
  * window's last day, plus the window's own completed follow-ups and conversions. Unit-wide, as the
  * page's other monthly tables are. Inorganic (PBIP: Inorganic Leads Converted) is a converted lead
@@ -308,8 +310,8 @@ function callCoverageSql(filter: DataFilter) {
   return {
     values,
     sql: `${ctes},
- l AS (SELECT DATE_TRUNC('month',cons_date::date)::date m,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,uhid,${docKeyOf("doctor")} k,cons_date::date d,"admission converted" conv,"admission lost" lost FROM leads WHERE admission=1 AND cons_date::date>=${since} AND cons_date::date<=${t}::date),
- c AS (SELECT uhid,${docKeyOf("doctor")} k,date::date d,MAX(CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END) done,MAX(CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END) tried FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date GROUP BY 1,2,3)
+ l AS (SELECT DATE_TRUNC('month',cons_date::date)::date m,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,TRIM(uhid::varchar) uhid,${docKeyOf("doctor")} k,cons_date::date d,"admission converted" conv,"admission lost" lost FROM leads WHERE admission=1 AND cons_date::date>=${since} AND cons_date::date<=${t}::date),
+ c AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d,MAX(CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END) done,MAX(CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END) tried FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date GROUP BY 1,2,3)
  SELECT TO_CHAR(l.m,'YYYY-MM') ym,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
   };
 }

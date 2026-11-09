@@ -108,12 +108,13 @@ export type ListSource = {
  * rows on the same UHID, doctor and consult date. call_done: a "Call Completed" disposition among
  * them. call_tried: a call that did not complete (DNP, DND, Wrong Number, Rescheduled Call), which
  * counts as attempted. Neither: never attempted. The calls are summed once per lead key, so the
- * list stays one scan of the leads plus one of the call records.
+ * list stays one scan of the leads plus one of the call records. UHID is compared as text: it is
+ * text on the summary table and a number on the call-centre table.
  */
 const LEAD_DOCTOR_KEY = (column: string) =>
   `LOWER(REGEXP_REPLACE(TRIM(${column}),' +',' '))`;
-const CALLS_BY_LEAD = `SELECT uhid,${LEAD_DOCTOR_KEY("doctor")} k,date::date d,MAX(CASE WHEN disposition='Call Completed' THEN 1 ELSE 0 END) call_done,MAX(CASE WHEN disposition IN ('DNP','DND','Wrong Number','Rescheduled Call') THEN 1 ELSE 0 END) call_tried,MAX(LEFT(activity_date,19)) call_last FROM care.call_center_data GROUP BY 1,2,3`;
-const LEADS_WITH_CALLS = `(SELECT c0.*,cc.call_done,cc.call_tried,cc.call_last FROM care.opd_captured_ultimate c0 LEFT JOIN (${CALLS_BY_LEAD}) cc ON cc.uhid=c0.uhid AND cc.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cc.d=c0.cons_date::date) c`;
+const CALLS_BY_LEAD = `SELECT uhid::varchar uhid,${LEAD_DOCTOR_KEY("doctor")} k,date::date d,MAX(CASE WHEN disposition='Call Completed' THEN 1 ELSE 0 END) call_done,MAX(CASE WHEN disposition IN ('DNP','DND','Wrong Number','Rescheduled Call') THEN 1 ELSE 0 END) call_tried,MAX(LEFT(activity_date,19)) call_last FROM care.call_center_data GROUP BY 1,2,3`;
+const LEADS_WITH_CALLS = `(SELECT c0.*,cc.call_done,cc.call_tried,cc.call_last FROM care.opd_captured_ultimate c0 LEFT JOIN (${CALLS_BY_LEAD}) cc ON cc.uhid=TRIM(c0.uhid::varchar) AND cc.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cc.d=c0.cons_date::date) c`;
 const OPEN_ADVISED =
   'c.admission=1 AND c."admission converted"=0 AND COALESCE(c."admission lost",0)<>1';
 const CALL_STATUS =
