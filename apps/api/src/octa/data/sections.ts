@@ -297,6 +297,7 @@ export const monthKeysFor = (date: string) =>
  * page's other monthly tables are. Inorganic (PBIP: Inorganic Leads Converted) is a converted lead
  * whose SLM completed a call; organic is the rest of the converted.
  */
+// The month key is aliased ym: month is a reserved word in Redshift and fails as a bare alias.
 function callCoverageSql(filter: DataFilter) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
@@ -309,7 +310,7 @@ function callCoverageSql(filter: DataFilter) {
     sql: `${ctes},
  l AS (SELECT DATE_TRUNC('month',cons_date::date)::date m,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,uhid,${docKeyOf("doctor")} k,cons_date::date d,"admission converted" conv,"admission lost" lost FROM leads WHERE admission=1 AND cons_date::date>=${since} AND cons_date::date<=${t}::date),
  c AS (SELECT uhid,${docKeyOf("doctor")} k,date::date d,MAX(CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END) done,MAX(CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END) tried FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date GROUP BY 1,2,3)
- SELECT TO_CHAR(l.m,'YYYY-MM') month,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
+ SELECT TO_CHAR(l.m,'YYYY-MM') ym,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
   };
 }
 
@@ -1018,7 +1019,7 @@ export function createSectionLoader(source: AggregateSource) {
       if (coverage) {
         available.push("slmCallCoverage", "slmConverted");
         const months = monthKeysFor(filter.to);
-        const byMonth = new Map(coverage.map((r) => [text(r, "month"), r]));
+        const byMonth = new Map(coverage.map((r) => [text(r, "ym"), r]));
         // A month with no advised lead has no row, and shows as unavailable rather than 0.
         const series = (key: string) =>
           months.map(({ key: m }) => {

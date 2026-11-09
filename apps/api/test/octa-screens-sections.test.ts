@@ -50,7 +50,7 @@ const route = (sql: string): Rows => {
   if (sql.includes(" inorganic,"))
     return [
       {
-        month: "2026-02",
+        ym: "2026-02",
         advised: 8,
         open_leads: 5,
         done: 3,
@@ -62,7 +62,7 @@ const route = (sql: string): Rows => {
         converted_window: 0,
       },
       {
-        month: "2026-03",
+        ym: "2026-03",
         advised: 10,
         open_leads: 6,
         done: 4,
