@@ -12,11 +12,17 @@ import {
 } from "aws-cdk-lib";
 import type { Construct } from "constructs";
 
-const account = "417675911859";
 const region = "ap-south-1";
-const check = (props: StackProps) => {
-  if (props.env?.account !== account || props.env.region !== region)
+/** The original UAT account, or a separate copy's own account passed as `-c account=<12 digits>`. */
+const check = (props: StackProps): string => {
+  const account = props.env?.account;
+  if (
+    typeof account !== "string" ||
+    !/^\d{12}$/.test(account) ||
+    props.env?.region !== region
+  )
     throw Error("Approved account/region only");
+  return account;
 };
 /** Phase one has no method, stage, permission or public Lambda URL: read back TLS before proceeding. */
 export class RestBootstrapStack extends Stack {
@@ -44,14 +50,19 @@ export type RestRuntimeInputs = {
   artifactSha256: string;
   admissionVersion: number;
 };
-export function validateRestInputs(i: RestRuntimeInputs): void {
+export function validateRestInputs(
+  i: RestRuntimeInputs,
+  account = "417675911859",
+): void {
+  const role = new RegExp(
+    `^arn:aws:iam::${account}:role\\/[A-Za-z0-9+=,.@_/-]+$`,
+  );
   if (
+    !/^\d{12}$/.test(account) ||
     !/^[a-z0-9]{10}$/.test(i.apiId) ||
     !/^[A-Za-z0-9]{1,32}$/.test(i.rootResourceId) ||
-    !/^arn:aws:iam::417675911859:role\/[A-Za-z0-9+=,.@_/-]+$/.test(i.roleArn) ||
-    !/^arn:aws:iam::417675911859:role\/[A-Za-z0-9+=,.@_/-]+$/.test(
-      i.cloudWatchRoleArn,
-    ) ||
+    !role.test(i.roleArn) ||
+    !role.test(i.cloudWatchRoleArn) ||
     !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(i.artifactBucket) ||
     !/^first-url\/[A-Za-z0-9/_-]+\.zip$/.test(i.artifactKey) ||
     !/^[A-Za-z0-9_.-]{1,128}$/.test(i.artifactVersion) ||
@@ -70,8 +81,8 @@ export class RestRuntimeStack extends Stack {
     props: StackProps,
   ) {
     super(scope, id, { ...props, synthesizer: new BootstraplessSynthesizer() });
-    check(props);
-    validateRestInputs(i);
+    const account = check(props);
+    validateRestInputs(i, account);
     const host = `${i.apiId}.execute-api.ap-south-1.amazonaws.com`;
     const variables = {
       ASTER_RUNTIME_PROFILE: "nonclinical",

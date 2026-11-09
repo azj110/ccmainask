@@ -1,11 +1,10 @@
 import { requestWait, requestSignal } from "./request-work.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
+import { DEPLOY_ACCOUNT } from "./deploy-account.js";
 
-export const ADMISSION_ARN =
-  "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/auth/basic-digests";
-export const REST_ADMISSION_ARN =
-  "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/rest/auth/basic-digests";
+export const ADMISSION_ARN = `arn:aws:ssm:ap-south-1:${DEPLOY_ACCOUNT}:parameter/aster/stage1/nonclinical/auth/basic-digests`;
+export const REST_ADMISSION_ARN = `arn:aws:ssm:ap-south-1:${DEPLOY_ACCOUNT}:parameter/aster/stage1/nonclinical/rest/auth/basic-digests`;
 const unavailable = () => new Error("Admission configuration unavailable");
 
 /** Only a separately provisioned, pinned SecureString is accepted; never return its value to callers. */

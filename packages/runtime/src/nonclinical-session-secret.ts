@@ -1,14 +1,13 @@
 import { requestWait, requestSignal } from "./request-work.js";
 import { GetParameterCommand } from "@aws-sdk/client-ssm";
+import { DEPLOY_ACCOUNT } from "./deploy-account.js";
 
 export const NONCLINICAL_SESSION_PARAMETER_NAME =
   "/aster/stage1/nonclinical/auth/session-hmac";
-export const NONCLINICAL_SESSION_PARAMETER_ARN =
-  "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/auth/session-hmac";
+export const NONCLINICAL_SESSION_PARAMETER_ARN = `arn:aws:ssm:ap-south-1:${DEPLOY_ACCOUNT}:parameter/aster/stage1/nonclinical/auth/session-hmac`;
 export const REST_SESSION_PARAMETER_NAME =
   "/aster/stage1/nonclinical/rest/auth/session-hmac";
-export const REST_SESSION_PARAMETER_ARN =
-  "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/rest/auth/session-hmac";
+export const REST_SESSION_PARAMETER_ARN = `arn:aws:ssm:ap-south-1:${DEPLOY_ACCOUNT}:parameter/aster/stage1/nonclinical/rest/auth/session-hmac`;
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 const UNAVAILABLE = "Nonclinical session secret unavailable";

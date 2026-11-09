@@ -1,4 +1,5 @@
 import { requestWait, requestSignal } from "./request-work.js";
+import { DEPLOY_ACCOUNT } from "./deploy-account.js";
 import { randomUUID } from "node:crypto";
 import {
   DynamoDBClient,
@@ -55,7 +56,7 @@ export const REST_NONCLINICAL_TABLES = Object.freeze({
   governance: "aster-stage1-nonclinical-rest-governance",
   config: "aster-stage1-nonclinical-rest-config",
 });
-const ACCOUNT = "417675911859";
+const ACCOUNT = DEPLOY_ACCOUNT;
 const REGION = "ap-south-1";
 const UNAVAILABLE = "Nonclinical runtime unavailable";
 const forbidden =
