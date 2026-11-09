@@ -1,42 +1,33 @@
 #!/usr/bin/env node
 /**
- * A separate OCTA UAT in your own AWS account.
+ * A second OCTA UAT beside the original in the same account, with its own names.
  *
- *   cdk synth|deploy --app "tsx src/own-uat-app.ts" \
- *     -c account=<12 digits> -c artifactZip=<path to aster-rest-uat.zip> \
- *     -c artifactSha256=<64 hex> -c admissionVersion=<n> \
- *     [-c redshiftCluster=arete1 -c redshiftOwnerAccount=<12 digits>]
- *
- * Leave the two Redshift values out until the data account has authorised yours.
+ *   cdk deploy --app "tsx src/own-uat-app.ts" \
+ *     -c account=<12 digits> -c suffix=<lowercase, e.g. ayush> \
+ *     -c artifactBucket=<bucket> -c artifactKey=<key>.zip \
+ *     -c artifactSha256=<64 hex> -c admissionVersion=<n>
  */
 import { App } from "aws-cdk-lib";
 import { OwnUatStack } from "./stacks/own-uat-stack.js";
 
 const app = new App();
-const context = (key: string): string | undefined => {
-  const value: unknown = app.node.tryGetContext(key);
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-};
 const required = (key: string): string => {
-  const value = context(key);
-  if (!value) throw Error(`Own UAT context ${key} required`);
-  return value;
+  const value: unknown = app.node.tryGetContext(key);
+  if (typeof value !== "string" || !value.trim())
+    throw Error(`Own UAT context ${key} required`);
+  return value.trim();
 };
-const cluster = context("redshiftCluster");
-const owner = context("redshiftOwnerAccount");
-if (Boolean(cluster) !== Boolean(owner))
-  throw Error("Give both redshiftCluster and redshiftOwnerAccount, or neither");
+const suffix = required("suffix");
 
 new OwnUatStack(
   app,
-  "aster-own-uat",
+  `aster-own-uat-${suffix}`,
   {
-    artifactZip: required("artifactZip"),
+    suffix,
+    artifactBucket: required("artifactBucket"),
+    artifactKey: required("artifactKey"),
     artifactSha256: required("artifactSha256"),
     admissionVersion: Number(required("admissionVersion")),
-    ...(cluster && owner
-      ? { redshift: { clusterIdentifier: cluster, ownerAccount: owner } }
-      : {}),
   },
   { env: { account: required("account"), region: "ap-south-1" } },
 );

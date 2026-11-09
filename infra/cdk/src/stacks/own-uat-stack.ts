@@ -1,4 +1,5 @@
 import {
+  BootstraplessSynthesizer,
   CfnOutput,
   Duration,
   RemovalPolicy,
@@ -7,76 +8,83 @@ import {
   aws_cloudfront as cf,
   aws_cloudfront_origins as origins,
   aws_dynamodb as ddb,
-  aws_ec2 as ec2,
   aws_events as events,
   aws_events_targets as targets,
   aws_iam as iam,
   aws_lambda as lambda,
   aws_logs as logs,
-  aws_redshift as redshift,
+  aws_s3 as s3,
   type StackProps,
 } from "aws-cdk-lib";
 import type { Construct } from "constructs";
 
 /**
- * A separate, low-cost copy of the OCTA UAT site in its own AWS account.
+ * A second, separate, low-cost copy of the OCTA UAT site beside the original in the same account.
  *
  * Browser → CloudFront (adds the admission header from a KeyValueStore, maps Origin)
- *        → API Gateway REST stage "uat" → API Lambda (in a private VPC, no NAT)
- * EventBridge (:55 and :20 UTC) → warm Lambda → fills the DynamoDB figure cache
- * Both Lambdas reach Redshift through a Redshift-managed VPC endpoint to the shared
- * cluster in the data account, once that account has authorised this one.
+ *        → API Gateway REST stage "uat" → API Lambda
+ * EventBridge (:55 and :20 UTC) → warm Lambda → fills this copy's DynamoDB figure cache
  *
- * Secrets never enter the template: the admission header value goes into the KeyValueStore,
- * and the SSM SecureStrings (admission digests, session HMAC, Redshift login) are put by hand.
+ * Every name carries the suffix, and the Lambdas run with ASTER_DEPLOY_SUFFIX, so this copy never
+ * touches the original's tables, parameters, functions or API. The only shared things are read-only:
+ * the Redshift cluster and its login parameter (the same data, read the same way as the original).
+ * Secrets never enter the template: the admission header goes into the KeyValueStore and the SSM
+ * SecureStrings under /aster/stage1/nonclinical/rest-<suffix>/auth/ are put separately.
  */
 export type OwnUatInputs = {
-  /** Local path of the release ZIP (apps/api/dist, node_modules, web-assets.json). */
-  artifactZip: string;
-  /** sha256 of the ZIP, used as APP_RELEASE_ID. */
+  /** Lowercase letters or digits, e.g. "ayush". */
+  suffix: string;
+  /** Release ZIP already uploaded to this copy's artifact bucket. */
+  artifactBucket: string;
+  artifactKey: string;
+  /** sha256 of the ZIP, used as APP_RELEASE_ID and to roll a new deployment. */
   artifactSha256: string;
-  /** Version of /aster/stage1/nonclinical/rest/auth/basic-digests to pin. */
+  /** Version of /aster/stage1/nonclinical/rest-<suffix>/auth/basic-digests to pin. */
   admissionVersion: number;
-  /** Shared Redshift cluster, its owning account, and whether access is authorised yet. */
-  redshift?: { clusterIdentifier: string; ownerAccount: string };
 };
 
 const REGION = "ap-south-1";
-const PREFIX = "aster-stage1-nonclinical-rest";
-// The runtime only accepts these exact table names (REST_NONCLINICAL_TABLES).
-const TABLES = {
-  auth: `${PREFIX}-auth`,
-  governance: `${PREFIX}-governance`,
-  config: `${PREFIX}-config`,
-} as const;
-const FIGURE_CACHE_TABLE = "aster-stage1-octa-figure-cache";
-const PARAMETER_PATH = "/aster/stage1/nonclinical/rest";
+/** Shared, read-only: the Redshift login both copies use (the app reads this exact name). */
+const SHARED_REDSHIFT_PARAMETER = "/aster/stage1/nonclinical/rest/redshift";
 
 export function validateOwnUatInputs(i: OwnUatInputs): void {
   if (
-    !i.artifactZip.endsWith(".zip") ||
+    !/^[a-z0-9]{1,16}$/.test(i.suffix) ||
+    !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(i.artifactBucket) ||
+    !/^[A-Za-z0-9/_.-]+\.zip$/.test(i.artifactKey) ||
     !/^[a-f0-9]{64}$/.test(i.artifactSha256) ||
     !Number.isSafeInteger(i.admissionVersion) ||
-    i.admissionVersion < 1 ||
-    (i.redshift &&
-      (!/^[a-z][a-z0-9-]{0,62}$/.test(i.redshift.clusterIdentifier) ||
-        !/^\d{12}$/.test(i.redshift.ownerAccount)))
+    i.admissionVersion < 1
   )
     throw Error("Own UAT inputs invalid");
 }
 
+/** The names this copy uses; they must match what the runtime derives from ASTER_DEPLOY_SUFFIX. */
+export function ownUatNames(suffix: string) {
+  const s = `-${suffix}`;
+  return {
+    tables: {
+      auth: `aster-stage1-nonclinical-rest-auth${s}`,
+      governance: `aster-stage1-nonclinical-rest-governance${s}`,
+      config: `aster-stage1-nonclinical-rest-config${s}`,
+    },
+    figureCache: `aster-stage1-octa-figure-cache${s}`,
+    parameterPath: `/aster/stage1/nonclinical/rest${s}`,
+    apiFunction: `aster-stage1-nonclinical-rest-api${s}`,
+    warmFunction: `aster-stage1-octa-warm${s}`,
+    restApi: `aster-stage1-nonclinical-rest-uat${s}`,
+  };
+}
+
 export class OwnUatStack extends Stack {
-  /** Fixed AZs, so synth needs no account lookup. */
-  override get availabilityZones(): string[] {
-    return ["ap-south-1a", "ap-south-1b"];
-  }
   constructor(
     scope: Construct,
     id: string,
     i: OwnUatInputs,
     props: StackProps,
   ) {
-    super(scope, id, props);
+    // No CDK bootstrap in the shared account: the ZIP is uploaded first, like the original stack.
+    super(scope, id, { ...props, synthesizer: new BootstraplessSynthesizer() });
     const account = props.env?.account;
     if (
       typeof account !== "string" ||
@@ -85,83 +93,7 @@ export class OwnUatStack extends Stack {
     )
       throw Error("Own UAT needs an explicit 12-digit account in ap-south-1");
     validateOwnUatInputs(i);
-    if (i.redshift?.ownerAccount === account)
-      throw Error("Use the managed endpoint only across accounts");
-
-    // ---- Network: private subnets only. No NAT gateway (the largest avoidable cost).
-    const vpc = new ec2.Vpc(this, "Vpc", {
-      availabilityZones: ["ap-south-1a", "ap-south-1b"],
-      natGateways: 0,
-      subnetConfiguration: [
-        {
-          name: "private",
-          subnetType: ec2.SubnetType.PRIVATE_ISOLATED,
-          cidrMask: 24,
-        },
-      ],
-    });
-    const subnets = vpc.selectSubnets({
-      subnetType: ec2.SubnetType.PRIVATE_ISOLATED,
-    });
-    const lambdaSg = new ec2.SecurityGroup(this, "LambdaSg", {
-      vpc,
-      description: "OCTA Lambdas",
-      allowAllOutbound: true,
-    });
-    // DynamoDB: free gateway endpoint.
-    vpc.addGatewayEndpoint("DynamoDb", {
-      service: ec2.GatewayVpcEndpointAwsService.DYNAMODB,
-    });
-    // SSM: one interface endpoint in one AZ (about $7–8/month); reachable from both subnets.
-    const endpointSg = new ec2.SecurityGroup(this, "EndpointSg", {
-      vpc,
-      description: "SSM endpoint",
-      allowAllOutbound: false,
-    });
-    endpointSg.addIngressRule(lambdaSg, ec2.Port.tcp(443), "Lambdas to SSM");
-    vpc.addInterfaceEndpoint("Ssm", {
-      service: ec2.InterfaceVpcEndpointAwsService.SSM,
-      subnets: { subnets: [subnets.subnets[0]] },
-      securityGroups: [endpointSg],
-      privateDnsEnabled: true,
-    });
-
-    // ---- Redshift-managed VPC endpoint to the shared cluster (only once authorised).
-    if (i.redshift) {
-      const redshiftSg = new ec2.SecurityGroup(this, "RedshiftEndpointSg", {
-        vpc,
-        description: "Redshift managed endpoint",
-        allowAllOutbound: false,
-      });
-      redshiftSg.addIngressRule(
-        lambdaSg,
-        ec2.Port.tcp(5439),
-        "Lambdas to Redshift",
-      );
-      const subnetGroup = new redshift.CfnClusterSubnetGroup(
-        this,
-        "RedshiftSubnets",
-        {
-          description: "OCTA own UAT Redshift endpoint",
-          subnetIds: subnets.subnetIds,
-        },
-      );
-      const endpoint = new redshift.CfnEndpointAccess(
-        this,
-        "RedshiftEndpoint",
-        {
-          endpointName: "octa-own-uat",
-          clusterIdentifier: i.redshift.clusterIdentifier,
-          resourceOwner: i.redshift.ownerAccount,
-          subnetGroupName: subnetGroup.ref,
-          vpcSecurityGroupIds: [redshiftSg.securityGroupId],
-        },
-      );
-      new CfnOutput(this, "RedshiftEndpointAddress", {
-        value: endpoint.attrAddress,
-        description: `Put this as "host" in ${PARAMETER_PATH}/redshift`,
-      });
-    }
+    const names = ownUatNames(i.suffix);
 
     // ---- Tables (on demand: cents at 50 users).
     const table = (logical: string, name: string, sortKey: boolean) =>
@@ -180,14 +112,14 @@ export class OwnUatStack extends Stack {
         deletionProtection: sortKey,
         removalPolicy: sortKey ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
       });
-    const auth = table("AuthTable", TABLES.auth, true);
-    const governance = table("GovernanceTable", TABLES.governance, true);
-    const config = table("ConfigTable", TABLES.config, true);
-    const figureCache = table("FigureCacheTable", FIGURE_CACHE_TABLE, false);
+    const auth = table("AuthTable", names.tables.auth, true);
+    const governance = table("GovernanceTable", names.tables.governance, true);
+    const config = table("ConfigTable", names.tables.config, true);
+    const figureCache = table("FigureCacheTable", names.figureCache, false);
 
     // ---- API Gateway REST, stage "uat" (the app checks both).
     const restApi = new api.RestApi(this, "RestApi", {
-      restApiName: `${PREFIX}-uat`,
+      restApiName: names.restApi,
       endpointTypes: [api.EndpointType.REGIONAL],
       binaryMediaTypes: ["*/*"],
       deploy: false,
@@ -233,7 +165,7 @@ export class OwnUatStack extends Stack {
       queryStringBehavior: cf.CacheQueryStringBehavior.all(),
     });
     const distribution = new cf.Distribution(this, "Site", {
-      comment: "OCTA own UAT",
+      comment: `OCTA UAT (${i.suffix})`,
       priceClass: cf.PriceClass.PRICE_CLASS_200,
       defaultBehavior: {
         origin: new origins.HttpOrigin(apiHost, {
@@ -255,15 +187,19 @@ export class OwnUatStack extends Stack {
     const appUrl = `https://${distribution.distributionDomainName}/uat/`;
 
     // ---- Lambdas: one ZIP, two handlers. arm64 is ~20% cheaper; no provisioned concurrency.
-    const code = lambda.Code.fromAsset(i.artifactZip);
-    const parameterArn = `arn:aws:ssm:${REGION}:${account}:parameter${PARAMETER_PATH}/*`;
+    // Like the original, they run outside a VPC and reach Redshift's public endpoint: no NAT cost.
+    const code = lambda.Code.fromBucket(
+      s3.Bucket.fromBucketName(this, "Artifacts", i.artifactBucket),
+      i.artifactKey,
+    );
     const baseEnv = {
+      ASTER_DEPLOY_SUFFIX: i.suffix,
       ASTER_RUNTIME_PROFILE: "nonclinical",
       AWS_ACCOUNT_ID: account,
-      ASTER_AUTH_TABLE_NAME: TABLES.auth,
-      ASTER_GOVERNANCE_TABLE_NAME: TABLES.governance,
-      ASTER_GOVERNANCE_CONFIG_TABLE_NAME: TABLES.config,
-      ASTER_OCTA_FIGURE_CACHE_TABLE: FIGURE_CACHE_TABLE,
+      ASTER_AUTH_TABLE_NAME: names.tables.auth,
+      ASTER_GOVERNANCE_TABLE_NAME: names.tables.governance,
+      ASTER_GOVERNANCE_CONFIG_TABLE_NAME: names.tables.config,
+      ASTER_OCTA_FIGURE_CACHE_TABLE: names.figureCache,
       OCTA_APP_URL: appUrl,
       APP_RELEASE_ID: i.artifactSha256,
       NODE_ENV: "production",
@@ -273,14 +209,17 @@ export class OwnUatStack extends Stack {
         assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com"),
         managedPolicies: [
           iam.ManagedPolicy.fromAwsManagedPolicyName(
-            "service-role/AWSLambdaVPCAccessExecutionRole",
+            "service-role/AWSLambdaBasicExecutionRole",
           ),
         ],
       });
       r.addToPolicy(
         new iam.PolicyStatement({
           actions: ["ssm:GetParameter"],
-          resources: [parameterArn],
+          resources: [
+            `arn:aws:ssm:${REGION}:${account}:parameter${names.parameterPath}/*`,
+            `arn:aws:ssm:${REGION}:${account}:parameter${SHARED_REDSHIFT_PARAMETER}`,
+          ],
         }),
       );
       for (const t of [auth, governance, config, figureCache])
@@ -288,7 +227,7 @@ export class OwnUatStack extends Stack {
       return r;
     };
     const apiFn = new lambda.Function(this, "ApiFunction", {
-      functionName: `${PREFIX}-api`,
+      functionName: names.apiFunction,
       runtime: lambda.Runtime.NODEJS_24_X,
       architecture: lambda.Architecture.ARM_64,
       handler: "apps/api/dist/nonclinical-rest-entry.restHandler",
@@ -297,9 +236,6 @@ export class OwnUatStack extends Stack {
       timeout: Duration.seconds(25),
       reservedConcurrentExecutions: 30,
       role: role("ApiRole"),
-      vpc,
-      vpcSubnets: { subnets: subnets.subnets },
-      securityGroups: [lambdaSg],
       environment: {
         ...baseEnv,
         ASTER_ROLE_IDS: "nonclinical-admin,nonclinical-viewer",
@@ -314,7 +250,7 @@ export class OwnUatStack extends Stack {
       }),
     });
     const warmFn = new lambda.Function(this, "WarmFunction", {
-      functionName: "aster-stage1-octa-warm",
+      functionName: names.warmFunction,
       runtime: lambda.Runtime.NODEJS_24_X,
       architecture: lambda.Architecture.ARM_64,
       handler: "apps/api/dist/octa/platform/scheduled-entry.scheduledHandler",
@@ -323,9 +259,6 @@ export class OwnUatStack extends Stack {
       timeout: Duration.seconds(900),
       reservedConcurrentExecutions: 1,
       role: role("WarmRole"),
-      vpc,
-      vpcSubnets: { subnets: subnets.subnets },
-      securityGroups: [lambdaSg],
       environment: baseEnv,
       logGroup: new logs.LogGroup(this, "WarmLogs", {
         retention: logs.RetentionDays.ONE_MONTH,
@@ -349,8 +282,8 @@ export class OwnUatStack extends Stack {
       metricsEnabled: false,
     });
 
-    // ---- Warm schedule. The shared summary table is rebuilt at :45 UTC by the data
-    // account's own job, so this copy only reads: warm at :55, with a :20 fallback.
+    // ---- Warm schedule. The shared summary table is rebuilt at :45 UTC by the original's
+    // refresh job, so this copy only reads: warm at :55, with a :20 fallback.
     for (const [logical, minute] of [
       ["WarmAfterRefresh", "55"],
       ["WarmFallback", "20"],
@@ -371,6 +304,9 @@ export class OwnUatStack extends Stack {
     new CfnOutput(this, "SiteUrl", { value: appUrl });
     new CfnOutput(this, "AdmissionStoreArn", {
       value: admissionStore.keyValueStoreArn,
+    });
+    new CfnOutput(this, "DistributionId", {
+      value: distribution.distributionId,
     });
     new CfnOutput(this, "ApiFunctionName", { value: apiFn.functionName });
     new CfnOutput(this, "WarmFunctionName", { value: warmFn.functionName });

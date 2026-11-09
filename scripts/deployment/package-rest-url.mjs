@@ -19,6 +19,10 @@ const output = resolve(process.argv[2] ?? "");
 if (!process.argv[2] || output.startsWith(`${root}/`) || output === root)
   throw Error("Output directory must be outside source tree");
 const web = join(root, "apps/web/dist");
+// Windows: npm is npm.cmd, which Node only runs through a shell; Python is "python".
+const windows = process.platform === "win32";
+const shell = { shell: windows };
+const python = windows ? "python" : "python3";
 execFileSync(
   "npm",
   ["--workspace", "apps/web", "run", "build", "--", "--base=/uat/"],
@@ -26,6 +30,7 @@ execFileSync(
     cwd: root,
     env: { ...process.env, VITE_RUNTIME_PROFILE: "nonclinical" },
     stdio: "inherit",
+    ...shell,
   },
 );
 const manifest = {};
@@ -118,7 +123,7 @@ try {
       "--no-audit",
       "--no-fund",
     ],
-    { cwd: stage, stdio: "inherit" },
+    { cwd: stage, stdio: "inherit", ...shell },
   );
   for (const p of packages) {
     cpSync(join(root, p, "dist"), join(stage, p, "dist"), { recursive: true });
@@ -133,10 +138,10 @@ try {
   mkdirSync(output, { recursive: true });
   const zip = join(output, "aster-rest-uat.zip");
   execFileSync(
-    "python3",
+    python,
     [
       "-c",
-      `import pathlib,sys,zipfile\nroot=pathlib.Path(sys.argv[1]); out=pathlib.Path(sys.argv[2]); size=0\nwith zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:\n for p in sorted(root.rglob('*')):\n  if p.is_symlink(): continue\n  if p.is_file():\n   size+=p.stat().st_size\n   if size>250*1024*1024: raise ValueError('Lambda unzipped size limit')\n   info=zipfile.ZipInfo(str(p.relative_to(root)),(2020,1,1,0,0,0)); info.compress_type=zipfile.ZIP_DEFLATED\n   z.writestr(info,p.read_bytes())\n`,
+      `import pathlib,sys,zipfile\nroot=pathlib.Path(sys.argv[1]); out=pathlib.Path(sys.argv[2]); size=0\nwith zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:\n for p in sorted(root.rglob('*')):\n  if p.is_symlink(): continue\n  if p.is_file():\n   size+=p.stat().st_size\n   if size>250*1024*1024: raise ValueError('Lambda unzipped size limit')\n   info=zipfile.ZipInfo(p.relative_to(root).as_posix(),(2020,1,1,0,0,0)); info.compress_type=zipfile.ZIP_DEFLATED\n   z.writestr(info,p.read_bytes())\n`,
       stage,
       zip,
     ],

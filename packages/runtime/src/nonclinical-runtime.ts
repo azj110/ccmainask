@@ -1,5 +1,5 @@
 import { requestWait, requestSignal } from "./request-work.js";
-import { DEPLOY_ACCOUNT } from "./deploy-account.js";
+import { DEPLOY_ACCOUNT, DEPLOY_SUFFIX } from "./deploy-account.js";
 import { randomUUID } from "node:crypto";
 import {
   DynamoDBClient,
@@ -52,9 +52,9 @@ export const NONCLINICAL_TABLES = Object.freeze({
   config: "aster-stage1-nonclinical-config",
 });
 export const REST_NONCLINICAL_TABLES = Object.freeze({
-  auth: "aster-stage1-nonclinical-rest-auth",
-  governance: "aster-stage1-nonclinical-rest-governance",
-  config: "aster-stage1-nonclinical-rest-config",
+  auth: `aster-stage1-nonclinical-rest-auth${DEPLOY_SUFFIX}`,
+  governance: `aster-stage1-nonclinical-rest-governance${DEPLOY_SUFFIX}`,
+  config: `aster-stage1-nonclinical-rest-config${DEPLOY_SUFFIX}`,
 });
 const ACCOUNT = DEPLOY_ACCOUNT;
 const REGION = "ap-south-1";

@@ -1,60 +1,107 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { App } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { describe, expect, it } from "vitest";
-import { OwnUatStack, type OwnUatInputs } from "../src/stacks/own-uat-stack.js";
+import {
+  OwnUatStack,
+  ownUatNames,
+  type OwnUatInputs,
+} from "../src/stacks/own-uat-stack.js";
 
-const zip = join(mkdtempSync(join(tmpdir(), "own-uat-")), "a.zip");
-writeFileSync(zip, "PK");
 const base: OwnUatInputs = {
-  artifactZip: zip,
+  suffix: "ayush",
+  artifactBucket: "aster-own-uat-ayush-artifacts",
+  artifactKey: "releases/aster-rest-uat-abc.zip",
   artifactSha256: "a".repeat(64),
   admissionVersion: 2,
 };
-const env = { account: "111111111111", region: "ap-south-1" };
+const env = { account: "417675911859", region: "ap-south-1" };
 const synth = (inputs: OwnUatInputs = base) =>
   Template.fromStack(new OwnUatStack(new App(), "t", inputs, { env }));
 // Mirrors validateNonclinicalRuntimeEnv: these keys make the runtime refuse to start.
 const forbidden =
   /(?:REDSHIFT|SQS|CLINICAL|SOURCE|ACTION|EXPORT|PET|PATIENT|REPORT|OPP|CONVERSION)|^AUTH_SESSION_SECRET$|^AWS_ENDPOINT_URL(?:_|$)/;
+// The original UAT's names in the same account: this copy must never use one.
+const original = [
+  "aster-stage1-nonclinical-rest-auth",
+  "aster-stage1-nonclinical-rest-governance",
+  "aster-stage1-nonclinical-rest-config",
+  "aster-stage1-octa-figure-cache",
+  "aster-stage1-nonclinical-rest-api",
+  "aster-stage1-octa-warm",
+  "aster-stage1-nonclinical-rest-scheduled",
+  "aster-stage1-nonclinical-rest-uat",
+];
 
 describe("own UAT stack", () => {
-  it("runs the API the runtime accepts: own account, exact tables, stage uat", () => {
-    const t = synth();
-    const fns = t.findResources("AWS::Lambda::Function");
-    const api = Object.values(fns).find(
-      (f) =>
-        f.Properties.Handler ===
-        "apps/api/dist/nonclinical-rest-entry.restHandler",
-    );
-    const vars = api?.Properties.Environment.Variables;
-    expect(vars).toMatchObject({
-      AWS_ACCOUNT_ID: "111111111111",
-      ASTER_AUTH_TABLE_NAME: "aster-stage1-nonclinical-rest-auth",
-      ASTER_GOVERNANCE_TABLE_NAME: "aster-stage1-nonclinical-rest-governance",
-      ASTER_GOVERNANCE_CONFIG_TABLE_NAME:
-        "aster-stage1-nonclinical-rest-config",
-      ADMISSION_PARAMETER_VERSION: "2",
-      NODE_ENV: "production",
+  it("uses the names the runtime derives from ASTER_DEPLOY_SUFFIX", () => {
+    // Same strings as packages/runtime/test/deploy-suffix.test.ts.
+    expect(ownUatNames("ayush")).toMatchObject({
+      tables: {
+        auth: "aster-stage1-nonclinical-rest-auth-ayush",
+        governance: "aster-stage1-nonclinical-rest-governance-ayush",
+        config: "aster-stage1-nonclinical-rest-config-ayush",
+      },
+      parameterPath: "/aster/stage1/nonclinical/rest-ayush",
     });
-    for (const f of Object.values(fns))
-      expect(
-        Object.keys(f.Properties.Environment.Variables).filter((k) =>
-          forbidden.test(k),
-        ),
-      ).toEqual([]);
-    t.hasResourceProperties("AWS::ApiGateway::Stage", { StageName: "uat" });
+    const fns = synth().findResources("AWS::Lambda::Function");
+    for (const f of Object.values(fns)) {
+      const vars = f.Properties.Environment.Variables;
+      expect(vars).toMatchObject({
+        ASTER_DEPLOY_SUFFIX: "ayush",
+        AWS_ACCOUNT_ID: "417675911859",
+        ASTER_AUTH_TABLE_NAME: "aster-stage1-nonclinical-rest-auth-ayush",
+        ASTER_GOVERNANCE_CONFIG_TABLE_NAME:
+          "aster-stage1-nonclinical-rest-config-ayush",
+        ASTER_OCTA_FIGURE_CACHE_TABLE: "aster-stage1-octa-figure-cache-ayush",
+      });
+      expect(Object.keys(vars).filter((k) => forbidden.test(k))).toEqual([]);
+    }
   });
 
-  it("keeps costs low: no NAT, no provisioned concurrency, arm64", () => {
+  it("never names a resource like the original", () => {
     const t = synth();
-    t.resourceCountIs("AWS::EC2::NatGateway", 0);
+    const named = [
+      ...Object.values(t.findResources("AWS::DynamoDB::Table")).map(
+        (r) => r.Properties.TableName,
+      ),
+      ...Object.values(t.findResources("AWS::Lambda::Function")).map(
+        (r) => r.Properties.FunctionName,
+      ),
+      ...Object.values(t.findResources("AWS::ApiGateway::RestApi")).map(
+        (r) => r.Properties.Name,
+      ),
+    ];
+    expect(named).toHaveLength(7);
+    for (const name of named) {
+      expect(original).not.toContain(name);
+      expect(name).toMatch(/-ayush$/);
+    }
+  });
+
+  it("reads only its own parameters and the shared Redshift login", () => {
+    const t = synth();
+    const ssm = Object.values(t.findResources("AWS::IAM::Policy")).flatMap(
+      (p) =>
+        p.Properties.PolicyDocument.Statement.filter(
+          (s: { Action: unknown }) => s.Action === "ssm:GetParameter",
+        ).flatMap((s: { Resource: string[] }) => s.Resource),
+    );
+    expect(new Set(ssm)).toEqual(
+      new Set([
+        "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/rest-ayush/*",
+        "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/rest/redshift",
+      ]),
+    );
+  });
+
+  it("keeps costs low: no VPC, no provisioned concurrency, arm64, stage uat", () => {
+    const t = synth();
+    t.resourceCountIs("AWS::EC2::VPC", 0);
     t.resourceCountIs("AWS::Lambda::Alias", 0);
     t.allResourcesProperties("AWS::Lambda::Function", {
       Architectures: ["arm64"],
     });
+    t.hasResourceProperties("AWS::ApiGateway::Stage", { StageName: "uat" });
   });
 
   it("warms the figure cache on a schedule with the job the entry expects", () => {
@@ -67,30 +114,11 @@ describe("own UAT stack", () => {
         }),
       ]),
     });
-    t.hasResourceProperties("AWS::DynamoDB::Table", {
-      TableName: "aster-stage1-octa-figure-cache",
-      KeySchema: [{ AttributeName: "pk", KeyType: "HASH" }],
-    });
-  });
-
-  it("adds the Redshift endpoint only when access is configured", () => {
-    synth().resourceCountIs("AWS::Redshift::EndpointAccess", 0);
-    synth({
-      ...base,
-      redshift: { clusterIdentifier: "arete1", ownerAccount: "417675911859" },
-    }).hasResourceProperties("AWS::Redshift::EndpointAccess", {
-      ClusterIdentifier: "arete1",
-      ResourceOwner: "417675911859",
-    });
   });
 
   it("refuses bad inputs", () => {
+    expect(() => synth({ ...base, suffix: "" })).toThrow();
+    expect(() => synth({ ...base, suffix: "Ayush" })).toThrow();
     expect(() => synth({ ...base, artifactSha256: "x" })).toThrow();
-    expect(() =>
-      synth({
-        ...base,
-        redshift: { clusterIdentifier: "arete1", ownerAccount: "111111111111" },
-      }),
-    ).toThrow();
   });
 });
