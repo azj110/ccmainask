@@ -47,6 +47,33 @@ const route = (sql: string): Rows => {
         captured: 40,
       },
     ];
+  if (sql.includes(" inorganic,"))
+    return [
+      {
+        month: "2026-02",
+        advised: 8,
+        open_leads: 5,
+        done: 3,
+        attempted: 1,
+        never: 1,
+        converted: 2,
+        inorganic: 1,
+        done_window: 0,
+        converted_window: 0,
+      },
+      {
+        month: "2026-03",
+        advised: 10,
+        open_leads: 6,
+        done: 4,
+        attempted: 2,
+        never: 0,
+        converted: 4,
+        inorganic: 3,
+        done_window: 4,
+        converted_window: 4,
+      },
+    ];
   if (sql.includes("SUM(is_open)"))
     return [
       {
@@ -56,6 +83,7 @@ const route = (sql: string): Rows => {
         won: 5,
         lost: 2,
         pipeline: 4,
+        pipeline_window: 3,
       },
     ];
   if (sql.includes(" on_page,"))
@@ -128,6 +156,11 @@ const loader = (fail?: (sql: string) => boolean) => {
 
 // Columns the sections may read, from redshift_catalog.json (checked 2026-07-30).
 const CATALOG: Record<string, string[]> = {
+  // care.call_center_data, from information_schema.columns on 2026-11-09 (relay job cc-1-columns).
+  call_center_data:
+    "uhid location department doctor admissiontype assigned date disposition activity_date lead_disposition call_disposition last_activity_date".split(
+      " ",
+    ),
   opd_captured_ultimate:
     "cons_date department doctor uhid admissiontype admission ctscan lab mri petct pharmacy followupdate assigned location challenge lead_lost_reason estimate note estimatevalue last_activity_date servicename estimate_payors rank_in_concat name".split(
       " ",
@@ -250,17 +283,66 @@ describe("pipeline", () => {
 });
 
 describe("SLM, Reports and Advised", () => {
-  it("builds the SLM report; call coverage is not invented", async () => {
+  it("builds the SLM report with the window's own pipeline beside today's", async () => {
     const { load } = loader();
     const r = await load("slm", filter);
     const s = (r.patch.db as { slm: Record<string, unknown> }).slm;
     expect(s.report).toEqual([
-      ["Synthetic SLM", 80, 10, 5, 50, 2, 20, 4, 40, null],
+      ["Synthetic SLM", 80, 10, 5, 50, 2, 20, 4, 40, null, 3],
     ]);
     expect(s).toMatchObject({
-      reportTotal: { advised: 10, won: 5, wonPct: 50, pipe: 4, pipePct: 40 },
+      reportTotal: {
+        advised: 10,
+        won: 5,
+        wonPct: 50,
+        pipe: 4,
+        pipePct: 40,
+        pipeWindow: 3,
+      },
     });
-    expect(s).not.toHaveProperty("callCoverage");
+    expect(r.available).toEqual(
+      expect.arrayContaining(["slmReport", "slmCallCoverage", "slmConverted"]),
+    );
+  });
+  it("fills call coverage and the organic split by month from the call-centre feed", async () => {
+    const { source, load } = loader();
+    const r = await load("slm", filter);
+    const s = (r.patch.db as { slm: Record<string, unknown> }).slm as {
+      callCoverage: Record<string, (number | null)[] | string[]>;
+      converted: Record<string, unknown>;
+    };
+    // 13 months ending at the window's month; months with no advised lead stay null, never 0.
+    expect(s.callCoverage.labels).toHaveLength(13);
+    expect(s.callCoverage.labels[12]).toBe("Mar 26");
+    expect(s.callCoverage.done.slice(11)).toEqual([3, 4]);
+    expect(s.callCoverage.done[10]).toBeNull();
+    expect(s.callCoverage.donePct[12]).toBe(40);
+    expect(s.callCoverage.notAttempted.slice(11)).toEqual([1, 0]);
+    expect(s.callCoverage.attemptedNC.slice(11)).toEqual([1, 2]);
+    expect(s.converted.inorganic.slice(11)).toEqual([1, 3]);
+    expect(s.converted.organic.slice(11)).toEqual([1, 1]);
+    expect(s.converted.fuPerConv).toBe(1);
+    const sql = source.mock.calls
+      .map((c) => c[0] as string)
+      .find((q) => q.includes(" inorganic,"))!;
+    expect(sql).toContain("care.call_center_data");
+    expect(sql).toContain("'Rescheduled Call'");
+    expect(sql).toContain("'Wrong Number'");
+  });
+  it("blanks only call coverage and the organic split when the call-centre read fails", async () => {
+    const source = vi.fn(async (sql: string) => {
+      if (sql.includes(" inorganic,")) throw new Error("Synthetic failure");
+      return route(sql);
+    });
+    const r = await createSectionLoader(source)("slm", filter);
+    expect(r.status).toBe("partial");
+    expect(r.unavailable).toEqual({
+      slmCallCoverage: "Not available",
+      slmConverted: "Not available",
+    });
+    expect(
+      (r.patch.db as { slm: Record<string, unknown> }).slm,
+    ).not.toHaveProperty("callCoverage");
   });
   it("builds the Flash report with last month's window for LMTD", async () => {
     const { source, load } = loader();
@@ -411,6 +493,8 @@ it("reads only columns named in the Redshift catalog snapshot", () => {
     expect(CATALOG.opd_captured_ultimate).toContain(column);
     expect(code).toContain(column);
   }
-  // Blocked sources must not appear at all.
-  expect(code).not.toMatch(/care\.opp\b|call_center|care\.flash_report/i);
+  // Blocked sources must not appear at all. call_center_data was mapped from the SLM PBIP on 2026-11-09.
+  expect(code).not.toMatch(/care\.opp\b|care\.flash_report/i);
+  for (const column of ["uhid", "doctor", "date", "disposition"])
+    expect(CATALOG.call_center_data).toContain(column);
 });

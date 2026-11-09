@@ -3770,6 +3770,7 @@ function slmView() {
         total(list, 7),
         pctOf(total(list, 7), total(list, 4)),
         null,
+        total(list, 8),
       ];
     }),
     reportDetail: rows,
@@ -3782,6 +3783,7 @@ function slmView() {
       lostPct: tiles.lostPct,
       pipe: tiles.pipe,
       pipePct: tiles.pipePct,
+      pipeWindow: tiles.pipeWindow,
       rxCap: null,
     },
   };
@@ -3897,7 +3899,7 @@ function renderSlm() {
   </tbody></table></div>
 
   <div class="eyebrow"><h2>Detailed SLM Conversion Report</h2></div>
-  <div class="tbl-wrap"><table id="tbl-slm-rep"><thead><tr><th>SLM</th><th>Total OPD Captured</th><th>Advised From Captured</th><th>Won</th><th>Won (%)</th><th>Lost</th><th>Lost (%)</th><th>Pipeline (as on today)</th><th>Pipeline (%) (as on today)</th><th>Prescription capture (%)</th><th>Advised to IP (%)</th></tr></thead><tbody></tbody></table></div>
+  <div class="tbl-wrap"><table id="tbl-slm-rep"><thead><tr><th>SLM</th><th>Total OPD Captured</th><th>Advised From Captured</th><th>Won</th><th>Won (%)</th><th>Lost</th><th>Lost (%)</th><th>Pipeline (as on today)</th><th>Pipeline (%) (as on today)</th><th>Pipeline (in window) <span class="info" tabindex="0" data-tip="Advised leads of the selected window still open: neither converted nor lost. The Power BI SLM report counts pipeline this way.">i</span></th><th>Prescription capture (%)</th><th>Advised to IP (%)</th></tr></thead><tbody></tbody></table></div>
 `;
   fillSlmReport();
 }
@@ -3927,7 +3929,9 @@ function slmDrillRows(s, name) {
       octaPctText(round1(pctOf(sum(6), sum(4)))) +
       "</td><td>" +
       fmtIN(sum(7)) +
-      "</td><td>Not available</td><td>Not available</td><td>" +
+      "</td><td>Not available</td><td>" +
+      fmtIN(sum(8)) +
+      "</td><td>Not available</td><td>" +
       octaPctText(round1(pctOf(sum(5), sum(4)))) +
       "</td>"
     );
@@ -3995,17 +3999,17 @@ function fillSlmReport() {
   tb.innerHTML =
     s.report
       .map((r) => {
-        const [n, cap, adv, won, wonp, lost, lostp, pipe, pipep, rx] = r;
+        const [n, cap, adv, won, wonp, lost, lostp, pipe, pipep, rx, pipew] = r;
         const open = !!SLM_OPEN.slms[n];
         const canOpen = (s.reportDetail || []).some((x) => x[0] === n);
-        let html = `<tr><td>${canOpen ? `<button class="expand-btn" onclick="toggleSlmLevel('slms','${octaText(octaArg(n))}')" aria-label="Expand drill">${open ? "−" : "+"}</button>` : ""}<b>${octaText(n)}</b></td><td>${fmtIN(cap)}</td><td>${fmtIN(adv)}</td><td>${fmtIN(won)}</td><td>${octaPercent(wonp, 2)}</td><td>${fmtIN(lost)}</td><td>${lostp == null ? "Not available" : octaFixed(lostp, 2) + "%"}</td><td>${fmtIN(pipe)}</td><td>${octaPctText(pipep)}</td><td>${octaPctText(rx)}</td><td>${wonp == null ? "Not available" : octaFixed(wonp, 2) + "%"}</td></tr>`;
+        let html = `<tr><td>${canOpen ? `<button class="expand-btn" onclick="toggleSlmLevel('slms','${octaText(octaArg(n))}')" aria-label="Expand drill">${open ? "−" : "+"}</button>` : ""}<b>${octaText(n)}</b></td><td>${fmtIN(cap)}</td><td>${fmtIN(adv)}</td><td>${fmtIN(won)}</td><td>${octaPercent(wonp, 2)}</td><td>${fmtIN(lost)}</td><td>${lostp == null ? "Not available" : octaFixed(lostp, 2) + "%"}</td><td>${fmtIN(pipe)}</td><td>${octaPctText(pipep)}</td><td>${fmtIN(pipew)}</td><td>${octaPctText(rx)}</td><td>${wonp == null ? "Not available" : octaFixed(wonp, 2) + "%"}</td></tr>`;
         if (canOpen && open) html += slmDrillRows(s, n);
         return html;
       })
       .join("") +
     (s.filtered
       ? ""
-      : `<tr class="total-row"><td>Total</td><td>${fmtIN(s.reportTotal.captured)}</td><td>${fmtIN(s.reportTotal.advised)}</td><td>${fmtIN(s.reportTotal.won)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td><td>${fmtIN(s.reportTotal.lost)}</td><td>${octaPctText(s.reportTotal.lostPct)}</td><td>${fmtIN(s.reportTotal.pipe)}</td><td>${octaPctText(s.reportTotal.pipePct)}</td><td>${octaPctText(s.reportTotal.rxCap)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td></tr>`);
+      : `<tr class="total-row"><td>Total</td><td>${fmtIN(s.reportTotal.captured)}</td><td>${fmtIN(s.reportTotal.advised)}</td><td>${fmtIN(s.reportTotal.won)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td><td>${fmtIN(s.reportTotal.lost)}</td><td>${octaPctText(s.reportTotal.lostPct)}</td><td>${fmtIN(s.reportTotal.pipe)}</td><td>${octaPctText(s.reportTotal.pipePct)}</td><td>${fmtIN(s.reportTotal.pipeWindow)}</td><td>${octaPctText(s.reportTotal.rxCap)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td></tr>`);
 }
 /* ---------------- MODALS ---------------- */
 const tableHTML = (heads, rows) =>

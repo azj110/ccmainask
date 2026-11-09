@@ -1026,7 +1026,22 @@ describe("#10 #11 list and section reads", () => {
       'c.admission=1 AND c."admission converted"=1',
     );
   });
-  it.each(["billed", "recon", "neverCalled", "calls", "converted", "opp"])(
+  it("reads the SLM lists from the leads joined to their call-centre records", async () => {
+    const never = await read("neverCalled");
+    expect(never.sql).toContain("care.call_center_data");
+    expect(never.sql).toContain(
+      "COALESCE(c.call_done,0)=0 AND COALESCE(c.call_tried,0)=0",
+    );
+    const calls = await read("calls");
+    expect(calls.sql).toContain("(c.call_done=1 OR c.call_tried=1)");
+    expect(calls.sql).toContain("'Follow-up completed'");
+    const converted = await read("converted");
+    expect(converted.sql).toContain(
+      'c.admission=1 AND c."admission converted"=1',
+    );
+    expect(converted.sql).toContain("'Inorganic'");
+  });
+  it.each(["billed", "recon", "opp"])(
     "opens %s as an honest unavailable list with no source read",
     async (kind) => {
       const { result, sql } = await read(kind);

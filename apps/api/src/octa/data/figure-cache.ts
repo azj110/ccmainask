@@ -189,7 +189,7 @@ export async function publishStamp(
 }
 
 /** The feeds' own dates and row counts near the present: a load that replaces today's rows moves them. */
-export const FEED_STAMP_SQL = `SELECT 'op' feed,TO_CHAR(MAX(date),'YYYY-MM-DD') last_day,COUNT(*) n FROM care.opvisit WHERE date>=current_date-3 UNION ALL SELECT 'admission',TO_CHAR(MAX(admissiondate),'YYYY-MM-DD'),COUNT(*) FROM care.admission_report WHERE admissiondate>=current_date-3 UNION ALL SELECT 'billing',TO_CHAR(MAX("invoice date"),'YYYY-MM-DD'),COUNT(*) FROM care.master WHERE "invoice date">=current_date-40 ORDER BY 1`;
+export const FEED_STAMP_SQL = `SELECT 'op' feed,TO_CHAR(MAX(date),'YYYY-MM-DD') last_day,COUNT(*) n FROM care.opvisit WHERE date>=current_date-3 UNION ALL SELECT 'admission',TO_CHAR(MAX(admissiondate),'YYYY-MM-DD'),COUNT(*) FROM care.admission_report WHERE admissiondate>=current_date-3 UNION ALL SELECT 'billing',TO_CHAR(MAX("invoice date"),'YYYY-MM-DD'),COUNT(*) FROM care.master WHERE "invoice date">=current_date-40 UNION ALL SELECT 'calls',TO_CHAR(MAX(date::date),'YYYY-MM-DD'),COUNT(*) FROM care.call_center_data WHERE date::date>=current_date-3 ORDER BY 1`;
 
 /**
  * Summary refresh time, feed freshness and the source's date (pipeline ages count from current_date).

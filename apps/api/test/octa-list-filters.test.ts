@@ -587,9 +587,12 @@ describe("lists waiting on a source mapping", () => {
     status: "c.call_status",
   };
   it("stay unavailable, read nothing, until their entry is set", async () => {
-    expect(Object.values(LIST_SOURCES).every((s) => s === null)).toBe(true);
+    // The three SLM lists got their entries from the SLM PBIP on 2026-11-09; recon still waits.
+    expect(LIST_SOURCES.recon).toBeNull();
+    for (const kind of ["neverCalled", "calls", "converted"])
+      expect(LIST_SOURCES[kind]?.relation).toContain("care.call_center_data");
     const source = vi.fn<Source>(async () => []);
-    for (const kind of ["recon", "neverCalled", "calls", "converted"]) {
+    for (const kind of ["recon"]) {
       expect(
         (await createDrillLoader(source)(base, kind, 1, 10, true)).status,
       ).toBe("unavailable");

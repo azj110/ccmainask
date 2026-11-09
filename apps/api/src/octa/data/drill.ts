@@ -102,11 +102,43 @@ export type ListSource = {
  * Download, Email and the file's columns all work from this entry. Null keeps the list honestly
  * unavailable. Never point an entry at a guess.
  */
+/**
+ * SLM lists, from the SLM PBIP (opd_captured Lead Status2, Latest Disposition and Inorganic Leads
+ * Converted) and the owner's decisions of 2026-11-09. A lead's calls are the care.call_center_data
+ * rows on the same UHID, doctor and consult date. call_done: a "Call Completed" disposition among
+ * them. call_tried: a call that did not complete (DNP, DND, Wrong Number, Rescheduled Call), which
+ * counts as attempted. Neither: never attempted. The calls are summed once per lead key, so the
+ * list stays one scan of the leads plus one of the call records.
+ */
+const LEAD_DOCTOR_KEY = (column: string) =>
+  `LOWER(REGEXP_REPLACE(TRIM(${column}),' +',' '))`;
+const CALLS_BY_LEAD = `SELECT uhid,${LEAD_DOCTOR_KEY("doctor")} k,date::date d,MAX(CASE WHEN disposition='Call Completed' THEN 1 ELSE 0 END) call_done,MAX(CASE WHEN disposition IN ('DNP','DND','Wrong Number','Rescheduled Call') THEN 1 ELSE 0 END) call_tried,MAX(LEFT(activity_date,19)) call_last FROM care.call_center_data GROUP BY 1,2,3`;
+const LEADS_WITH_CALLS = `(SELECT c0.*,cc.call_done,cc.call_tried,cc.call_last FROM care.opd_captured_ultimate c0 LEFT JOIN (${CALLS_BY_LEAD}) cc ON cc.uhid=c0.uhid AND cc.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cc.d=c0.cons_date::date) c`;
+const OPEN_ADVISED =
+  'c.admission=1 AND c."admission converted"=0 AND COALESCE(c."admission lost",0)<>1';
+const CALL_STATUS =
+  "CASE WHEN c.call_done=1 THEN 'Follow-up completed' WHEN c.call_tried=1 THEN 'Attempted, not completed' ELSE 'Not attempted' END";
+const CONVERSION_TYPE =
+  "CASE WHEN c.call_done=1 THEN 'Inorganic' ELSE 'Organic' END";
 export const LIST_SOURCES: Record<string, ListSource | null> = {
   recon: null,
-  neverCalled: null,
-  calls: null,
-  converted: null,
+  neverCalled: {
+    relation: LEADS_WITH_CALLS,
+    population: `${OPEN_ADVISED} AND COALESCE(c.call_done,0)=0 AND COALESCE(c.call_tried,0)=0`,
+    extra: {},
+  },
+  calls: {
+    relation: LEADS_WITH_CALLS,
+    population: `${OPEN_ADVISED} AND (c.call_done=1 OR c.call_tried=1)`,
+    extra: { callStatus: CALL_STATUS },
+    status: CALL_STATUS,
+  },
+  converted: {
+    relation: LEADS_WITH_CALLS,
+    population: 'c.admission=1 AND c."admission converted"=1',
+    extra: { conversionType: CONVERSION_TYPE },
+    status: CONVERSION_TYPE,
+  },
 };
 
 export type ListSummary = {

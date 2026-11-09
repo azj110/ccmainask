@@ -45,10 +45,9 @@ describe("OCTA patient drill", () => {
     db.connect.mockReset().mockResolvedValue(undefined);
     db.query.mockReset().mockResolvedValue({ rows: [] });
     db.end.mockReset().mockResolvedValue(undefined);
-    for (const kind of ["recon", "neverCalled", "calls", "converted"])
-      expect((await loadDrill(filter, kind, 1, 10, false)).status).toBe(
-        "unavailable",
-      );
+    expect((await loadDrill(filter, "recon", 1, 10, false)).status).toBe(
+      "unavailable",
+    );
     expect(
       (await loadDrill({ ...filter, payor: "CTI" }, "recon", 1, 10, false))
         .status,
@@ -320,10 +319,10 @@ describe("OCTA patient drill", () => {
     expect(new Set(binds).size).toBe(params.length);
     expect(Math.max(...binds)).toBe(params.length);
   });
-  it("fails closed for unverified reconciliation and SLM semantics without querying", async () => {
+  it("fails closed for unverified reconciliation without querying", async () => {
     const source = vi.fn(async () => []);
     const load = createDrillLoader(source);
-    for (const kind of ["recon", "neverCalled", "calls", "converted"]) {
+    for (const kind of ["recon"]) {
       expect(await load(filter, kind, 1, 50, false)).toMatchObject({
         rows: [],
         page: 1,

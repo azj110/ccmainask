@@ -25,8 +25,8 @@ import type { AggregateSource, DataFilter } from "./engine.js";
  * - EMR share: captured rows whose "captured by" is null (:1106)
  * - Estimate given: estimate is not blank ('Estimate Status', :767)
  * - Department and doctor labels: doc physical bi_doc and department_bi (doc.tmdl:127-130)
- * Not implemented, no validated source: recon episodes, SLM call coverage and
- * organic/inorganic conversions, OPP, LINAC. Those stay in meta.unavailable.
+ * Not implemented, no validated source: recon episodes, OPP, LINAC. Those stay in
+ * meta.unavailable. SLM call coverage and organic/inorganic read care.call_center_data (2026-11-09).
  */
 export const SECTION_PAGES = [
   "compliance",
@@ -259,7 +259,57 @@ function slmSql(filter: DataFilter) {
     // department and doctor so the page filters and each row's expansion read the same counts.
     sql: `${ctes},
  l AS (SELECT *,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} THEN 1 ELSE 0 END is_open FROM leads)
- SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 THEN 1 ELSE 0 END) pipeline_window FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+
+/**
+ * A lead's call-centre record: the rows of care.call_center_data on the same UHID, doctor and
+ * consult date (the SLM PBIP's Lead Status2). Completed means at least one "Call Completed"
+ * disposition. Attempted means a call that did not complete: DNP, DND, Wrong Number or a
+ * rescheduled call (owner decision 2026-11-09: these count as attempted, so completed, attempted
+ * and never attempted add up to the open advised leads). Never attempted means no such row, or only
+ * rows with a blank disposition.
+ */
+const CALL_DONE = "disposition='Call Completed'";
+const CALL_TRIED =
+  "disposition IN ('DNP','DND','Wrong Number','Rescheduled Call')";
+const docKeyOf = (column: string) =>
+  `LOWER(REGEXP_REPLACE(TRIM(${column}),' +',' '))`;
+/** The 13 months ending at a date, as YYYY-MM keys and the labels the payload's monthly tables use. */
+export const monthKeysFor = (date: string) =>
+  Array.from({ length: 13 }, (_, i) => {
+    const at = new Date(
+      Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 13 + i, 1),
+    );
+    return {
+      key: at.toISOString().slice(0, 7),
+      label: new Intl.DateTimeFormat("en-GB", {
+        month: "short",
+        year: "2-digit",
+        timeZone: "UTC",
+      }).format(at),
+    };
+  });
+/**
+ * Call coverage and the organic/inorganic split by consult month, the 13 months ending at the
+ * window's last day, plus the window's own completed follow-ups and conversions. Unit-wide, as the
+ * page's other monthly tables are. Inorganic (PBIP: Inorganic Leads Converted) is a converted lead
+ * whose SLM completed a call; organic is the rest of the converted.
+ */
+function callCoverageSql(filter: DataFilter) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  const since = `DATEADD(month,-12,DATE_TRUNC('month',${t}::date))`;
+  const open = "COALESCE(l.conv,0)=0 AND COALESCE(l.lost,0)<>1";
+  return {
+    values,
+    sql: `${ctes},
+ l AS (SELECT DATE_TRUNC('month',cons_date::date)::date m,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,uhid,${docKeyOf("doctor")} k,cons_date::date d,"admission converted" conv,"admission lost" lost FROM leads WHERE admission=1 AND cons_date::date>=${since} AND cons_date::date<=${t}::date),
+ c AS (SELECT uhid,${docKeyOf("doctor")} k,date::date d,MAX(CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END) done,MAX(CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END) tried FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date GROUP BY 1,2,3)
+ SELECT TO_CHAR(l.m,'YYYY-MM') month,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
   };
 }
 
@@ -493,7 +543,7 @@ export function createSectionLoader(source: AggregateSource) {
         "pipelineEstimates",
         "pipelineChallenges",
       ],
-      slm: ["slmReport"],
+      slm: ["slmReport", "slmCallCoverage", "slmConverted"],
       reports: ["reportsFlash"],
       command: ["focus", "diagCompliance", "pipelineCaseMix"],
     };
@@ -962,6 +1012,55 @@ export function createSectionLoader(source: AggregateSource) {
       const rows = await read(slmSql(filter));
       if (!rows) return blocked(tables.slm, FAILED);
       available.push("slmReport");
+      // The call-centre feed is its own statement: a failure there blanks only its two tables.
+      const coverage = await read(callCoverageSql(filter));
+      let calls: Record<string, unknown> = {};
+      if (coverage) {
+        available.push("slmCallCoverage", "slmConverted");
+        const months = monthKeysFor(filter.to);
+        const byMonth = new Map(coverage.map((r) => [text(r, "month"), r]));
+        // A month with no advised lead has no row, and shows as unavailable rather than 0.
+        const series = (key: string) =>
+          months.map(({ key: m }) => {
+            const row = byMonth.get(m);
+            return row ? num(row, key) : null;
+          });
+        const share = (key: string) =>
+          months.map(({ key: m }) => {
+            const row = byMonth.get(m);
+            return row ? pct(num(row, key), num(row, "advised")) : null;
+          });
+        const labels = months.map((m) => m.label);
+        const doneWindow = sum(coverage, "done_window");
+        const convertedWindow = sum(coverage, "converted_window");
+        calls = {
+          callCoverage: {
+            labels,
+            done: series("done"),
+            donePct: share("done"),
+            notAttempted: series("never"),
+            naPct: share("never"),
+            attemptedNC: series("attempted"),
+          },
+          converted: {
+            labels,
+            inorganic: series("inorganic"),
+            organic: months.map(({ key: m }) => {
+              const row = byMonth.get(m);
+              const all = row ? num(row, "converted") : null;
+              const inorganic = row ? num(row, "inorganic") : null;
+              return all === null || inorganic === null
+                ? null
+                : all - inorganic;
+            }),
+            // PBIP Follow Up Done %: completed follow-ups over the window's conversions.
+            fuPerConv:
+              doneWindow === null || !convertedWindow
+                ? null
+                : Math.round((doneWindow / convertedWindow) * 100) / 100,
+          },
+        };
+      } else unavailable.slmCallCoverage = unavailable.slmConverted = FAILED;
       if (cardFilter) {
         const kept = rows.filter((r) => matches(r, cardFilter));
         const captured = total(kept, "captured");
@@ -984,6 +1083,8 @@ export function createSectionLoader(source: AggregateSource) {
           // Today's open leads over the window's advised, as v21 shows it; the heading says as on today.
           pipePct: round1(pct(total(kept, "pipeline"), advised)),
           pipeVal: open.pipelineValueL,
+          // Owner decision 2026-11-09: the window's own open leads too, as the SLM PBIP counts them.
+          pipeWindow: total(kept, "pipeline_window"),
         };
       }
       const slmTotal = (key: string) => sum(rows, key);
@@ -1001,6 +1102,7 @@ export function createSectionLoader(source: AggregateSource) {
               sum(group, "pipeline"),
               pct(sum(group, "pipeline"), sum(group, "advised")),
               null,
+              sum(group, "pipeline_window"),
             ]),
             // The rows the page filters narrow and each SLM row expands to.
             reportDetail: rows.map((r) => [
@@ -1012,6 +1114,7 @@ export function createSectionLoader(source: AggregateSource) {
               num(r, "won"),
               num(r, "lost"),
               num(r, "pipeline"),
+              num(r, "pipeline_window"),
             ]),
             reportTotal: {
               captured: slmTotal("captured"),
@@ -1022,8 +1125,10 @@ export function createSectionLoader(source: AggregateSource) {
               lostPct: pct(slmTotal("lost"), slmTotal("advised")),
               pipe: slmTotal("pipeline"),
               pipePct: pct(slmTotal("pipeline"), slmTotal("advised")),
+              pipeWindow: slmTotal("pipeline_window"),
               rxCap: null,
             },
+            ...calls,
           },
         },
       });
