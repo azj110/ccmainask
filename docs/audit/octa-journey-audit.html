@@ -1,0 +1,289 @@
+<title>OCTA Journey Audit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a ward-round chart. Summary strip, role tabs with one flow each, then the gap register. */
+:root{
+  --bg:#f5f7f7; --panel:#ffffff; --ink:#14232a; --muted:#5b6b72; --line:#d6dfe1;
+  --accent:#0f6e74; --accent-soft:#e2f0f0;
+  --high:#b42318; --high-soft:#fde8e6; --med:#a15c07; --med-soft:#fdf1df; --low:#3e5a66; --low-soft:#e7eef1; --ok:#1f7a4d; --ok-soft:#e3f3ea;
+  --f-display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0e1619; --panel:#152126; --ink:#e3ecee; --muted:#93a6ad; --line:#26363c;
+  --accent:#5fc2c4; --accent-soft:#163236;
+  --high:#ff8a7a; --high-soft:#3a1c19; --med:#f0b25a; --med-soft:#33260f; --low:#9fbac5; --low-soft:#1c2a30; --ok:#6dd39c; --ok-soft:#14301f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1619; --panel:#152126; --ink:#e3ecee; --muted:#93a6ad; --line:#26363c;
+  --accent:#5fc2c4; --accent-soft:#163236;
+  --high:#ff8a7a; --high-soft:#3a1c19; --med:#f0b25a; --med-soft:#33260f; --low:#9fbac5; --low-soft:#1c2a30; --ok:#6dd39c; --ok-soft:#14301f; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.55;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 48px}
+.wrap{max-width:1120px;margin:0 auto;display:grid;gap:28px}
+h1,h2,h3{font-family:var(--f-display);font-weight:600;text-wrap:balance;margin:0;letter-spacing:.005em}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.1}
+h2{font-size:22px}
+h3{font-size:17px}
+p{margin:0;max-width:72ch}
+.eyebrow{font-family:var(--f-mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.lede{color:var(--muted)}
+header{display:grid;gap:10px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 18px;font-family:var(--f-mono);font-size:12.5px;color:var(--muted)}
+.strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:grid;gap:2px}
+.stat b{font-family:var(--f-display);font-size:30px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+.stat span{font-size:13px;color:var(--muted)}
+.stat.h b{color:var(--high)} .stat.m b{color:var(--med)} .stat.l b{color:var(--low)} .stat.o b{color:var(--ok)}
+section{display:grid;gap:14px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px}
+.tabs button{font:500 14px var(--f-body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+.tabs button:focus-visible,.filters button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.role{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px;display:grid;gap:14px}
+.role-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;align-items:baseline}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-family:var(--f-mono);font-size:12px;padding:2px 8px;border-radius:4px;background:var(--accent-soft);color:var(--ink)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px 20px;font-size:14px}
+.facts div{display:grid;gap:1px} .facts dt{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em} .facts dd{margin:0}
+.diagram{overflow-x:auto;border:1px dashed var(--line);border-radius:6px;padding:12px;background:var(--bg)}
+.diagram pre{margin:0;min-width:640px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.filters span{font-size:13px;color:var(--muted);margin-right:4px}
+.filters button{font:500 13px var(--f-body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:5px 10px;cursor:pointer}
+.filters button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.gaps{display:grid;gap:10px}
+.gap{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--low);border-radius:6px;padding:12px 14px;display:grid;gap:6px;min-width:0}
+.gap.H{border-left-color:var(--high)} .gap.M{border-left-color:var(--med)}
+.gap-top{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.sev{font-family:var(--f-mono);font-size:11.5px;font-weight:500;padding:1px 7px;border-radius:3px;letter-spacing:.04em}
+.sev.H{background:var(--high-soft);color:var(--high)} .sev.M{background:var(--med-soft);color:var(--med)} .sev.L{background:var(--low-soft);color:var(--low)}
+.src{font-family:var(--f-mono);font-size:11.5px;padding:1px 7px;border-radius:3px;border:1px solid var(--line);color:var(--muted)}
+.src.live{border-color:var(--ok);color:var(--ok)}
+.gap h3{font-family:var(--f-body);font-weight:600;font-size:15px}
+.gap p{font-size:14px;color:var(--muted)}
+.gap code,.mono{font-family:var(--f-mono);font-size:12.5px;overflow-wrap:anywhere}
+.who{font-size:12.5px;color:var(--muted)}
+.ok-list{display:grid;gap:6px;padding:0;margin:0;list-style:none}
+.ok-list li{display:grid;grid-template-columns:18px 1fr;gap:8px;font-size:14px}
+.ok-list li::before{content:"✓";color:var(--ok);font-weight:600}
+.note{font-size:13.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+@media (prefers-reduced-motion: reduce){*{transition:none!important}}
+</style>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow">CARE Hospitals · OCTA Command Center · UAT</div>
+  <h1>OCTA Journey Audit</h1>
+  <p class="lede">Every role's path through the app: where each user lands, how they move between pages and pop-ups, how they get back, and where they get stuck. Four audit agents read the code, one per role group. Then the riskiest findings were reproduced on the live UAT by switching a test login through each role.</p>
+  <div class="meta"><span>Site: d3frcy90nzobbf.cloudfront.net/uat</span><span>Release ea2352d + -ayush</span><span>Audited 10 Nov 2026</span><span>12 roles · 5 navigation groups</span></div>
+</header>
+
+<div class="strip" id="strip">
+  <div class="stat h"><b id="n-H">0</b><span>High: user stuck or work lost</span></div>
+  <div class="stat m"><b id="n-M">0</b><span>Medium: wrong or missing path</span></div>
+  <div class="stat l"><b id="n-L">0</b><span>Low: rough edge</span></div>
+  <div class="stat o"><b id="n-live">0</b><span>Reproduced on the live site</span></div>
+</div>
+
+<section aria-labelledby="flows-h">
+  <h2 id="flows-h">Journeys by role</h2>
+  <div class="legend">
+    <span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>Screen</span>
+    <span><i style="background:var(--high-soft);border:1px solid var(--high)"></i>Dead end or broken link</span>
+    <span><i style="background:var(--med-soft);border:1px solid var(--med)"></i>Path that loses place or fails</span>
+    <span>Dotted arrow: way back</span>
+  </div>
+  <nav class="tabs" id="roleTabs" aria-label="Jump to role"></nav>
+  <div id="rolePanel" style="display:grid;gap:16px"></div>
+</section>
+
+<section aria-labelledby="gaps-h">
+  <h2 id="gaps-h">Gap register</h2>
+  <div class="filters" id="filters">
+    <span>Show</span>
+    <button data-f="all" aria-pressed="true">All</button>
+    <button data-f="H" aria-pressed="false">High</button>
+    <button data-f="M" aria-pressed="false">Medium</button>
+    <button data-f="L" aria-pressed="false">Low</button>
+    <button data-f="live" aria-pressed="false">Seen live</button>
+  </div>
+  <div class="gaps" id="gapList"></div>
+</section>
+
+<section aria-labelledby="ok-h">
+  <h2 id="ok-h">Checked and working</h2>
+  <ul class="ok-list">
+    <li>Pages a role may not open are refused by the server, not just hidden. Live: CXO and unit head got 403 on Settings; coordinator got 403 on Command Center; doctor got 403 on Compliance.</li>
+    <li>Unit scope holds. Live: a Hitech-only unit head received only Hitech City data, and asking for Banjara directly returned 403.</li>
+    <li>Forbidden tabs are hidden once the app has loaded. Live: coordinator saw no Command Center or Settings tab; doctor and leadership see no tab row.</li>
+    <li>Doctor accounts stay on their own page. No link leaves it, and download and email are hidden and refused by the server.</li>
+    <li>Inside the app, "← Back to …", breadcrumbs and the browser Back button step back through pages and restore filters. Pop-ups close with ✕, Esc, a click outside, or browser Back.</li>
+  </ul>
+  <p class="note">Method: code tracing by four read-only agents (admin; leadership; operational staff; doctor, sign-in and no-access), then live checks on the -ayush UAT. Live role checks switched one test login's role in the -ayush settings table and restored it to admin afterwards. Items marked "Code" were found in code and not yet reproduced.</p>
+</section>
+</div>
+
+<script>
+const ROLES = [
+ { id:"admin", name:"Admin", roles:["admin"], landing:"Settings", nav:"Tab row, all 8 pages",
+   scope:"All units · Settings · export & email",
+   flow:`flowchart LR
+  L[Sign in] --> SET[Settings landing]
+  SET -->|tab row| CC[Command Center]
+  SET -->|tab row| P[Compliance · Conversion · Advised · Pipeline · SLM · Reports]
+  SET --> SEC[Users · Targets · Emails · Owners · Change log]
+  SEC --> ED[Edit staff pop-up]
+  SEC --> APPR[Save & approve targets]:::warn
+  CC -->|KPI tile| P
+  CC -->|doctor name| DOC[Doctor page]
+  P -->|row / tile| DR[Patient list pop-up]
+  DR --> EM[Email / download]
+  DOC -->|filter change| DOC0[Empty 'Enter a doctor name']:::warn
+  P -. Back / breadcrumb .-> CC
+  DR -. close / Esc .-> P
+  ED -. close .-> SEC
+  classDef warn fill:#fdf1df,stroke:#a15c07,color:#14232a` },
+ { id:"lead", name:"Leadership", roles:["cxo","cluster-head","unit-head"], landing:"Group / Cluster / Unit Command Center", nav:"No tab row: drills, Back, user menu",
+   scope:"CXO all units · cluster head own cluster · unit head own units",
+   flow:`flowchart LR
+  L[Sign in] --> G[CXO: Group CC]
+  L --> C[Cluster head: Cluster CC]
+  L --> U[Unit head: Unit CC]
+  G -->|unit row| U
+  C -->|unit row| U
+  U -->|KPI tile| S[Compliance · Conversion · Advised]
+  U -->|Pipeline → / SLM → / Reports →| PS[Pipeline · SLM · Reports]
+  G -. no route .-> PS
+  G -->|Email priority, All units| EF[Compose fails: choose one unit]:::warn
+  TK[Page ticks remove Command Center] --> ST[Stuck on one page]:::bad
+  S -. Back / breadcrumb .-> U
+  U -. Back .-> G
+  classDef warn fill:#fdf1df,stroke:#a15c07,color:#14232a
+  classDef bad fill:#fde8e6,stroke:#b42318,color:#14232a` },
+ { id:"ops", name:"Operational staff", roles:["ops-head","opd-manager","slm-head","finance","slm","coordinator","unit-user"], landing:"Compliance", nav:"Tab row of 6 pages",
+   scope:"Own units only · no Command Center · no Settings",
+   flow:`flowchart LR
+  L[Sign in] --> CMP[Compliance landing]
+  CMP -->|tab row| P[Conversion · Advised · Pipeline · SLM · Reports]
+  CMP -->|department / coordinator| DR[Patient list pop-up]
+  P -->|lead row| LD[Lead detail]
+  LD --> ACT[Assign · send to Ops Head · email]
+  ACT --> SMTP[Email not set up: says 'Retry']:::warn
+  P -->|doctor name| DOC[Doctor page]
+  P -->|diagnosis button| FB[Page not in ticks: 'not authorized']:::warn
+  MU[Several units] --> AU[Locked to All units: compose and drills fail]:::bad
+  CMP -. hint 'set in Settings' .-> NOSET[Settings: not allowed]:::warn
+  DR -. close .-> CMP
+  P -. Back .-> CMP
+  classDef warn fill:#fdf1df,stroke:#a15c07,color:#14232a
+  classDef bad fill:#fde8e6,stroke:#b42318,color:#14232a` },
+ { id:"doctor", name:"Doctor", roles:["doctor"], landing:"Doctor page", nav:"None: single page",
+   scope:"Own patients · no export or email",
+   flow:`flowchart LR
+  L[Sign in] --> BOOT[Loading: all 8 tabs visible and dead]:::bad
+  BOOT --> DOC[Doctor page]
+  DOC -->|View open cases / missed prescriptions| DR[Patient list pop-up]
+  DR -. close / Back .-> DOC
+  DOC -->|name not matched| HINT['Open the doctor from a page table': no such table]:::warn
+  DOC --> UM[User menu] --> OUT[Log out]
+  classDef warn fill:#fdf1df,stroke:#a15c07,color:#14232a
+  classDef bad fill:#fde8e6,stroke:#b42318,color:#14232a` },
+ { id:"access", name:"Sign-in & no access", roles:["everyone","role none / disabled"], landing:"Sign-in, then role landing", nav:"Sign-in, session, recovery",
+   scope:"Shared by every user",
+   flow:`flowchart LR
+  A[Open /uat] --> SI[Sign in]
+  SI -->|401| SI
+  SI -->|423 locked / 503| MSG['Data unavailable. Retry.']:::warn
+  SI --> ME{Access assigned?}
+  ME -->|yes| LAND[Role landing]
+  ME -->|no| NA[No OCTA access: 22 dead controls, no Log out]:::bad
+  LAND -->|idle 30 min, any 401| EXP[Sign in again]
+  EXP --> LAND2[Back at landing: page, filters, drafts lost]:::warn
+  SI -. no link .-> PW[Forgot / change password: none]:::bad
+  classDef warn fill:#fdf1df,stroke:#a15c07,color:#14232a
+  classDef bad fill:#fde8e6,stroke:#b42318,color:#14232a` }
+];
+
+const GAPS = [
+ {s:"H",live:true,t:"No-access screen is a dead end",d:"A disabled user, or one with no units, sees the full tab bar and filters but every control throws an error. Live: 22 of 22 controls broken, no Log out, no Retry, no 'who to contact'. The only way out is clearing cookies or waiting for the 30-minute timeout.",w:"runtime.js:3184, 3223, 3226 · v21.html:49-184",r:"No access, disabled users"},
+ {s:"H",live:true,t:"Controls are dead while the app loads",d:"Tabs, filters and the date picker are shown before octa-app.js loads (about 10 s live), and clicking them logs 'navTo is not defined'. Live: a doctor briefly saw all 8 tabs including Settings.",w:"body.html:30-150 · runtime.js:3189",r:"All roles"},
+ {s:"H",live:true,t:"Page ticks can strand a user on one page",d:"If an admin unticks Command Center for a leader, the user lands on the first allowed page with no tab row and no links. Live: a CXO allowed Compliance and Pipeline landed on Compliance and had no way to reach Pipeline.",w:"platform-routes.ts:140-145 · runtime.js:3213",r:"CXO, cluster head, unit head"},
+ {s:"H",live:false,t:"Session expiry throws away work",d:"Idle timeout is 30 minutes with no warning or keep-alive. On expiry, open pop-ups and email drafts are removed, and signing in again reloads to the landing page, losing the page, filters and drill.",w:"nonclinical-runtime.ts:304 · runtime.js:111-118, 294",r:"All roles"},
+ {s:"H",live:false,t:"Users with several units are locked to 'All units'",d:"The Unit filter is hidden for unit-level users. With two or more units, department drills, page-level compose and saving a report all fail with 'Choose one authorized unit', and there is no control to pick one. Only list pop-ups have their own unit picker.",w:"octa-app.js:10800-10806, 10985-10990, 11100 · runtime.js:325-330, 1136, 2155, 2447",r:"Unit head and operational users with more than one unit"},
+ {s:"H",live:false,t:"Page ticks that leave nothing allowed show a blank 'Command Center'",d:"If an operational user is ticked only for pages their role can't have, the server returns no pages and landing 'no-access'. Boot still continues, so the user sees an empty page titled Command Center with 'This page is not authorized' and no way out (unverified live).",w:"platform-routes.ts:144-147 · runtime.js:3183, 2889 · body.html:21",r:"Operational staff"},
+ {s:"M",live:false,t:"Email failure says 'Retry' when retrying can't work",d:"With email not set up, the server answers 503 email_transport_unavailable. The draft editor shows 'Not sent: Data unavailable (503). Retry.' and re-enables Send; free compose says the status is unknown although the server reported a definite failure. Rate limits get the same text.",w:"platform-routes.ts:1345-1355, 1292 · runtime.js:2264-2270, 2620-2622",r:"Admin, leadership, operational"},
+ {s:"M",live:false,t:"Suggested-action buttons link to pages the user may not have",d:"Diagnosis buttons such as 'Compliance funnel' and 'SLM performance' are not filtered by the user's pages, so a user ticked without them gets only 'This page is not authorized'. Other links (Pipeline →, doctor names) are filtered.",w:"octa-app.js:9719, 9754, 9892, 10344",r:"Operational staff, leadership"},
+ {s:"M",live:false,t:"Error banners never clear",d:"Errors such as 'not authorized' or 'Choose one authorized unit' stay at the top across tab changes and closed pop-ups until the next data reload.",w:"runtime.js:650, 2408, 3224",r:"All roles"},
+ {s:"M",live:false,t:"Doctor link inside Work-now opens behind the pop-up",d:"Clicking a doctor in the Work-now pop-up opens the Doctor page behind the overlay, so the click seems to do nothing; the first Back only closes the pop-up (rendering unverified).",w:"octa-app.js:4823, 276-279",r:"Operational staff, admin"},
+ {s:"L",live:false,t:"'Review emails →' with nothing ticked does nothing",d:"No message appears; the list pop-up in the same flow says 'Select at least one lead'.",w:"octa-app.js:4877 · runtime.js:1377-1380",r:"Operational staff"},
+ {s:"L",live:false,t:"Email button disappears on SLM-filtered lists without a reason",d:"When a list is narrowed to one SLM, Email is hidden and Download stays, with no explanation.",w:"runtime.js:1370-1374",r:"Operational staff (SLM, SLM head)"},
+ {s:"M",live:false,t:"No password reset or change",d:"Neither sign-in form has 'Forgot password', there is no self-service change, and the user-update API has no password field, so even an admin cannot reset one.",w:"runtime.js:257-280 · platform-routes.ts:358-363",r:"All users"},
+ {s:"M",live:true,t:"First admin can only be created by hand",d:"/auth/activate has no screen and the token lasts 15 minutes. On this UAT it was done with a script run from a terminal.",w:"nonclinical-app.ts:344-376 · nonclinical-activation.ts:43",r:"First admin"},
+ {s:"M",live:false,t:"Sign-in errors don't say what happened",d:"A locked account (423) or server error (503) shows 'Data unavailable (…). Retry.' and a WAF block shows 'Not authorized for this action', with no wait time or contact.",w:"runtime.js:296-297, 103-107 · nonclinical-app.ts:397-408",r:"All users"},
+ {s:"M",live:false,t:"No addressable pages",d:"There is no URL or hash routing. A reload, a re-login or a shared link always opens the landing page, and browser Back on the landing page leaves the app.",w:"octa-app.js:11469-11480",r:"All roles"},
+ {s:"M",live:false,t:"Doctor page forgets the selected doctor",d:"Changing date, period, payor or base re-renders the page without the doctor's name, dropping the user onto the empty 'Enter a doctor name' prompt. Back does the same.",w:"octa-app.js:244-259, 11172 · runtime.js:2894",r:"Admin, leadership, operational"},
+ {s:"M",live:false,t:"No direct way into the Doctor page",d:"The Doctor page is allowed for every role but has no tab. It opens only from a doctor-name link, and no tab is highlighted while it is open.",w:"body.html:31-68 · platform-routes.ts:139",r:"Admin, leadership, operational"},
+ {s:"M",live:false,t:"Email and save fail at Group and Cluster level",d:"'✉ Email' on Group priorities drops the unit and calls compose with none, which fails under 'All units'. Reports hides the unit filter, so CXOs and cluster heads cannot save a report.",w:"octa-app.js:5677, 8761 · runtime.js:2863",r:"CXO, cluster head"},
+ {s:"M",live:false,t:"Pipeline and SLM are not reachable from Group or Cluster",d:"'Pipeline →' and 'SLM Performance →' exist only on the unit Command Center, so CXOs and cluster heads must drill into one unit first. This may be intended.",w:"octa-app.js:835, 1016-1033",r:"CXO, cluster head"},
+ {s:"M",live:false,t:"'Save & approve targets' has no confirm and no success message",d:"An approval action saves immediately. Its success note #thr-applied is never shown, and errors appear only in the top notice, away from the form.",w:"octa-app.js:7769, 7859-7872",r:"Admin"},
+ {s:"M",live:false,t:"Automatic emails switch on without a confirm",d:"One Save starts sending to every configured recipient.",w:"octa-app.js:7170, 7189",r:"Admin"},
+ {s:"M",live:false,t:"New users default to the admin role",d:"Add user preselects 'admin', shows raw role keys, and allows only one unit while Edit allows several.",w:"octa-app.js:7063, 7121",r:"Admin"},
+ {s:"M",live:false,t:"Settings saves fail quietly and jump to the top",d:"Several saves have no error handling next to the form, and saving re-renders Settings and scrolls to the top, so the '✓ Saved' note is off-screen and unsaved edits in other sections are lost.",w:"octa-app.js:7189, 7224, 7236, 567",r:"Admin"},
+ {s:"L",live:true,t:"Doctor page sends doctors to a page they don't have",d:"When the name doesn't match, the doctor page says to 'open the doctor from a page table'. Doctors have no page tables.",w:"runtime.js:1845-1855",r:"Doctor"},
+ {s:"L",live:false,t:"Empty states point to Settings",d:"Messages such as 'targets have not been saved in Settings' and 'Add one in Settings' are shown to roles that cannot open Settings.",w:"octa-app.js:1999, 2002, 5961, 4754",r:"Leadership, operational"},
+ {s:"L",live:false,t:"Bare edge errors before the app loads",d:"A missing admission header shows raw {\"error\":\"unauthorized\"}. The WAF limits 100 requests per 5 minutes per IP, so a shared hospital NAT could block a whole team (unverified).",w:"nonclinical-rest.ts:152-159 · rest-url-stack.ts:259-274",r:"All users"},
+ {s:"L",live:false,t:"Disabling an account has no confirm",d:"The Disabled checkbox in Edit staff saves straight away.",w:"runtime.js:3467",r:"Admin"},
+ {s:"L",live:false,t:"Whole-page 'Not available' gives no reason",d:"Slm, Advised and Reports can be replaced with 'Not available for this selection.' with no reason and no Retry.",w:"octa-app.js:536-542",r:"All roles"},
+ {s:"L",live:false,t:"Tab clicks during a reload are ignored silently",d:"While data reloads, clicking a tab does nothing and shows nothing.",w:"octa-app.js:521",r:"All roles"},
+ {s:"L",live:false,t:"Two sessions drift apart",d:"Logging out in the OCTA tab leaves the React shell tab looking signed in until its next request.",w:"secure-app.tsx:1078",r:"All users"},
+ {s:"L",live:false,t:"Cluster switch updates only part of the screen",d:"Switching cluster changes the content but not the title, tabs or Back button.",w:"octa-app.js:8711-8719",r:"Admin, cluster head"}
+];
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function renderRoles(){
+  $("#rolePanel").innerHTML = ROLES.map(r => {
+    const gaps = GAPS.filter(g => matchRole(g, r));
+    return `<article class="role" id="role-${r.id}">
+    <div class="role-head"><h3>${esc(r.name)}</h3><div class="chips">${r.roles.map(x=>`<span class="chip">${esc(x)}</span>`).join("")}</div></div>
+    <dl class="facts"><div><dt>Lands on</dt><dd>${esc(r.landing)}</dd></div><div><dt>Moves by</dt><dd>${esc(r.nav)}</dd></div><div><dt>Sees</dt><dd>${esc(r.scope)}</dd></div><div><dt>Gaps affecting this role</dt><dd>${gaps.length} (${gaps.filter(g=>g.s==="H").length} high)</dd></div></dl>
+    <div class="diagram"><pre class="mermaid">${esc(r.flow)}</pre></div>
+  </article>`; }).join("");
+}
+// Draw diagrams: the viewer renders mermaid natively; if nothing is drawn shortly, load mermaid and draw.
+function ensureDiagrams(){
+  setTimeout(() => {
+    if (document.querySelector("#rolePanel svg")) return;
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/mermaid/10.9.1/mermaid.min.js";
+    s.onload = () => { try { mermaid.initialize({ startOnLoad:false, securityLevel:"strict", theme: matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.dataset.theme!=="light" ? "dark" : "default" }); mermaid.run({ nodes: document.querySelectorAll("#rolePanel .mermaid") }); } catch(e){} };
+    document.head.appendChild(s);
+  }, 1500);
+}
+function matchRole(g, r){
+  const w = g.r.toLowerCase();
+  if (w.includes("all")) return true;
+  const map = {admin:["admin"],lead:["leadership","cxo","cluster head","unit head"],ops:["operational"],doctor:["doctor"],access:["no access","first admin","disabled","all users"]};
+  return map[r.id].some(k => w.includes(k));
+}
+ROLES.forEach(r=>{ const b=document.createElement("button"); b.textContent=r.name; b.onclick=()=>document.getElementById("role-"+r.id).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"}); $("#roleTabs").appendChild(b); });
+
+let filter = "all";
+function renderGaps(){
+  const order = {H:0,M:1,L:2};
+  const list = GAPS.filter(g => filter==="all" || (filter==="live" ? g.live : g.s===filter)).sort((a,b)=>order[a.s]-order[b.s] || (b.live-a.live));
+  const label = {H:"HIGH",M:"MEDIUM",L:"LOW"};
+  $("#gapList").innerHTML = list.map(g => `<article class="gap ${g.s}">
+    <div class="gap-top"><span class="sev ${g.s}">${label[g.s]}</span><span class="src ${g.live?"live":""}">${g.live?"Seen live":"Code"}</span><span class="who">${esc(g.r)}</span></div>
+    <h3>${esc(g.t)}</h3><p>${esc(g.d)}</p><code>${esc(g.w)}</code></article>`).join("");
+}
+$("#filters").addEventListener("click", e => { const b=e.target.closest("button[data-f]"); if(!b) return; filter=b.dataset.f; [...$("#filters").querySelectorAll("button")].forEach(x=>x.setAttribute("aria-pressed", String(x===b))); renderGaps(); });
+["H","M","L"].forEach(s => $("#n-"+s).textContent = GAPS.filter(g=>g.s===s).length);
+$("#n-live").textContent = GAPS.filter(g=>g.live).length;
+renderGaps(); renderRoles(); ensureDiagrams();
+</script>
