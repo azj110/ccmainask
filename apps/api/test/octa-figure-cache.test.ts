@@ -31,6 +31,7 @@ import {
   warmTiming,
 } from "../src/octa/data/figure-warm.js";
 import {
+  lastListLeadsSlot,
   LIST_LEADS_EXISTS_SQL,
   LIST_LEADS_PROCEDURE_SQL,
   LIST_LEADS_REFRESH_SQL,
@@ -1298,9 +1299,25 @@ describe("the warmer", () => {
     ]);
   });
 
-  it("rebuilds the lists' table only when its procedure exists and the copy is an hour old", async () => {
+  it("knows the lists' five daily rebuild times in India time", () => {
+    const at = (iso: string) => lastListLeadsSlot(new Date(iso)).toISOString();
+    // 19:30 IST: the 6 pm rebuild (12:30 UTC) is the latest.
+    expect(at("2026-11-11T14:00:00Z")).toBe("2026-11-11T12:30:00.000Z");
+    // Exactly 9 am IST counts as 9 am.
+    expect(at("2026-11-11T03:30:00Z")).toBe("2026-11-11T03:30:00.000Z");
+    // 8:59 am IST: still last night's 9 pm.
+    expect(at("2026-11-11T03:29:00Z")).toBe("2026-11-10T15:30:00.000Z");
+    // 1 am IST, on the UTC day before: last night's 9 pm.
+    expect(at("2026-11-10T19:30:00Z")).toBe("2026-11-10T15:30:00.000Z");
+  });
+
+  it("rebuilds the lists' table on schedule, and a warm-up only catches up on a missed time", async () => {
+    // 19:30 IST: the latest rebuild time was 6 pm IST (12:30 UTC).
     const now = new Date("2026-11-11T14:00:00Z");
-    const run = async (rows: Record<string, unknown[]>) => {
+    const run = async (
+      rows: Record<string, unknown[]>,
+      options?: { force?: boolean },
+    ) => {
       const sent: string[] = [];
       const real = h.query;
       h.query = async (sql) => {
@@ -1308,7 +1325,7 @@ describe("the warmer", () => {
         return (rows[sql] ?? []) as Record<string, unknown>[];
       };
       try {
-        return { outcome: await refreshListLeads(now), sent };
+        return { outcome: await refreshListLeads(now, options), sent };
       } finally {
         h.query = real;
       }
@@ -1318,21 +1335,52 @@ describe("the warmer", () => {
       [LIST_LEADS_EXISTS_SQL]: [{ present: 1 }],
     };
     expect((await run({})).outcome).toBe("absent");
+    expect((await run({}, { force: true })).outcome).toBe("absent");
+    // Built after 6 pm: nothing to catch up.
     const fresh = await run({
       ...there,
-      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T13:20:00Z" }],
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:31:00Z" }],
     });
     expect(fresh.outcome).toBe("fresh");
     expect(fresh.sent).not.toContain(LIST_LEADS_REFRESH_SQL);
-    const old = await run({
+    // Built at 3 pm and the 6 pm rebuild missed: catch up.
+    const missed = await run({
       ...there,
-      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:55:00Z" }],
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T09:31:00Z" }],
     });
-    expect(old.outcome).toBe("refreshed");
-    expect(old.sent.at(-1)).toBe(LIST_LEADS_REFRESH_SQL);
+    expect(missed.outcome).toBe("refreshed");
+    expect(missed.sent.at(-1)).toBe(LIST_LEADS_REFRESH_SQL);
+    // The schedule rebuilds whatever the copy's age.
+    const scheduled = await run(
+      {
+        ...there,
+        [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T13:59:00Z" }],
+      },
+      { force: true },
+    );
+    expect(scheduled.outcome).toBe("refreshed");
     // Procedure there but no table yet: build it.
     const first = await run({ [LIST_LEADS_PROCEDURE_SQL]: [{ present: 1 }] });
     expect(first.outcome).toBe("refreshed");
+  });
+
+  it("the list-leads job rebuilds the lists' table and nothing else", async () => {
+    const sent: string[] = [];
+    const real = h.query;
+    h.query = async (sql) => {
+      sent.push(sql);
+      return sql === LIST_LEADS_PROCEDURE_SQL ? [{ present: 1 }] : [];
+    };
+    try {
+      const result = (await entry()(
+        { octaScheduled: true, job: "list-leads" },
+        { getRemainingTimeInMillis: () => 880_000 },
+      )) as { job?: string; outcome?: string };
+      expect(result).toEqual({ job: "list-leads", outcome: "refreshed" });
+      expect(sent).toEqual([LIST_LEADS_PROCEDURE_SQL, LIST_LEADS_REFRESH_SQL]);
+    } finally {
+      h.query = real;
+    }
   });
 
   it("the Lambda entry dispatches on job and runs today's work otherwise", async () => {

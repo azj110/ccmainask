@@ -25,7 +25,7 @@ import {
 import { lateRequests } from "./late.js";
 import {
   LIST_LEADS_EXISTS_SQL,
-  LIST_LEADS_MAX_AGE_MS,
+  lastListLeadsSlot,
   LIST_LEADS_PROCEDURE_SQL,
   LIST_LEADS_REFRESH_SQL,
   LIST_LEADS_SQL,
@@ -357,23 +357,25 @@ export function feedAgeLine(feeds: FeedRow[], now = new Date()): string {
   });
 }
 /**
- * Keeps the patient lists' own table about an hour fresh (owner decision 2026-11-11: the warm-up
- * refreshes it, not a Redshift schedule). Only when its procedure exists, and only when the copy is
- * missing or older than LIST_LEADS_MAX_AGE_MS. The procedure builds a new table and swaps it in by
- * rename, so a list reads the old copy until then. A failure is logged and never stops the warm-up.
+ * Rebuilds the patient lists' own table (owner decisions 2026-11-11): the app's schedule calls this
+ * with force at 9 am, noon, 3 pm, 6 pm and 9 pm IST, and each warm-up calls it without, which only
+ * rebuilds a copy that is missing or older than the latest of those times (a missed or failed run).
+ * Only when its procedure exists. The procedure builds a new table and swaps it in by rename, so a
+ * list reads the old copy until then. A failure is logged and never stops the warm-up.
  */
 export async function refreshListLeads(
   now: Date,
+  { force = false }: { force?: boolean } = {},
 ): Promise<"refreshed" | "fresh" | "absent" | "failed"> {
   const started = Date.now();
   try {
     const outcome = await warmSource.connect(
       async (query) => {
         if (!(await query(LIST_LEADS_PROCEDURE_SQL, []))[0]) return "absent";
-        if ((await query(LIST_LEADS_EXISTS_SQL, []))[0]) {
+        if (!force && (await query(LIST_LEADS_EXISTS_SQL, []))[0]) {
           const at = (await query(LIST_LEADS_SQL, []))[0]?.refreshed_at;
-          const age = at ? now.getTime() - Date.parse(String(at)) : Infinity;
-          if (age < LIST_LEADS_MAX_AGE_MS) return "fresh";
+          const built = at ? Date.parse(String(at)) : NaN;
+          if (built >= lastListLeadsSlot(now).getTime()) return "fresh";
         }
         await query(LIST_LEADS_REFRESH_SQL, []);
         return "refreshed";
@@ -384,6 +386,7 @@ export async function refreshListLeads(
       console.log(
         JSON.stringify({
           event: "octa_list_leads_refreshed",
+          scheduled: force,
           ms: Date.now() - started,
         }),
       );

@@ -40,8 +40,27 @@ export const LIST_LEADS_SQL = `SELECT TO_CHAR(MAX(refreshed_at),'YYYY-MM-DD"T"HH
 /** The procedure that rebuilds LIST_LEADS (docs/sql/octa-list-leads.sql): present, or nothing to run. */
 export const LIST_LEADS_PROCEDURE_SQL = `SELECT 1 present FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='care' AND p.proname='refresh_octa_list_leads'`;
 export const LIST_LEADS_REFRESH_SQL = "CALL care.refresh_octa_list_leads()";
-/** Rebuilt when older than this: the warm-up runs at :20 and :55, so about hourly. */
-export const LIST_LEADS_MAX_AGE_MS = 55 * 60 * 1000;
+/**
+ * When the lists' table is rebuilt, in India time (owner decision 2026-11-11): 9 am, noon, 3 pm, 6 pm
+ * and 9 pm. A schedule calls the rebuild at each; the warm-up only catches up on a missed one.
+ */
+export const LIST_LEADS_HOURS_IST = [9, 12, 15, 18, 21] as const;
+const IST_OFFSET_MS = 330 * 60 * 1000;
+/** The latest rebuild time at or before now: a copy older than this is due. */
+export function lastListLeadsSlot(now: Date): Date {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  const midnight = Date.UTC(
+    ist.getUTCFullYear(),
+    ist.getUTCMonth(),
+    ist.getUTCDate(),
+  );
+  // Today's times, then yesterday's last, as UTC instants.
+  const slots = [
+    ...LIST_LEADS_HOURS_IST.map((h) => midnight + h * 3_600_000),
+    midnight - 86_400_000 + LIST_LEADS_HOURS_IST.at(-1)! * 3_600_000,
+  ].map((t) => t - IST_OFFSET_MS);
+  return new Date(Math.max(...slots.filter((t) => t <= now.getTime())));
+}
 export const LIST_SOURCE_READY_SQL = `SELECT COUNT(*) present FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='captured_leads_summary' AND a.attnum>0 AND NOT a.attisdropped AND a.attname IN (${LIST_COLUMNS.map((c) => `'${c}'`).join(",")})`;
 
 const iso = (value: unknown): string | null => {

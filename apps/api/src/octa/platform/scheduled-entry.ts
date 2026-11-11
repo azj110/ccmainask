@@ -23,11 +23,20 @@ export function createScheduledEntry(env: NodeJS.ProcessEnv) {
       remaining === undefined
         ? Infinity
         : Date.now() + Math.max(0, remaining - FINALIZE_MARGIN_MS),
-      async () =>
-        (event as { job?: unknown }).job === "warm"
-          ? // Loaded here so the reports' cold start and code path do not change.
-            (await import("../data/figure-warm.js")).runWarm()
-          : handleScheduledEvent(event, context),
+      async () => {
+        const job = (event as { job?: unknown }).job;
+        // Loaded here so the reports' cold start and code path do not change.
+        if (job === "warm")
+          return (await import("../data/figure-warm.js")).runWarm();
+        // The patient lists' table, at its five daily times (9, 12, 15, 18, 21 IST).
+        if (job === "list-leads") {
+          const outcome = await (
+            await import("../data/figure-warm.js")
+          ).refreshListLeads(new Date(), { force: true });
+          return { job, outcome };
+        }
+        return handleScheduledEvent(event, context);
+      },
     );
   };
 }

@@ -106,11 +106,22 @@ describe("own UAT stack", () => {
 
   it("warms the figure cache on a schedule with the job the entry expects", () => {
     const t = synth();
-    t.resourceCountIs("AWS::Events::Rule", 2);
+    t.resourceCountIs("AWS::Events::Rule", 3);
     t.hasResourceProperties("AWS::Events::Rule", {
       Targets: Match.arrayWith([
         Match.objectLike({
           Input: JSON.stringify({ octaScheduled: true, job: "warm" }),
+        }),
+      ]),
+    });
+  });
+
+  it("rebuilds the lists' table at 9, 12, 3, 6 and 9 IST", () => {
+    synth().hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(30 3,6,9,12,15 * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({ octaScheduled: true, job: "list-leads" }),
         }),
       ]),
     });

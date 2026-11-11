@@ -283,8 +283,9 @@ export class OwnUatStack extends Stack {
     });
 
     // ---- Warm schedule. The shared summary table is rebuilt at :45 UTC by the original's
-    // refresh job, so this copy only reads it: warm at :55, with a :20 fallback. The warm-up also
-    // rebuilds the patient lists' own table, care.octa_list_leads, when it is over 55 minutes old.
+    // refresh job, so this copy only reads it: warm at :55, with a :20 fallback. A warm-up also
+    // rebuilds the patient lists' own table, care.octa_list_leads, if its last scheduled rebuild
+    // (below) was missed.
     for (const [logical, minute] of [
       ["WarmAfterRefresh", "55"],
       ["WarmFallback", "20"],
@@ -301,6 +302,19 @@ export class OwnUatStack extends Stack {
           }),
         ],
       });
+    // The patient lists' table at 9 am, noon, 3 pm, 6 pm and 9 pm IST (UTC+5:30): 03:30 to 15:30 UTC.
+    new events.Rule(this, "ListLeadsRefresh", {
+      schedule: events.Schedule.cron({ minute: "30", hour: "3,6,9,12,15" }),
+      targets: [
+        new targets.LambdaFunction(warmFn, {
+          event: events.RuleTargetInput.fromObject({
+            octaScheduled: true,
+            job: "list-leads",
+          }),
+          retryAttempts: 0,
+        }),
+      ],
+    });
 
     new CfnOutput(this, "SiteUrl", { value: appUrl });
     new CfnOutput(this, "AdmissionStoreArn", {
