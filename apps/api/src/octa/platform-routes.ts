@@ -30,6 +30,7 @@ import express from "express";
 import { z } from "zod";
 import type { OctaContext, OctaPrincipal } from "./context.js";
 import { CLUSTERS, UNITS, UNIT_BY_KEY } from "./units.js";
+import { SLM_OWN_PAGES } from "./data/projection.js";
 import {
   deps,
   escapeHtml,
@@ -76,6 +77,13 @@ export type OctaProfile = {
   admin: boolean;
   /** Doctor persona: own doctor name only. */
   doctorName?: string;
+  /** SLM persona: the opd_captured.assigned name whose leads this user may see. */
+  slmName?: string;
+  /**
+   * SLM persona: the admin's slmAccess setting. Off (default): own-lead pages only. On: also the
+   * unit-wide Compliance, Conversion, Reports and Doctor pages; lists and SLM tables stay own-lead.
+   */
+  slmUnitTotals?: boolean;
   /** Per-page restrictions; consumers must enforce these as well as unit/doctor scope. */
   pages?: string[];
 };
@@ -123,8 +131,26 @@ export async function octaProfile(
     exportAndEmail: u.role !== "doctor",
     admin: u.role === "admin" && principal.scope.admin,
     ...(u.role === "doctor" ? { doctorName: u.doctorName } : {}),
+    ...(u.role === "slm"
+      ? {
+          ...(u.slmName ? { slmName: u.slmName } : {}),
+          slmUnitTotals: await slmUnitTotalsOn(),
+        }
+      : {}),
   };
 }
+
+/** Admin setting slmAccess.unitTotals; a missing or malformed value is off (own leads only). */
+export const slmUnitTotalsOn = async (): Promise<boolean> => {
+  const item = await deps.db.get(
+    deps.tables.config,
+    "OCTA#SETTING#slmAccess",
+    "CURRENT",
+  );
+  return (
+    (item?.value as { unitTotals?: unknown } | undefined)?.unitTotals === true
+  );
+};
 
 /** PRD "Navigation by role"; per-user ticks only narrow. */
 function navigation(profile: OctaProfile, ticks?: string[]) {
@@ -138,7 +164,9 @@ function navigation(profile: OctaProfile, ticks?: string[]) {
           ? ["settings", ["command-center", ...CORE, "doctor", "settings"]]
           : LEADERSHIP.includes(r)
             ? ["command-center", ["command-center", ...CORE, "doctor"]]
-            : ["compliance", [...CORE, "doctor"]];
+            : r === "slm" && !profile.slmUnitTotals
+              ? ["slm", SLM_OWN_PAGES]
+              : ["compliance", [...CORE, "doctor"]];
   const allowed = ticks ? pages.filter((p) => ticks.includes(p)) : pages;
   return {
     landing: allowed.includes(landing as string)
@@ -192,6 +220,7 @@ const SETTING_KEYS = [
   "slmRouting",
   "automaticEmails",
   "typedEmailDomains",
+  "slmAccess",
 ] as const;
 const PER_USER = new Set(["octaConvViews"]);
 const PREVIEW_READ_RESERVE_MS = 3000;
@@ -253,6 +282,7 @@ const settingValue: Record<string, z.ZodType> = {
   ),
   slmRouting: slmRoutingSchema,
   automaticEmails: z.object({ enabled: z.boolean() }).strict(),
+  slmAccess: z.object({ unitTotals: z.boolean() }).strict(),
   typedEmailDomains: z
     .object({
       domains: z

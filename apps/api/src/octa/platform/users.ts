@@ -40,6 +40,11 @@ export const OctaUserSchema = z
     unitKeys: z.array(unitKey).max(UNITS.length).optional(),
     clusterKey: clusterKey.optional(),
     doctorName: z.string().trim().min(1).max(128).optional(),
+    /**
+     * SLM persona: the name leads carry in opd_captured.assigned. An SLM without one sees no data
+     * (the data lane fails closed), so an existing account keeps signing in until an admin sets it.
+     */
+    slmName: z.string().trim().min(1).max(128).optional(),
     /** Per-page ticks: may only narrow the role default (PRD). Absent = role default. */
     pages: z
       .array(

@@ -15,6 +15,9 @@ import {
   LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
   lostReasonGroup,
+  MAPPED_DOCTORS,
+  mappedLeadJoin,
+  mappedVisitJoin,
   payorIs,
   UNIT_LABEL_BLOCKER,
   unitLabelState,
@@ -56,6 +59,11 @@ export type DataFilter = {
   payor: "All" | "CTI" | "Non-CTI";
   casemix: "All" | "Medical" | "Surgical";
   base: "op" | "advised";
+  /**
+   * An SLM's own leads: opd_captured.assigned, case-insensitive. Set only by the data route from the
+   * signed-in SLM's profile, never from the query string. Visits and admissions have no SLM.
+   */
+  slmScope?: string;
 };
 export type AggregateSource = (
   sql: string,
@@ -484,6 +492,9 @@ class StatementContext {
         : doctor
           ? `c.doctor=${doctor}`
           : "",
+      this.filter.slmScope
+        ? `LOWER(TRIM(c.assigned))=LOWER(TRIM(${this.bind(this.filter.slmScope)}::varchar))`
+        : "",
       mix === "Medical" ? "c.admissiontype='MM'" : "",
       mix === "Surgical" ? "c.admissiontype IN ('Surgery','DC')" : "",
       !withPayor || this.filter.payor === "All" ? "" : this.payor(LEAD_PAYOR),
@@ -525,8 +536,9 @@ function visitsSql(filter: DataFilter, periods: Period[]): Statement {
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}
  ${HEADLINE_SPECIALTY},
- v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN ${doctor.where} AND ${ctx.payor("o.comptype")} THEN 1 ELSE 0 END in_cohort FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
- a AS (SELECT unit_key,period_id,COUNT(CASE WHEN in_cohort=1 AND own=1 THEN registrationno END) billed,COUNT(CASE WHEN in_cohort=1 THEN registrationno END) conversion_billed,SUM(in_cohort) headline_op_rows,COUNT(CASE WHEN in_cohort=1 AND eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN in_cohort=1 AND registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown,SUM(own) op_feed_rows FROM v GROUP BY unit_key,period_id)
+ ${MAPPED_DOCTORS},
+ v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN mv.k IS NOT NULL THEN 1 ELSE 0 END doc_mapped,CASE WHEN ${doctor.where} AND ${ctx.payor("o.comptype")} THEN 1 ELSE 0 END in_cohort FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${mappedVisitJoin("s.doc_unit", "o.doctorname")} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
+ a AS (SELECT unit_key,period_id,COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 THEN registrationno END) billed,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 THEN registrationno END) conversion_billed,SUM(in_cohort) headline_op_rows,COUNT(CASE WHEN in_cohort=1 AND eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN in_cohort=1 AND registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown,SUM(own) op_feed_rows FROM v GROUP BY unit_key,period_id)
  ${ctx.filled(["billed", "conversion_billed", "headline_op_rows", "headline_billed", "op_unknown", "op_feed_rows"])}`,
     values: ctx.values,
   };
@@ -634,7 +646,10 @@ function leadsSql(
   // With a filter on, no cohort rows does not mean no rows loaded, and counting the whole feed here
   // would double this statement's rows. Those reads use the feed's start date instead (see below).
   const filtered =
-    !!filter.doctor || filter.payor !== "All" || filter.casemix !== "All";
+    !!filter.doctor ||
+    !!filter.slmScope ||
+    filter.payor !== "All" ||
+    filter.casemix !== "All";
   const columns = filtered
     ? LEAD_COLUMNS.filter((c) => c !== "lead_feed_rows")
     : LEAD_COLUMNS;
@@ -650,6 +665,7 @@ function leadsSql(
   return {
     sql: `WITH ${scope},${windows},${admissionDoctor.cte}${payor.cte}
  ${LEAD_PAGE_DOCTORS},
+ ${MAPPED_DOCTORS},
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)),
  ${arpdCte("SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd WHERE LOWER(TRIM(unit)) IN (SELECT arpd_unit FROM scope) GROUP BY LOWER(TRIM(unit)),LOWER(TRIM(odep))", snapshot ? inputs : undefined, filter.unitKeys, (v) => ctx.bind(v))},
  matrix_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,${single("bi_doc", "bi_department")},${single("department_bi", "bi_doctor")} FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)),
@@ -657,7 +673,7 @@ function leadsSql(
  ranges AS (SELECT DISTINCT s.unit_key,w.period_id,'report'::varchar kind,w.f,w.t FROM scope s CROSS JOIN windows w
  UNION ALL SELECT unit_key,period_id,'capture'::varchar,f,t FROM capture_bounds${gap ? `\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'payor_gap'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w` : ""}${snapshot ? `\n UNION ALL SELECT DISTINCT unit_key,-1,'open'::varchar,${ctx.bind("1900-01-01")}::date,current_date FROM scope` : ""}),
  scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${LEAD_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
- j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) ${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
+ j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,CASE WHEN ml.k IS NOT NULL THEN 1 ELSE 0 END doc_mapped,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) ${mappedLeadJoin("v.doc_unit", "v.doctor")}${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
  WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0 AND ${pipelinePage})))),
  a AS (SELECT unit_key,period_id,kind,
  ${
@@ -668,7 +684,7 @@ function leadsSql(
  },
  COUNT(*) row_count,
  ${filtered ? "" : "SUM(CASE WHEN kind='report' THEN 1 ELSE 0 END) lead_feed_rows,"}
- COUNT(CASE WHEN kind='report' THEN uhid END) captured,
+ COUNT(CASE WHEN kind='report' AND doc_mapped=1 THEN uhid END) captured,
  COUNT(CASE WHEN ${report} THEN uhid END) lead_captured,
  SUM(CASE WHEN ${report} THEN admission ELSE 0 END) advised,
  SUM(CASE WHEN ${report} AND admission=1 THEN "admission converted" ELSE 0 END) admitted,

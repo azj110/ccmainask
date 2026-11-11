@@ -306,6 +306,59 @@ describe("OCTA data HTTP boundary", () => {
     vi.mocked(octaProfile).mockResolvedValue({ ...profile, role: "doctor" });
     expect((await get("payload")).status).toBe(403);
   });
+  it("limits an SLM to their own leads, and fails closed without an SLM name", async () => {
+    const get = await setup();
+    const slm = { ...profile, role: "slm", patientDetail: true };
+    vi.mocked(octaProfile).mockResolvedValue(slm);
+    expect((await get("payload")).status).toBe(403);
+    expect((await get("drill/pipeline")).status).toBe(403);
+    expect(loadMetrics).not.toHaveBeenCalled();
+    expect(loadDrill).not.toHaveBeenCalled();
+
+    // Default: own-lead pages only, every read scoped to the SLM's leads.
+    vi.mocked(octaProfile).mockResolvedValue({ ...slm, slmName: "Uma Chary" });
+    expect((await get("payload")).status).toBe(200);
+    expect(loadMetrics).toHaveBeenLastCalledWith(
+      expect.objectContaining({ slmScope: "Uma Chary" }),
+      true,
+    );
+    expect((await get("drill/pipeline")).status).toBe(200);
+    expect(loadDrill).toHaveBeenLastCalledWith(
+      expect.objectContaining({ slmScope: "Uma Chary" }),
+      "pipeline",
+      1,
+      100,
+      true,
+    );
+    // Another SLM's name, or a unit-wide page, is refused before any read.
+    loadDrill.mockClear();
+    expect((await get("drill/pipeline?slm=Someone%20Else")).status).toBe(403);
+    expect((await get("drill/lost")).status).toBe(403);
+    expect((await get("section/compliance")).status).toBe(403);
+    expect(loadDrill).not.toHaveBeenCalled();
+    // The same name in another case is still theirs.
+    expect((await get("drill/pipeline?slm=uma%20chary")).status).toBe(200);
+
+    // Admin switch on: the page payload is unit-wide, lists stay their own.
+    vi.mocked(octaProfile).mockResolvedValue({
+      ...slm,
+      slmName: "Uma Chary",
+      slmUnitTotals: true,
+    });
+    expect((await get("payload")).status).toBe(200);
+    expect(loadMetrics).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ slmScope: expect.anything() }),
+      true,
+    );
+    expect((await get("drill/lost")).status).toBe(200);
+    expect(loadDrill).toHaveBeenLastCalledWith(
+      expect.objectContaining({ slmScope: "Uma Chary" }),
+      "lost",
+      1,
+      100,
+      true,
+    );
+  });
   it("validates pagination, dispatches masked drill and audits before disclosure", async () => {
     const get = await setup();
     expect((await get("drill/pipeline?page=0")).status).toBe(400);

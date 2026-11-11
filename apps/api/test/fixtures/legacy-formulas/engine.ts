@@ -227,7 +227,7 @@ const BAD_LOST =
   "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
 const LOST = `admission=1 AND "admission converted"=0 AND "admission lost"=1 AND COALESCE(lead_lost_reason,'') NOT IN (${BAD_LOST})`;
 const CAPTURED = `LOWER(TRIM(location)) IN (LOWER($4),LOWER($13)) AND ${capturedImport()} AND ($9::varchar IS NULL OR doctor=$9) AND ($10::varchar='All' OR ($10='Medical' AND admissiontype='MM') OR ($10='Surgical' AND admissiontype IN ('Surgery','DC')))`;
-const INPUT_CTES = `WITH input AS (SELECT $1::date f,$2::date t,$3::varchar ov,$4::varchar loc,$5::varchar adm,$6::varchar mst,$7::varchar doc,$8::varchar arpd,$9::varchar doctor,$10::varchar mix,$11::varchar own,$12::varchar copc_op,$13::varchar copc_loc,$14::varchar copc_adm,$15::varchar copc_mst), dd AS (SELECT REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc, MAX(octa_doc) octa_doc FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1), selected_doc AS (SELECT op_doc FROM dd WHERE octa_doc=$9::varchar), ${LEAD_PAGE_DOCTORS}`;
+const INPUT_CTES = `WITH input AS (SELECT $1::date f,$2::date t,$3::varchar ov,$4::varchar loc,$5::varchar adm,$6::varchar mst,$7::varchar doc,$8::varchar arpd,$9::varchar doctor,$10::varchar mix,$11::varchar own,$12::varchar copc_op,$13::varchar copc_loc,$14::varchar copc_adm,$15::varchar copc_mst), dd AS (SELECT REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc, MAX(octa_doc) octa_doc FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1), selected_doc AS (SELECT op_doc FROM dd WHERE octa_doc=$9::varchar), ${LEAD_PAGE_DOCTORS}, mapped_op AS (SELECT DISTINCT LOWER(RTRIM(op_doc)) k FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) AND department_bi IS NOT NULL), mapped_octa AS (SELECT DISTINCT LOWER(RTRIM(octa_doc)) k FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) AND department_bi IS NOT NULL)`;
 // Doctor scope as LEFT JOIN + IS NOT NULL: Redshift rejects correlated OR EXISTS. dd has one row per op_doc.
 const doctorJoin = (field: string) =>
   `LEFT JOIN selected_doc sd ON sd.op_doc=REGEXP_REPLACE(TRIM(${field}),' +',' ')`;
@@ -239,9 +239,16 @@ const LEAD_PAGE =
   "CASE WHEN $9::varchar IS NOT NULL OR ld.k IS NOT NULL THEN 1 ELSE 0 END lead_page";
 const PIPELINE_PAGE = "($9::varchar IS NOT NULL OR ld.pipeline_page=1)";
 const DOCTOR_SCOPE = "($9::varchar IS NULL OR sd.op_doc IS NOT NULL)";
+// PBI's bi_Doc-not-blank page filter: billed and captured keep only doctors with a department_bi.
+const LEAD_MAPPED = "CASE WHEN mo.k IS NOT NULL THEN 1 ELSE 0 END doc_mapped";
+const LEAD_MAPPED_JOIN =
+  "LEFT JOIN mapped_octa mo ON mo.k=LOWER(RTRIM(c.doctor))";
+const VISIT_MAPPED = "CASE WHEN mp.k IS NOT NULL THEN 1 ELSE 0 END doc_mapped";
+const VISIT_MAPPED_JOIN =
+  "LEFT JOIN mapped_op mp ON mp.k=LOWER(REPLACE(REPLACE(TRIM(o.doctorname),'  ',' '),'  ',' '))";
 const CTES = `${INPUT_CTES},
- c AS (SELECT c.*,${LEAD_PAGE} FROM care.opd_captured_ultimate c ${LEAD_DOC_JOIN("c")} WHERE ${CAPTURED} AND cons_date::date BETWEEN $1::date AND $2::date),
- o AS (SELECT o.* FROM care.opvisit o ${doctorJoin("o.doctorname")} WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND date::date BETWEEN $1::date AND $2::date AND ${DOCTOR_SCOPE})`;
+ c AS (SELECT c.*,${LEAD_PAGE},${LEAD_MAPPED} FROM care.opd_captured_ultimate c ${LEAD_DOC_JOIN("c")} ${LEAD_MAPPED_JOIN} WHERE ${CAPTURED} AND cons_date::date BETWEEN $1::date AND $2::date),
+ o AS (SELECT o.*,${VISIT_MAPPED} FROM care.opvisit o ${doctorJoin("o.doctorname")} ${VISIT_MAPPED_JOIN} WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND date::date BETWEEN $1::date AND $2::date AND ${DOCTOR_SCOPE})`;
 
 // Aggregates only; no report-date predicate. PRD v1.1 / D-19: calendar age >=14, unaffected by SLM calls.
 // Owner 2026-11-02: operational pipeline <90 days; older source-open stays Open separately.
@@ -272,9 +279,9 @@ const coreSql = (historical = false) => `${CTES},
  (SELECT COUNT(*) FROM er_captured) headline_capture_rows,
  ${LABEL_FIELDS.map((k) => `(SELECT ${k} FROM label_profile) ${k}`).join(",")},
  ((SELECT COUNT(*) FROM headline_visits WHERE registrationno IS NOT NULL AND specialty_conflict=1)+(SELECT COUNT(*) FROM headline_admissions WHERE registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1))) headline_unknown,
- (SELECT COUNT(registrationno) FROM o WHERE LOWER(TRIM(unitname))=LOWER($11)) billed,
- (SELECT COUNT(registrationno) FROM o) conversion_billed,
- (SELECT COUNT(uhid) FROM c) captured,
+ (SELECT COUNT(registrationno) FROM o WHERE LOWER(TRIM(unitname))=LOWER($11) AND doc_mapped=1) billed,
+ (SELECT COUNT(registrationno) FROM o WHERE doc_mapped=1) conversion_billed,
+ (SELECT COUNT(uhid) FROM c WHERE doc_mapped=1) captured,
  (SELECT COUNT(uhid) FROM c WHERE lead_page=1) lead_captured,
  (SELECT COALESCE(SUM(admission),0) FROM c WHERE lead_page=1) advised,
  (SELECT COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) FROM c WHERE lead_page=1) admitted,
@@ -374,26 +381,26 @@ function periodSql(kind: QueryKind, count: number): string {
   ).join(" UNION ALL ");
   const ctes = `${INPUT_CTES},
  windows AS (${windows}), bounds AS (SELECT MIN(f) f,MAX(t) t FROM windows),
- c AS (SELECT w.period_id,c.*,${LEAD_PAGE} FROM care.opd_captured_ultimate c JOIN windows w ON c.cons_date::date BETWEEN w.f AND w.t ${LEAD_DOC_JOIN("c")} WHERE ${CAPTURED}),
- o AS (SELECT w.period_id,o.* FROM care.opvisit o JOIN windows w ON o.date::date BETWEEN w.f AND w.t ${doctorJoin("o.doctorname")} WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND ${DOCTOR_SCOPE})`;
+ c AS (SELECT w.period_id,c.*,${LEAD_PAGE},${LEAD_MAPPED} FROM care.opd_captured_ultimate c JOIN windows w ON c.cons_date::date BETWEEN w.f AND w.t ${LEAD_DOC_JOIN("c")} ${LEAD_MAPPED_JOIN} WHERE ${CAPTURED}),
+ o AS (SELECT w.period_id,o.*,${VISIT_MAPPED} FROM care.opvisit o JOIN windows w ON o.date::date BETWEEN w.f AND w.t ${doctorJoin("o.doctorname")} ${VISIT_MAPPED_JOIN} WHERE LOWER(TRIM(unitname)) IN (LOWER($3),LOWER($12)) AND ${DOCTOR_SCOPE})`;
   if (kind === "reasons")
     return `${ctes} SELECT period_id,CASE WHEN lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(lead_lost_reason,'(blank)') END reason,COUNT(*) n FROM c WHERE lead_page=1 AND ${LOST} GROUP BY 1,2 ORDER BY period_id,n DESC`;
   if (kind === "matrix")
-    return `${ctes}, ${MATRIX_DOC} SELECT period_id,${MATRIX_COLUMNS},COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c LEFT JOIN matrix_doc md ON md.k=LOWER(c.doctor) GROUP BY period_id,${MATRIX_COLUMNS} ORDER BY period_id,${MATRIX_COLUMNS}`;
+    return `${ctes}, ${MATRIX_DOC} SELECT period_id,${MATRIX_COLUMNS},COUNT(CASE WHEN doc_mapped=1 THEN uhid END) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c LEFT JOIN matrix_doc md ON md.k=LOWER(c.doctor) GROUP BY period_id,${MATRIX_COLUMNS} ORDER BY period_id,${MATRIX_COLUMNS}`;
   if (kind === "core")
     return `${ctes},
  ${headlineCtes(`SELECT w.period_id,a.* FROM care.admission_report a JOIN windows w ON a.admissiondate::date BETWEEN w.f AND w.t ${ADMISSION_SCOPE}`)},
  hop AS (SELECT period_id,COUNT(*) headline_op_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown FROM headline_visits GROUP BY period_id),
  hip AS (SELECT period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN eligible=1 THEN registrationno END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown FROM headline_admissions GROUP BY period_id),
  hcap AS (SELECT w.period_id,COUNT(*) headline_capture_rows FROM (SELECT period_id,MIN(admissiondate)::date f,MAX(admissiondate)::date t FROM admission_scope GROUP BY period_id) w JOIN er_captured e ON e.cons_date::date BETWEEN w.f-45 AND w.t GROUP BY w.period_id),
- ca AS (SELECT period_id,COUNT(uhid) captured,COUNT(CASE WHEN lead_page=1 THEN uhid END) lead_captured,COALESCE(SUM(CASE WHEN lead_page=1 THEN admission ELSE 0 END),0) advised,
+ ca AS (SELECT period_id,COUNT(CASE WHEN doc_mapped=1 THEN uhid END) captured,COUNT(CASE WHEN lead_page=1 THEN uhid END) lead_captured,COALESCE(SUM(CASE WHEN lead_page=1 THEN admission ELSE 0 END),0) advised,
  COALESCE(SUM(CASE WHEN lead_page=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) admitted,
  COALESCE(SUM(CASE WHEN "admission converted"=1 THEN admission_rev::float ELSE 0 END),0)/1e5 revenue_l,
  SUM(CASE WHEN lead_page=1 AND ${LOST} THEN 1 ELSE 0 END) lost,
  SUM(CASE WHEN lead_page=1 AND ${LOST} AND lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 1 ELSE 0 END) aged_out,
  COALESCE(SUM(CASE WHEN lead_page=1 AND admission=1 AND admissiontype IN ('Surgery','DC') THEN "admission converted" ELSE 0 END),0) surgical,
  COALESCE(SUM(CASE WHEN lead_page=1 AND admission=1 AND admissiontype='MM' THEN "admission converted" ELSE 0 END),0) medical FROM c GROUP BY period_id),
- oa AS (SELECT period_id,COUNT(CASE WHEN LOWER(TRIM(unitname))=LOWER($11) THEN registrationno END) billed,COUNT(registrationno) conversion_billed FROM o GROUP BY period_id)
+ oa AS (SELECT period_id,COUNT(CASE WHEN LOWER(TRIM(unitname))=LOWER($11) AND doc_mapped=1 THEN registrationno END) billed,COUNT(CASE WHEN doc_mapped=1 THEN registrationno END) conversion_billed FROM o GROUP BY period_id)
  SELECT w.period_id,COALESCE(op_unknown,0)+COALESCE(admission_unknown,0) headline_unknown,${[...HEADLINE_FIELDS.filter((k) => k !== "headline_unknown"), "billed", "conversion_billed", "captured", "lead_captured", "advised", "admitted", "his_adm", "revenue_l", "lost", "aged_out", "surgical", "medical"].map((k) => `COALESCE(${k},0) ${k}`).join(",")}
  FROM windows w CROSS JOIN label_profile LEFT JOIN ca ON ca.period_id=w.period_id LEFT JOIN oa ON oa.period_id=w.period_id LEFT JOIN hop ON hop.period_id=w.period_id LEFT JOIN hip ON hip.period_id=w.period_id LEFT JOIN hcap ON hcap.period_id=w.period_id ORDER BY w.period_id`;
   // Deduplicate patient/date pairs BEFORE joining bills, so duplicate invoices
@@ -771,7 +778,7 @@ export function createMetricsLoader(source: AggregateSource) {
         try {
           const matrix = await query(
             "matrix",
-            `${CTES}, ${MATRIX_DOC} SELECT ${MATRIX_COLUMNS},COUNT(uhid) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c LEFT JOIN matrix_doc md ON md.k=LOWER(c.doctor) GROUP BY ${MATRIX_COLUMNS} ORDER BY ${MATRIX_COLUMNS}`,
+            `${CTES}, ${MATRIX_DOC} SELECT ${MATRIX_COLUMNS},COUNT(CASE WHEN doc_mapped=1 THEN uhid END) captured,COALESCE(SUM(admission),0) advised,COALESCE(SUM(CASE WHEN admission=1 THEN "admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${LOST} THEN 1 ELSE 0 END) lost FROM c LEFT JOIN matrix_doc md ON md.k=LOWER(c.doctor) GROUP BY ${MATRIX_COLUMNS} ORDER BY ${MATRIX_COLUMNS}`,
             values,
           );
           const doctors = matrix.map((r) => ({

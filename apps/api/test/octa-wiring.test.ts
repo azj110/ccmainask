@@ -326,6 +326,27 @@ describe("warm list", () => {
     );
     expect(withSets.length).toBeGreaterThan(plain.length);
   });
+  it("warms each SLM's own pages for this month, right after the whole units", () => {
+    const plain = warmPlan(now);
+    const plan = warmPlan(
+      now,
+      [],
+      [{ slmName: "Shaik Alnabi", unitKeys: ["hitech"] }],
+    );
+    const own = plan.filter((t) => t.filter.slmScope === "Shaik Alnabi");
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.every((t) => t.filter.unitKeys.join() === "hitech")).toBe(true);
+    expect(own.every((t) => t.filter.from === "2026-11-01")).toBe(true);
+    expect(own.filter((t) => t.section).map((t) => t.section)).toEqual([
+      "slm",
+      "pipeline",
+      "advised",
+    ]);
+    // Whole units first, untouched; the SLM's tasks follow them, before last month.
+    const firstOwn = plan.indexOf(own[0]!);
+    expect(plan.slice(0, firstOwn)).toEqual(plain.slice(0, firstOwn));
+    expect(plan.length).toBe(plain.length + own.length);
+  });
 });
 
 describe("page-filter tiles are the server's and reconcile with its rows", () => {
@@ -427,6 +448,53 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
   });
 });
 
+describe("an SLM's own leads (slmScope)", () => {
+  const fixture = () => {
+    const f = metricFixture("2026-04-30");
+    f.insert("doc", [["HITECH", "A", "dr.a", "C", "DR A", "c", "c"]]);
+    const mine = (uhid: string) => {
+      const row = leadRow(HITECH.captured, "dr.a", uhid);
+      row[12] = "Asha Rao";
+      return row;
+    };
+    const theirs = leadRow(HITECH.captured, "dr.a", "9");
+    theirs[12] = "Ravi Kumar";
+    f.insert("opd_captured_ultimate", [mine("1"), mine("2"), theirs]);
+    return f;
+  };
+  it("counts, tables and lists hold only the SLM's leads, whatever the name's case", async () => {
+    const f = fixture();
+    const all = await metricsRead(march(), false, "core", undefined)(f.source);
+    const own = await metricsRead(
+      march({ slmScope: "asha rao" }),
+      false,
+      "core",
+      undefined,
+    )(f.source);
+    expect(all.units[0]!.facts.captured).toBe(3);
+    expect(own.units[0]!.facts.captured).toBe(2);
+    const slm = await createSectionLoader(f.source)(
+      "slm",
+      march({ slmScope: "Asha Rao" }),
+    );
+    const report = (slm.patch.db as { slm: { report: unknown[][] } }).slm
+      .report;
+    expect(report.map((r) => String(r[0]).toLowerCase())).toEqual(["asha rao"]);
+    const list = await createDrillLoader(f.source)(
+      { ...march(), slmScope: "ASHA RAO" } as never,
+      "captured",
+      1,
+      10,
+      true,
+    );
+    expect(list.rows.map((r) => (r as { uhid: string }).uhid).sort()).toEqual([
+      "1",
+      "2",
+    ]);
+    f.close();
+  });
+});
+
 describe("the Compliance split bar's list (P11)", () => {
   it("narrows captured by source, counting EMR as the bar does", async () => {
     const f = metricFixture("2026-04-30");
@@ -434,7 +502,7 @@ describe("the Compliance split bar's list (P11)", () => {
     const octa = leadRow(HITECH.captured, "dr.a", "1");
     const emr = leadRow(HITECH.captured, "dr.a", "2");
     emr[2] = null;
-    // A doctor care.doc does not know: the bar counts every doctor, so the list must too.
+    // A doctor care.doc does not know: PBI's bi_Doc filter drops it from the bar, so the list does too.
     const stranger = leadRow(HITECH.captured, "dr.unknown", "3");
     f.insert("opd_captured_ultimate", [octa, emr, stranger]);
     const uhids = async (over: Record<string, string>) =>
@@ -452,7 +520,7 @@ describe("the Compliance split bar's list (P11)", () => {
     ]);
     expect(
       (await uhids({ capturedSource: "OCTA", pageCohort: "all" })).sort(),
-    ).toEqual(["1", "3"]);
+    ).toEqual(["1"]);
     expect((await uhids({})).sort()).toEqual(["1", "2"]);
     await expect(
       createDrillLoader(f.source)(

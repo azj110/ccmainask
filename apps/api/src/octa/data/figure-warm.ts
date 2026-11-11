@@ -23,6 +23,7 @@ import {
   type Tally,
 } from "./figure-cache.js";
 import { lateRequests } from "./late.js";
+import { SLM_OWN_PAGES } from "./projection.js";
 import { canonicalUnits, savedInputs } from "./saved-inputs.js";
 import { listUsers, userUnits } from "../platform/users.js";
 import { sectionRead, SECTION_PAGES, type SectionPage } from "./sections.js";
@@ -137,12 +138,70 @@ function tasksFor(
   return tasks;
 }
 
+/** A signed-in SLM's own-lead scope, as the data route builds it from their profile. */
+export type SlmHolder = { slmName: string; unitKeys: string[] };
+/**
+ * An SLM's reads carry slmScope, so no whole-unit entry answers them. Their own pages for the current
+ * month, the same reads the browser makes (payload, its later parts, and the own-lead sections), so a
+ * busy cluster no longer leaves them blank. At most this many SLMs a run, in staff-list order.
+ */
+export const WARM_MAX_SLMS = 30;
+function slmTasksFor(
+  slm: SlmHolder,
+  window: { from: string; to: string },
+): WarmTask[] {
+  const tag = `slm ${slm.unitKeys.join("+")} ${window.from}`;
+  const filter = (base: "op" | "advised"): DataFilter => ({
+    ...window,
+    unitKeys: slm.unitKeys,
+    payor: "All",
+    casemix: "All",
+    base,
+    slmScope: slm.slmName,
+  });
+  const tasks: WarmTask[] = [];
+  for (const base of ALL_BASES) {
+    tasks.push({
+      name: `${tag} ${base} core`,
+      filter: filter(base),
+      metrics: { periods: false, part: "core" },
+    });
+    for (const late of lateRequests(base, "slm")) {
+      const part = late.part ?? "service";
+      tasks.push({
+        name: `${tag} ${base} ${late.detail} ${part}`,
+        filter: filter(base),
+        metrics: {
+          periods:
+            late.detail === "service"
+              ? false
+              : part === "mom"
+                ? true
+                : "history",
+          part,
+        },
+      });
+    }
+  }
+  for (const section of SLM_OWN_PAGES as SectionPage[])
+    tasks.push({
+      name: `${tag} ${section}`,
+      filter: filter("advised"),
+      section,
+    });
+  return tasks;
+}
+
 /**
  * Current month first, whole, as that is what people open: about 11 of the 15 minutes, measured quiet.
  * The last completed month follows, starting a third of the way further round the list each hour, so
  * runs that stop at their time limit still reach every unit in turn, about once in three hours.
  */
-export function warmPlan(now: Date, userUnits: string[][] = []): WarmTask[] {
+export function warmPlan(
+  now: Date,
+  userUnits: string[][] = [],
+  slms: SlmHolder[] = [],
+): WarmTask[] {
   const today = istToday(now);
   const lists = selections();
   const current = { from: `${today.slice(0, 8)}01`, to: today };
@@ -175,6 +234,8 @@ export function warmPlan(now: Date, userUnits: string[][] = []): WarmTask[] {
   }
   return [
     ...lists.flatMap((list) => tasksFor(list, current)),
+    // SLMs open their own pages daily; each read is small next to a whole unit's.
+    ...slms.slice(0, WARM_MAX_SLMS).flatMap((slm) => slmTasksFor(slm, current)),
     banjaraOnly(current),
     ...later,
     banjaraOnly(last),
@@ -316,6 +377,23 @@ export const heldUnitSets = async (): Promise<string[][]> => {
   }
 };
 
+/** Active SLMs with a name set: an SLM without one reads nothing, so has nothing to warm. */
+export const heldSlms = async (): Promise<SlmHolder[]> => {
+  try {
+    const staff = (await listUsers()).filter(
+      (user) => !user.disabled && user.role === "slm" && !!user.slmName,
+    );
+    const holders: SlmHolder[] = [];
+    for (const user of staff) {
+      const unitKeys = await userUnits(user);
+      if (unitKeys.length) holders.push({ slmName: user.slmName!, unitKeys });
+    }
+    return holders;
+  } catch {
+    return [];
+  }
+};
+
 /**
  * One pass over the plan, one read at a time. What is already stored under the current stamp is skipped,
  * so a run that follows a partial one carries on. Failed statements store nothing. Counts only in the log.
@@ -366,7 +444,7 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   // stamp whole, so nobody sees a half-warmed mix.
   await publishStamp(store, stamp, Date.now());
   await logFeedAges(now);
-  const plan = warmPlan(now, await heldUnitSets());
+  const plan = warmPlan(now, await heldUnitSets(), await heldSlms());
   result.tasks = plan.length;
   let failedInARow = 0;
   let index = 0;

@@ -1,6 +1,9 @@
 import { buildPayload } from "./payload.js";
 import type { OctaProfile } from "../platform-routes.js";
 
+/** The pages an SLM sees without unit totals: each is read for the SLM's own leads only. */
+export const SLM_OWN_PAGES = ["slm", "pipeline", "advised"];
+
 // Mirrors platform navigation's PRD role ceiling. User ticks can only narrow it.
 export function payloadPages(profile: OctaProfile): string[] {
   if (profile.role === "none") return [];
@@ -16,15 +19,17 @@ export function payloadPages(profile: OctaProfile): string[] {
   const defaults =
     profile.role === "doctor"
       ? ["doctor"]
-      : [
-          ...(["admin", "cxo", "cluster-head", "unit-head"].includes(
-            profile.role,
-          )
-            ? ["command-center"]
-            : []),
-          ...core,
-          ...(profile.admin ? ["settings"] : []),
-        ];
+      : profile.role === "slm" && !profile.slmUnitTotals
+        ? SLM_OWN_PAGES
+        : [
+            ...(["admin", "cxo", "cluster-head", "unit-head"].includes(
+              profile.role,
+            )
+              ? ["command-center"]
+              : []),
+            ...core,
+            ...(profile.admin ? ["settings"] : []),
+          ];
   return defaults.filter(
     (page) => !profile.pages || profile.pages.includes(page),
   );

@@ -3423,6 +3423,7 @@
       option.selected = c.key === record.clusterKey;
     });
     const doctor = field("Doctor name", record.doctorName);
+    const slm = field("SLM name, as on leads", record.slmName);
     const checks = (title, entries, selected) => {
       const box = element("fieldset", null, form);
       element("legend", title, box);
@@ -3480,6 +3481,7 @@
       if (chosenUnits.length) user.unitKeys = chosenUnits;
       if (cluster.value) user.clusterKey = cluster.value;
       if (doctor.value.trim()) user.doctorName = doctor.value.trim();
+      if (slm.value.trim()) user.slmName = slm.value.trim();
       user.pages = pages
         .filter(([, input]) => input.checked)
         .map(([key]) => key);
@@ -3487,10 +3489,11 @@
         (role.value === "cluster-head" && !user.clusterKey) ||
         (!["admin", "cxo", "cluster-head"].includes(role.value) &&
           !chosenUnits.length) ||
-        (role.value === "doctor" && !user.doctorName)
+        (role.value === "doctor" && !user.doctorName) ||
+        (role.value === "slm" && !user.slmName)
       ) {
         message.textContent =
-          "Select the required cluster, units or doctor name for this role.";
+          "Select the required cluster, units, doctor name or SLM name for this role.";
         return;
       }
       save.disabled = true;

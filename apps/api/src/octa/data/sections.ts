@@ -9,7 +9,14 @@ import {
   type SavedInputs,
 } from "./saved-inputs.js";
 import { UNIT_BY_KEY, UNITS } from "../units.js";
-import { capturedImport, LEAD_DOC_SELECT, payorIs } from "./cohort.js";
+import {
+  capturedImport,
+  LEAD_DOC_SELECT,
+  MAPPED_DOCTORS,
+  mappedLeadJoin,
+  mappedVisitJoin,
+  payorIs,
+} from "./cohort.js";
 import { serviceCoverage } from "./saved-inputs.js";
 import { withLeadSource } from "./lead-source.js";
 import type { AggregateSource, DataFilter } from "./engine.js";
@@ -155,7 +162,11 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
     payor === "All"
       ? ""
       : ` AND ${payorIs(payor, "COALESCE(c.admission_payor,vp.t)")}`;
-  const leads = `SELECT s.op,s.doc_unit,s.arpd_unit,c.* FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=LOWER(s.loc) ${payorJoin} WHERE ${capturedImport("c.")}${payorWhere} AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))`;
+  // An SLM's own leads only (DataFilter.slmScope, set from the profile by the data route).
+  const slmWhere = filter.slmScope
+    ? ` AND LOWER(TRIM(c.assigned))=LOWER(TRIM(${bind(filter.slmScope)}::varchar))`
+    : "";
+  const leads = `SELECT s.op,s.doc_unit,s.arpd_unit,c.* FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=LOWER(s.loc) ${payorJoin} WHERE ${capturedImport("c.")}${payorWhere}${slmWhere} AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))`;
   // A doctor without one single mapped value goes to the unmapped row, keeping totals additive.
   const single = (column: string, alias: string) =>
     `CASE WHEN COUNT(${column})=COUNT(*) AND COUNT(DISTINCT LOWER(${column}))=1 THEN MIN(INITCAP(${column})) END ${alias}`;
@@ -166,15 +177,17 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
     ctes: `WITH scope AS (${scope}),
  lead_map AS (${mapping("octa_doc")}),
  visit_map AS (${mapping("op_doc")}),
+ ${MAPPED_DOCTORS},
  ${visitPayor}leads AS (${leads})`,
   };
 }
 const DEPARTMENT = "COALESCE(m.department,'(unmapped)')";
 const DOCTOR = "COALESCE(m.doctor,'(unmapped)')";
-const LEAD_JOIN =
-  "LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(l.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(l.doctor),' +',' '))";
-const VISIT_JOIN =
-  "LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(s.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' '))";
+// Each join also tags the row with ml/mv: billed and captured count only doctors PBI's
+// bi_Doc-not-blank filter keeps (see MAPPED_DOCTORS). Other columns keep every row.
+const LEAD_JOIN = `LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(l.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(l.doctor),' +',' ')) ${mappedLeadJoin("LOWER(TRIM(l.doc_unit))", "l.doctor")}`;
+const VISIT_JOIN = `LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(s.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' ')) ${mappedVisitJoin("LOWER(TRIM(s.doc_unit))", "o.doctorname")}`;
+const MAPPED_LEAD = "ml.k IS NOT NULL";
 
 function matrixSql(filter: DataFilter, from: string, to: string) {
   const values: unknown[] = [];
@@ -184,8 +197,8 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
   return {
     values,
     sql: `${ctes},
- b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(o.registrationno) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
- c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(l.uhid) captured,SUM(CASE WHEN l."captured by" IS NULL THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2)
+ b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN mv.k IS NOT NULL THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN l."captured by" IS NULL AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2)
  SELECT COALESCE(b.department,c.department) department,COALESCE(b.doctor,c.doctor) doctor,COALESCE(b.billed,0) billed,COALESCE(c.captured,0) captured,COALESCE(c.emr,0) emr,COALESCE(c.advised,0) advised,COALESCE(c.admitted,0) admitted,COALESCE(c.lost,0) lost FROM b FULL OUTER JOIN c ON b.department=c.department AND b.doctor=c.doctor ORDER BY 1,2`,
   };
 }
@@ -246,7 +259,7 @@ function coordinatorSql(filter: DataFilter) {
     t = bind(filter.to);
   return {
     values,
-    sql: `${ctes} SELECT INITCAP(CASE WHEN l."captured by"='dr' THEN 'sadhwini' ELSE COALESCE(l."captured by",'EMR') END) coordinator,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(l.uhid) captured FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
+    sql: `${ctes} SELECT INITCAP(CASE WHEN l."captured by"='dr' THEN 'sadhwini' ELSE COALESCE(l."captured by",'EMR') END) coordinator,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -262,7 +275,7 @@ function slmSql(filter: DataFilter) {
     // department and doctor so the page filters and each row's expansion read the same counts.
     sql: `${ctes},
  l AS (SELECT *,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} THEN 1 ELSE 0 END is_open FROM leads)
- SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 THEN 1 ELSE 0 END) pipeline_window FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 THEN 1 ELSE 0 END) pipeline_window FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -335,7 +348,7 @@ function serviceSql(filter: DataFilter) {
     t = bind(filter.to);
   return {
     values,
-    sql: `${ctes} SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(l.uhid) captured,COALESCE(SUM(l.admission),0) opip,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,${SERVICE_FLAGS.map(([id, flag]) => `COALESCE(SUM(l."${flag}"),0) ${id}`).join(",")} FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2 ORDER BY 1,2`,
+    sql: `${ctes} SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) opip,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,${SERVICE_FLAGS.map(([id, flag]) => `COALESCE(SUM(l."${flag}"),0) ${id}`).join(",")} FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2 ORDER BY 1,2`,
   };
 }
 function procedureSql(filter: DataFilter) {

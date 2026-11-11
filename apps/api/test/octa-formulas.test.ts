@@ -501,13 +501,15 @@ it("applies the PBI specialty page filter to lead metrics through doc.octa_doc",
   expect(metrics.U7.value).toMatchObject({ volume: 2 });
 });
 
-it("leaves the unfiltered Compliance page and decided revenue alone", async () => {
+it("keeps the Compliance page off the specialty filter, but on PBI's bi_Doc filter", async () => {
   const f = leadFixture();
   const { metrics, facts } = (
     await createMetricsLoader(f.source)({ ...filter, base: "advised" })
   ).units[0];
-  expect(facts.captured).toBe(15);
-  expect(metrics.C4).toMatchObject({ numerator: 15, denominator: 4 });
+  // Dental stays (no specialty filter here); N (blank department_bi) and "Not In Doc" drop, as every
+  // unit report's bi_Doc is not (Blank) page filter drops them (3-5 Nov 2026, all units).
+  expect(facts.captured).toBe(9);
+  expect(metrics.C4).toMatchObject({ numerator: 9, denominator: 4 });
   // Decision 2026-11-01 item 4 cites the unfiltered figure.
   expect(metrics.C8.value).toBe(5);
 });
@@ -634,9 +636,11 @@ it("groups U12 by the doc mapping, in PBI's proper case, with the same totals", 
   const { metrics } = (await load({ ...filter, base: "advised" })).units[0];
   expect(metrics.U12.value).toEqual([
     {
+      // N has no department_bi and "Not In Doc" no doc row: PBI's bi_Doc filter drops both from
+      // captured. Their advice still counts, as advised follows the specialty page filter only.
       department: "(blank)",
       doctor: "(unmapped)",
-      captured: 2,
+      captured: 0,
       advised: 2,
       admitted: 0,
       lost: 0,

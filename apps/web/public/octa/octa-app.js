@@ -7126,7 +7126,7 @@ function addUserForm() {
     OCTA_CLUSTER_KEYS.map(
       ([key, label]) => '<option value="' + key + '">' + label + "</option>",
     ).join("") +
-    '</select></td></tr><tr><td>Doctor name (Doctor)</td><td><input id="au-doctor" type="text" autocomplete="off"></td></tr><tr><td>Unit</td><td><select id="au-unit">' +
+    '</select></td></tr><tr><td>Doctor name (Doctor)</td><td><input id="au-doctor" type="text" autocomplete="off"></td></tr><tr><td>SLM name, as on leads (SLM)</td><td><input id="au-slm" type="text" autocomplete="off"></td></tr><tr><td>Unit</td><td><select id="au-unit">' +
     P.scope.units
       .map(
         (u) =>
@@ -7172,6 +7172,8 @@ function settingsExtraSections() {
   return (
     '<div class="sec-title"><h2>Automatic emails</h2><div class="rule"></div><span class="note">scheduled reports, follow-up reminders, the SLM Head copy, alerts, target-change notices and failure notices · off until go-live · emails from a button always wait for Send</span></div>' +
     '<label class="sf"><input type="checkbox" id="auto-mail-on"> Send automatic emails to configured recipients</label> <button class="btn" type="button" onclick="saveAutomaticEmails()">Save</button> <span id="auto-mail-status" role="status"></span>' +
+    '<div class="sec-title"><h2>SLM access</h2><div class="rule"></div><span class="note">off: an SLM sees only SLM Performance, Pipeline and Advised, for the leads assigned to them · on: also the unit-wide Compliance, Conversion, Reports and Doctor pages · patient lists and the SLM table always stay their own</span></div>' +
+    '<label class="sf"><input type="checkbox" id="slm-unit-totals"> Let SLMs see unit totals</label> <button class="btn" type="button" onclick="saveSlmAccess()">Save</button> <span id="slm-access-status" role="status"></span>' +
     '<div class="sec-title"><h2>Typed email addresses</h2><div class="rule"></div><span class="note">approved company domains, exact match · a subdomain must be listed itself · empty means nobody can type an address · staff-list picks are not affected</span></div>' +
     '<label class="sf">Approved domains <input type="text" id="typed-domains" class="gf-sel" style="min-width:320px" placeholder="example.org, example.com" aria-label="Approved email domains"></label> <button class="btn" type="button" onclick="saveTypedDomains()">Save domains</button> <span id="typed-domains-status" role="status"></span>' +
     '<div class="sec-title"><h2>Clusters</h2><div class="rule"></div><span class="note">unit assignment · not configured means outside any cluster</span></div>' +
@@ -7240,6 +7242,18 @@ async function saveAutomaticEmails() {
   settingNote(
     "auto-mail-status",
     enabled ? "Saved: on" : "Saved: off. Nothing sends on its own.",
+  );
+}
+async function saveSlmAccess() {
+  requireLoaded("slmAccess");
+  const unitTotals =
+    document.getElementById("slm-unit-totals")?.checked === true;
+  await window.OCTA.store.setItem("slmAccess", { unitTotals });
+  settingNote(
+    "slm-access-status",
+    unitTotals
+      ? "Saved: SLMs see unit totals too. They take effect at their next page load."
+      : "Saved: SLMs see their own leads only.",
   );
 }
 async function saveTypedDomains() {
@@ -7415,6 +7429,14 @@ async function loadSettingsEditors() {
     if (el) el.checked = value.enabled === true;
     settingNote("auto-mail-status", value.enabled === true ? "On" : "Off");
   });
+  await load("slmAccess", "slm-access-status", (value) => {
+    const el = document.getElementById("slm-unit-totals");
+    if (el) el.checked = value.unitTotals === true;
+    settingNote(
+      "slm-access-status",
+      value.unitTotals === true ? "On: unit totals" : "Off: own leads only",
+    );
+  });
   await load("typedEmailDomains", "typed-domains-status", (value) => {
     const el = document.getElementById("typed-domains");
     if (el) el.value = (value.domains || []).join(", ");
@@ -7506,6 +7528,8 @@ async function submitAddUser(input) {
     throw new Error("A Cluster Head needs a cluster");
   if (input.role === "doctor" && !input.doctorName)
     throw new Error("A Doctor needs the doctor name");
+  if (input.role === "slm" && !input.slmName)
+    throw new Error("An SLM needs the SLM name their leads are assigned to");
   const scopeless = ["admin", "cxo", "cluster-head"].includes(input.role);
   await window.OCTA.request("/api/octa/users", {
     method: "POST",
@@ -7521,6 +7545,7 @@ async function submitAddUser(input) {
           ? { clusterKey: input.clusterKey }
           : {}),
         ...(input.role === "doctor" ? { doctorName: input.doctorName } : {}),
+        ...(input.role === "slm" ? { slmName: input.slmName } : {}),
         ...(input.pages?.length ? { pages: input.pages } : {}),
       },
     }),
@@ -7538,6 +7563,7 @@ function addUserFromForm() {
       unitKey: value("au-unit"),
       clusterKey: value("au-cluster"),
       doctorName: value("au-doctor"),
+      slmName: value("au-slm"),
       pages: [...document.querySelectorAll("#au-pages input:checked")].map(
         (el) => el.value,
       ),
@@ -11543,6 +11569,7 @@ Object.assign(window, {
   renderSvcOther,
   saveClusters,
   saveAutomaticEmails,
+  saveSlmAccess,
   saveTypedDomains,
   saveCapabilities,
   saveArpdFromForm,

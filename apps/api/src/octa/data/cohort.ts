@@ -167,6 +167,23 @@ export const LEAD_DOC_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc
 export const LEAD_LABEL_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(REGEXP_REPLACE(TRIM(octa_doc),' +',' ')) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doctor FROM care.doc GROUP BY 1,2`;
 export const LEAD_PAGE_DOCTORS = `lead_doc AS (${LEAD_DOC_SELECT})`;
 
+/**
+ * Every unit's PBI report filters doc[bi_Doc] is not (Blank) on all pages, and model bi_Doc is the
+ * physical department_bi. So an OPD-billed visit or a captured lead counts only when its doctor has a
+ * care.doc row in the unit with a department_bi. Visits reach doc over doctorname -> op_doc, leads
+ * over doctor -> octa_doc. DAX matches these keys case-insensitively and ignores trailing spaces.
+ * Checked against every unit's PBI dataset for 3-5 Nov 2026: billed and captured matched only with
+ * this filter (Raipur billed 1101, not 1120). One row per unit, side and key.
+ */
+export const MAPPED_DOCTORS = `mapped_doc AS (SELECT DISTINCT LOWER(TRIM(unit)) doc_unit,'op'::varchar side,LOWER(RTRIM(op_doc)) k FROM care.doc WHERE department_bi IS NOT NULL AND op_doc IS NOT NULL
+ UNION SELECT DISTINCT LOWER(TRIM(unit)),'octa'::varchar,LOWER(RTRIM(octa_doc)) FROM care.doc WHERE department_bi IS NOT NULL AND octa_doc IS NOT NULL)`;
+/** Joins mapped_doc for a visit row; docUnit is the scope's doc unit, already lower-cased and trimmed. */
+export const mappedVisitJoin = (docUnit: string, field: string, alias = "mv") =>
+  `LEFT JOIN mapped_doc ${alias} ON ${alias}.side='op' AND ${alias}.doc_unit=${docUnit} AND ${alias}.k=${opDoctor(field)}`;
+/** Joins mapped_doc for a captured-lead row; docUnit as for mappedVisitJoin. */
+export const mappedLeadJoin = (docUnit: string, field: string, alias = "ml") =>
+  `LEFT JOIN mapped_doc ${alias} ON ${alias}.side='octa' AND ${alias}.doc_unit=${docUnit} AND ${alias}.k=LOWER(RTRIM(${field}))`;
+
 // One row per doc unit with labels; a unit without any keeps zero counts, read as unmapped.
 export const LABEL_PROFILE = `label_rows AS (SELECT DISTINCT LOWER(TRIM(unit)) doc_unit,LOWER(bi_doc) lbl FROM care.doc),
  label_profile AS (SELECT doc_unit,COUNT(lbl) headline_label_mapped,COUNT(CASE WHEN lbl IN (${excluded}) THEN 1 END) headline_label_excluded,COUNT(CASE WHEN lbl NOT IN (${excluded},${quoted(RETAINED_LABELS)}) AND REGEXP_INSTR(lbl,'${LABEL_VARIANT}')>0 THEN 1 END) headline_label_variant FROM label_rows GROUP BY doc_unit)`;

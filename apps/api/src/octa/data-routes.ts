@@ -33,7 +33,11 @@ import {
   type DrillFilter,
 } from "./data/drill-filter.js";
 import { loadDrill } from "./data/drill.js";
-import { buildPagePayload, payloadPages } from "./data/projection.js";
+import {
+  buildPagePayload,
+  payloadPages,
+  SLM_OWN_PAGES,
+} from "./data/projection.js";
 import {
   latePatch,
   lateUnavailable,
@@ -399,6 +403,30 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           res.status(403).json({ error: "page_scope_denied" });
           return;
         }
+        // An SLM reads only the leads assigned to them. Lists, the doctor view and the own-lead pages
+        // always; with the admin's slmAccess.unitTotals on, the other pages and the page payload keep
+        // their unit-wide counts. No name set means no data, never the whole unit.
+        let slmScope: string | undefined;
+        if (profile.role === "slm") {
+          if (!profile.slmName) {
+            res.status(403).json({ error: "slm_name_required" });
+            return;
+          }
+          const own = profile.slmName.trim().toLowerCase();
+          if (
+            "slm" in q &&
+            q.slm !== undefined &&
+            q.slm.trim().toLowerCase() !== own
+          ) {
+            res.status(403).json({ error: "slm_scope_denied" });
+            return;
+          }
+          const unitWide =
+            !!profile.slmUnitTotals &&
+            (mode === "payload" ||
+              (mode === "section" && !SLM_OWN_PAGES.includes(section)));
+          if (!unitWide) slmScope = profile.slmName;
+        }
         // Resolve before any source access. Each resolution rechecks the current
         // profile; persisted settings never constitute business approval.
         const configuration: EffectiveConfiguration[] = [];
@@ -446,6 +474,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           casemix: q.casemix,
           base: q.base,
           ...(typeof doctor === "string" ? { doctor } : {}),
+          ...(slmScope ? { slmScope } : {}),
           ...("department" in q && q.department !== undefined
             ? { department: departmentSchema.parse(q.department) }
             : {}),
@@ -486,6 +515,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           to,
           role: profile.role,
           doctorScoped: !!doctor || filter.doctorLabel !== undefined,
+          ...(slmScope ? { slmScoped: true } : {}),
           departmentScoped:
             filter.department !== undefined || filter.deptLabel !== undefined,
           ...(filter.ageSubset ? { ageSubset: filter.ageSubset } : {}),
@@ -635,6 +665,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             patientUnits.some((key) => !fresh.unitKeys.includes(key)) ||
             !payloadPages(fresh).includes(requiredPage!) ||
             (fresh.role === "doctor" && fresh.doctorName !== doctor) ||
+            (fresh.role === "slm" && fresh.slmName !== profile.slmName) ||
             (profile.patientDetail && !fresh.patientDetail)
           ) {
             res.status(403).json({ error: "drill_scope_revoked" });

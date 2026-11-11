@@ -7,12 +7,14 @@ import { mountOctaData } from "../src/octa/data-routes.js";
 import type { OctaContext } from "../src/octa/context.js";
 import {
   CHUNK_BYTES,
+  DOC_STAMP_SQL,
   FEED_STAMP_SQL,
   FRESH_MS,
   figureCache,
   figuresLine,
   forgetStamp,
   publishStamp,
+  readDataStamp,
   readFigures,
   readThrough,
   newTally,
@@ -853,6 +855,25 @@ describe("the key", () => {
       statementKey("b", "SELECT 1", []),
     );
   });
+  it("a change to the doctor list moves the data stamp, with no feed load", async () => {
+    let doctors = [{ n: 120, h: 9_000_000 }];
+    const stampOf = () =>
+      readDataStamp(async (sql) => {
+        if (sql.includes("pg_class")) return [{ present: 1 }];
+        if (sql.includes("MAX(refreshed_at)"))
+          return [{ refreshed_at: "2026-11-07T09:40:00Z" }];
+        if (sql === FEED_STAMP_SQL)
+          return [{ feed: "op", last_day: "2026-11-07", n: 5 }];
+        if (sql === DOC_STAMP_SQL) return doctors;
+        return [];
+      });
+    const before = await stampOf();
+    expect(before).toBeTruthy();
+    expect(await stampOf()).toBe(before);
+    // A missing doctor added, or a blank department filled: same feeds, new stamp.
+    doctors = [{ n: 121, h: 9_100_000 }];
+    expect(await stampOf()).not.toBe(before);
+  });
   it("a new load of the data is read, and stored apart from the old", async () => {
     as({ role: "unit-head", unitKeys: ["hitech"] });
     cacheOn();
@@ -1192,7 +1213,8 @@ describe("the warmer", () => {
     warehouse.fail = (sql) =>
       !sql.includes("pg_class") &&
       !sql.includes("MAX(refreshed_at)") &&
-      sql !== FEED_STAMP_SQL;
+      sql !== FEED_STAMP_SQL &&
+      sql !== DOC_STAMP_SQL;
     const busy = await runWarm();
     expect(busy.stopped).toBe("busy");
     expect(busy.failed).toBe(3);
@@ -1248,9 +1270,10 @@ describe("the warmer", () => {
     const again = await runWarm();
     expect(again.stopped).toBe("finished");
     expect(again.statements.read).toBe(0);
+    // Only the stamp's own reads: table check, refresh time, feeds and doctor list.
     expect(
       new Set(warehouse.statements.map((s) => s.sql.slice(0, 30))).size,
-    ).toBeLessThanOrEqual(3);
+    ).toBeLessThanOrEqual(4);
   }, 120_000);
 
   it("does nothing without a table, and says so", async () => {

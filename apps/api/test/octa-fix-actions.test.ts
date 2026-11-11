@@ -1020,7 +1020,10 @@ describe("#10 #11 list and section reads", () => {
     return { result, sql: calls[0]?.[0] ?? "", values: calls[0]?.[1] ?? [] };
   };
   it("lists funnel stages from the cards' own population", async () => {
-    expect((await read("captured")).sql).toContain("AND 1=1");
+    // Captured keeps only doctors PBI's bi_Doc filter keeps, as the captured tile does.
+    expect((await read("captured")).sql).toContain(
+      "AND EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL",
+    );
     expect((await read("advised")).sql).toContain("AND c.admission=1");
     expect((await read("admitted")).sql).toContain(
       'c.admission=1 AND c."admission converted"=1',

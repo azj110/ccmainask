@@ -254,6 +254,7 @@ function validate(
           "converted",
           "pageCohort",
           "doctorKeys",
+          "slmScope",
           "uhids",
           "exceptUhids",
           "sortBy",
@@ -292,6 +293,10 @@ function validate(
       !labelSchema.safeParse(filter.deptLabel).success) ||
     (filter.doctorLabel !== undefined &&
       !labelSchema.safeParse(filter.doctorLabel).success) ||
+    (filter.slmScope !== undefined &&
+      (typeof filter.slmScope !== "string" ||
+        !filter.slmScope.trim() ||
+        filter.slmScope.length > 128)) ||
     (filter.slm !== undefined &&
       (!CAPTURED_LIST_KINDS.includes(kind) ||
         !labelSchema.safeParse(filter.slm).success)) ||
@@ -532,7 +537,8 @@ function listStatement(
     : open
       ? 'c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0'
       : kind === "captured"
-        ? "1=1"
+        ? // The captured tile's rule (cohort.ts MAPPED_DOCTORS): only doctors PBI's bi_Doc filter keeps.
+          "EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(c.doctor)))"
         : kind === "advised"
           ? filter.adviceFlag
             ? `c."${ADVICE_COLUMNS[filter.adviceFlag]}"=1`
@@ -552,9 +558,13 @@ function listStatement(
       LEFT JOIN (${LEAD_LABEL_SELECT}) lm ON lm.doc_unit=pu.doc_unit AND lm.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' '))`
     : "";
   const slm =
-    filter.slm === undefined
+    (filter.slm === undefined
       ? ""
-      : ` AND COALESCE(NULLIF(TRIM(c.assigned),''),'(unassigned)')=${bind(filter.slm)}::varchar`;
+      : ` AND COALESCE(NULLIF(TRIM(c.assigned),''),'(unassigned)')=${bind(filter.slm)}::varchar`) +
+    // A signed-in SLM's own leads, whatever list this is (DataFilter.slmScope).
+    (filter.slmScope === undefined
+      ? ""
+      : ` AND LOWER(TRIM(c.assigned))=LOWER(TRIM(${bind(filter.slmScope)}::varchar))`);
   const service =
     filter.service === undefined
       ? ""

@@ -294,8 +294,9 @@ it.each([
           priorCalls: 85,
           groupedCalls: 5,
         });
-        // Duplicate source leads remain counts; advice conversions are unique pairs.
-        expect(grouped.units[0].facts.captured).toBe(8);
+        // Duplicate source leads remain counts; advice conversions are unique pairs. One of the 8
+        // leads has a doctor outside care.doc, which PBI's bi_Doc filter and captured both drop.
+        expect(grouped.units[0].facts.captured).toBe(7);
         expect(grouped.units[0].metrics.X4.value).toBe(50);
         expect(grouped.units[0].metrics.G3.numerator).toBe(3);
       }

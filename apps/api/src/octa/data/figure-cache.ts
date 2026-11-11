@@ -203,6 +203,13 @@ export const readFeeds = async (query: AggregateSource): Promise<FeedRow[]> =>
     last_day: row.last_day == null ? null : String(row.last_day),
     n: Number(row.n),
   }));
+/**
+ * The doctor list's fingerprint: billed, captured and every specialty rule read care.doc, which no
+ * feed load touches. Without it an added or corrected doctor waited for the next OP load to show.
+ * A 28-bit slice of each row's MD5, summed, so the total cannot overflow; any edit to a column the
+ * app reads moves it.
+ */
+export const DOC_STAMP_SQL = `SELECT COUNT(*) n,SUM(STRTOL(LEFT(MD5(COALESCE(unit,'')||'|'||COALESCE(op_doc,'')||'|'||COALESCE(octa_doc,'')||'|'||COALESCE(bi_doc,'')||'|'||COALESCE(department_bi,'')||'|'||COALESCE(octa_dep,'')||'|'||COALESCE(op_dep,'')),7),16)) h FROM care.doc`;
 export async function readDataStamp(
   query: AggregateSource,
 ): Promise<string | null> {
@@ -211,8 +218,14 @@ export async function readDataStamp(
     const refreshed = (await query(LEAD_SOURCE_SQL, []))[0]?.refreshed_at;
     if (!refreshed) return null;
     const feeds = await query(FEED_STAMP_SQL, []);
+    const doctors = await query(DOC_STAMP_SQL, []);
     return sha(
-      JSON.stringify([refreshed, feeds, new Date().toISOString().slice(0, 10)]),
+      JSON.stringify([
+        refreshed,
+        feeds,
+        doctors,
+        new Date().toISOString().slice(0, 10),
+      ]),
     ).slice(0, 32);
   } catch {
     return null;
