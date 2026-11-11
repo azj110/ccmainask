@@ -80,7 +80,7 @@ section{display:grid;gap:14px}
   <div class="eyebrow">CARE Hospitals · OCTA Command Center · UAT</div>
   <h1>OCTA Journey Audit</h1>
   <p class="lede">Every role's path through the app: where each user lands, how they move between pages and pop-ups, how they get back, and where they get stuck. Four audit agents read the code, one per role group. Then the riskiest findings were reproduced on the live UAT by switching a test login through each role.</p>
-  <div class="meta"><span>Site: d3frcy90nzobbf.cloudfront.net/uat</span><span>Release ea2352d + -ayush</span><span>Audited 10 Nov 2026</span><span>12 roles · 5 navigation groups</span></div>
+  <div class="meta"><span>Site: d3frcy90nzobbf.cloudfront.net/uat</span><span>Release ea2352d + -ayush</span><span>Audited 10–11 Nov 2026</span><span>12 roles · 5 navigation groups · 8 roles checked live</span></div>
 </header>
 
 <div class="strip" id="strip">
@@ -115,13 +115,34 @@ section{display:grid;gap:14px}
   <div class="gaps" id="gapList"></div>
 </section>
 
+<section aria-labelledby="live-h">
+  <h2 id="live-h">Live results by role</h2>
+  <p class="lede">Each role was opened on the live UAT (11 Nov 2026) by switching the test login's role, then every page it may open was visited and its links counted.</p>
+  <div class="diagram" style="border-style:solid;background:var(--panel)">
+  <table class="mono" style="border-collapse:collapse;min-width:760px;width:100%;font-size:12.5px">
+   <thead><tr style="text-align:left;border-bottom:1px solid var(--line)"><th style="padding:6px">Role</th><th style="padding:6px">Lands on</th><th style="padding:6px">Moves by</th><th style="padding:6px">Units</th><th style="padding:6px">Links to other pages</th><th style="padding:6px">Forbidden pages</th></tr></thead>
+   <tbody>
+    <tr><td style="padding:6px">Admin</td><td style="padding:6px">Settings</td><td style="padding:6px">Tab row (8)</td><td style="padding:6px">11</td><td style="padding:6px">Yes, all pages</td><td style="padding:6px">None</td></tr>
+    <tr><td style="padding:6px">Group CXO</td><td style="padding:6px">Group Command Center</td><td style="padding:6px">Drills, Back</td><td style="padding:6px">11</td><td style="padding:6px">None on any page</td><td style="padding:6px">Settings: refused, silent</td></tr>
+    <tr><td style="padding:6px">Cluster head</td><td style="padding:6px">Cluster Command Center</td><td style="padding:6px">Drills, Back</td><td style="padding:6px">6 (Hyderabad)</td><td style="padding:6px">None on any page</td><td style="padding:6px">Settings: refused, silent</td></tr>
+    <tr><td style="padding:6px">Unit head</td><td style="padding:6px">Unit Command Center</td><td style="padding:6px">KPI tiles, Pipeline/SLM/Reports →, Back</td><td style="padding:6px">1</td><td style="padding:6px">Only from Command Center</td><td style="padding:6px">Settings: refused, silent</td></tr>
+    <tr><td style="padding:6px">Ops head</td><td style="padding:6px">Compliance</td><td style="padding:6px">Tab row (6)</td><td style="padding:6px">1</td><td style="padding:6px">Yes, tab row</td><td style="padding:6px">Command Center: refused, silent</td></tr>
+    <tr><td style="padding:6px">SLM head</td><td style="padding:6px">Compliance</td><td style="padding:6px">Tab row (6)</td><td style="padding:6px">1</td><td style="padding:6px">Yes, tab row</td><td style="padding:6px">Same as ops head</td></tr>
+    <tr><td style="padding:6px">SLM</td><td style="padding:6px">Compliance</td><td style="padding:6px">Tab row (6)</td><td style="padding:6px">1, whole unit</td><td style="padding:6px">Yes, tab row</td><td style="padding:6px">Same as ops head</td></tr>
+    <tr><td style="padding:6px">Doctor</td><td style="padding:6px">Doctor page (~30 s)</td><td style="padding:6px">Patient-list pop-ups only</td><td style="padding:6px">1, own patients</td><td style="padding:6px">None (by design)</td><td style="padding:6px">All refused (403)</td></tr>
+   </tbody>
+  </table>
+  </div>
+</section>
+
 <section aria-labelledby="ok-h">
   <h2 id="ok-h">Checked and working</h2>
   <ul class="ok-list">
     <li>Pages a role may not open are refused by the server, not just hidden. Live: CXO and unit head got 403 on Settings; coordinator got 403 on Command Center; doctor got 403 on Compliance.</li>
     <li>Unit scope holds. Live: a Hitech-only unit head received only Hitech City data, and asking for Banjara directly returned 403.</li>
     <li>Forbidden tabs are hidden once the app has loaded. Live: coordinator saw no Command Center or Settings tab; doctor and leadership see no tab row.</li>
-    <li>Doctor accounts stay on their own page. No link leaves it, and download and email are hidden and refused by the server.</li>
+    <li>Doctor accounts stay on their own page. No link leaves it, and download and email are hidden and refused by the server. Live: Dr Giridhari Jena's page showed real figures (327 OP consults, 11.6% advised, 43.9% advised to IP) and explained each missing one.</li>
+    <li>No page for any of the eight roles had a broken link or a link to a page that role may not open, once the app had loaded.</li>
     <li>Inside the app, "← Back to …", breadcrumbs and the browser Back button step back through pages and restore filters. Pop-ups close with ✕, Esc, a click outside, or browser Back.</li>
   </ul>
   <p class="note">Method: code tracing by four read-only agents (admin; leadership; operational staff; doctor, sign-in and no-access), then live checks on the -ayush UAT. Live role checks switched one test login's role in the -ayush settings table and restored it to admin afterwards. Items marked "Code" were found in code and not yet reproduced.</p>
@@ -229,7 +250,11 @@ const GAPS = [
  {s:"M",live:false,t:"Doctor page forgets the selected doctor",d:"Changing date, period, payor or base re-renders the page without the doctor's name, dropping the user onto the empty 'Enter a doctor name' prompt. Back does the same.",w:"octa-app.js:244-259, 11172 · runtime.js:2894",r:"Admin, leadership, operational"},
  {s:"M",live:false,t:"No direct way into the Doctor page",d:"The Doctor page is allowed for every role but has no tab. It opens only from a doctor-name link, and no tab is highlighted while it is open.",w:"body.html:31-68 · platform-routes.ts:139",r:"Admin, leadership, operational"},
  {s:"M",live:false,t:"Email and save fail at Group and Cluster level",d:"'✉ Email' on Group priorities drops the unit and calls compose with none, which fails under 'All units'. Reports hides the unit filter, so CXOs and cluster heads cannot save a report.",w:"octa-app.js:5677, 8761 · runtime.js:2863",r:"CXO, cluster head"},
- {s:"M",live:false,t:"Pipeline and SLM are not reachable from Group or Cluster",d:"'Pipeline →' and 'SLM Performance →' exist only on the unit Command Center, so CXOs and cluster heads must drill into one unit first. This may be intended.",w:"octa-app.js:835, 1016-1033",r:"CXO, cluster head"},
+ {s:"M",live:true,t:"Group and Cluster leaders have no page links, only drills",d:"Live: the Group Command Center (CXO) and Cluster Command Center (cluster head) offer only unit drill-downs and rank pop-ups, with no link to Pipeline, SLM or Reports. On every other page they reach, the only way around is Back and the breadcrumbs. A unit head, by contrast, gets links to every service plus Pipeline →, SLM → and Reports →.",w:"octa-app.js:835, 1016-1033, 5951, 8720",r:"CXO, cluster head"},
+ {s:"M",live:true,t:"SLM roles don't start on their own page",d:"Live: SLM and SLM head land on Compliance with the same six pages and view as an ops head. Their own SLM Performance page is the fifth tab.",w:"platform-routes.ts:141 (default landing 'compliance')",r:"SLM, SLM head"},
+ {s:"M",live:true,t:"An SLM can't be limited to their own leads",d:"Live: an SLM login sees the whole unit's compliance, conversion, pipeline and SLM data. The user record has no field linking a login to an SLM name, so per-SLM scoping isn't possible today.",w:"platform/users.ts:35-61 (OctaUserSchema)",r:"SLM"},
+ {s:"L",live:true,t:"Opening a forbidden page shows nothing visible",d:"Live: as CXO, cluster head and ops head, asking for Settings or Command Center did nothing on screen; the server still refused it. Users who follow a stale link get no explanation.",w:"runtime.js:2889-2891",r:"Leadership, operational"},
+ {s:"L",live:true,t:"Doctor page takes about 30 seconds to load",d:"Live: Dr Giridhari Jena's page took roughly 30 s, with all 8 tabs and the filters visible and dead until it finished.",w:"runtime.js:3174-3205",r:"Doctor"},
  {s:"M",live:false,t:"'Save & approve targets' has no confirm and no success message",d:"An approval action saves immediately. Its success note #thr-applied is never shown, and errors appear only in the top notice, away from the form.",w:"octa-app.js:7769, 7859-7872",r:"Admin"},
  {s:"M",live:false,t:"Automatic emails switch on without a confirm",d:"One Save starts sending to every configured recipient.",w:"octa-app.js:7170, 7189",r:"Admin"},
  {s:"M",live:false,t:"New users default to the admin role",d:"Add user preselects 'admin', shows raw role keys, and allows only one unit while Edit allows several.",w:"octa-app.js:7063, 7121",r:"Admin"},
