@@ -45,6 +45,8 @@ Patient data in the table: `uhid` was already there. `name` and `note` (free-tex
 
 The procedure above is the text of `tools/captured-leads-summary.sql`, kept here because that file sits outside this repository.
 
+**Lists' own table (2026-11-11):** the owner chose not to change `care.captured_leads_summary`. Patient lists instead read `care.octa_list_leads` first, a separate hourly copy of every live-view column built by `care.refresh_octa_list_leads()` in [docs/sql/octa-list-leads.sql](../../../../../docs/sql/octa-list-leads.sql). Until it exists and holds rows, or when it can't be read, lists read exactly as described above. Cards never read it.
+
 A list's tiles and rows share one statement text and the card's table, so a list reconciles with its card when both read the same refresh. The figure cache serves the last warmed stamp, so for a few minutes after each hourly refresh a card can be one refresh behind its list; each says its own refresh time.
 
 Service windows: a list is window-based only on a service funnel's last stage (`adviceFlag` with `converted`). It reads the same bills and saved window as the service statement, through `serviceCoverage`. Advice-only lists have no window to honor.

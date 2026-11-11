@@ -16,6 +16,9 @@ import {
 } from "../src/octa/data/figure-warm.js";
 import {
   LIST_COLUMNS,
+  LIST_LEADS,
+  LIST_LEADS_EXISTS_SQL,
+  LIST_LEADS_SQL,
   LIST_SOURCE_READY_SQL,
   LEAD_SOURCE_EXISTS_SQL,
   LEAD_SOURCE_SQL,
@@ -106,6 +109,55 @@ describe("lists read the hourly table once it carries their columns", () => {
       { needsListColumns: true },
     );
     await expect(late.query(read, [])).rejects.toThrow("canceled");
+  });
+  it("a list reads its own table first, and only when it holds rows", async () => {
+    const withListTable = (listRefreshed: string | null) =>
+      vi.fn(async (sql: string) => {
+        if (sql === LIST_LEADS_EXISTS_SQL) return [{ present: 1 }];
+        if (sql === LIST_LEADS_SQL) return [{ refreshed_at: listRefreshed }];
+        if (sql === LEAD_SOURCE_EXISTS_SQL) return [{ present: 1 }];
+        if (sql === LIST_SOURCE_READY_SQL) return [{ present: 0 }];
+        if (sql === LEAD_SOURCE_SQL) return [{ refreshed_at: refreshed }];
+        return [
+          {
+            rows: sql.includes(LIST_LEADS)
+              ? "list"
+              : sql.includes(SUMMARY_LEADS)
+                ? "summary"
+                : "live",
+          },
+        ];
+      });
+    const list = withLeadSource(withListTable("2026-11-11T12:00:00Z"), {
+      needsListColumns: true,
+    });
+    expect((await list.query(read, []))[0]!.rows).toBe("list");
+    expect(list.info).toMatchObject({
+      kind: "summary",
+      refreshedAt: "2026-11-11T12:00:00.000Z",
+    });
+    // Present but empty: as today, live while the cards' summary lacks the list columns.
+    const empty = withLeadSource(withListTable(null), {
+      needsListColumns: true,
+    });
+    expect((await empty.query(read, []))[0]!.rows).toBe("live");
+    // Cards never look at the list table.
+    const source = withListTable("2026-11-11T12:00:00Z");
+    const cards = withLeadSource(source);
+    expect((await cards.query(read, []))[0]!.rows).toBe("summary");
+    expect(source.mock.calls.flat()).not.toContain(LIST_LEADS_EXISTS_SQL);
+  });
+  it("an unreadable list table leaves lists as they were", async () => {
+    const source = vi.fn(async (sql: string) => {
+      if (sql === LIST_LEADS_EXISTS_SQL) throw new Error("permission denied");
+      if (sql === LEAD_SOURCE_EXISTS_SQL) return [{ present: 1 }];
+      if (sql === LIST_SOURCE_READY_SQL)
+        return [{ present: LIST_COLUMNS.length }];
+      if (sql === LEAD_SOURCE_SQL) return [{ refreshed_at: refreshed }];
+      return [{ rows: sql.includes(SUMMARY_LEADS) ? "summary" : "live" }];
+    });
+    const list = withLeadSource(source, { needsListColumns: true });
+    expect((await list.query(read, []))[0]!.rows).toBe("summary");
   });
   it("patient rows are refused by the figure cache whatever else happens", () => {
     expect(storable([{ uhid: "1", doctor: "x" }])).toBe(false);

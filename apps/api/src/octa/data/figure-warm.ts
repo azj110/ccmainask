@@ -23,6 +23,13 @@ import {
   type Tally,
 } from "./figure-cache.js";
 import { lateRequests } from "./late.js";
+import {
+  LIST_LEADS_EXISTS_SQL,
+  LIST_LEADS_MAX_AGE_MS,
+  LIST_LEADS_PROCEDURE_SQL,
+  LIST_LEADS_REFRESH_SQL,
+  LIST_LEADS_SQL,
+} from "./lead-source.js";
 import { SLM_OWN_PAGES } from "./projection.js";
 import { canonicalUnits, savedInputs } from "./saved-inputs.js";
 import { listUsers, userUnits } from "../platform/users.js";
@@ -349,6 +356,49 @@ export function feedAgeLine(feeds: FeedRow[], now = new Date()): string {
     FeedAgeDays: ages[0]?.FeedAgeDays ?? 999,
   });
 }
+/**
+ * Keeps the patient lists' own table about an hour fresh (owner decision 2026-11-11: the warm-up
+ * refreshes it, not a Redshift schedule). Only when its procedure exists, and only when the copy is
+ * missing or older than LIST_LEADS_MAX_AGE_MS. The procedure builds a new table and swaps it in by
+ * rename, so a list reads the old copy until then. A failure is logged and never stops the warm-up.
+ */
+export async function refreshListLeads(
+  now: Date,
+): Promise<"refreshed" | "fresh" | "absent" | "failed"> {
+  const started = Date.now();
+  try {
+    const outcome = await warmSource.connect(
+      async (query) => {
+        if (!(await query(LIST_LEADS_PROCEDURE_SQL, []))[0]) return "absent";
+        if ((await query(LIST_LEADS_EXISTS_SQL, []))[0]) {
+          const at = (await query(LIST_LEADS_SQL, []))[0]?.refreshed_at;
+          const age = at ? now.getTime() - Date.parse(String(at)) : Infinity;
+          if (age < LIST_LEADS_MAX_AGE_MS) return "fresh";
+        }
+        await query(LIST_LEADS_REFRESH_SQL, []);
+        return "refreshed";
+      },
+      { budgetMs: TASK_BUDGET_MS, statementMs: TASK_BUDGET_MS - 5_000 },
+    );
+    if (outcome === "refreshed")
+      console.log(
+        JSON.stringify({
+          event: "octa_list_leads_refreshed",
+          ms: Date.now() - started,
+        }),
+      );
+    return outcome;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "octa_list_leads_refresh_failed",
+        message: String((error as Error)?.message ?? error).slice(0, 200),
+      }),
+    );
+    return "failed";
+  }
+}
+
 async function logFeedAges(now: Date) {
   try {
     const feeds = await warmSource.connect(readFeeds, {
@@ -416,6 +466,8 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
     console.log(JSON.stringify({ event: "octa_warm_finished", ...result }));
     return result;
   };
+  // Lists read no cache, so their table is kept fresh whether or not the cache is on.
+  await refreshListLeads(now);
   const store = figureCache.store();
   if (!store) {
     result.stopped = "no_table";

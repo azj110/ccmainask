@@ -283,7 +283,8 @@ export class OwnUatStack extends Stack {
     });
 
     // ---- Warm schedule. The shared summary table is rebuilt at :45 UTC by the original's
-    // refresh job, so this copy only reads: warm at :55, with a :20 fallback.
+    // refresh job, so this copy only reads it: warm at :55, with a :20 fallback. The warm-up also
+    // rebuilds the patient lists' own table, care.octa_list_leads, when it is over 55 minutes old.
     for (const [logical, minute] of [
       ["WarmAfterRefresh", "55"],
       ["WarmFallback", "20"],

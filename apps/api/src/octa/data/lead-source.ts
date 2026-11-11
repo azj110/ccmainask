@@ -2,6 +2,12 @@ import type { AggregateSource } from "./engine.js";
 
 export const LIVE_LEADS = "care.opd_captured_ultimate";
 export const SUMMARY_LEADS = "care.captured_leads_summary";
+/**
+ * Patient lists' own hourly copy, apart from the cards' summary so nothing that reads that table
+ * changes. Built by care.refresh_octa_list_leads() (docs/sql/octa-list-leads.sql); until it exists
+ * and holds rows, lists read as before. Same columns and predicates as the live view.
+ */
+export const LIST_LEADS = "care.octa_list_leads";
 // Refresh runs hourly, so this means at least two refreshes were missed.
 export const SUMMARY_STALE_MS = 3 * 3600 * 1000;
 
@@ -29,6 +35,13 @@ export const LIST_COLUMNS = [
   "note",
   "followupdate",
 ] as const;
+export const LIST_LEADS_EXISTS_SQL = `SELECT 1 present FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='octa_list_leads'`;
+export const LIST_LEADS_SQL = `SELECT TO_CHAR(MAX(refreshed_at),'YYYY-MM-DD"T"HH24:MI:SS"Z"') refreshed_at FROM ${LIST_LEADS}`;
+/** The procedure that rebuilds LIST_LEADS (docs/sql/octa-list-leads.sql): present, or nothing to run. */
+export const LIST_LEADS_PROCEDURE_SQL = `SELECT 1 present FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='care' AND p.proname='refresh_octa_list_leads'`;
+export const LIST_LEADS_REFRESH_SQL = "CALL care.refresh_octa_list_leads()";
+/** Rebuilt when older than this: the warm-up runs at :20 and :55, so about hourly. */
+export const LIST_LEADS_MAX_AGE_MS = 55 * 60 * 1000;
 export const LIST_SOURCE_READY_SQL = `SELECT COUNT(*) present FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='captured_leads_summary' AND a.attnum>0 AND NOT a.attisdropped AND a.attname IN (${LIST_COLUMNS.map((c) => `'${c}'`).join(",")})`;
 
 const iso = (value: unknown): string | null => {
@@ -68,9 +81,32 @@ export function withLeadSource(
   query: AggregateSource;
 } {
   const info: LeadSource = { kind: "live", refreshedAt: null, stale: false };
+  /** The copy the live view's name is swapped for, once resolved to anything but live. */
+  let table: string = SUMMARY_LEADS;
+  const use = (name: string, refreshed: unknown) => {
+    const refreshedAt = iso(refreshed);
+    if (!refreshedAt) return false;
+    table = name;
+    info.kind = "summary";
+    info.refreshedAt = refreshedAt;
+    info.stale = Date.now() - Date.parse(refreshedAt) > SUMMARY_STALE_MS;
+    return true;
+  };
   let resolved: Promise<void> | undefined;
   const resolve = () =>
     (resolved ??= (async () => {
+      // A list tries its own table first: it carries every list column by construction.
+      if (needsListColumns)
+        try {
+          if (
+            (await source(LIST_LEADS_EXISTS_SQL, []))[0] &&
+            use(LIST_LEADS, (await source(LIST_LEADS_SQL, []))[0]?.refreshed_at)
+          )
+            return;
+        } catch (error) {
+          if (isTimeout(error)) throw error;
+          // Unreadable: carry on as before this table existed.
+        }
       try {
         if (!(await source(LEAD_SOURCE_EXISTS_SQL, []))[0]) return;
         if (
@@ -79,12 +115,10 @@ export function withLeadSource(
             LIST_COLUMNS.length
         )
           return;
-        const row = (await source(LEAD_SOURCE_SQL, []))[0];
-        const refreshedAt = iso(row?.refreshed_at);
-        if (!refreshedAt) return;
-        info.kind = "summary";
-        info.refreshedAt = refreshedAt;
-        info.stale = Date.now() - Date.parse(refreshedAt) > SUMMARY_STALE_MS;
+        use(
+          SUMMARY_LEADS,
+          (await source(LEAD_SOURCE_SQL, []))[0]?.refreshed_at,
+        );
       } catch (error) {
         if (isTimeout(error)) throw error;
         // An unreadable catalog or summary stays live.
@@ -97,7 +131,7 @@ export function withLeadSource(
       await resolve();
       if (info.kind === "live") return source(sql, values);
       try {
-        return await source(sql.replaceAll(LIVE_LEADS, SUMMARY_LEADS), values);
+        return await source(sql.replaceAll(LIVE_LEADS, table), values);
       } catch (error) {
         if (isTimeout(error)) throw error;
         console.error(

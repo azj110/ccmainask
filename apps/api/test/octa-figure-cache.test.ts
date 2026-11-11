@@ -24,7 +24,18 @@ import {
   type FigureStore,
   type StoreItem,
 } from "../src/octa/data/figure-cache.js";
-import { runWarm, warmPlan, warmTiming } from "../src/octa/data/figure-warm.js";
+import {
+  refreshListLeads,
+  runWarm,
+  warmPlan,
+  warmTiming,
+} from "../src/octa/data/figure-warm.js";
+import {
+  LIST_LEADS_EXISTS_SQL,
+  LIST_LEADS_PROCEDURE_SQL,
+  LIST_LEADS_REFRESH_SQL,
+  LIST_LEADS_SQL,
+} from "../src/octa/data/lead-source.js";
 import { createMetricsLoader } from "../src/octa/data/engine.js";
 import {
   createSectionLoader,
@@ -1270,17 +1281,58 @@ describe("the warmer", () => {
     const again = await runWarm();
     expect(again.stopped).toBe("finished");
     expect(again.statements.read).toBe(0);
-    // Only the stamp's own reads: table check, refresh time, feeds and doctor list.
+    // Only the stamp's own reads (table check, refresh time, feeds, doctor list) and the list
+    // table's procedure check, absent here.
     expect(
       new Set(warehouse.statements.map((s) => s.sql.slice(0, 30))).size,
-    ).toBeLessThanOrEqual(4);
+    ).toBeLessThanOrEqual(5);
   }, 120_000);
 
   it("does nothing without a table, and says so", async () => {
     cacheOff();
     const r = await runWarm();
     expect(r.stopped).toBe("no_table");
-    expect(warehouse.statements).toEqual([]);
+    // Lists read no cache, so their table's refresh is still checked: here it has no procedure.
+    expect(warehouse.statements.map((s) => s.sql)).toEqual([
+      LIST_LEADS_PROCEDURE_SQL,
+    ]);
+  });
+
+  it("rebuilds the lists' table only when its procedure exists and the copy is an hour old", async () => {
+    const now = new Date("2026-11-11T14:00:00Z");
+    const run = async (rows: Record<string, unknown[]>) => {
+      const sent: string[] = [];
+      const real = h.query;
+      h.query = async (sql) => {
+        sent.push(sql);
+        return (rows[sql] ?? []) as Record<string, unknown>[];
+      };
+      try {
+        return { outcome: await refreshListLeads(now), sent };
+      } finally {
+        h.query = real;
+      }
+    };
+    const there = {
+      [LIST_LEADS_PROCEDURE_SQL]: [{ present: 1 }],
+      [LIST_LEADS_EXISTS_SQL]: [{ present: 1 }],
+    };
+    expect((await run({})).outcome).toBe("absent");
+    const fresh = await run({
+      ...there,
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T13:20:00Z" }],
+    });
+    expect(fresh.outcome).toBe("fresh");
+    expect(fresh.sent).not.toContain(LIST_LEADS_REFRESH_SQL);
+    const old = await run({
+      ...there,
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:55:00Z" }],
+    });
+    expect(old.outcome).toBe("refreshed");
+    expect(old.sent.at(-1)).toBe(LIST_LEADS_REFRESH_SQL);
+    // Procedure there but no table yet: build it.
+    const first = await run({ [LIST_LEADS_PROCEDURE_SQL]: [{ present: 1 }] });
+    expect(first.outcome).toBe("refreshed");
   });
 
   it("the Lambda entry dispatches on job and runs today's work otherwise", async () => {
