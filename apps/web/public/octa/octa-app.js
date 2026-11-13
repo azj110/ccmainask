@@ -7102,7 +7102,7 @@ function addUserForm() {
   return (
     '<div class="tbl-wrap"><table><tbody>' +
     [
-      ["au-id", "User ID", "text"],
+      ["au-id", "User ID (lowercase, used to sign in)", "text"],
       ["au-name", "Display name", "text"],
       ["au-mail", "Email", "email"],
       ["au-pass", "Temporary password (12+ characters)", "password"],
@@ -7521,7 +7521,13 @@ function saveTemplateFromForm() {
     });
   });
 }
+/* Same rule as the API's userIdSchema; checked here so the admin gets a plain reason, not a 400. */
+const USER_ID_RULE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 async function submitAddUser(input) {
+  if (!USER_ID_RULE.test(input.userId || ""))
+    throw new Error(
+      "User ID: use lowercase letters, numbers, dots, dashes or underscores, starting with a letter or number (no spaces)",
+    );
   if (!input.password || input.password.length < 12)
     throw new Error("Password needs at least 12 characters");
   if (input.role === "cluster-head" && !input.clusterKey)
@@ -7554,6 +7560,9 @@ async function submitAddUser(input) {
 function addUserFromForm() {
   const value = (id) => document.getElementById(id)?.value?.trim() || "";
   return reportSettingSave("add-user-status", async () => {
+    /* Capitals are folded to lowercase in the field itself, so the admin sees the ID to sign in with. */
+    const idField = document.getElementById("au-id");
+    if (idField) idField.value = idField.value.trim().toLowerCase();
     await submitAddUser({
       userId: value("au-id"),
       password: document.getElementById("au-pass")?.value || "",

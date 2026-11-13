@@ -618,6 +618,21 @@ describe("Settings", () => {
       run(`submitAddUser({userId:'x',password:'short',role:'unit-user'})`),
     ).rejects.toThrow(/12/);
   });
+
+  it("Add user explains a User ID the API would refuse, before sending it", async () => {
+    const req = vi.fn(async () => ({}));
+    const { run } = bootApp(undefined, {
+      request: req,
+      canAccessSettings: () => true,
+    });
+    for (const id of ["Purnika", "two words", "-dash", ""])
+      await expect(
+        run(
+          `submitAddUser({userId:${JSON.stringify(id)},password:'correct-horse-battery',displayName:'P',role:'cxo'})`,
+        ),
+      ).rejects.toThrow(/lowercase/);
+    expect(req).not.toHaveBeenCalled();
+  });
 });
 
 describe("Date labels (item 7)", () => {
