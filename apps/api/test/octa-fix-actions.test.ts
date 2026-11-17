@@ -1044,7 +1044,7 @@ describe("#10 #11 list and section reads", () => {
     );
     expect(converted.sql).toContain("'Inorganic'");
   });
-  it.each(["billed", "recon", "opp"])(
+  it.each(["billed", "opp"])(
     "opens %s as an honest unavailable list with no source read",
     async (kind) => {
       const { result, sql } = await read(kind);

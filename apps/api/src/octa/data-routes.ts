@@ -124,6 +124,8 @@ const drillQuery = common
   .strict();
 const kinds = new Set([
   "recon",
+  "billedNotCap",
+  "capNotBilled",
   "lost",
   "neverCalled",
   "pipeline",
@@ -362,7 +364,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         // Role defaults are a ceiling; stored page ticks never grant a new role.
         const pages = payloadPages(profile);
         const drillPage: Record<string, string> = {
-          recon: "compliance",
+          // Admission recon is on Conversion – Admission; the two capture recons on Compliance.
+          recon: "conversion",
+          billedNotCap: "compliance",
+          capNotBilled: "compliance",
           lost: "conversion",
           pipeline: "pipeline",
           olderOpen: "pipeline",

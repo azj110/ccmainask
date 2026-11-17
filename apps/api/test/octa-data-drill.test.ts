@@ -45,11 +45,12 @@ describe("OCTA patient drill", () => {
     db.connect.mockReset().mockResolvedValue(undefined);
     db.query.mockReset().mockResolvedValue({ rows: [] });
     db.end.mockReset().mockResolvedValue(undefined);
-    expect((await loadDrill(filter, "recon", 1, 10, false)).status).toBe(
+    // OPP has no source yet: such a list opens no connection at all.
+    expect((await loadDrill(filter, "opp", 1, 10, false)).status).toBe(
       "unavailable",
     );
     expect(
-      (await loadDrill({ ...filter, payor: "CTI" }, "recon", 1, 10, false))
+      (await loadDrill({ ...filter, payor: "CTI" }, "opp", 1, 10, false))
         .status,
     ).toBe("unavailable");
     await expect(
@@ -226,10 +227,10 @@ describe("OCTA patient drill", () => {
     // A selected payor never opens a list whose own source is unvalidated.
     for (const payor of ["CTI", "Non-CTI"] as const)
       expect(
-        await load({ ...filter, payor }, "recon", 1, 50, false),
+        await load({ ...filter, payor }, "opp", 1, 50, false),
       ).toMatchObject({
         status: "unavailable",
-        reason: expect.stringContaining("not validated"),
+        reason: expect.stringContaining("not loaded"),
       });
     expect(source).not.toHaveBeenCalled();
   });
@@ -319,10 +320,10 @@ describe("OCTA patient drill", () => {
     expect(new Set(binds).size).toBe(params.length);
     expect(Math.max(...binds)).toBe(params.length);
   });
-  it("fails closed for unverified reconciliation without querying", async () => {
+  it("fails closed for a list with no source without querying", async () => {
     const source = vi.fn(async () => []);
     const load = createDrillLoader(source);
-    for (const kind of ["recon"]) {
+    for (const kind of ["opp"]) {
       expect(await load(filter, kind, 1, 50, false)).toMatchObject({
         rows: [],
         page: 1,

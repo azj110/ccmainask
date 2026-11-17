@@ -15,7 +15,6 @@ import { requestSignal, requestWait } from "@aster/runtime";
 export const SMTP_PARAMETER_NAME = "/aster/stage1/nonclinical/rest/smtp";
 /** Owner decision 2026-11-01. Envelope and From address, not a secret. */
 export const MAIL_FROM_ADDRESS = "insights@aretehealth.tech";
-const FROM_DOMAIN = MAIL_FROM_ADDRESS.split("@")[1]!;
 const DEFAULT_COMMAND_TIMEOUT_MS = 10000;
 const MAX_MESSAGE_BYTES = 20 * 1024 * 1024;
 
@@ -43,6 +42,11 @@ export type SmtpCredentials = {
   port: number;
   user: string;
   password: string;
+  /**
+   * The address mail goes out from: the client's own mailbox, which their mail service lets
+   * this login send as. Absent: MAIL_FROM_ADDRESS. Not a secret; kept beside the login it needs.
+   */
+  from?: string;
 };
 
 /** The message definitely was not accepted. Maps to 503 email_transport_unavailable. */
@@ -70,7 +74,11 @@ function checkedCredentials(value: unknown): SmtpCredentials {
     typeof record.user !== "string" ||
     !record.user ||
     typeof record.password !== "string" ||
-    !record.password
+    !record.password ||
+    (record.from !== undefined &&
+      (typeof record.from !== "string" ||
+        record.from.length > 254 ||
+        !PLAIN_ADDRESS.test(record.from)))
   )
     throw new Error("SMTP credentials unavailable");
   return {
@@ -78,6 +86,7 @@ function checkedCredentials(value: unknown): SmtpCredentials {
     port: 465,
     user: record.user,
     password: record.password,
+    ...(typeof record.from === "string" ? { from: record.from } : {}),
   };
 }
 
@@ -142,12 +151,13 @@ function encodedWords(value: string): string[] {
 }
 const unstructured = (value: string) =>
   isAscii(value) ? value : encodedWords(value).join("\r\n ");
-const sender = (name?: string) => {
-  if (!name) return MAIL_FROM_ADDRESS;
+const domainOf = (address: string) => address.split("@")[1]!;
+const sender = (name: string | undefined, from: string) => {
+  if (!name) return from;
   const display = isAscii(name)
     ? `"${name.replace(/[\\"]/g, "\\$&")}"`
     : encodedWords(name).join("\r\n ");
-  return `${display} <${MAIL_FROM_ADDRESS}>`;
+  return `${display} <${from}>`;
 };
 const wrapBase64 = (data: Buffer) => {
   const encoded = data.toString("base64");
@@ -164,9 +174,13 @@ const safeContentType = (type: string) =>
     : "application/octet-stream";
 
 /** Bcc goes in the envelope only. Every body part is base64, so no line can start a command. */
-export function buildMessage(mail: Mail, now = new Date()): Buffer {
+export function buildMessage(
+  mail: Mail,
+  now = new Date(),
+  from: string = MAIL_FROM_ADDRESS,
+): Buffer {
   const headers = [
-    `From: ${sender(mail.fromName === undefined ? undefined : headerText(mail.fromName))}`,
+    `From: ${sender(mail.fromName === undefined ? undefined : headerText(mail.fromName), from)}`,
     ...(mail.to.length ? [`To: ${mail.to.join(",\r\n ")}`] : []),
     ...(mail.cc?.length ? [`Cc: ${mail.cc.join(",\r\n ")}`] : []),
     ...(mail.replyTo && PLAIN_ADDRESS.test(mail.replyTo)
@@ -174,7 +188,7 @@ export function buildMessage(mail: Mail, now = new Date()): Buffer {
       : []),
     `Subject: ${unstructured(headerText(mail.subject))}`,
     `Date: ${now.toUTCString()}`,
-    `Message-ID: <${randomUUID()}@${FROM_DOMAIN}>`,
+    `Message-ID: <${randomUUID()}@${domainOf(from)}>`,
     "MIME-Version: 1.0",
   ];
   const htmlPart = [
@@ -319,6 +333,8 @@ export function createSmtpTransport(overrides?: {
         ]),
       ];
       if (!envelope.length) throw new MailUnavailableError("invalid_message");
+      // Built here to refuse a bad message before any login is read; rebuilt below
+      // only when the mail settings name the client's own From address.
       message = buildMessage(mail);
       if (message.length > MAX_MESSAGE_BYTES)
         throw new MailUnavailableError("message_too_large");
@@ -336,6 +352,9 @@ export function createSmtpTransport(overrides?: {
     } catch {
       throw refuse("credentials_unavailable");
     }
+    const from = credentials.from ?? MAIL_FROM_ADDRESS;
+    if (from !== MAIL_FROM_ADDRESS)
+      message = buildMessage(mail, new Date(), from);
     let socket: Duplex;
     try {
       socket = await connect(credentials, requestSignal());
@@ -353,7 +372,7 @@ export function createSmtpTransport(overrides?: {
       };
       if ((await replies.next()) !== 220)
         throw new MailUnavailableError("greeting_rejected");
-      await command(`EHLO ${FROM_DOMAIN}`, [250], "ehlo_rejected");
+      await command(`EHLO ${domainOf(from)}`, [250], "ehlo_rejected");
       try {
         await command(
           `AUTH PLAIN ${Buffer.from(`\0${credentials.user}\0${credentials.password}`).toString("base64")}`,
@@ -365,11 +384,7 @@ export function createSmtpTransport(overrides?: {
         cached = undefined;
         throw error;
       }
-      await command(
-        `MAIL FROM:<${MAIL_FROM_ADDRESS}>`,
-        [250],
-        "sender_rejected",
-      );
+      await command(`MAIL FROM:<${from}>`, [250], "sender_rejected");
       for (const address of envelope)
         await command(`RCPT TO:<${address}>`, [250, 251], "recipient_rejected");
       await command("DATA", [354], "data_rejected");

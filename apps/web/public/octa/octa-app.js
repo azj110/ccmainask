@@ -261,6 +261,15 @@ function navSnapshot() {
 }
 // Top-nav keeps Back history (PRD global rules): only the breadcrumb trail restarts.
 function navTo(v) {
+  // The Command Center tab is each leader's own level: the cluster or the group.
+  if (v === "command") {
+    const role = window.OCTA_PROFILE?.role;
+    const home = { "cluster-head": "cluster", cxo: "group" }[role];
+    if (home) {
+      gstate.persona = home;
+      v = home;
+    }
+  }
   go(v);
   if (state.view === v) CRUMB_BASE = NAV_STACK.length;
   syncBackBtn();
@@ -446,7 +455,13 @@ function selectView(v, opts) {
   state.view = v;
   document
     .querySelectorAll(".nav-btn")
-    .forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+    .forEach((b) =>
+      b.classList.toggle(
+        "active",
+        b.dataset.view === v ||
+          (b.dataset.view === "command" && ["cluster", "group"].includes(v)),
+      ),
+    );
   document
     .querySelectorAll(".view")
     .forEach((s) => s.classList.toggle("on", s.id === "view-" + v));
@@ -2190,8 +2205,8 @@ function renderCompliance() {
     <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">EMR vs OCTA Captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: OCTA Vision AI vs direct EMR entry.">i</span></div>
       ${octaPct == null || emrPct == null ? '<div class="note">Not available</div>' : `<div class="split-kpi"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%">${octaPctText(octaPct)}</div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%">${octaPctText(emrPct)}</div></div>`}
       <div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i><span>OCTA · ${fmtIN(r.emrOctaSplit.octa)}</span></span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i><span>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></span></div><div class="note" id="split-note" role="status"></div></div>
-    <div class="ucard red" style="cursor:pointer" onclick="openModal('capnotbilled')"><div class="u-lbl">Capture, not billed <span class="info" tabindex="0" data-tip="Patients captured on OCTA but never billed in HIS — recoverable revenue.">i</span></div><div class="u-val">${fmtIN(r.recon.capNotBilled.vol)}</div><div class="u-val2">${r.recon.capNotBilled.leak == null ? "Leakage not available" : fmtIN(r.recon.capNotBilled.leak / 100000, " L leakage →", "₹")}</div></div>
-    <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured</div><div class="u-val">${fmtIN(r.recon.billedNotCap.vol)}</div><div class="u-sub">missed digitisation →</div></div>
+    <div class="ucard red" style="cursor:pointer" onclick="openModal('capnotbilled')"><div class="u-lbl">Capture, not billed <span class="info" tabindex="0" data-tip="Patients captured on OCTA but never billed in HIS — recoverable revenue.">i</span></div><div class="u-val" id="recon-capnotbilled">…</div><div class="u-sub">no OPD bill within a day →</div></div>
+    <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured</div><div class="u-val" id="recon-billednotcap">…</div><div class="u-sub">missed digitisation →</div></div>
   </div>
   </div>
 
@@ -2305,6 +2320,26 @@ function renderCompliance() {
     "hospital admissions are not yet matched to these patients",
   );
   fillComplianceTables();
+  fillReconCounts();
+}
+/* The two Recon cards count their own lists, so a card and its popup always agree. */
+function fillReconCounts() {
+  for (const [id, kind] of [
+    ["recon-capnotbilled", "capNotBilled"],
+    ["recon-billednotcap", "billedNotCap"],
+  ]) {
+    const el = document.getElementById(id);
+    if (!el || typeof window.OCTA?.listTotal !== "function") continue;
+    window.OCTA.listTotal(kind).then(
+      (n) => {
+        if (el.isConnected)
+          el.textContent = n == null ? "Not available" : fmtIN(n);
+      },
+      () => {
+        if (el.isConnected) el.textContent = "Not available";
+      },
+    );
+  }
 }
 let compExpanded = {};
 let coordExpanded = {};
@@ -2552,7 +2587,9 @@ function openComplianceAction(kind) {
 /* ---------------- CONVERSION ---------------- */
 /* funnel-step footer: target line + vs-last-month delta (pp for %, count otherwise) */
 function fstepFoot(o) {
-  return o.metaLabel
+  // A footer with no figure only made every funnel card taller.
+  const missing = /Not available/.test(String(o.metaVal ?? "Not available"));
+  return o.metaLabel && !missing
     ? '<div class="fs-foot"><span>' +
         o.metaLabel +
         "</span> " +
@@ -2665,11 +2702,15 @@ function renderConversion() {
         <div class="fstep f-converted" style="cursor:pointer" onclick="funnelStage('admitted','Converted')"><div class="fs-lbl">Converted</div><div class="fs-val">${fmtIN(k.admitted)}</div><div class="fs-pct">${octaPctText(k.convPct)} of advised</div>
           ${fstepFoot({ prev: null, curr: k.convPct, unit: "%", goodDir: "up" })}</div>
         <div class="fstep f-pipeline" style="cursor:pointer" onclick="funnelStage('pipeline','Pipeline, as on today')"><div class="fs-lbl">Pipeline · as on today</div><div class="fs-val">${fmtIN(k.pipeline)}</div><div class="fs-pct">${pct(k.pipeline, k.advised, "%")} of advised</div>
-          ${fstepFoot({ metaLabel: "Pipeline value · as on today", metaVal: fmtIN(cv.pipelineValueL, " L", "₹"), prev: null, curr: k.pipeline, unit: "", goodDir: "up", isCount: true })}</div>
+          ${fstepFoot({ metaLabel: "Value", metaVal: fmtIN(cv.pipelineValueL, " L", "₹"), prev: null, curr: k.pipeline, unit: "", goodDir: "up", isCount: true })}</div>
         <div class="fstep f-lost" style="cursor:pointer" onclick="funnelStage('lost','Lost')"><div class="fs-lbl">Lost</div><div class="fs-val">${fmtIN(cv.leadLost.vol)}</div><div class="fs-pct">${octaPctText(cv.leadLost.pct)} of advised</div>
           ${fstepFoot({ prev: null, curr: cv.leadLost.pct, unit: "%", goodDir: "down" })}</div>
       </div>
-      <div class="funnel-side">
+      ${
+        /* With no figure in it, the panel only stretched every funnel card to its height. */
+        ![k.hisAdm, k.opip, k.revenue].some((x) => Number.isFinite(x))
+          ? ""
+          : `<div class="funnel-side">
         <div class="ha-card">
           <div class="ha-head"><span class="ha-title">Hospital Actuals</span><span class="ha-tag">HIS</span></div>
           <div class="ha-metrics">
@@ -2677,9 +2718,10 @@ function renderConversion() {
             <div class="ha-m"><span class="ha-k">OP → IP %</span><span class="ha-v">${octaPctText(k.opip)}${octaCaveat(P.meta.opipNote)}</span></div>
             <div class="ha-m"><span class="ha-k">${cv.revenueFromLeads === true ? "Lead revenue" : "Revenue"}</span><span class="ha-v">${fmtIN(k.revenue, " L", "₹")}</span></div>
           </div>
-          <button class="ha-recon" onclick="openModal('reconcile')">⇄ Reconcile admission data</button>
+          ${P.meta.unavailable?.reconciliation ? "" : `<button class="ha-recon" onclick="openModal('reconcile')">⇄ Reconcile admission data</button>`}
         </div>
-      </div>
+      </div>`
+      }
     </div>
     </div>
     <div class="comp-trend-grid trend-panel" style="display:none">
@@ -8776,14 +8818,21 @@ function renderCluster() {
 
   // ---- header KPI cards: the same eight the Unit Head sees, rolled up to the cluster ----
   const kcards = scopedKpiCards("cluster", ACTIVE_CLUSTER, units);
+  // One unit picked in the Unit filter: the page is about that unit, and says so.
+  const picked = renderPayload.selectedUnit;
+  const oneUnit =
+    picked && !["All", "All units"].includes(picked) ? picked : null;
 
   const html2 =
     "" +
     '<div class="sec-title"><h2>' +
-    ACTIVE_CLUSTER +
-    ' — cluster performance</h2><div class="rule"></div><span class="note">' +
-    units.length +
-    " units</span></div>" +
+    octaText(oneUnit || ACTIVE_CLUSTER) +
+    (oneUnit ? " — unit performance" : " — cluster performance") +
+    '</h2><div class="rule"></div><span class="note">' +
+    (oneUnit
+      ? octaText(ACTIVE_CLUSTER) + " cluster"
+      : units.length + " units") +
+    "</span></div>" +
     picker +
     '<div class="kgrid kgrid-4" style="margin-top:12px">' +
     kcards +
@@ -10631,12 +10680,13 @@ function scopedKpiCards(scope, label, units) {
       .map(function (k) {
         const series = k.series;
         const b = scopeBest(k, all);
+        // Unit and cluster cards open the metric's own page; the group's ranks its clusters.
         const nav =
           scope === "unit"
             ? k.nav
-            : (scope === "group" ? "openClusterRank('" : "openMatrixKpi('") +
-              k.key +
-              "')";
+            : scope === "cluster"
+              ? k.nav || "openMatrixKpi('" + k.key + "')"
+              : "openClusterRank('" + k.key + "')";
         return kpiCard({
           label: k.label,
           unit: "%",
@@ -10660,17 +10710,21 @@ function scopedKpiCards(scope, label, units) {
         });
       })
       .join("") +
-    olderOpenCard(
-      scorecard?.totals
-        ? scorecard.totals.olderOpen
-        : units.length &&
-            units.every(
-              (u) =>
-                Number.isFinite(u.data?.olderOpenN) && u.data.olderOpenN >= 0,
-            )
-          ? units.reduce((n, u) => n + u.data.olderOpenN, 0)
-          : null,
-    ) +
+    // Older open leads belong to the Pipeline page; the cluster view leaves them out.
+    (scope === "cluster"
+      ? ""
+      : olderOpenCard(
+          scorecard?.totals
+            ? scorecard.totals.olderOpen
+            : units.length &&
+                units.every(
+                  (u) =>
+                    Number.isFinite(u.data?.olderOpenN) &&
+                    u.data.olderOpenN >= 0,
+                )
+              ? units.reduce((n, u) => n + u.data.olderOpenN, 0)
+              : null,
+        )) +
     configurationReferences(definitions)
   );
 }
@@ -10826,15 +10880,27 @@ function setActiveUnit(name) {
     e.textContent = name;
   });
 }
+/* Every unit and cluster this user may pick, kept from the last All-units load. */
+let AUTHORIZED_SCOPE = null;
+function rememberAuthorizedScope(scope) {
+  const all = renderPayload.selectedUnit;
+  if (!AUTHORIZED_SCOPE || !all || ["All", "All units"].includes(all))
+    AUTHORIZED_SCOPE = { units: scope.units, clusters: scope.clusters };
+}
 /* Unit dropdown: All units by default, listing the units in the persona's scope */
 function populateUnitFilter(selected) {
   const sel = document.getElementById("f-unit");
   if (!sel) return;
+  // The list is the user's whole scope, from the All-units load: a one-unit load narrows
+  // P.scope to that unit, and the dropdown must still offer every other unit.
+  const scope = AUTHORIZED_SCOPE || P.scope;
   let units;
   if (gstate.persona === "cluster")
-    units = clusterUnits(ACTIVE_CLUSTER).map((u) => u.name);
-  else if (gstate.persona === "group")
-    units = getGroup().units.map((u) => u.name);
+    units = (
+      scope.clusters.find((c) => c.name === ACTIVE_CLUSTER)?.units ||
+      clusterUnits(ACTIVE_CLUSTER).map((u) => u.name)
+    ).slice();
+  else if (gstate.persona === "group") units = scope.units.map((u) => u.name);
   else units = [ACTIVE_UNIT];
   const withAll =
     gstate.persona === "unit" ? units : ["All units"].concat(units);
@@ -11201,6 +11267,7 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   if (toInput) toInput.value = gstate.dateTo;
   syncDateLabel();
   syncDateBounds();
+  rememberAuthorizedScope(P.scope);
   populateUnitFilter(ACTIVE_UNIT);
   octaLoading = false;
   if (options.render !== false)

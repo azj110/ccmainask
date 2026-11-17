@@ -80,7 +80,14 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
       );
     } else expect(typeof context[match[1]], match[1]).toBe("function");
   }
+  // Cluster Head feedback: older open leads live on Pipeline, not the cluster view.
+  expect(document.getElementById("view-cluster").innerHTML).not.toContain(
+    "Open 90 days or more",
+  );
+  expect(document.getElementById("view-pipeline").innerHTML).toContain(
+    "Open 90 days or more",
+  );
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("2d77b56f4b1d3f5dc2a21b62de5179ef0c7dafe8c86d248f4a3bdebbd88d84b2");
+  ).toBe("53ad7ff30dbed9bae5e93b62489c123d9b918268891ecd44842334133e5be011");
 });

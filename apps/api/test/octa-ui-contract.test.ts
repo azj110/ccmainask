@@ -658,7 +658,7 @@ it("distinguishes unavailable drills from an empty successful result", async () 
     "ACTIVE_UNIT = 'hitech'; OCTA_RENDER.selectedUnit = 'hitech'",
     context,
   );
-  await context.OCTA.drill("recon");
+  await context.OCTA.drill("opp");
   const unavailable = calls.at(-1)!;
   expect(unavailable.status).toBe(200);
   expect(unavailable.body.status).toBe("source_unavailable");
@@ -1055,9 +1055,11 @@ it("exports the full bounded result rather than just the displayed drill page", 
     [...records.values()].find((r) => r.action === "octa.export.release")!
       .detail,
   ).toMatchObject({ rowCount: 101 });
-  expect(source.drill).toHaveBeenCalledTimes(2);
-  const [[drillSql, drillParams], [exportSql, exportParams]] =
-    source.drill.mock.calls;
+  // The page of rows (read again through the list route once it opens), then the export.
+  const calls = source.drill.mock.calls as unknown as [string, unknown[]][];
+  const [drillSql, drillParams] = calls[0]!;
+  const [exportSql, exportParams] = calls.find(([, v]) => v.at(-1) === 10001)!;
+  expect(calls.filter(([, v]) => v.at(-1) === 10001)).toHaveLength(1);
   expect(drillSql).toMatch(/OFFSET \$\d+$/);
   expect(drillParams.slice(-2)).toEqual([101, 0]);
   expect(exportSql).not.toMatch(/\bOFFSET\b/);
@@ -1431,13 +1433,15 @@ it.each(["pipe-chal", "pf-chal"])(
 it("does not broaden named subset modals or lost selections", async () => {
   const ui = await exportUI();
   const before = ui.calls.length;
-  // Recon is not validated: the list says so and reads no source rows.
-  for (const key of ["capnotbilled", "billednotcap"]) {
+  // Each Recon card opens its own list, never another's broader one.
+  for (const [key, kind] of [
+    ["capnotbilled", "capNotBilled"],
+    ["billednotcap", "billedNotCap"],
+  ]) {
     await ui.context.openModal(key);
     const d = ui.document.getElementById("octa-dialog")!;
-    expect(d.textContent).toContain("Not available yet");
     expect(d.textContent).not.toContain("not validated");
-    expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/recon");
+    expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/" + kind);
   }
   // No list exists for these: an explicit state, and no request at all.
   const requests = ui.calls.length;

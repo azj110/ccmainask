@@ -322,6 +322,55 @@ button {
 .crumb-row.has-back {
   margin-bottom: 14px;
 }
+/* Back and the trail share one line: same size, no stray margin under the trail. */
+.crumb-row .crumb {
+  margin-bottom: 0;
+  font-size: 11px;
+  line-height: 15px;
+}
+.crumb-row .back-btn {
+  line-height: 15px;
+}
+/* A filter change is loading: say so where the figures will be, not only above the masthead. */
+.main.octa-busy {
+  position: relative;
+  min-height: 260px;
+}
+.main.octa-busy::after {
+  content: "Loading figures…";
+  position: absolute;
+  left: 50%;
+  top: 150px;
+  transform: translateX(-50%);
+  padding: 10px 18px 10px 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--navy3);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+  z-index: 5;
+}
+.main.octa-busy::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 162px;
+  margin-left: -62px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line);
+  border-top-color: var(--navy3);
+  border-radius: 50%;
+  animation: octa-spin 0.8s linear infinite;
+  z-index: 6;
+}
+@keyframes octa-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 /* Custom date picker */
 .dp-wrap {
   position: relative;
@@ -4235,7 +4284,8 @@ tbody tr.drill-row td:first-child {
   display: grid;
   grid-template-columns: 1fr 260px;
   gap: 14px;
-  align-items: stretch;
+  /* The side panel keeps its own height; the funnel cards are not stretched to it. */
+  align-items: start;
 }
 @media (max-width: 1050px) {
   .funnel-wrap {

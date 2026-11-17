@@ -159,7 +159,8 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     expect(html).toContain("where advised leads originate · Not available");
     expect(html).toContain("Not available. This service");
     expect(html).toContain("Pipeline · as on today");
-    expect(html).toContain("Pipeline value · as on today");
+    // The card's title says "as on today"; its footer shows the value only when there is one.
+    expect(html).not.toContain("Pipeline value · as on today");
   });
 
   it("shows a moved-hospital count only when the source supplies one", () => {

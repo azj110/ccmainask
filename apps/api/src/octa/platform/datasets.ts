@@ -12,7 +12,21 @@ export const DATASETS = {
   pipeline: { label: "Pipeline UHID list", page: "pipeline", shape: "patient" },
   olderOpen: { label: "Older open leads", page: "pipeline", shape: "patient" },
   lost: { label: "Lost leads", page: "conversion", shape: "patient" },
-  recon: { label: "Reconciliation list", page: "compliance", shape: "patient" },
+  recon: {
+    label: "Admission reconciliation",
+    page: "conversion",
+    shape: "patient",
+  },
+  billedNotCap: {
+    label: "Billed, not captured",
+    page: "compliance",
+    shape: "patient",
+  },
+  capNotBilled: {
+    label: "Captured, not billed",
+    page: "compliance",
+    shape: "patient",
+  },
   neverCalled: { label: "Never called", page: "slm", shape: "patient" },
   calls: { label: "SLM calls", page: "slm", shape: "patient" },
   converted: { label: "SLM converted", page: "slm", shape: "patient" },

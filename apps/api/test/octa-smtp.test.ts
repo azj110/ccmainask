@@ -162,6 +162,21 @@ describe("SMTP transport", () => {
     );
   });
 
+  it("sends from the client's own mailbox when the settings name one", async () => {
+    const t = transport();
+    t.loadCredentials.mockResolvedValue({ ...creds, from: "octa@client.test" });
+    await t.send({ ...mail, fromName: "Asha Rao via Command Center" });
+    const server = t.servers[0]!;
+    expect(server.commands[0]).toBe("EHLO client.test");
+    expect(server.commands[2]).toBe("MAIL FROM:<octa@client.test>");
+    const headers = headersOf(server.data);
+    expect(headers).toContain(
+      'From: "Asha Rao via Command Center" <octa@client.test>',
+    );
+    expect(headers).toMatch(/Message-ID: <[0-9a-f-]+@client\.test>/);
+    expect(server.data).not.toContain(MAIL_FROM_ADDRESS);
+  });
+
   it("attaches binary content intact and sanitizes the filename", async () => {
     const t = transport();
     const content = Buffer.from([0, 1, 2, 250, 251, 252, 46, 13, 10, 46]);
@@ -358,6 +373,14 @@ describe("credential loading", () => {
     ["plain SMTP port", JSON.stringify({ ...creds, port: 25 })],
     ["STARTTLS port", JSON.stringify({ ...creds, port: 587 })],
     ["host injection", JSON.stringify({ ...creds, host: "a b" })],
+    [
+      "From with a header",
+      JSON.stringify({ ...creds, from: "a@b.test\r\nBcc: x@y.test" }),
+    ],
+    [
+      "From with a name",
+      JSON.stringify({ ...creds, from: "Ops <ops@b.test>" }),
+    ],
   ])("rejects %s without echoing it", async (_, value) => {
     const error = await loadSmtpCredentials(undefined, client(value)).catch(
       (e: unknown) => e as Error,

@@ -78,7 +78,7 @@ describe("own UAT stack", () => {
     }
   });
 
-  it("reads only its own parameters and the shared Redshift login", () => {
+  it("reads only its own parameters and the shared Redshift and SMTP logins", () => {
     const t = synth();
     const ssm = Object.values(t.findResources("AWS::IAM::Policy")).flatMap(
       (p) =>
@@ -90,6 +90,7 @@ describe("own UAT stack", () => {
       new Set([
         "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/rest-ayush/*",
         "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/rest/redshift",
+        "arn:aws:ssm:ap-south-1:417675911859:parameter/aster/stage1/nonclinical/rest/smtp",
       ]),
     );
   });

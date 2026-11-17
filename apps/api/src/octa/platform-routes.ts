@@ -173,7 +173,8 @@ function navigation(profile: OctaProfile, ticks?: string[]) {
       ? landing
       : (allowed[0] ?? "no-access"),
     pages: allowed,
-    tabRow: !LEADERSHIP.includes(r) && r !== "doctor",
+    // Leadership keeps the tab row too (Cluster Head feedback): drilling alone hid the pages.
+    tabRow: r !== "doctor",
   };
 }
 

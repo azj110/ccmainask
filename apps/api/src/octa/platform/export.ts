@@ -516,24 +516,30 @@ function mountListRoute(app: express.Express, ctx: OctaContext): void {
         return void res.status(400).json({ error: "invalid_query" });
       const { sortBy, sortDir, view, ...narrowing } = parsed.data;
       req.url = `${url.pathname.replace("/api/octa/list/", "/api/octa/drill/")}${url.search}`;
-      listRequest.run(
-        {
-          narrowing,
-          ...(sortBy ? { sortBy } : {}),
-          ...(sortDir ? { sortDir } : {}),
-          ...(view ? { view } : {}),
-        },
-        () =>
-          (
-            app as unknown as {
-              handle: (
-                a: express.Request,
-                b: express.Response,
-                c: express.NextFunction,
-              ) => void;
-            }
-          ).handle(req, res, next),
-      );
+      // Held open until the drill route has answered: this guard's own end cancels its request
+      // work, and the forwarded read runs inside it, so returning early killed every list read.
+      await new Promise<void>((resolve) => {
+        res.once("finish", resolve);
+        res.once("close", resolve);
+        listRequest.run(
+          {
+            narrowing,
+            ...(sortBy ? { sortBy } : {}),
+            ...(sortDir ? { sortDir } : {}),
+            ...(view ? { view } : {}),
+          },
+          () =>
+            (
+              app as unknown as {
+                handle: (
+                  a: express.Request,
+                  b: express.Response,
+                  c: express.NextFunction,
+                ) => void;
+              }
+            ).handle(req, res, next),
+        );
+      });
     }),
   );
 }

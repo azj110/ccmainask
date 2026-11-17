@@ -78,6 +78,8 @@ export const LIST_EXTRA_COLUMNS: Record<
     { key: "admissionSource", label: "Admission source" },
     { key: "reconcileRemarks", label: "Reconcile remarks" },
   ],
+  billedNotCap: [],
+  capNotBilled: [],
   neverCalled: [],
   calls: [{ key: "callStatus", label: "Follow-up status" }],
   converted: [{ key: "conversionType", label: "Conversion type" }],
@@ -90,7 +92,10 @@ export const LIST_EXTRA_COLUMNS: Record<
  * expression per LIST_EXTRA_COLUMNS key. status and source back the listStatus and listSource filters.
  */
 export type ListSource = {
-  relation: string;
+  /** A fixed FROM, or one built per request (bind adds a value) so it reads only the list's dates. */
+  relation:
+    | string
+    | ((filter: DrillFilter, bind: (v: unknown) => string) => string);
   population: string;
   extra: Record<string, string>;
   status?: string;
@@ -121,8 +126,129 @@ const CALL_STATUS =
   "CASE WHEN c.call_done=1 THEN 'Follow-up completed' WHEN c.call_tried=1 THEN 'Attempted, not completed' ELSE 'Not attempted' END";
 const CONVERSION_TYPE =
   "CASE WHEN c.call_done=1 THEN 'Inorganic' ELSE 'Organic' END";
+/**
+ * Recon lists (owner decision 2026-11-17). A patient is matched across sources by UHID: HIS writes it
+ * as registrationno, OCTA as uhid. Each source is shaped like a captured row (columns this file reads)
+ * so the popup, tiles, filters, Download and Email work unchanged. Doctors map to OCTA's spelling
+ * through care.doc op_doc, as the Billed card's mapped-doctor rule does.
+ */
+const sqlText = (text: string) => `'${text.replace(/'/g, "''")}'`;
+const unitCase = (column: string, field: "opvisit" | "admission") =>
+  `CASE LOWER(TRIM(${column})) ${UNITS.filter((u) => u[field])
+    .map((u) => `WHEN LOWER(${sqlText(u[field]!)}) THEN ${sqlText(u.captured)}`)
+    .join(" ")} END`;
+const docUnitOf = (captured: string) =>
+  `CASE LOWER(TRIM(${captured})) ${UNITS.map((u) => `WHEN LOWER(${sqlText(u.captured)}) THEN LOWER(${sqlText(u.doc)})`).join(" ")} END`;
+const opvisitOf = (captured: string) =>
+  `CASE LOWER(TRIM(${captured})) ${UNITS.filter((u) => u.opvisit)
+    .map(
+      (u) =>
+        `WHEN LOWER(${sqlText(u.captured)}) THEN LOWER(${sqlText(u.opvisit!)})`,
+    )
+    .join(" ")} END`;
+/** HIS doctor name to its OCTA spelling and department, from care.doc. One row per key. */
+const HIS_DOCTOR = `SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2`;
+/** The captured columns a non-lead row doesn't have, as NULLs of the right type. */
+const LEAD_ONLY_NULLS = `NULL::varchar assigned,NULL::varchar admissiontype,NULL::float estimate,NULL::varchar challenge,NULL::varchar last_activity_date,NULL::varchar note,NULL::varchar followupdate,1 rank_in_concat,NULL::varchar "captured by",NULL::varchar lead_lost_reason,NULL::varchar servicename`;
+/** A day either side: a bill and its prescription can land on adjacent dates. */
+const MATCH_DAYS = 1;
+/** Each key on its own day and the days either side, so a match is a plain equality join. */
+const SHIFTS = `(SELECT -${MATCH_DAYS} k UNION ALL SELECT 0 UNION ALL SELECT ${MATCH_DAYS})`;
+/** The selected units' names in one source table, so every scan reads only those units. */
+const namesIn = (
+  filter: DrillFilter,
+  field: "opvisit" | "admission" | "captured",
+) =>
+  filter.unitKeys
+    .map((key) => UNIT_BY_KEY.get(key)?.[field])
+    .filter((name): name is string => !!name)
+    .map((name) => `LOWER(${sqlText(name)})`)
+    .join(",") || "NULL";
+/** OPD visits billed in HIS with no OCTA capture of the same patient within a day. */
+const billedNotCaptured = (
+  filter: DrillFilter,
+  bind: (v: unknown) => string,
+) => {
+  const from = `${bind(filter.from)}::date`,
+    to = `${bind(filter.to)}::date`;
+  return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,o.comptype AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS}
+      FROM (SELECT DISTINCT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})) o
+      LEFT JOIN (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date+s.k d FROM care.opd_captured_ultimate x CROSS JOIN ${SHIFTS} s WHERE ${capturedImport("x.")} AND x.cons_date::date BETWEEN ${from}-${MATCH_DAYS} AND ${to}+${MATCH_DAYS} AND LOWER(TRIM(x.location)) IN (${namesIn(filter, "captured")})) cap ON cap.loc=LOWER(o.location) AND cap.uhid=o.uhid AND cap.d=o.date
+      LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=LOWER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' '))
+      WHERE cap.uhid IS NULL) c`;
+};
+/** OCTA captures with no OPD bill in HIS for the same patient within a day. */
+const capturedNotBilled = (
+  filter: DrillFilter,
+  bind: (v: unknown) => string,
+) => {
+  const from = `${bind(filter.from)}::date`,
+    to = `${bind(filter.to)}::date`;
+  return `(SELECT c0.* FROM care.opd_captured_ultimate c0
+      LEFT JOIN (SELECT DISTINCT LOWER(${unitCase("unitname", "opvisit")}) loc,TRIM(registrationno::varchar) uhid,date+s.k d FROM care.opvisit CROSS JOIN ${SHIFTS} s WHERE date BETWEEN ${from}-${MATCH_DAYS} AND ${to}+${MATCH_DAYS} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})) b ON b.loc=LOWER(TRIM(c0.location)) AND b.uhid=TRIM(c0.uhid::varchar) AND b.d=c0.cons_date::date
+      WHERE c0.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(c0.location)) IN (${namesIn(filter, "captured")}) AND b.uhid IS NULL) c`;
+};
+/** Days before an admission an advised lead counts towards it (the engine's capture_bounds). */
+const ADVICE_DAYS = 45;
+const RECON_REMARK = `CASE WHEN c.his=0 THEN 'Converted in CRM, no HIS admission'
+  WHEN UPPER(TRIM(c.admission_from))='EMERGENCY' THEN 'ER-route admission'
+  WHEN c.leads=0 AND UPPER(TRIM(c.admission_from)) IN ('ELECTIVE','DIALYSIS','CHEMOTHERAPY','DAY CARE') THEN 'Direct / planned admission'
+  WHEN c.leads=0 THEN 'Not captured on OCTA'
+  WHEN c.advised=0 THEN 'Captured · never marked advised'
+  ELSE 'Advised but not logged in CRM' END`;
+/**
+ * Admitted-from-advised against HIS actual admissions, both ways: HIS admissions with no converted
+ * advised lead in the 45 days before, and leads marked converted with no HIS admission in the 45 days after.
+ */
+const admissionRecon = (filter: DrillFilter, bind: (v: unknown) => string) => {
+  const from = `${bind(filter.from)}::date`,
+    to = `${bind(filter.to)}::date`;
+  const admissions = (lo: string, hi: string) =>
+    `SELECT DISTINCT ${unitCase("facility", "admission")} AS location,admissiondate,TRIM(registrationno::varchar) uhid,patientname,doctorname,speciality,companyname,admission_from FROM care.admission_report WHERE admissiondate BETWEEN ${lo} AND ${hi} AND LOWER(TRIM(facility)) IN (${namesIn(filter, "admission")})`;
+  const leads = (lo: string, hi: string) =>
+    `SELECT LOWER(TRIM(location)) loc,TRIM(uhid::varchar) uhid,cons_date::date d,admission,"admission converted" conv,name,doctor,department,estimate_payors,admission_payor FROM care.opd_captured_ultimate WHERE ${capturedImport()} AND cons_date::date BETWEEN ${lo} AND ${hi} AND LOWER(TRIM(location)) IN (${namesIn(filter, "captured")})`;
+  return `(SELECT a.location,a.admissiondate AS cons_date,a.uhid,a.patientname AS name,UPPER(TRIM(COALESCE(dm.dept,a.speciality))) AS department,COALESCE(dm.octa,a.doctorname) AS doctor,a.companyname AS estimate_payors,NULL::varchar admission_payor,1 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS},a.admission_from,1 his,a.leads,a.advised
+      FROM (SELECT a.location,a.admissiondate,a.uhid,a.patientname,a.doctorname,a.speciality,a.companyname,a.admission_from,COUNT(l.uhid) leads,COALESCE(MAX(l.admission),0) advised,COALESCE(MAX(CASE WHEN l.admission=1 THEN l.conv END),0) conv
+        FROM (${admissions(from, to)}) a
+        LEFT JOIN (${leads(`${from}-${ADVICE_DAYS}`, to)}) l ON l.uhid=a.uhid AND l.loc=LOWER(a.location) AND l.d BETWEEN a.admissiondate-${ADVICE_DAYS} AND a.admissiondate
+        GROUP BY 1,2,3,4,5,6,7,8) a
+      LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("a.location")} AND dm.k=LOWER(REGEXP_REPLACE(TRIM(a.doctorname),' +',' '))
+      WHERE a.conv=0
+    UNION ALL
+    SELECT l.loc,l.d,l.uhid,l.name,UPPER(TRIM(l.department)),l.doctor,l.estimate_payors,l.admission_payor,1,1,0,${LEAD_ONLY_NULLS},NULL::varchar,0,1,1
+      FROM (${leads(from, to)}) l
+      LEFT JOIN (${admissions(from, `${to}+${ADVICE_DAYS}`)}) a ON a.uhid=l.uhid AND LOWER(a.location)=l.loc AND a.admissiondate BETWEEN l.d AND l.d+${ADVICE_DAYS}
+      WHERE l.admission=1 AND l.conv=1 AND a.uhid IS NULL) c`;
+};
+/** What a Recon row's Status says; these rows have no lost reason or challenge. */
+const RECON_STATUS: Record<string, string> = {
+  recon: RECON_REMARK,
+  billedNotCap: "'Billed, not captured'",
+  capNotBilled: "'Captured, not billed'",
+};
 export const LIST_SOURCES: Record<string, ListSource | null> = {
-  recon: null,
+  recon: {
+    relation: admissionRecon,
+    population: "1=1",
+    extra: {
+      admissionSource: "COALESCE(c.admission_from,'CRM')",
+      reconcileRemarks: RECON_REMARK,
+    },
+    status: RECON_REMARK,
+    source: "COALESCE(c.admission_from,'CRM')",
+  },
+  billedNotCap: {
+    relation: billedNotCaptured,
+    population: "1=1",
+    extra: {},
+  },
+  capNotBilled: {
+    relation: capturedNotBilled,
+    // The Captured card's rule: only doctors PBI's bi_Doc filter keeps.
+    population:
+      "EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(c.doctor)))",
+    extra: {},
+  },
   neverCalled: {
     relation: LEADS_WITH_CALLS,
     population: `${OPEN_ADVISED} AND COALESCE(c.call_done,0)=0 AND COALESCE(c.call_tried,0)=0`,
@@ -333,6 +459,8 @@ function validate(
         filter.doctor.length > 200)) ||
     ![
       "recon",
+      "billedNotCap",
+      "capNotBilled",
       "lost",
       "neverCalled",
       "pipeline",
@@ -451,7 +579,8 @@ function listStatement(
   const funnel = FUNNEL_LISTS.includes(kind);
   const labelled =
     filter.deptLabel !== undefined || filter.doctorLabel !== undefined;
-  const anyDoctor = labelled || filter.pageCohort === "all";
+  // HIS admissions are every admission, whoever the doctor: the Recon list compares all of them.
+  const anyDoctor = labelled || filter.pageCohort === "all" || kind === "recon";
   // The summary's page filter, so rows reconcile with the counts: Lost uses the 11-specialty filter,
   // the pipeline also needs department_bi. A selected doctor bypasses it, as in the engine.
   const literal = (text: string) => `'${text.replace(/'/g, "''")}'`;
@@ -516,20 +645,26 @@ function listStatement(
     filter.challenge === undefined
       ? ""
       : ` AND ${leadChallenge("c.")}=${bind(filter.challenge)}::varchar`;
-  const bucket = open
-    ? "NULL::varchar"
-    : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Hospital lost' END`;
+  const recon = RECON_STATUS[kind];
+  const bucket =
+    open || recon
+      ? "NULL::varchar"
+      : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Hospital lost' END`;
   // Masked reads still expose the aged-out/hospital bucket; open leads carry their challenge.
-  const reason = !patientDetail
-    ? bucket
+  const reason = recon
+    ? "NULL::varchar"
+    : !patientDetail
+      ? bucket
+      : open
+        ? "c.challenge"
+        : "c.lead_lost_reason";
+  const status = recon
+    ? recon
     : open
-      ? "c.challenge"
-      : "c.lead_lost_reason";
-  const status = open
-    ? "'Open'"
-    : funnel
-      ? `CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted' WHEN c.admission=1 AND c."admission lost"=1 THEN 'Lost' WHEN c.admission=1 THEN 'Open' ELSE 'Captured' END`
-      : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
+      ? "'Open'"
+      : funnel
+        ? `CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted' WHEN c.admission=1 AND c."admission lost"=1 THEN 'Lost' WHEN c.admission=1 THEN 'Open' ELSE 'Captured' END`
+        : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
   const identified = (expression: string, cast = "varchar") =>
     patientDetail ? expression : `NULL::${cast}`;
   const population = mapped
@@ -624,7 +759,11 @@ function listStatement(
       )}) cv ON cv.unit_key=pu.unit_key AND cv.r=TRIM(c.uhid::varchar) AND cv.dt=c.cons_date::date AND cv.${COVERAGE_SERVICE[filter.adviceFlag!]}=1`;
   // estimate is the numeric column PBI reads for 'Estimate Status'; estimate_payors
   // is PBI's Pipeline_payors with blanks shown as Not Marked (opd_captured.tmdl:767,1112).
-  const scope = `FROM ${mapped?.relation ?? "care.opd_captured_ultimate c"}
+  const relation =
+    typeof mapped?.relation === "function"
+      ? mapped.relation(filter, bind)
+      : mapped?.relation;
+  const scope = `FROM ${relation ?? "care.opd_captured_ultimate c"}
       JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))
       LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${labelJoin}${visitPayor}${coverage}${
         forSummary
@@ -734,6 +873,14 @@ async function readRows(
     const rows = await source(sql, values);
     // SQL masks first. Whitelisting also prevents accidental future source-column leakage.
     const safeRows = rows.map((row) => ({
+      // Redshift folds column names to lower case: a list's own fields come back as
+      // reconcileremarks, callstatus. Each is read under its declared name either way.
+      ...Object.fromEntries(
+        extras.map(({ key }) => [
+          key,
+          row[key] ?? row[key.toLowerCase()] ?? null,
+        ]),
+      ),
       ...Object.fromEntries(
         Object.entries(row).filter(([key]) =>
           [
@@ -825,6 +972,8 @@ const LIST_FACETS: Record<string, readonly string[]> = {
     "estimate",
   ],
   recon: ["unit", "department", "doctor", "status", "source"],
+  billedNotCap: ["unit", "department", "doctor", "payor"],
+  capNotBilled: ["unit", "department", "doctor", "payor"],
   neverCalled: ["unit", "payor"],
   calls: ["unit", "department", "doctor", "slm", "status"],
   converted: ["unit", "department", "doctor", "slm", "status"],

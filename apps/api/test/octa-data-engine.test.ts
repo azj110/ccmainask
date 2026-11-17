@@ -326,6 +326,18 @@ describe("OCTA metric engine", () => {
     ).toBe(true);
     expect(queries.every((q) => !q.sql.includes(filter.from))).toBe(true);
   });
+  it("shows no revenue, not ₹0, while converted leads have none billed yet", async () => {
+    const pending = await createMetricsLoader(async () => [
+      { ...aggregate, revenue_l: 0, revenue_converted: 30, revenue_known: 0 },
+    ])(filter);
+    expect(pending.units[0].facts.revenueL).toBeNull();
+    expect(pending.units[0].metrics.C8.value ?? null).toBeNull();
+    // Some revenue landed: the figure stands, partial as it is.
+    const partial = await createMetricsLoader(async () => [
+      { ...aggregate, revenue_l: 12, revenue_converted: 30, revenue_known: 20 },
+    ])(filter);
+    expect(partial.units[0].facts.revenueL).toBe(12);
+  });
   it("uses HIS admissions for admission volume, not converted advised leads", async () => {
     const result = await createMetricsLoader(async () => [aggregate])(filter);
     expect(result.units[0].metrics.C2.value).toBe(35);

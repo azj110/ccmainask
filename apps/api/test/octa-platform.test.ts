@@ -786,7 +786,7 @@ describe("octa platform", () => {
       .expect(200);
     expect(ceo.body).toMatchObject({
       landing: "command-center",
-      tabRow: false,
+      tabRow: true,
     });
     expect(ceo.body.clusters).toHaveLength(4);
   });

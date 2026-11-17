@@ -46,6 +46,8 @@ export type OwnUatInputs = {
 const REGION = "ap-south-1";
 /** Shared, read-only: the Redshift login both copies use (the app reads this exact name). */
 const SHARED_REDSHIFT_PARAMETER = "/aster/stage1/nonclinical/rest/redshift";
+/** Shared, read-only: the SMTP login emails are sent with (the app reads this exact name). */
+const SHARED_SMTP_PARAMETER = "/aster/stage1/nonclinical/rest/smtp";
 
 export function validateOwnUatInputs(i: OwnUatInputs): void {
   if (
@@ -219,6 +221,7 @@ export class OwnUatStack extends Stack {
           resources: [
             `arn:aws:ssm:${REGION}:${account}:parameter${names.parameterPath}/*`,
             `arn:aws:ssm:${REGION}:${account}:parameter${SHARED_REDSHIFT_PARAMETER}`,
+            `arn:aws:ssm:${REGION}:${account}:parameter${SHARED_SMTP_PARAMETER}`,
           ],
         }),
       );

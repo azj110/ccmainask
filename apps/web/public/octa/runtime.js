@@ -448,7 +448,7 @@
           ? selected.casemix
           : "All",
       });
-      result = await request(api + "/section/" + view + "?" + q);
+      result = await requestOnceMore(api + "/section/" + view + "?" + q);
       validate({ ...p, sectionCheck: result });
     } catch (e) {
       if (e.status === 401) return;
@@ -547,7 +547,7 @@
       q.set("detail", part.detail);
       if (part.part) q.set("part", part.part);
       // Never rejects: a prefetched answer may wait a while before it is looked at.
-      return request(api + "/payload?" + q).then(
+      return requestOnceMore(api + "/payload?" + q).then(
         (late) => {
           try {
             validate({ ...p, lateCheck: late });
@@ -598,6 +598,27 @@
     );
     retry("history", "trends", "Trend history: not available.");
   }
+  // A first read of a selection nobody has asked for yet (a payor, a past month) can outrun
+  // the gateway's time limit while the figures are still being worked out. One quiet retry,
+  // a few seconds later, usually finds them ready, so the page does not say "not available".
+  async function requestOnceMore(url, options) {
+    try {
+      return await request(url, options);
+    } catch (e) {
+      if (
+        e.name === "AbortError" ||
+        [400, 401, 403, 404].includes(e.status) ||
+        options?.signal?.aborted
+      )
+        throw e;
+      const wait =
+        typeof window.OCTA_RETRY_MS === "number" ? window.OCTA_RETRY_MS : 3000;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (options?.signal?.aborted)
+        throw new DOMException("Superseded", "AbortError");
+      return request(url, options);
+    }
+  }
   const SESSION_LOST = Symbol("session lost");
   function startLate(p) {
     const filters = pendingLate.get(p);
@@ -614,11 +635,13 @@
     document
       .querySelectorAll(".view")
       .forEach((v) => (v.style.visibility = "hidden"));
+    // The notice sits above the masthead; this loader sits where the figures will appear.
+    document.querySelector(".main")?.classList.add("octa-busy");
     try {
       const q = filterQuery(filters);
       q.set("detail", "core");
       const p = validate(
-        await request(api + "/payload?" + q, {
+        await requestOnceMore(api + "/payload?" + q, {
           signal: controller.signal,
         }),
       );
@@ -668,10 +691,12 @@
       }
       throw e;
     } finally {
-      if (id === generation)
+      if (id === generation) {
         document
           .querySelectorAll(".view")
           .forEach((v) => (v.style.visibility = ""));
+        document.querySelector(".main")?.classList.remove("octa-busy");
+      }
     }
   }
   const store = {
@@ -757,6 +782,15 @@
       ) ?? null
     );
   };
+  // A list's size for a card, from the list's own summary read: the card and its popup agree.
+  async function listTotal(kind) {
+    const q = filterQuery({ ...window.OCTA_RENDER.filters(), casemix: "All" });
+    q.set("view", "summary");
+    const r = await requestOnceMore(
+      api + "/list/" + encodeURIComponent(kind) + "?" + q,
+    );
+    return Number.isFinite(r?.summary?.total) ? r.summary.total : null;
+  }
   function actionFilters(kind, scope) {
     const selected = window.OCTA_RENDER.actionFilters?.(kind) || {};
     // Legacy department selectors display aliases, not proven raw source values.
@@ -899,8 +933,16 @@
       "Patients admitted in this window",
     ],
     recon: [
-      "Reconcile — admitted without advice",
-      "HIS admissions not present in the admitted-out-of-advised list",
+      "Recon — admitted from advised vs HIS admissions",
+      "HIS admissions with no converted advised lead, and converted leads with no HIS admission",
+    ],
+    billedNotCap: [
+      "Recon — billed but not captured",
+      "OPDs billed in HIS with no OCTA capture within a day",
+    ],
+    capNotBilled: [
+      "Recon — captured but not billed",
+      "OCTA captures with no OPD bill in HIS within a day",
     ],
     neverCalled: ["Never called — UHID detail", "No first-touch call yet"],
     calls: [
@@ -914,7 +956,11 @@
   // mappings, so they stay an extra line for Admin.
   const LIST_WHY = {
     recon:
-      "Not available yet because hospital admissions aren't matched to OCTA leads yet.",
+      "Not available right now because hospital admissions couldn't be matched to OCTA leads.",
+    billedNotCap:
+      "Not available right now because OPD bills couldn't be matched to OCTA captures.",
+    capNotBilled:
+      "Not available right now because OCTA captures couldn't be matched to OPD bills.",
     neverCalled:
       "Not available yet because the SLM call records aren't mapped to leads yet.",
     calls:
@@ -1022,6 +1068,8 @@
     advised: FUNNEL_FILTERS,
     admitted: FUNNEL_FILTERS,
     recon: ["listSource", "listDepartment", "doctor", "listStatus"],
+    billedNotCap: ["listDepartment", "doctor", "payorName"],
+    capNotBilled: ["listDepartment", "doctor", "payorName"],
     neverCalled: ["payorName", "leadAge"],
     calls: ["listDepartment", "doctor", "slm", "listStatus"],
     converted: ["listDepartment", "doctor", "slm", "listStatus"],
@@ -1064,7 +1112,19 @@
       ],
       ["Value", (s) => money(s.valueL), true],
     ],
-    recon: [["Outside funnel", (s) => s.total, true]],
+    recon: [
+      ["Differences", (s) => s.total, true],
+      ["Not captured on OCTA", byStatus("Not captured on OCTA"), true],
+      ["ER-route", byStatus("ER-route admission")],
+      ["Direct / planned", byStatus("Direct / planned admission")],
+      [
+        "Converted in CRM, no HIS admission",
+        byStatus("Converted in CRM, no HIS admission"),
+        true,
+      ],
+    ],
+    billedNotCap: [["Billed, not captured", (s) => s.total, true]],
+    capNotBilled: [["Captured, not billed", (s) => s.total, true]],
     neverCalled: [
       ["Never called", (s) => s.total, true],
       ["Value shown", (s) => money(s.valueL)],
@@ -1122,6 +1182,8 @@
         "olderOpen",
         "lost",
         "recon",
+        "billedNotCap",
+        "capNotBilled",
         "neverCalled",
         "calls",
         "converted",
@@ -2312,6 +2374,8 @@
     "olderOpen",
     "lost",
     "recon",
+    "billedNotCap",
+    "capNotBilled",
     "neverCalled",
     "calls",
     "converted",
@@ -2962,8 +3026,8 @@
     window.openModal = (key) => {
       const kind = {
         reconcile: "recon",
-        capnotbilled: "recon",
-        billednotcap: "recon",
+        capnotbilled: "capNotBilled",
+        billednotcap: "billedNotCap",
         leadlost: "lost",
         slmcalls: "calls",
         notattempted: "calls",
@@ -3235,6 +3299,7 @@
     drill,
     compose,
     composeAction,
+    listTotal,
     exportView,
     reports,
     // A page filter on Conversion or SLM recounts from another page's table.

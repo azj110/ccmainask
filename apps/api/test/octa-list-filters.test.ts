@@ -579,6 +579,73 @@ describe("ticks on a download", () => {
   });
 });
 
+describe("Recon lists (owner decision 2026-11-17)", () => {
+  const read = async (kind: string, filter: DrillFilter = base) => {
+    const source = vi.fn<Source>(async () => []);
+    const result = await createDrillLoader(source)(filter, kind, 1, 10, true);
+    const [sql, values] = source.mock.calls[0]! as unknown as [
+      string,
+      unknown[],
+    ];
+    // Every placeholder is bound, the per-request dates included.
+    const binds = [...sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
+    expect(Math.max(...binds)).toBe(values.length);
+    return { result, sql, values };
+  };
+  it("billed, not captured: OPD bills with no capture of the patient within a day", async () => {
+    const { result, sql, values } = await read("billedNotCap");
+    expect(result.status).toBe("available");
+    expect(sql).toContain("FROM care.opvisit WHERE date BETWEEN");
+    // Matched by unit, patient and day (a day either side) as a plain join, one unit's rows only.
+    expect(sql).toContain(
+      "cap.loc=LOWER(o.location) AND cap.uhid=o.uhid AND cap.d=o.date",
+    );
+    expect(sql).toContain("WHERE cap.uhid IS NULL");
+    expect(sql).not.toContain("NOT EXISTS");
+    expect(sql).toContain("LOWER(TRIM(unitname)) IN (LOWER('HITECH CITY'))");
+    expect(values).toEqual(
+      expect.arrayContaining(["2026-10-01", "2026-10-31"]),
+    );
+  });
+  it("captured, not billed: captures with no OPD bill within a day, mapped doctors only", async () => {
+    const { result, sql } = await read("capNotBilled");
+    expect(result.status).toBe("available");
+    expect(sql).toContain("AND b.uhid IS NULL");
+    expect(sql).toContain("b.d=c0.cons_date::date");
+    expect(sql).toContain("dm.department_bi IS NOT NULL");
+  });
+  it("admission recon: HIS admissions against converted advised leads, both ways", async () => {
+    const { result, sql } = await read("recon");
+    expect(result.status).toBe("available");
+    expect(sql).toContain("FROM care.admission_report");
+    expect(sql).toContain("WHERE a.conv=0");
+    expect(sql).toContain("l.d BETWEEN a.admissiondate-45 AND a.admissiondate");
+    expect(sql).toContain("'Converted in CRM, no HIS admission'");
+    expect(sql).toContain("'ER-route admission'");
+    expect(sql).toContain("UNION ALL");
+    // Every admission, whoever the doctor: the doctor page filter is not applied.
+    expect(sql).not.toContain("ld.k IS NOT NULL");
+  });
+  it("shows a list's own fields though Redshift lower-cases their names", async () => {
+    const source = vi.fn<Source>(async () => [
+      {
+        unit: "hitech",
+        reconcileremarks: "ER-route admission",
+        admissionsource: "EMERGENCY",
+      },
+    ]);
+    const r = await createDrillLoader(source)(base, "recon", 1, 10, true);
+    expect(r.rows[0]).toMatchObject({
+      reconcileRemarks: "ER-route admission",
+      admissionSource: "EMERGENCY",
+    });
+  });
+  it("narrows admission recon by payor like any other list", async () => {
+    const { result } = await read("recon", { ...base, payor: "CTI" });
+    expect(result.status).toBe("available");
+  });
+});
+
 describe("lists waiting on a source mapping", () => {
   const mapping: ListSource = {
     relation: "care.synthetic_calls c",
@@ -587,12 +654,15 @@ describe("lists waiting on a source mapping", () => {
     status: "c.call_status",
   };
   it("stay unavailable, read nothing, until their entry is set", async () => {
-    // The three SLM lists got their entries from the SLM PBIP on 2026-11-09; recon still waits.
-    expect(LIST_SOURCES.recon).toBeNull();
+    // The three SLM lists got their entries from the SLM PBIP on 2026-11-09, the Recon lists on
+    // 2026-11-17; OPP still waits for its service IDs.
+    expect(LIST_SOURCES.opp ?? null).toBeNull();
+    for (const kind of ["recon", "billedNotCap", "capNotBilled"])
+      expect(LIST_SOURCES[kind]?.relation).toBeTypeOf("function");
     for (const kind of ["neverCalled", "calls", "converted"])
       expect(LIST_SOURCES[kind]?.relation).toContain("care.call_center_data");
     const source = vi.fn<Source>(async () => []);
-    for (const kind of ["recon"]) {
+    for (const kind of ["opp"]) {
       expect(
         (await createDrillLoader(source)(base, kind, 1, 10, true)).status,
       ).toBe("unavailable");

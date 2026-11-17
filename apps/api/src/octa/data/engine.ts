@@ -586,6 +586,8 @@ const LEAD_COLUMNS = [
   "advised",
   "admitted",
   "revenue_l",
+  "revenue_converted",
+  "revenue_known",
   "lost",
   "aged_out",
   "surgical",
@@ -689,6 +691,8 @@ function leadsSql(
  SUM(CASE WHEN ${report} THEN admission ELSE 0 END) advised,
  SUM(CASE WHEN ${report} AND admission=1 THEN "admission converted" ELSE 0 END) admitted,
  SUM(CASE WHEN kind='report' AND "admission converted"=1 THEN admission_rev::float ELSE 0 END)/1e5 revenue_l,
+ SUM(CASE WHEN kind='report' AND "admission converted"=1 THEN 1 ELSE 0 END) revenue_converted,
+ SUM(CASE WHEN kind='report' AND "admission converted"=1 AND admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known,
  SUM(CASE WHEN ${report} AND ${LOST} THEN 1 ELSE 0 END) lost,
  SUM(CASE WHEN ${report} AND ${LOST} AND lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 1 ELSE 0 END) aged_out,
  SUM(CASE WHEN ${report} AND admission=1 AND admissiontype IN ('Surgery','DC') THEN "admission converted" ELSE 0 END) surgical,
@@ -1256,6 +1260,13 @@ export function createMetricsLoader(source: AggregateSource) {
       if (leadFeedAbsent)
         for (const k of ["captured", "revenueL"]) facts[k] = null;
       if (revenueWhy) facts.revenueL = null;
+      // Revenue lands after discharge billing: converted leads with none of it yet have no
+      // revenue figure, not a revenue of zero.
+      if (
+        (number(row, "revenue_converted") ?? 0) > 0 &&
+        number(row, "revenue_known") === 0
+      )
+        facts.revenueL = null;
       // Labels that do not map make the page filter meaningless, and INNER semantics would turn
       // every lead into a silent zero. A selected doctor bypasses the filter, so stays computable.
       const labels = failed.has("labels")

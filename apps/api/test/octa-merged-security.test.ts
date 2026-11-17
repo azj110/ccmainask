@@ -268,7 +268,7 @@ it("uses matrix fractions and the pharmacy UI key without inventing approved tar
 });
 
 it("preserves unavailable drill and doctor semantics with synthetic missing sources", async () => {
-  const drill = await get("drill/recon");
+  const drill = await get("drill/opp");
   expect(drill.status).toBe(200);
   expect(drill.body).toMatchObject({
     status: "source_unavailable",

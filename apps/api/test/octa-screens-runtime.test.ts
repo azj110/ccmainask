@@ -162,6 +162,8 @@ async function boot({
     setTimeout,
     addEventListener() {},
     location: { reload() {} },
+    // The runtime's one quiet retry of a failed read, without its 3 s wait.
+    OCTA_RETRY_MS: 0,
   }) as Record<string, unknown>;
   context.window = context;
   context.fetch = async (path: string) => {
@@ -594,7 +596,8 @@ describe("load order and degraded boot (items 8, 9)", () => {
     await vi.waitFor(() =>
       expect(ui.page.children[0]!.textContent).toContain("504"),
     );
-    expect(ui.calls.filter((c) => c.includes("/payload?"))).toHaveLength(2);
+    // The core read, its one quiet retry, then the shell.
+    expect(ui.calls.filter((c) => c.includes("/payload?"))).toHaveLength(3);
     expect(ui.rendered).toHaveLength(0);
   });
   it.each([401, 403])("does not degrade past a %i", async (status) => {
@@ -713,9 +716,10 @@ describe("load order and degraded boot (items 8, 9)", () => {
     const button = ui.page.children[0]!.children[0]!;
     expect(button.textContent).toBe("Retry");
     await new Promise((resolve) => setTimeout(resolve, 20));
+    // The first read and its one quiet retry; then nothing until Retry is pressed.
     expect(
       ui.calls.filter((c) => c.includes("/section/compliance?")),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     broken = false;
     await button.onclick!();
     await vi.waitFor(() =>
@@ -766,8 +770,8 @@ describe("modal drills (item 6)", () => {
     calls.filter((c) => c.includes("/drill/")).at(-1) ?? "";
   it.each([
     ["reconcile", "recon"],
-    ["capnotbilled", "recon"],
-    ["billednotcap", "recon"],
+    ["capnotbilled", "capNotBilled"],
+    ["billednotcap", "billedNotCap"],
     ["leadlost", "lost"],
     ["slmcalls", "calls"],
     ["notattempted", "calls"],
@@ -854,7 +858,7 @@ describe("modal drills (item 6)", () => {
       return allText(ui.body);
     };
     it.each([
-      ["recon", "hospital admissions aren't matched"],
+      ["recon", "hospital admissions couldn't be matched"],
       ["neverCalled", "SLM call records"],
       ["calls", "SLM call records"],
       ["converted", "converted lead"],
@@ -888,9 +892,11 @@ describe("modal drills (item 6)", () => {
       await list("recon", { title: "Missed — Dr A", sub: "This doctor" });
       expect(allText(ui.body)).toContain("Missed — Dr A");
       expect(allText(ui.body)).toContain("This doctor");
-      expect(allText(ui.body)).not.toContain("HIS admissions not present");
+      expect(allText(ui.body)).not.toContain(
+        "HIS admissions with no converted",
+      );
       await list("recon");
-      expect(allText(ui.body)).toContain("HIS admissions not present");
+      expect(allText(ui.body)).toContain("HIS admissions with no converted");
     });
   });
   it("opens a drill across the whole scope without naming a unit", async () => {

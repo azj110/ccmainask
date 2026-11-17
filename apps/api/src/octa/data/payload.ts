@@ -816,7 +816,7 @@ export function buildPayload(
   // yet" and "not available" differ, and listing slm/reports here blocks the page.
   const missingSections = [
     ...(!result.periods ? ["trends", "cmdMom"] : []),
-    "reconciliation",
+    // Reconciliation is three patient lists now (drill.ts LIST_SOURCES), read when opened.
     ...(ageBuckets.some(([, count]) => count === null)
       ? ["pipelineAgeBuckets"]
       : []),
