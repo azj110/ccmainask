@@ -153,6 +153,16 @@ const numericUhid = (field: string) =>
 // blank dimension row of an unmapped doctor (regular relationship: opvisit/admission -> doc.op_doc).
 const eligible = (field: string) =>
   `(${field} IS NULL OR ${field} NOT IN (${excluded}))`;
+/**
+ * KPI sheet K21 (OP to IP without ER, ideal logic): the ten departments it filters from admissions and
+ * OP billed. The Pipeline page keeps its own eleven (EXCLUDED_SPECIALTIES, with Emergency And Acute Care).
+ */
+const K21_EXCLUDED = quoted([
+  ...EXCLUDED_SPECIALTIES.filter((s) => s !== "Emergency And Acute Care"),
+  ...EXCLUDED_LABEL_ALIASES,
+]);
+const k21Eligible = (field: string) =>
+  `(${field} IS NULL OR ${field} NOT IN (${K21_EXCLUDED}))`;
 
 // Report pages Conversion - Admission and Admission Lead Lost carry the 11-specialty filter; page
 // Pipeline adds Not(doc[bi_Doc] In null), where model bi_Doc is physical department_bi. It reaches
@@ -213,7 +223,7 @@ export const HEADLINE_SPECIALTY = `headline_specialty AS (${mapping("op_doc", "b
 /** Specialty of a visit row: alias s is the scope row, the join alias is hs. */
 export const headlineVisitJoin = (field: string) =>
   `LEFT JOIN headline_specialty hs ON hs.doc_unit=s.doc_unit AND hs.k=${opDoctor(field)}`;
-export const VISIT_ELIGIBLE = eligible("hs.v");
+export const VISIT_ELIGIBLE = k21Eligible("hs.v");
 
 /**
  * Admission facts for every selected unit and window. The captured view is referenced once, and is
@@ -241,7 +251,7 @@ export function headlineCtes(admissions: string): string {
  CASE WHEN is_er=1 AND op_match=0 AND unknown_match=0 THEN 1 ELSE 0 END er_only,
  CASE WHEN is_er=1 AND op_match=0 AND unknown_match=1 THEN 1 ELSE 0 END attribution_unknown
  FROM er_attribution a),
- headline_admissions AS (SELECT a.*,CASE WHEN ${eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND er_only=0 AND attribution_unknown=0 THEN 1 ELSE 0 END eligible FROM classified_admissions a)`;
+ headline_admissions AS (SELECT a.*,CASE WHEN ${k21Eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND er_only=0 AND attribution_unknown=0 THEN 1 ELSE 0 END eligible FROM classified_admissions a)`;
 }
 
 export const HEADLINE_MAPPING_BLOCKER =

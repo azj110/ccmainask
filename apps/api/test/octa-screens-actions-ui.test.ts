@@ -570,20 +570,53 @@ it("#10 opens a list under its own title, and an overlap with nothing in it need
   expect(url).toContain("/drill/admitted?");
   expect(url).toContain("deptLabel=D");
   expect(url).toContain("doctorLabel=Dr");
-  // Page filter 31-60 with a tile for 0-14: nothing can be in both.
+  // Page filter More than 1 month with a tile for 0-7 days: nothing can be in both.
   (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({
-    age: "31–60 days",
+    age: "More than 1 month",
   });
   const before = fetches().length;
-  await drill("pipeline", { ageSubset: "0-14" });
+  await drill("pipeline", { ageSubset: "0-7" });
   expect(fetches()).toHaveLength(before);
   expect(ui.texts()).toContain("No records for this selection");
-  // Page filter 0-14 with the stale tile: day 14 alone.
-  (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({
-    age: "0–14 days",
-  });
+  // Page filter More than 1 month with the stale tile: days 31-89, the over30 band.
   await drill("pipeline", { ageSubset: "stale" });
-  expect(String(fetches().at(-1)![0])).toContain("ageSubset=14");
+  const read = fetches()
+    .slice(before)
+    .map(([url]) => String(url))
+    .filter((url) => url.includes("/drill/pipeline?"));
+  expect(read).toHaveLength(1);
+  expect(read[0]).toContain("ageSubset=over30");
+});
+it("#10 reads the stale leads inside the 8–30 days page filter (days 14-30), not an empty list", async () => {
+  const ui = harness();
+  ui.replies.set("/drill/", {
+    body: {
+      rows: [],
+      columns: [],
+      page: 1,
+      pageSize: 100,
+      hasMore: false,
+      status: "available",
+    },
+  });
+  const drill = (
+    ui.octa as unknown as { drill: (k: string, s?: object) => Promise<void> }
+  ).drill;
+  const fetches = () =>
+    (ui.context.fetch as { mock: { calls: unknown[][] } }).mock.calls;
+  // Leads aged 14-30 days are in both the 8–30 days band and the stale tile (14 days or more).
+  (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({
+    age: "8–30 days",
+  });
+  const before = fetches().length;
+  await drill("pipeline", { ageSubset: "stale" });
+  expect(ui.texts()).not.toContain("No records for this selection");
+  expect(
+    fetches()
+      .slice(before)
+      .map(([url]) => String(url))
+      .filter((url) => url.includes("/drill/pipeline?")),
+  ).toHaveLength(1);
 });
 it("posts a follow-up with its stable requestId and refuses to resend when uncertain", async () => {
   const ui = harness();

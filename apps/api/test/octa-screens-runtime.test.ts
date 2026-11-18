@@ -795,7 +795,7 @@ describe("modal drills (item 6)", () => {
     await open("stalehot");
     expect(lastDrill(ui.calls)).toContain("ageSubset=stale");
   });
-  it.each(["leadsource", "oppleak", "not-a-modal"])(
+  it.each(["oppleak", "not-a-modal"])(
     "%s says Not available yet without any request",
     async (key) => {
       const ui = await start();
@@ -805,6 +805,14 @@ describe("modal drills (item 6)", () => {
       expect(allText(ui.body)).toContain("Not available yet");
     },
   );
+  it("leadsource shows the advised leads by source from the page data, without a request", async () => {
+    const ui = await start();
+    const before = ui.calls.length;
+    await (ui.context.openModal as (k: string) => Promise<void>)("leadsource");
+    expect(ui.calls).toHaveLength(before);
+    expect(allText(ui.body)).toContain("Lead source");
+    expect(allText(ui.body)).not.toContain("isn't mapped");
+  });
   describe("a list with no source says why, in plain words, for every role", () => {
     const REASON =
       "SLM Lead Status2 source mapping and unique-per-day call grain are not validated";
@@ -1015,8 +1023,8 @@ describe("Doctor page (item 6)", () => {
   });
   it("formats figures and keeps a real zero distinct from missing", async () => {
     const text = await open();
-    expect(text).toContain("12.5%");
-    expect(text).toContain("0.0%");
+    expect(text).toContain("12.50%");
+    expect(text).toContain("0.00%");
     expect(text).toContain("Not available");
     // Server reasons name source mappings: not for hospital users.
     expect(text).not.toContain("No billing feed");

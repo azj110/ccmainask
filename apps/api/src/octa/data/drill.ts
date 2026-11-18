@@ -100,6 +100,8 @@ export type ListSource = {
   extra: Record<string, string>;
   status?: string;
   source?: string;
+  /** A rupee amount per row (K06: the consultation tariff), summed in the list's summary. */
+  amount?: string;
 };
 /**
  * ==================== PURNIKA'S SOURCE MAPPING GOES HERE ====================
@@ -146,14 +148,10 @@ const opvisitOf = (captured: string) =>
         `WHEN LOWER(${sqlText(u.captured)}) THEN LOWER(${sqlText(u.opvisit!)})`,
     )
     .join(" ")} END`;
-/** HIS doctor name to its OCTA spelling and department, from care.doc. One row per key. */
-const HIS_DOCTOR = `SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2`;
+/** HIS doctor name to its OCTA spelling, department and OCTA department, from care.doc. One row per key. */
+const HIS_DOCTOR = `SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept,MAX(LOWER(TRIM(octa_dep))) odep FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2`;
 /** The captured columns a non-lead row doesn't have, as NULLs of the right type. */
 const LEAD_ONLY_NULLS = `NULL::varchar assigned,NULL::varchar admissiontype,NULL::float estimate,NULL::varchar challenge,NULL::varchar last_activity_date,NULL::varchar note,NULL::varchar followupdate,1 rank_in_concat,NULL::varchar "captured by",NULL::varchar lead_lost_reason,NULL::varchar servicename`;
-/** A day either side: a bill and its prescription can land on adjacent dates. */
-const MATCH_DAYS = 1;
-/** Each key on its own day and the days either side, so a match is a plain equality join. */
-const SHIFTS = `(SELECT -${MATCH_DAYS} k UNION ALL SELECT 0 UNION ALL SELECT ${MATCH_DAYS})`;
 /** The selected units' names in one source table, so every scan reads only those units. */
 const namesIn = (
   filter: DrillFilter,
@@ -164,7 +162,16 @@ const namesIn = (
     .filter((name): name is string => !!name)
     .map((name) => `LOWER(${sqlText(name)})`)
     .join(",") || "NULL";
-/** OPD visits billed in HIS with no OCTA capture of the same patient within a day. */
+const DOCTOR_KEY = (column: string) =>
+  `LOWER(REGEXP_REPLACE(TRIM(${column}),' +',' '))`;
+/**
+ * KPI sheet K05/K07 match key: UHID + date + doctor + department, within the unit (owner, 2026-11-18).
+ * A bill's doctor and department are read in OCTA's spelling through care.doc (op_doc -> octa_doc,
+ * octa_dep); a bill whose doctor care.doc doesn't map can't match, so it stays billed-not-captured.
+ */
+const billKeys = (from: string, to: string, filter: DrillFilter) =>
+  `SELECT DISTINCT LOWER(${unitCase("o.unitname", "opvisit")}) loc,TRIM(o.registrationno::varchar) uhid,o.date d,${DOCTOR_KEY("dm.octa")} doc,dm.odep dep FROM care.opvisit o LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf(unitCase("o.unitname", "opvisit"))} AND dm.k=${DOCTOR_KEY("o.doctorname")} WHERE o.date BETWEEN ${from} AND ${to} AND LOWER(TRIM(o.unitname)) IN (${namesIn(filter, "opvisit")})`;
+/** OPD visits billed in HIS with no OCTA capture on the same key. */
 const billedNotCaptured = (
   filter: DrillFilter,
   bind: (v: unknown) => string,
@@ -173,19 +180,22 @@ const billedNotCaptured = (
     to = `${bind(filter.to)}::date`;
   return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,o.comptype AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS}
       FROM (SELECT DISTINCT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})) o
-      LEFT JOIN (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date+s.k d FROM care.opd_captured_ultimate x CROSS JOIN ${SHIFTS} s WHERE ${capturedImport("x.")} AND x.cons_date::date BETWEEN ${from}-${MATCH_DAYS} AND ${to}+${MATCH_DAYS} AND LOWER(TRIM(x.location)) IN (${namesIn(filter, "captured")})) cap ON cap.loc=LOWER(o.location) AND cap.uhid=o.uhid AND cap.d=o.date
-      LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=LOWER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' '))
+      LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=${DOCTOR_KEY("o.doctorname")}
+      LEFT JOIN (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,${DOCTOR_KEY("x.doctor")} doc,LOWER(TRIM(x.department)) dep FROM care.opd_captured_ultimate x WHERE ${capturedImport("x.")} AND x.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(x.location)) IN (${namesIn(filter, "captured")})) cap
+        ON cap.loc=LOWER(o.location) AND cap.uhid=o.uhid AND cap.d=o.date AND cap.doc=${DOCTOR_KEY("dm.octa")} AND cap.dep=dm.odep
       WHERE cap.uhid IS NULL) c`;
 };
-/** OCTA captures with no OPD bill in HIS for the same patient within a day. */
+/** OCTA captures with no OPD bill in HIS on the same key. */
 const capturedNotBilled = (
   filter: DrillFilter,
   bind: (v: unknown) => string,
 ) => {
   const from = `${bind(filter.from)}::date`,
     to = `${bind(filter.to)}::date`;
-  return `(SELECT c0.* FROM care.opd_captured_ultimate c0
-      LEFT JOIN (SELECT DISTINCT LOWER(${unitCase("unitname", "opvisit")}) loc,TRIM(registrationno::varchar) uhid,date+s.k d FROM care.opvisit CROSS JOIN ${SHIFTS} s WHERE date BETWEEN ${from}-${MATCH_DAYS} AND ${to}+${MATCH_DAYS} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})) b ON b.loc=LOWER(TRIM(c0.location)) AND b.uhid=TRIM(c0.uhid::varchar) AND b.d=c0.cons_date::date
+  // K06: the consultation tariff of the patient's doctor, from care.doc (a fee of 0 is no tariff).
+  return `(SELECT c0.*,tf.fee consult_fee FROM care.opd_captured_ultimate c0
+      LEFT JOIN (SELECT LOWER(TRIM(unit)) du,${DOCTOR_KEY("octa_doc")} k,MAX(CASE WHEN fee>0 THEN fee END) fee FROM care.doc WHERE octa_doc IS NOT NULL GROUP BY 1,2) tf ON tf.du=${docUnitOf("c0.location")} AND tf.k=${DOCTOR_KEY("c0.doctor")}
+      LEFT JOIN (${billKeys(from, to, filter)}) b ON b.loc=LOWER(TRIM(c0.location)) AND b.uhid=TRIM(c0.uhid::varchar) AND b.d=c0.cons_date::date AND b.doc=${DOCTOR_KEY("c0.doctor")} AND b.dep=LOWER(TRIM(c0.department))
       WHERE c0.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(c0.location)) IN (${namesIn(filter, "captured")}) AND b.uhid IS NULL) c`;
 };
 /** Days before an admission an advised lead counts towards it (the engine's capture_bounds). */
@@ -248,6 +258,7 @@ export const LIST_SOURCES: Record<string, ListSource | null> = {
     population:
       "EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(c.doctor)))",
     extra: {},
+    amount: "c.consult_fee",
   },
   neverCalled: {
     relation: LEADS_WITH_CALLS,
@@ -279,6 +290,9 @@ export type ListSummary = {
   ofAdvisedPct: number | null;
   /** How the list splits by a mapped list's status. */
   byStatus: Record<string, number>;
+  /** K06 and the like: the list's rupee amount, null when nothing is priced, and how many aren't. */
+  amount?: number | null;
+  amountUnpriced?: number;
 };
 export type ListOptions = Record<string, string[]>;
 
@@ -623,7 +637,8 @@ function listStatement(
       LEFT JOIN (${visitPayorSelect(`(${visitUnits})`, visitWithin)}) vp ON ${visitPayorOn("pu")}`;
   const payor =
     filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, LEAD_PAYOR)}`;
-  const page = open ? "ld.pipeline_page=1" : "ld.k IS NOT NULL";
+  // Funnel and lost lists hold every specialty, as their cards do; the pipeline keeps its page rule.
+  const page = open ? "ld.pipeline_page=1" : "1=1";
   const dates = open
     ? kind === "olderOpen"
       ? "c.cons_date::date <= current_date-90"
@@ -1048,7 +1063,7 @@ export function createListSummaryLoader(
       .map((f) => `CASE WHEN ${inList} THEN ${EXPRESSIONS[f]} END facet_${f}`)
       .join(
         ",",
-      )},COUNT(*) n,SUM(ar.price) priced_value,COUNT(ar.price) priced,SUM(CASE WHEN current_date-c.cons_date::date>=14 THEN 1 ELSE 0 END) aged14
+      )},COUNT(*) n,SUM(ar.price) priced_value,COUNT(ar.price) priced,SUM(CASE WHEN current_date-c.cons_date::date>=14 THEN 1 ELSE 0 END) aged14${mapped?.amount ? `,SUM(${mapped.amount}::float) amount_sum,COUNT(${mapped.amount}) amount_n` : ""}
       ${scope}
       GROUP BY ${[0, ...facets].map((_, i) => i + 1).join(",")}
       LIMIT ${bind(SUMMARY_MAX_GROUPS + 1)}`;
@@ -1101,6 +1116,20 @@ export function createListSummaryLoader(
             ? (total / everyAdvised) * 100
             : null,
         byStatus,
+        ...(mapped?.amount
+          ? (() => {
+              const priced = add(held, "amount_n");
+              return {
+                amount:
+                  total === 0
+                    ? 0
+                    : priced === 0
+                      ? null
+                      : add(held, "amount_sum"),
+                amountUnpriced: total - priced,
+              };
+            })()
+          : {}),
       };
       return { ...base, status: "available", summary, options };
     } catch {

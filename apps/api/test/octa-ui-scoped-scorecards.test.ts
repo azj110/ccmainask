@@ -98,26 +98,26 @@ it("renders server-scoped cards, selected-unit series and basis-specific matrix 
   );
   const unit = document.getElementById("view-command").innerHTML;
   expect(unit).toContain('class="k-lbl">B');
-  expect(unit).toContain('class="k-val">21%');
+  expect(unit).toContain('class="k-val">21.00%');
   const group = document.getElementById("view-group").innerHTML;
   expect(group).toContain("Group pooled");
-  expect(group).toContain('class="k-val">37%');
-  expect(group).toContain("<td>37.0%</td>");
+  expect(group).toContain('class="k-val">37.00%');
+  expect(group).toContain("<td>37.00%</td>");
   const cluster = document.getElementById("view-cluster").innerHTML;
   expect(cluster).toContain("East pooled");
-  expect(cluster).toContain('class="k-val">67%');
-  expect(cluster).toContain("<td>67.0%</td>");
+  expect(cluster).toContain('class="k-val">67.00%');
+  expect(cluster).toContain("<td>67.00%</td>");
   expect(group).not.toContain('class="k-k">Target');
   expect(group).toContain("No target");
   runInContext("BASIS='adv'; renderGroup(); renderCluster();", context);
   expect(document.getElementById("view-group").innerHTML).toContain(
-    'class="k-val">32%',
+    'class="k-val">32.00%',
   );
   expect(document.getElementById("view-group").innerHTML).toContain(
-    "<td>47.0%</td>",
+    "<td>47.00%</td>",
   );
   expect(document.getElementById("view-cluster").innerHTML).toContain(
-    "<td>77.0%</td>",
+    "<td>77.00%</td>",
   );
 });
 
@@ -132,8 +132,8 @@ it("keeps unavailable scope data unavailable and zero distinct, never falling ba
   p.scopes.West.matrix.opip.op = 0;
   runInContext("renderCluster()", context);
   html = document.getElementById("view-cluster").innerHTML;
-  expect(html).toContain('class="k-val">0%');
-  expect(html).toContain("<td>0.0%</td>");
+  expect(html).toContain('class="k-val">0.00%');
+  expect(html).toContain("<td>0.00%</td>");
   delete p.scopes.West;
   runInContext("renderCluster()", context);
   expect(document.getElementById("view-cluster").innerHTML).not.toContain(
@@ -154,8 +154,8 @@ it("does not use historical points as missing matrix actuals or share another cl
   runInContext("BASIS='op'; renderCluster()", context);
   const html = document.getElementById("view-cluster").innerHTML;
   const row = html.split('id="cx-opip"')[1]!.split("</tr>")[0]!;
-  expect(row).not.toContain("<td>67.0%</td>");
-  expect(html).toContain('class="k-val">67%');
+  expect(row).not.toContain("<td>67.00%</td>");
+  expect(html).toContain('class="k-val">67.00%');
   expect(html).not.toContain("PET scoped");
   p.scope.units[0].services = ["PET-CT"];
   runInContext("renderCluster()", context);

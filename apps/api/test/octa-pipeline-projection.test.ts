@@ -25,14 +25,13 @@ const profile: OctaProfile = {
   patientDetail: false,
   exportAndEmail: false,
 };
-const labels = ["0–14 days", "15–30 days", "31–60 days", "61–89 days"];
+// KPI sheet K28 buckets.
+const labels = ["0–7 days", "8–30 days", "More than 1 month"];
 const input = (unit: string): Record<string, number | null> => ({
   pipeline: unit === "hitech" ? 10 : 0,
   older_open: unit === "hitech" ? 2 : 0,
-  pipeline_age_0_14: unit === "hitech" ? 1 : 0,
-  pipeline_age_15_30: unit === "hitech" ? 2 : 0,
-  pipeline_age_31_60: unit === "hitech" ? 3 : 0,
-  pipeline_age_61_90: unit === "hitech" ? 4 : 0,
+  pipeline_age_0_7: unit === "hitech" ? 1 : 0,
+  pipeline_age_8_30: unit === "hitech" ? 2 : 0,
   stale: unit === "hitech" ? 9 : 0,
   pipeline_over_30: unit === "hitech" ? 7 : 0,
   unpriced: 0,
@@ -66,11 +65,13 @@ runInContext(
   rules,
 );
 
-it("projects four validated home bands and explicit day-14/over-30 counts to the real renderer and rule adapter", async () => {
+it("projects three validated K28 home bands and explicit day-14/over-30 counts to the real renderer and rule adapter", async () => {
   const p = await project(["pipeline", "command-center"]);
-  expect(p.db.pipeline.ageBuckets).toEqual(
-    labels.map((label, i) => [label, i + 1]),
-  );
+  expect(p.db.pipeline.ageBuckets).toEqual([
+    [labels[0], 1],
+    [labels[1], 2],
+    [labels[2], 7],
+  ]);
   expect(p.db.pipeline.stale).toMatchObject({ count: 9, over1mo: 7 });
   expect(p.db.pipeline.olderOpen).toBe(2);
   expect(p.units["Hitech City"].ruleInput).toMatchObject({
@@ -130,7 +131,8 @@ it("projects four validated home bands and explicit day-14/over-30 counts to the
     context,
   );
   runInContext("renderPipeline()", context);
-  expect(nodes.get("view-pipeline")!.innerHTML).toContain("0–14 days");
+  expect(nodes.get("view-pipeline")!.innerHTML).toContain("0–7 days");
+  expect(nodes.get("view-pipeline")!.innerHTML).toContain("More than 1 month");
   expect(nodes.get("view-pipeline")!.innerHTML).toContain("9 leads");
 });
 
@@ -142,7 +144,7 @@ it("keeps zero distinct from unavailable and rejects malformed bucket values wit
   expect(zero.db.pipeline.stale).toMatchObject({ count: 0, over1mo: 0 });
   const missing = await project(["pipeline", "command-center"], (unit) => ({
     ...input(unit),
-    pipeline_age_0_14: null,
+    pipeline_age_0_7: null,
     stale: null,
     pipeline_over_30: null,
   }));
@@ -180,23 +182,21 @@ it("does not expose pipeline leaves on denied pages or command-only detail, and 
   expect(command.config.targetApproved).toBe(false);
 });
 
-it("allowlists exact bucket labels, finite nonnegative counts and four rows even if full payload is poisoned", async () => {
+it("allowlists exact bucket labels, finite nonnegative counts and three rows even if full payload is poisoned", async () => {
   const build = payloadModule.buildPayload;
   vi.spyOn(payloadModule, "buildPayload").mockImplementation((...args) => {
     const payload = build(...args);
     if (Object.keys(args[0].units[0]!.facts).length) {
       payload.db.pipeline.ageBuckets = [
-        ["0–14 days", -1],
-        ["15–30 days", 2],
-        ["31–60 days", 3],
-        ["61–89 days", 4],
+        ["0–7 days", -1],
+        ["8–30 days", 2],
+        ["More than 1 month", 3],
         ["SYNTHETIC-PHI", 123],
       ];
       payload.units["Hitech City"].ruleInput.ageBuckets = [
         ["SYNTHETIC-PHI", 1],
-        ["15–30 days", Infinity],
-        ["31–60 days", 3],
-        ["61–89 days", 4],
+        ["8–30 days", Infinity],
+        ["More than 1 month", 3],
       ];
     }
     return payload;
@@ -210,7 +210,6 @@ it("allowlists exact bucket labels, finite nonnegative counts and four rows even
       [labels[0], null],
       [labels[1], null],
       [labels[2], 3],
-      [labels[3], 4],
     ]);
     expect(JSON.stringify(projected)).not.toContain("SYNTHETIC-PHI");
   } finally {

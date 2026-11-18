@@ -373,8 +373,9 @@ it.each(["command", "cluster", "group"])(
     expect(response.body.units["Hitech City"].ruleInput).toMatchObject({
       billed: 10,
       captured: 8,
-      pageBilled: 9,
-      pageCaptured: 7,
+      // KPI sheet K01/K02: the conversion cards read the Compliance billed and captured.
+      pageBilled: 10,
+      pageCaptured: 8,
     });
     expect(response.body.db.compliance.billed).toBeNull();
     expect(response.body.db.pipeline.vol).toBeNull();

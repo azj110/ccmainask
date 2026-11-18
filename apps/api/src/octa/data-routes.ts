@@ -85,9 +85,23 @@ const payloadQuery = common
   .strict()
   .refine((q) => (q.detail === "history") === (q.part !== undefined));
 // Page filters narrow the tiles only. Scope and masking stay as for the unfiltered section.
+// Several departments at once (a saved view): a JSON list of department labels.
+const departmentsSchema = z
+  .string()
+  .max(8000)
+  .transform((text, ctx) => {
+    try {
+      const list = z.array(labelSchema).min(1).max(100).parse(JSON.parse(text));
+      return [...new Set(list)];
+    } catch {
+      ctx.addIssue({ code: "custom", message: "invalid departments" });
+      return z.NEVER;
+    }
+  });
 const sectionQuery = common
   .extend({
     department: labelSchema.optional(),
+    departments: departmentsSchema.optional(),
     doctor: labelSchema.optional(),
     coordinator: labelSchema.optional(),
     slm: labelSchema.optional(),
@@ -580,6 +594,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             (
               [
                 "department",
+                "departments",
                 "doctor",
                 "coordinator",
                 "slm",

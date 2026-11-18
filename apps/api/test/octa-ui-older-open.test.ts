@@ -366,7 +366,7 @@ it.each([17, 0, null])(
 );
 it("keeps day 90 out of operational age bands", async () => {
   const { context } = await boot();
-  expect(runInContext("ageBucketOf(89)", context)).toBe("61–89 days");
+  expect(runInContext("ageBucketOf(89)", context)).toBe("More than 1 month");
   expect(runInContext("ageBucketOf(90)", context)).toBe("Not available");
   expect(context.ncAgeBucket(90)).toBe("Not available");
 });

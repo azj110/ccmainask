@@ -163,7 +163,7 @@ it("reports unknown-payor leads whichever payor group is selected, and shows the
   }
 });
 
-it("uses the page-filtered cohort on the conversion cards", async () => {
+it("shows the Compliance billed and captured (K01/K02, every specialty) on the conversion cards", async () => {
   const result = await createMetricsLoader(async () => [
     {
       billed: 100,
@@ -181,11 +181,14 @@ it("uses the page-filtered cohort on the conversion cards", async () => {
     "MoM",
     "2026-04-01",
   );
-  expect(page.db.conversion.cards).toMatchObject({ billed: 80, captured: 70 });
+  expect(page.db.conversion.cards).toMatchObject({
+    billed: 100,
+    captured: 90,
+  });
   expect(page.db.compliance).toMatchObject({ billed: 100, captured: 90 });
 });
 
-it("gives drill rows the same page filter as the counts", async () => {
+it("gives drill rows the same page rule as the counts: pipeline filtered, lost every specialty", async () => {
   const f = metricFixture("2026-04-01");
   try {
     f.insert("doc", [
@@ -205,7 +208,8 @@ it("gives drill rows the same page filter as the counts", async () => {
       ]);
     }
     const { facts } = (await createMetricsLoader(f.source)(filter)).units[0];
-    expect(facts).toMatchObject({ pipeline: 1, olderOpen: 1, lost: 2 });
+    // Pipeline and older-open keep the Pipeline page (A only); Lost counts all four doctors.
+    expect(facts).toMatchObject({ pipeline: 1, olderOpen: 1, lost: 4 });
     const statements: string[] = [];
     const drill = createDrillLoader(async (sql) => {
       statements.push(sql);
@@ -215,7 +219,10 @@ it("gives drill rows the same page filter as the counts", async () => {
       await drill(filter, kind, 1, 10, false);
     for (const sql of statements) expect(sql).toContain("LEFT JOIN (SELECT");
     expect(statements[0]).toContain("ld.pipeline_page=1");
-    expect(statements[2]).toContain("ld.k IS NOT NULL");
+    expect(statements[1]).toContain("ld.pipeline_page=1");
+    expect(statements[2]).not.toContain("ld.pipeline_page=1");
+    expect(statements[2]).not.toContain("ld.k IS NOT NULL");
+    expect(statements[2]).toContain("1=1");
     expect(statements[0]).toContain("care.opd_captured_ultimate");
   } finally {
     f.close();

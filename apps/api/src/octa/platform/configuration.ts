@@ -16,6 +16,8 @@ const TARGETS = {
   COMPLIANCE_TARGET: ["fraction", "compliance"],
   ADVISED_TARGET: ["fraction", "conversion"],
   ADVISED_TO_IP_TARGET: ["fraction", "conversion"],
+  // KPI sheet benchmark: OP to IP (with ER), K20, on the OP base.
+  OPIP_TARGET: ["fraction", "conversion"],
   COMPLIANCE_RED: ["fraction", "compliance"],
   COMPLIANCE_EXCELLENT: ["fraction", "compliance"],
   ADVISED_NORM_LOW: ["fraction", "conversion"],

@@ -757,13 +757,16 @@
   };
   const PIPELINE_AGE_TOKENS = new Map([
     [">=14 days", "stale"],
-    ["0–14 days", "0-14"],
-    ["15–30 days", "15-30"],
-    ["31–60 days", "31-60"],
-    ["61–89 days", "61-89"],
+    ["0–7 days", "0-7"],
+    ["8–30 days", "8-30"],
+    ["More than 1 month", "over30"],
   ]);
   const AGE_BOUNDS = {
     stale: [14, 89],
+    "0-7": [0, 7],
+    "8-30": [8, 30],
+    // The stale part of 8-30 days: what the 8-30 page filter and the stale tile share.
+    "14-30": [14, 30],
     "0-14": [0, 14],
     "15-30": [15, 30],
     "31-60": [31, 60],
@@ -783,6 +786,15 @@
     );
   };
   // A list's size for a card, from the list's own summary read: the card and its popup agree.
+  // The whole summary (total, and a priced list's rupee amount) for a card.
+  async function listSummary(kind) {
+    const q = filterQuery({ ...window.OCTA_RENDER.filters(), casemix: "All" });
+    q.set("view", "summary");
+    const r = await requestOnceMore(
+      api + "/list/" + encodeURIComponent(kind) + "?" + q,
+    );
+    return r?.summary ?? null;
+  }
   async function listTotal(kind) {
     const q = filterQuery({ ...window.OCTA_RENDER.filters(), casemix: "All" });
     q.set("view", "summary");
@@ -854,9 +866,18 @@
     if (
       Object.hasOwn(filters, "ageSubset") &&
       (kind !== "pipeline" ||
-        !["stale", "0-14", "15-30", "31-60", "61-89", "over30", "14"].includes(
-          filters.ageSubset,
-        ))
+        ![
+          "stale",
+          "0-7",
+          "8-30",
+          "14-30",
+          "0-14",
+          "15-30",
+          "31-60",
+          "61-89",
+          "over30",
+          "14",
+        ].includes(filters.ageSubset))
     )
       throw new Error(
         "This Lead Age selection can't narrow the list, so nothing was opened.",
@@ -987,11 +1008,14 @@
   };
   const AGE_LABELS = {
     stale: "14 days or more",
+    "0-7": "0–7 days",
+    "8-30": "8–30 days",
+    "14-30": "14–30 days",
     "0-14": "0–14 days",
     "15-30": "15–30 days",
     "31-60": "31–60 days",
     "61-89": "61–89 days",
-    over30: "Over 30 days",
+    over30: "More than 1 month",
   };
   // The narrowing that came from the tile or bar the user tapped, in their words.
   const presetLabel = (scope) =>
@@ -1002,10 +1026,10 @@
     scope.department ||
     scope.doctor ||
     "";
+  // KPI sheet K28 buckets.
   const LEAD_AGE_BANDS = [
     ["0-7", "0–7 days"],
-    ["8-14", "8–14 days"],
-    ["15-30", "15–30 days"],
+    ["8-30", "8–30 days"],
     ["over30", "More than 1 month"],
   ];
   // Each list's filters and order, from v21. facet names the server's option list for it.
@@ -1013,10 +1037,9 @@
     ageSubset: {
       label: "Lead Age",
       fixed: [
-        ["0-14", "0–14 days"],
-        ["15-30", "15–30 days"],
-        ["31-60", "31–60 days"],
-        ["61-89", "61–89 days"],
+        ["0-7", "0–7 days"],
+        ["8-30", "8–30 days"],
+        ["over30", "More than 1 month"],
         ["stale", "14 days or more"],
       ],
     },
@@ -1124,7 +1147,18 @@
       ],
     ],
     billedNotCap: [["Billed, not captured", (s) => s.total, true]],
-    capNotBilled: [["Captured, not billed", (s) => s.total, true]],
+    capNotBilled: [
+      ["Captured, not billed", (s) => s.total, true],
+      // KPI sheet K06, in rupees.
+      [
+        "Revenue leakage",
+        (s) =>
+          s.amount == null
+            ? "Not available"
+            : "₹" + Math.round(s.amount).toLocaleString("en-IN"),
+        true,
+      ],
+    ],
     neverCalled: [
       ["Never called", (s) => s.total, true],
       ["Value shown", (s) => money(s.valueL)],
@@ -1946,7 +1980,7 @@
           v,
         );
       const percent = (m) =>
-        m?.value == null ? NA : Number(m.value).toFixed(1) + "%";
+        m?.value == null ? NA : Number(m.value).toFixed(2) + "%";
       const count = (m) =>
         m?.value == null ? NA : Number(m.value).toLocaleString("en-IN");
       // Why a figure is missing, in words for every role. Server reasons name source mappings:
@@ -2072,7 +2106,7 @@
             element(
               "td",
               row.advised
-                ? ((row.completed / row.advised) * 100).toFixed(1) + "%"
+                ? ((row.completed / row.advised) * 100).toFixed(2) + "%"
                 : NA,
               tr,
             );
@@ -3015,10 +3049,6 @@
       },
     };
     const MODAL_SOURCE_GAPS = {
-      leadsource: [
-        "Lead source",
-        "Not available yet because the lead source list isn't mapped yet.",
-      ],
       oppleak: [
         "OPP leakage",
         "Not available yet because the OPP services aren't loaded yet.",
@@ -3041,6 +3071,37 @@
           reasonGroup: "Move to Another Hospital",
           ...MODAL_TITLES[key],
         }).catch(fail);
+      // KPI sheet K25: advised leads by source, with each source's share of advised.
+      if (key === "leadsource") {
+        const rows = payload?.db?.conversion?.leadSource;
+        const d = modal("Lead source", "Advised leads in this window");
+        if (!Array.isArray(rows) || !rows.length) {
+          element("div", "Not available for this selection.", d, {
+            className: "no-access",
+          });
+          return Promise.resolve();
+        }
+        const base = rows.reduce((n, r) => n + (Number(r[1]) || 0), 0);
+        const table = element("table", null, d, { className: "metric-tbl" });
+        const head = element("tr", null, element("thead", null, table));
+        ["Lead source", "Advised leads", "Share of advised"].forEach((h) =>
+          element("th", h, head),
+        );
+        const body = element("tbody", null, table);
+        rows.forEach(([name, n]) => {
+          const tr = element("tr", null, body);
+          element("td", String(name), tr);
+          element("td", Number(n).toLocaleString("en-IN"), tr);
+          element(
+            "td",
+            base
+              ? ((Number(n) / base) * 100).toFixed(2) + "%"
+              : "Not available",
+            tr,
+          );
+        });
+        return Promise.resolve();
+      }
       if (key === "stalehot")
         return drill("pipeline", {
           ageSubset: "stale",
@@ -3301,6 +3362,7 @@
     compose,
     composeAction,
     listTotal,
+    listSummary,
     exportView,
     reports,
     // A page filter on Conversion or SLM recounts from another page's table.

@@ -267,13 +267,21 @@ const headlineFixture = () => {
 
 it("keeps unmapped and blank-specialty rows, as the inverted PBI filter does", async () => {
   const f = headlineFixture();
-  const { G1, X4 } = (await createMetricsLoader(f.source)(filter)).units[0]
-    .metrics;
+  const { metrics, facts } = (await createMetricsLoader(f.source)(filter))
+    .units[0];
+  // K21 (OP to IP without ER, the headline rule, X4):
   // Billed: 1,2 (Cardiology) + 4 (blank bi_doc) + 5 (not in doc); 3 is Dental.
   // Admitted: 11, 13 (not in doc) and 14 (ER with a matching OP row). 12 is Dental;
   // 15 and 16 are "ER" per the DAX flag: an unmapped candidate simply does not match.
-  expect(G1).toMatchObject({ numerator: 3, denominator: 4, value: 75 });
-  expect(X4.value).toBe(75);
+  expect(metrics.X4).toMatchObject({ numerator: 3, denominator: 4, value: 75 });
+  expect(facts.headlineAdmitted).toBe(3);
+  expect(facts.headlineBilled).toBe(4);
+  // K20 (with ER) on the OP base: every admission but dialysis (11-16) over OPD billed (1, 2, 3).
+  expect(metrics.G1).toMatchObject({
+    numerator: 6,
+    denominator: 3,
+    value: 200,
+  });
 });
 
 it("counts a conflicting mapping and notes it instead of blocking the headline", async () => {
@@ -295,9 +303,10 @@ it("counts a conflicting mapping and notes it instead of blocking the headline",
   expect(held.metrics.G1.status).toBe("available");
   linked.db.exec("DELETE FROM care.opd_captured_ultimate WHERE uhid='15'");
   const clean = (await createMetricsLoader(linked.source)(filter)).units[0];
-  expect(clean.metrics.G1.value).toBe(75);
+  expect(clean.metrics.X4.value).toBe(75);
+  expect(clean.metrics.X4.note).toBeUndefined();
   expect(clean.metrics.G1.note).toBeUndefined();
-  expect(held.metrics.G1.numerator).toBe(clean.metrics.G1.numerator);
+  expect(held.metrics.X4.numerator).toBe(clean.metrics.X4.numerator);
 });
 
 const nampally = {
@@ -331,7 +340,7 @@ const unitHeadline = async (labels: (string | null)[]) =>
       ...filter,
       unitKeys: ["nampally"],
     })
-  ).units[0].metrics.G1;
+  ).units[0].metrics.X4;
 
 it("computes the headline for any unit whose bi_doc labels map to the PBI specialties", async () => {
   expect(await unitHeadline(["Cardiology", "DENTAL"])).toMatchObject({
@@ -375,7 +384,7 @@ it("does not second-guess the PBI reference unit's own labels as variants", asyn
     ["HITECH", "OP V", "V", "Dentistry", "Dr V", "Raw V", "RAW"],
   ]);
   expect(
-    (await createMetricsLoader(f.source)(filter)).units[0].metrics.G1.value,
+    (await createMetricsLoader(f.source)(filter)).units[0].metrics.X4.value,
   ).toBe(75);
 });
 
@@ -399,7 +408,8 @@ it("keeps COPC rolled into Banjara and requires COPC in the selection", async ()
   f.insert("opd_captured_ultimate", [row]);
   const load = createMetricsLoader(f.source);
   const both = await load({ ...filter, unitKeys: ["banjara", "copc"] });
-  expect(both.units[0].metrics.G1).toMatchObject({
+  // K21 (X4) keeps COPC's visits in Banjara's base.
+  expect(both.units[0].metrics.X4).toMatchObject({
     numerator: 1,
     denominator: 4,
   });
@@ -409,7 +419,35 @@ it("keeps COPC rolled into Banjara and requires COPC in the selection", async ()
   expect(alone.units[0].metrics.G1.status).toBe("rolled-up");
 });
 
-it("applies the PBI page filters to admission volume, reconciling with the headline numerator", async () => {
+it("keeps COPC's OPD billed in Banjara's K20 OP to IP denominator", async () => {
+  const f = fixture();
+  f.insert("doc", [
+    ["BANJARA", "OP B", "B", "Cardiology", "Dr B", "Raw B", "RAW"],
+    ["BANJARA", "OP E", "E", "Dental", "Dr E", "Raw E", "RAW"],
+  ]);
+  f.insert("opvisit", [
+    ["Banjara", "2026-03-10", "1", "OP B"],
+    ["COPC", "2026-03-10", "2", "OP B"],
+    ["COPC", "2026-03-10", "3", "OP B"],
+    ["COPC", "2026-03-10", "4", "OP B"],
+  ]);
+  f.insert("admission_report", [
+    ["CARE Hospital Banjara Hills", "2026-03-10", "OP", 11, "OP B", "RAW"],
+  ]);
+  const both = await createMetricsLoader(f.source)({
+    ...filter,
+    unitKeys: ["banjara", "copc"],
+  });
+  // COPC's G1 is "rolled-up" into Banjara's, so Banjara's OP base must hold COPC's visits too,
+  // or COPC's three billed visits leave K20 altogether.
+  expect(both.units[1].metrics.G1.status).toBe("rolled-up");
+  expect(both.units[0].metrics.G1).toMatchObject({
+    numerator: 1,
+    denominator: 4,
+  });
+});
+
+it("counts every admission but dialysis as HIS admissions (K19), the OP-base G1 numerator", async () => {
   const f = headlineFixture();
   f.insert("admission_report", [
     [FACILITY, "2026-03-10", "DIALYSIS", 17, "OP A", "CARDIO"],
@@ -417,29 +455,40 @@ it("applies the PBI page filters to admission volume, reconciling with the headl
   ]);
   const load = createMetricsLoader(f.source);
   const { metrics, facts } = (await load(filter)).units[0];
-  // 11, 13, 14. Not Dental 12, ER 15 and 16, DIALYSIS 17 or OPP 18.
-  expect(metrics.C2.value).toBe(3);
-  expect(metrics.U2.value).toBe(3);
+  // K19: 11-16 and OPP 18, Dental and ER included; only DIALYSIS 17 is out.
+  expect(metrics.C2.value).toBe(7);
+  expect(metrics.U2.value).toBe(7);
   expect(facts.hisAdm).toBe(metrics.G1.numerator);
+  // K21's headline admissions keep the page filters: 11, 13, 14.
+  expect(facts.headlineAdmitted).toBe(3);
   // Grouped history uses the same cohort.
   const history = await load(filter, true);
   const march = history.periods!.months.at(-1)!;
-  expect(march.units[0].metrics.C2.value).toBe(3);
+  expect(march.units[0].metrics.C2.value).toBe(7);
 });
 
-it("does not report an unfiltered admission volume when the filter cannot be applied", async () => {
+it("reports HIS admissions (K19) and K20 when labels do not map, but holds K21 back", async () => {
   const unmapped = (
     await createMetricsLoader(unitFixture(["Cardiology"]).source)({
       ...filter,
       unitKeys: ["nampally"],
     })
   ).units[0];
-  expect(unmapped.metrics.C2).toMatchObject({
+  // K19 has no specialty filter, so unmapped bi_doc labels don't matter to it.
+  expect(unmapped.facts.hisAdm).toBe(1);
+  expect(unmapped.metrics.C2).toMatchObject({ value: 1, status: "available" });
+  expect(unmapped.metrics.G1).toMatchObject({
+    status: "available",
+    numerator: 1,
+    denominator: 2,
+  });
+  // K21 (X4) applies the ten-department filter, which needs the labels.
+  expect(unmapped.metrics.X4).toMatchObject({
     value: null,
     status: "unavailable",
   });
-  expect(unmapped.metrics.C2.reason).toContain("bi_doc labels");
-  expect(unmapped.facts.hisAdm).toBeNull();
+  expect(unmapped.metrics.X4.reason).toContain("bi_doc labels");
+  expect(unmapped.facts.headlineAdmitted).toBeNull();
 });
 
 const daysAgo = (n: number) =>
@@ -478,24 +527,28 @@ const leadFixture = () => {
   return f;
 };
 
-it("applies the PBI specialty page filter to lead metrics through doc.octa_doc", async () => {
+it("counts every specialty on lead metrics (K08-K13), while the Pipeline page keeps its filter", async () => {
   const f = leadFixture();
   const load = createMetricsLoader(f.source);
   const { metrics, facts } = (await load({ ...filter, base: "advised" }))
     .units[0];
-  // A, N and M survive. D is Dental; "Not In Doc" has no doc row on the limited
-  // many-to-many relationship, so it has no blank row to survive on, unlike visits.
-  expect(facts.advised).toBe(6);
-  expect(facts.admitted).toBe(3);
-  expect(metrics.G1).toMatchObject({ numerator: 3, denominator: 6, value: 50 });
-  expect(metrics.C7.value).toBe(3);
-  expect(metrics.U8.value).toBe(3);
-  expect(metrics.G9.value).toEqual([{ reason: "LAMA", count: 3 }]);
-  // Advised % numerator and denominator are both on the filtered page.
-  expect(metrics.C5).toMatchObject({ numerator: 6, denominator: 9 });
-  expect(metrics.D3).toMatchObject({ numerator: 6, denominator: 9 });
+  // All five doctors count: A, N, M, Dental D and "Not In Doc" (no 11-specialty page filter).
+  expect(facts.advised).toBe(10);
+  expect(facts.admitted).toBe(5);
+  expect(metrics.G1).toMatchObject({
+    numerator: 5,
+    denominator: 10,
+    value: 50,
+  });
+  expect(metrics.C7.value).toBe(5);
+  expect(metrics.U8.value).toBe(5);
+  expect(metrics.G9.value).toEqual([{ reason: "LAMA", count: 5 }]);
+  // K09 Advised % on the advised base: advised over OPD captured (K02, the Compliance figure).
+  expect(facts.captured).toBe(9);
+  expect(metrics.C5).toMatchObject({ numerator: 10, denominator: 9 });
+  expect(metrics.D3).toMatchObject({ numerator: 10, denominator: 15 });
   // Med/surg is a split of admitted, so it must still add up to it.
-  expect(metrics.C9.value).toEqual({ medical: 3, surgical: 0 });
+  expect(metrics.C9.value).toEqual({ medical: 5, surgical: 0 });
   // The Pipeline page also drops blank bi_Doc: A and M, not N.
   expect(metrics.C6.value).toMatchObject({ volume: 2, olderOpen: 2 });
   expect(metrics.U7.value).toMatchObject({ volume: 2 });
@@ -514,10 +567,13 @@ it("keeps the Compliance page off the specialty filter, but on PBI's bi_Doc filt
   expect(metrics.C8.value).toBe(5);
 });
 
-it("uses the filtered OPD billed base for OP-base advised ratio", async () => {
+it("uses OPD billed (K01, every specialty) as the OP-base Advised % denominator", async () => {
   const f = leadFixture();
-  const { C5 } = (await createMetricsLoader(f.source)(filter)).units[0].metrics;
-  expect(C5).toMatchObject({ numerator: 6, denominator: 2 });
+  const { metrics, facts } = (await createMetricsLoader(f.source)(filter))
+    .units[0];
+  // Visits 1-4, Dental 3 and 4 included.
+  expect(facts.billed).toBe(4);
+  expect(metrics.C5).toMatchObject({ numerator: 10, denominator: 4 });
 });
 
 it("does not hide a selected doctor's own leads behind the page filter", async () => {
@@ -539,12 +595,12 @@ it("gives grouped history the same filtered lead cohort", async () => {
   const load = createMetricsLoader(f.source);
   const history = await load({ ...filter, base: "advised" }, true);
   const march = history.periods!.months.at(-1)!.units[0];
-  expect(march.facts.advised).toBe(6);
-  expect(march.metrics.C7.value).toBe(3);
-  expect(march.metrics.G9.value).toEqual([{ reason: "LAMA", count: 3 }]);
+  expect(march.facts.advised).toBe(10);
+  expect(march.metrics.C7.value).toBe(5);
+  expect(march.metrics.G9.value).toEqual([{ reason: "LAMA", count: 5 }]);
 });
 
-it("reports filtered lead metrics unavailable, not zero, when a unit's labels do not map", async () => {
+it("reports Pipeline metrics unavailable, not zero, when a unit's labels do not map; window lead metrics stay", async () => {
   const unmapped = (
     await createMetricsLoader(unitFixture(["Cardiology"]).source)({
       ...filter,
@@ -552,11 +608,19 @@ it("reports filtered lead metrics unavailable, not zero, when a unit's labels do
       unitKeys: ["nampally"],
     })
   ).units[0];
-  for (const id of ["G1", "C5", "C6", "C7", "U5", "U7", "U8", "D3", "G9"]) {
+  // The Pipeline page's own filter still needs the labels.
+  for (const id of ["C6", "U7", "D4", "U6"]) {
     expect(unmapped.metrics[id].value).toBeNull();
     expect(unmapped.metrics[id].reason).toContain("bi_doc labels");
   }
-  expect(unmapped.facts.advised).toBeNull();
+  expect(unmapped.facts.pipeline).toBeNull();
+  expect(unmapped.facts.stale).toBeNull();
+  // Window lead metrics count every specialty (K08-K13), so they need no labels.
+  expect(unmapped.facts.advised).toBe(1);
+  for (const id of ["G1", "C5", "C7", "U5", "U8", "D3", "G9"])
+    expect(unmapped.metrics[id].reason ?? "").not.toContain("bi_doc labels");
+  expect(unmapped.metrics.G1.status).toBe("available");
+  expect(unmapped.metrics.C7.value).toBe(0);
   // Compliance has no page filter, so it stays.
   expect(unmapped.metrics.C4.status).toBe("available");
 });

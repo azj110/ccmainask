@@ -6,6 +6,9 @@ import type { DataFilter } from "./engine.js";
 // 90+ remains the separate olderOpen kind, never a pipeline subset or Lost.
 export const ageSubsetSchema = z.enum([
   "stale",
+  "0-7",
+  "8-30",
+  "14-30",
   "0-14",
   "15-30",
   "31-60",
@@ -36,12 +39,14 @@ export const adviceFlagSchema = z.enum(["ct", "mri", "pet", "pharm", "lab"]);
 // only at this boundary and compared with that same expression: an unknown one matches no rows.
 export const reasonGroupSchema = departmentSchema.refine((v) => v.length > 0);
 // v21's Lead Age bands on a list without the pipeline's own age subsets.
-export const leadAgeSchema = z.enum(["0-7", "8-14", "15-30", "over30"]);
+// KPI sheet K28 buckets: up to 7 days, 8-30 days, more than a month. 8-14 and 15-30 stay accepted.
+export const leadAgeSchema = z.enum(["0-7", "8-30", "8-14", "15-30", "over30"]);
 export const leadAgeBounds: Record<
   z.infer<typeof leadAgeSchema>,
   readonly [number, number]
 > = {
   "0-7": [0, 7],
+  "8-30": [8, 30],
   "8-14": [8, 14],
   "15-30": [15, 30],
   over30: [31, 1000000],
@@ -255,6 +260,9 @@ export const pipelineAgeBounds: Record<
   readonly [number, number]
 > = {
   stale: [14, 89],
+  "0-7": [0, 7],
+  "8-30": [8, 30],
+  "14-30": [14, 30],
   "0-14": [0, 14],
   "15-30": [15, 30],
   "31-60": [31, 60],

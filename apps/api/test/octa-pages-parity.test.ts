@@ -86,9 +86,9 @@ describe("Performance Matrix", () => {
         budgetMtd: 0.95, budgetYtd: 0.9, actualYtd: 0.8, landing: 0.82 } } } };
       buildKpiMatrix(getGroup().units, 'Group')`) as string;
     const line = filled.split('class="matrix-row"')[1]!;
-    expect(line).toContain("95.0%");
-    expect(line).toContain("90.0%");
-    expect(line).toContain("82.0%");
+    expect(line).toContain("95.00%");
+    expect(line).toContain("90.00%");
+    expect(line).toContain("82.00%");
     expect(line).toContain("10.0 pts");
   });
   it("ranks clusters on a Group tile, worst first, each opening its units", () => {

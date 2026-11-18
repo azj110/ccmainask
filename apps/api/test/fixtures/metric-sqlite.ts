@@ -15,8 +15,8 @@ export function adaptSql(sql: string, today?: string): string {
     .replace(/w\.f-45/g, "date(w.f,'-45 days')")
     .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
     .replace(
-      /current_date-cons_date::date/g,
-      `(julianday(${now})-julianday(date(cons_date)))`,
+      /current_date-((?:\w+\.)?cons_date)::date/g,
+      (_, column) => `(julianday(${now})-julianday(date(${column})))`,
     )
     .replace(/current_date-90/g, `date(${now},'-90 days')`)
     .replace(/\bcurrent_date\b/g, now)

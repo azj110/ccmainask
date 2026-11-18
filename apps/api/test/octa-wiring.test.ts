@@ -430,7 +430,7 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
   };
   const read = async (
     section: "compliance" | "conversion" | "pipeline" | "slm",
-    cardFilter: Record<string, string>,
+    cardFilter: Record<string, string | string[]>,
   ) => {
     const fx = f();
     const load = createSectionLoader(fx.source);
@@ -470,6 +470,24 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
     expect(cards.captured).toBe(rows.reduce((n, r) => n + Number(r[4]), 0));
     expect(cards.lost).toBe(rows.reduce((n, r) => n + Number(r[10]), 0));
   });
+  it("Conversion, by several departments at once (a saved view)", async () => {
+    const one = await read("conversion", { departments: ["Neurology"] });
+    const single = await read("conversion", { department: "Neurology" });
+    expect(one.cards).toEqual(single.cards);
+    const cardiology = (await read("conversion", { department: "Cardiology" }))
+      .cards;
+    const both = (
+      await read("conversion", { departments: ["Cardiology", "Neurology"] })
+    ).cards;
+    for (const key of ["captured", "advised", "admitted", "lost"] as const)
+      expect(both[key]).toBe(
+        Number(cardiology[key]) + Number(single.cards[key]),
+      );
+    expect(
+      (await read("conversion", { departments: ["No such department"] })).cards
+        .advised,
+    ).toBe(0);
+  });
   it("Pipeline, by department, age and challenge", async () => {
     const { whole, cards } = await read("pipeline", { doctor: "Dr A" });
     expect(cards.leads).toBe(1);
@@ -478,8 +496,12 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
     expect(cards.leads).toBe(
       cube.filter((r) => r[2] === "Dr A").reduce((n, r) => n + Number(r[6]), 0),
     );
-    expect((await read("pipeline", { age: "0–14 days" })).cards.leads).toBe(2);
-    expect((await read("pipeline", { age: "61–89 days" })).cards.leads).toBe(0);
+    // K28 buckets: both open leads are 21 and 26 days old on 31 March.
+    expect((await read("pipeline", { age: "8–30 days" })).cards.leads).toBe(2);
+    expect((await read("pipeline", { age: "0–7 days" })).cards.leads).toBe(0);
+    expect(
+      (await read("pipeline", { age: "More than 1 month" })).cards.leads,
+    ).toBe(0);
     expect((await read("pipeline", { challenge: "(blank)" })).cards.leads).toBe(
       2,
     );

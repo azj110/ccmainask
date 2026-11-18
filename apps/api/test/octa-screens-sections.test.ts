@@ -60,6 +60,7 @@ const route = (sql: string): Rows => {
         inorganic: 1,
         done_window: 0,
         converted_window: 0,
+        calls_on_won_window: 0,
       },
       {
         ym: "2026-03",
@@ -72,6 +73,7 @@ const route = (sql: string): Rows => {
         inorganic: 3,
         done_window: 4,
         converted_window: 4,
+        calls_on_won_window: 7,
       },
     ];
   if (sql.includes("SUM(is_open)"))
@@ -316,18 +318,24 @@ describe("SLM, Reports and Advised", () => {
     expect(s.callCoverage.labels[12]).toBe("Mar 26");
     expect(s.callCoverage.done.slice(11)).toEqual([3, 4]);
     expect(s.callCoverage.done[10]).toBeNull();
-    expect(s.callCoverage.donePct[12]).toBe(40);
+    // Shares of the leads being worked (4 done + 0 not attempted + 2 attempted), as the SLM PBIP.
+    expect(s.callCoverage.donePct[12]).toBeCloseTo(66.67, 1);
+    expect(s.callCoverage.naPct[12]).toBe(0);
+    expect(s.callCoverage.ancPct[12]).toBeCloseTo(33.33, 1);
     expect(s.callCoverage.notAttempted.slice(11)).toEqual([1, 0]);
     expect(s.callCoverage.attemptedNC.slice(11)).toEqual([1, 2]);
     expect(s.converted.inorganic.slice(11)).toEqual([1, 3]);
     expect(s.converted.organic.slice(11)).toEqual([1, 1]);
-    expect(s.converted.fuPerConv).toBe(1);
+    // KPI sheet K38: every call on the window's converted leads (7) per conversion (4), 1 dp.
+    expect(s.converted.fuPerConv).toBe(1.8);
     const sql = source.mock.calls
       .map((c) => c[0] as string)
       .find((q) => q.includes(" inorganic,"))!;
     expect(sql).toContain("care.call_center_data");
     expect(sql).toContain("'Rescheduled Call'");
     expect(sql).toContain("'Wrong Number'");
+    expect(sql).toContain("COUNT(*) calls");
+    expect(sql).toContain("calls_on_won_window");
   });
   it("blanks only call coverage and the organic split when the call-centre read fails", async () => {
     const source = vi.fn(async (sql: string) => {

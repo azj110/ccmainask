@@ -64,6 +64,8 @@ export type SectionResult = {
 /** Page filters. These narrow rows already read, so they add no statement and share every cache entry. */
 export type CardFilter = {
   department?: string;
+  /** Several departments at once, from the Conversion page's saved views. */
+  departments?: string[];
   doctor?: string;
   coordinator?: string;
   slm?: string;
@@ -72,16 +74,18 @@ export type CardFilter = {
   challenge?: string;
 };
 /** The Pipeline page's age filter, in the bands the grouped read holds. */
+// KPI sheet K28 buckets, from bands fine enough to also give stale (14 days or more).
 export const PIPELINE_AGE_BANDS: Record<string, readonly string[]> = {
-  "0–14 days": ["0-13", "14"],
-  "15–30 days": ["15-30"],
-  "31–60 days": ["31-60"],
-  "61–89 days": ["61-89"],
+  "0–7 days": ["0-7"],
+  "8–30 days": ["8-13", "14", "15-30"],
+  "More than 1 month": ["31-60", "61-89"],
 };
 const round1 = (n: number | null) =>
   n === null ? null : Math.round(n * 10) / 10;
 const matches = (row: Row, filter: CardFilter) =>
   (!filter.department || text(row, "department") === filter.department) &&
+  (!filter.departments ||
+    filter.departments.includes(text(row, "department") ?? "")) &&
   (!filter.doctor || text(row, "doctor") === filter.doctor) &&
   (!filter.coordinator || text(row, "coordinator") === filter.coordinator) &&
   (!filter.slm || text(row, "slm") === filter.slm) &&
@@ -203,6 +207,21 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
   };
 }
 
+/**
+ * KPI sheet K25: advised leads by lead source in the window, per table department and doctor so the
+ * page filters narrow it. A blank source is its own "Not marked" segment, never dropped.
+ */
+function leadSourceSql(filter: DataFilter) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  return {
+    values,
+    sql: `${ctes} SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.source),''),'Not marked') source,COUNT(*) advised FROM leads l ${LEAD_JOIN} WHERE l.admission=1 AND l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+
 const DATABASE_ARPD =
   "SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY 1,2";
 
@@ -235,7 +254,7 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<14 THEN '0-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
   };
 }
 
@@ -327,8 +346,8 @@ function callCoverageSql(filter: DataFilter) {
     values,
     sql: `${ctes},
  l AS (SELECT DATE_TRUNC('month',cons_date::date)::date m,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,TRIM(uhid::varchar) uhid,${docKeyOf("doctor")} k,cons_date::date d,"admission converted" conv,"admission lost" lost FROM leads WHERE admission=1 AND cons_date::date>=${since} AND cons_date::date<=${t}::date),
- c AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d,MAX(CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END) done,MAX(CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END) tried FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date GROUP BY 1,2,3)
- SELECT TO_CHAR(l.m,'YYYY-MM') ym,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
+ c AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d,MAX(CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END) done,MAX(CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END) tried,COUNT(*) calls FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date GROUP BY 1,2,3)
+ SELECT TO_CHAR(l.m,'YYYY-MM') ym,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window,SUM(CASE WHEN l.in_window=1 AND l.conv=1 THEN COALESCE(c.calls,0) ELSE 0 END) calls_on_won_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
   };
 }
 
@@ -757,6 +776,20 @@ export function createSectionLoader(source: AggregateSource) {
       if (!matrix) return blocked(tables.conversion, FAILED);
       available.push("departmentTables");
       const pipeline = await caseMixPatch();
+      // K25: a failure here blanks only the lead-source chart.
+      const sourceRows = await read(leadSourceSql(filter));
+      const sourceKept = sourceRows
+        ? cardFilter
+          ? sourceRows.filter((r) => matches(r, cardFilter))
+          : sourceRows
+        : null;
+      const leadSource = sourceKept
+        ? [...by(sourceKept, "source")]
+            .map(([name, rows]) => [name, total(rows, "advised") ?? 0] as const)
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        : null;
+      if (leadSource) available.push("leadSource");
+      else unavailable.leadSource = FAILED;
       if (cardFilter) {
         const rows = matrix.filter((r) => matches(r, cardFilter));
         const billed =
@@ -789,6 +822,7 @@ export function createSectionLoader(source: AggregateSource) {
         db: {
           pipeline,
           conversion: {
+            ...(leadSource ? { leadSource } : {}),
             // Same row shape conversionDoctorList reads, plus lost and its share.
             deptDoctors: Object.fromEntries(
               [...by(matrix, "department")].map(([name, rows]) => [
@@ -1045,13 +1079,21 @@ export function createSectionLoader(source: AggregateSource) {
             const row = byMonth.get(m);
             return row ? num(row, key) : null;
           });
+        // As the SLM PBIP: each status's share of the leads being worked that month
+        // (completed + not attempted + attempted, not completed), not of every advised lead.
+        const worked = (row: Record<string, unknown>) => {
+          const parts = ["done", "never", "attempted"].map((k) => num(row, k));
+          return parts.some((n) => n === null)
+            ? null
+            : (parts as number[]).reduce((a, b) => a + b, 0);
+        };
         const share = (key: string) =>
           months.map(({ key: m }) => {
             const row = byMonth.get(m);
-            return row ? pct(num(row, key), num(row, "advised")) : null;
+            return row ? pct(num(row, key), worked(row)) : null;
           });
         const labels = months.map((m) => m.label);
-        const doneWindow = sum(coverage, "done_window");
+        const callsOnWon = sum(coverage, "calls_on_won_window");
         const convertedWindow = sum(coverage, "converted_window");
         calls = {
           callCoverage: {
@@ -1061,6 +1103,7 @@ export function createSectionLoader(source: AggregateSource) {
             notAttempted: series("never"),
             naPct: share("never"),
             attemptedNC: series("attempted"),
+            ancPct: share("attempted"),
           },
           converted: {
             labels,
@@ -1073,11 +1116,11 @@ export function createSectionLoader(source: AggregateSource) {
                 ? null
                 : all - inorganic;
             }),
-            // PBIP Follow Up Done %: completed follow-ups over the window's conversions.
+            // KPI sheet K38: every follow-up call on the window's converted leads, per conversion (1 dp).
             fuPerConv:
-              doneWindow === null || !convertedWindow
+              callsOnWon === null || !convertedWindow
                 ? null
-                : Math.round((doneWindow / convertedWindow) * 100) / 100,
+                : Math.round((callsOnWon / convertedWindow) * 10) / 10,
           },
         };
       } else unavailable.slmCallCoverage = unavailable.slmConverted = FAILED;

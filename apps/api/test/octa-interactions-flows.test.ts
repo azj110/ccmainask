@@ -183,7 +183,7 @@ describe("OPP as procedures", () => {
     run("renderOpp()");
     const body = node("opp-top5-body").innerHTML as string;
     expect(body).toContain("Angiogram");
-    expect(body).toContain("50.0%");
+    expect(body).toContain("50.00%");
     expect(body).toContain("openOppProcedure(");
   });
 
@@ -348,7 +348,7 @@ describe("Conversion tabs and charts", () => {
       };
     });
     run("renderSvcOther('CT')");
-    expect(node("svc-other").innerHTML).toContain("25.0%");
+    expect(node("svc-other").innerHTML).toContain("25.00%");
     run("renderSvcOther('USG')");
     expect(node("svc-other").innerHTML).toMatch(/Not available/);
   });

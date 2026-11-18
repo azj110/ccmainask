@@ -865,19 +865,19 @@ it("preserves all-unit group scope when switching basis", async () => {
   );
 });
 
-it("uses four age bands consistently in pipeline, lost, never-called and stale filters", async () => {
+it("uses the three K28 age bands consistently in pipeline, lost, never-called and stale filters", async () => {
   const { context, document } = await boot("admin");
-  const labels = ["0–14 days", "15–30 days", "31–60 days", "61–89 days"];
+  const labels = ["0–7 days", "8–30 days", "More than 1 month"];
   for (const [age, label] of [
     [0, labels[0]],
-    [13, labels[0]],
-    [14, labels[0]],
-    [15, labels[1]],
+    [7, labels[0]],
+    [8, labels[1]],
+    [14, labels[1]],
     [30, labels[1]],
     [31, labels[2]],
     [60, labels[2]],
-    [61, labels[3]],
-    [89, labels[3]],
+    [61, labels[2]],
+    [89, labels[2]],
   ] as const) {
     expect(runInContext(`ageBucketOf(${age})`, context)).toBe(label);
     expect(context.ncAgeBucket(age)).toBe(label);
@@ -1445,7 +1445,8 @@ it("does not broaden named subset modals or lost selections", async () => {
   }
   // No list exists for these: an explicit state, and no request at all.
   const requests = ui.calls.length;
-  for (const key of ["leadsource", "oppleak", "unknown"]) {
+  // Lead source (K25) is read from the page's own data now; OPP still has no list.
+  for (const key of ["oppleak", "unknown"]) {
     await ui.context.openModal(key);
     expect(ui.document.getElementById("octa-dialog")!.textContent).toContain(
       "Not available yet",

@@ -925,6 +925,7 @@ describe("#9 trends read the monthly history", () => {
         facts: {
           billed,
           captured: billed / 2,
+          conversionBilled: billed,
           headlineBilled: billed,
           advised,
           admitted,
@@ -1345,7 +1346,7 @@ const conversionPayload = (p: never) => {
       "Cardiology",
       "Dr A",
       "Not marked",
-      "0-13",
+      "0-7",
       1,
       4,
       2,
@@ -1461,8 +1462,8 @@ describe("#11 Pipeline filters", () => {
   it.each([
     [{ "pipe-dept": "Cardiology" }, 10, 6],
     [{ "pipe-doctor": "Dr C" }, 5, 5],
-    [{ "pipe-age": "0–14 days" }, 4, 0],
-    [{ "pipe-age": "61–89 days" }, 3, 3],
+    [{ "pipe-age": "0–7 days" }, 4, 0],
+    [{ "pipe-age": "More than 1 month" }, 3, 3],
     [{ "pipe-chal": "Estimate" }, 9, 9],
   ])("%j shows the server's volume and stale", async (filter, vol, stale) => {
     const ui = await withTiles(conversionPayload, "pipeline", filter, {
@@ -1483,7 +1484,13 @@ describe("#11 Pipeline filters", () => {
       { leads: 5, estimateYes: 1, estimateNo: 4, avgAge: 47.6 },
     );
     const p = ui.run("pipelineView()");
-    expect(p.ageBuckets.map((b: unknown[]) => b[1])).toEqual([2, 0, 0, 3]);
+    // K28: day 14 is in 8–30 days; 61–89 in More than 1 month.
+    expect(p.ageBuckets.map((b: unknown[]) => b[0])).toEqual([
+      "0–7 days",
+      "8–30 days",
+      "More than 1 month",
+    ]);
+    expect(p.ageBuckets.map((b: unknown[]) => b[1])).toEqual([0, 2, 3]);
     expect(p.challenges).toEqual([
       ["Estimate", 3],
       ["Not marked", 2],
@@ -1675,7 +1682,7 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
     );
     const rows = String(ui.node("#tbl-comp-dept tbody").innerHTML);
     expect(rows).toContain("octaRowEmail('SLM for Cardiology'");
-    expect(rows).toContain("120 captured of 200 billed, 60% compliance");
+    expect(rows).toContain("120 captured of 200 billed, 60.00% compliance");
     expect(rows).toContain("octaRowEmail('Dr A'");
   });
   it("hides the row ✉ from an account without email", () => {
@@ -1777,7 +1784,7 @@ describe("#7 tick several", () => {
     expect(ui.calls[0]![2]).toEqual([
       {
         department: "Neurology",
-        line: "Neurology: 30 captured of 100 billed, 30% compliance",
+        line: "Neurology: 30 captured of 100 billed, 30.00% compliance",
       },
     ]);
   });
@@ -2085,7 +2092,7 @@ describe("#9 charts and tables name what has no source", () => {
       };
     }) as never);
     ui.run("CMD_MOM_SERVICE='LAB'");
-    expect(ui.run("cmdMomBody()")).toContain("2.0%");
+    expect(ui.run("cmdMomBody()")).toContain("2.00%");
     ui.run("CMD_MOM_SERVICE='USG'");
     const usg = ui.run("cmdMomBody()");
     expect(usg).toContain("no USG billing source");

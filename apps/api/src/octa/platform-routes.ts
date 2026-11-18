@@ -912,6 +912,100 @@ export function mountOctaPlatform(
       res.json(await previewAlert(q.rule, deps.now(), hasTime));
     }),
   );
+  // A user's own saved Conversion filters: a named set of departments, so a view the user keeps
+  // (say, without the eleven specialties) is one pick instead of re-selecting each department.
+  // Labels only, no patient data; another user never reads or changes them.
+  const myViewsPk = (userId: string) => `OCTA#MYVIEWS#${userId}`;
+  const MY_VIEW_PAGES = ["conversion"] as const;
+  const myViewName = z.string().trim().min(1).max(80);
+  const myViewPage = z.enum(MY_VIEW_PAGES);
+  app.get(
+    "/api/octa/my-views",
+    ctx.guarded(async (req, res) => {
+      const q = parse(z.object({ page: myViewPage }).strict(), req.query, res);
+      if (!q) return;
+      const w = await who(req, res, { page: q.page });
+      if (!w) return;
+      const items = await queryAll(myViewsPk(w.userId), `${q.page}#`);
+      res.status(200).json({
+        views: items
+          .filter((i) => !i.deletedAt)
+          .map((i) => ({ name: i.name, departments: i.departments ?? [] }))
+          .sort((a, b) => String(a.name).localeCompare(String(b.name))),
+      });
+    }),
+  );
+  app.put(
+    "/api/octa/my-views",
+    body,
+    ctx.guarded(async (req, res) => {
+      const input = parse(
+        z
+          .object({
+            page: myViewPage,
+            name: myViewName,
+            departments: z
+              .array(z.string().trim().min(1).max(200))
+              .min(1)
+              .max(100),
+          })
+          .strict(),
+        req.body,
+        res,
+      );
+      if (!input) return;
+      const w = await who(req, res, { mutation: true, page: input.page });
+      if (!w) return;
+      const existing = await queryAll(myViewsPk(w.userId), `${input.page}#`);
+      if (
+        existing.filter((i) => !i.deletedAt && i.name !== input.name).length >=
+        50
+      )
+        return void res.status(422).json({ error: "too_many_views" });
+      await deps.db.transact([
+        {
+          table: deps.tables.config,
+          item: {
+            pk: myViewsPk(w.userId),
+            sk: `${input.page}#${input.name}`,
+            name: input.name,
+            departments: [...new Set(input.departments)],
+            at: deps.now().toISOString(),
+          },
+        },
+      ]);
+      await audit({
+        actor: w.userId,
+        action: "my_view.save",
+        detail: { page: input.page, name: input.name },
+      });
+      res.status(204).send();
+    }),
+  );
+  app.delete(
+    "/api/octa/my-views",
+    ctx.guarded(async (req, res) => {
+      const q = parse(
+        z.object({ page: myViewPage, name: myViewName }).strict(),
+        req.query,
+        res,
+      );
+      if (!q) return;
+      const w = await who(req, res, { mutation: true, page: q.page });
+      if (!w) return;
+      await deps.db.delete(
+        deps.tables.config,
+        myViewsPk(w.userId),
+        `${q.page}#${q.name}`,
+      );
+      await audit({
+        actor: w.userId,
+        action: "my_view.delete",
+        detail: { page: q.page, name: q.name },
+      });
+      res.status(204).send();
+    }),
+  );
   // D-41: a saved Conversion view can be shared with its unit. Column choices only, no patient data.
   const sharedViewsPk = (unitKey: string) => `OCTA#CONVVIEWS#${unitKey}`;
   const sharedViewSchema = z

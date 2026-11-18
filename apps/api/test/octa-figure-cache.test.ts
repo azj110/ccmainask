@@ -1483,6 +1483,26 @@ describe("page filters on a section", () => {
     const coordinator = await get(`section/compliance?${q}&coordinator=C`);
     expect(coordinator.body.cards).toMatchObject({ captured: 9, emr: null });
   });
+  it("narrows conversion tiles by a JSON list of departments, and rejects a malformed one", async () => {
+    const one = await get(`section/conversion?${q}&department=Cardiology`);
+    const list = await get(
+      `section/conversion?${q}&departments=${encodeURIComponent(JSON.stringify(["Cardiology"]))}`,
+    );
+    expect(list.status).toBe(200);
+    expect(list.body.cards).toEqual(one.body.cards);
+    const none = await get(
+      `section/conversion?${q}&departments=${encodeURIComponent(JSON.stringify(["Nobody"]))}`,
+    );
+    expect(none.body.cards).toMatchObject({ advised: 0 });
+    for (const bad of ["not-json", "[]", JSON.stringify("Cardiology")])
+      expect(
+        (
+          await get(
+            `section/conversion?${q}&departments=${encodeURIComponent(bad)}`,
+          )
+        ).status,
+      ).toBe(400);
+  });
   it("rejects an unknown filter", async () => {
     expect((await get(`section/pipeline?${q}&uhid=1`)).status).toBe(400);
   });

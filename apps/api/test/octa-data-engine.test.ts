@@ -212,7 +212,13 @@ describe("OCTA metric engine", () => {
     expect(op.metrics.G4.value).toBe(5);
     expect(op.metrics.G5.value).toBe(7);
     expect(op.metrics.G6.value).toBe(50);
-    expect(op.metrics.G1.value).toBeNull();
+    // K20 on the OP base: HIS admissions over OPD billed (35 / 100); K21 (X4) has no headline facts here.
+    expect(op.metrics.G1).toMatchObject({
+      value: 35,
+      numerator: 35,
+      denominator: 100,
+    });
+    expect(op.metrics.X4.value).toBeNull();
     const advised = (await createMetricsLoader(async () => [aggregate])(filter))
       .units[0];
     expect(advised.metrics.G3.value).toBe(20);

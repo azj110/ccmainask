@@ -64,7 +64,8 @@ const NON_CTI = ["International Cash", "ESI/CGHS Cash", "Something new"];
 
 /**
  * One lead per payor case in every list. Returns the UHIDs each group must hold, so the proof is the
- * rows themselves and not only their count. Every case also has a dental lead the page filter drops.
+ * rows themselves and not only their count. Every case also has a dental lead: the Pipeline page's
+ * filter drops it from pipeline and older-open, while Lost holds every specialty (KPI sheet K12).
  */
 function seed(
   fixture: ReturnType<typeof metricFixture>,
@@ -109,10 +110,23 @@ function seed(
     visit(twoTypes, "INSURANCE");
     const otherDate = lead("other-date");
     visit(otherDate, "CASH PATIENT", "2020-01-01");
-    lead("dental-cti", "INSURANCE", "D");
-    lead("dental-non", "International Cash", "D");
-    const ctiRows = [...cti, surgical, viaVisit];
-    const nonRows = [...nonCti, leadWins, none, twoTypes, otherDate];
+    const dentalCti = lead("dental-cti", "INSURANCE", "D");
+    const dentalNon = lead("dental-non", "International Cash", "D");
+    const allSpecialties = kind === "lost";
+    const ctiRows = [
+      ...cti,
+      surgical,
+      viaVisit,
+      ...(allSpecialties ? [dentalCti] : []),
+    ];
+    const nonRows = [
+      ...nonCti,
+      leadWins,
+      none,
+      twoTypes,
+      otherDate,
+      ...(allSpecialties ? [dentalNon] : []),
+    ];
     expected[kind] = {
       CTI: ctiRows,
       "Non-CTI": nonRows,
@@ -329,14 +343,14 @@ describe("rule inputs follow the page filter except compliance", () => {
     slmReport: [],
   };
 
-  it("carries the cards' cohort beside the unfiltered compliance counts", async () => {
+  it("carries the cards' cohort, now the Compliance billed and captured (K01/K02, every specialty)", async () => {
     const page = await facts(base);
     const input = page.units["Hitech City"]!.ruleInput;
     expect(input).toMatchObject({
       billed: 1000,
       captured: 900,
-      pageBilled: 800,
-      pageCaptured: 400,
+      pageBilled: 1000,
+      pageCaptured: 900,
     });
     expect(input.pageBilled).toBe(page.db.conversion.cards.billed);
     expect(input.pageCaptured).toBe(page.db.conversion.cards.captured);
@@ -350,17 +364,18 @@ describe("rule inputs follow the page filter except compliance", () => {
     expect(input.pageCaptured).toBe(page.db.conversion.cards.captured);
   });
 
-  it("feeds advisory and OP to IP from the page cohort, compliance from the unfiltered counts", async () => {
+  it("feeds advisory and OP to IP from the page cohort, the same billed and captured as compliance", async () => {
     const input = (await facts(base)).units["Hitech City"]!.ruleInput;
     const { metrics } = rules().evaluate(
       { ...engineData, ...input },
       { ADVISED_NORM_LOW: 0.5, ADVISED_NORM_HIGH: 0.75 },
     );
     expect(metrics.compliancePct).toBeCloseTo(0.9);
-    expect(metrics.advisedPct).toBeCloseTo(0.25);
-    expect(metrics.opipPct).toBeCloseTo(0.2);
-    expect(metrics.expectedAdvLo).toBe(200);
-    expect(metrics.expectedAdvHi).toBe(300);
+    // 100 advised of 900 captured; 160 HIS admissions of 1000 billed.
+    expect(metrics.advisedPct).toBeCloseTo(100 / 900);
+    expect(metrics.opipPct).toBeCloseTo(0.16);
+    expect(metrics.expectedAdvLo).toBe(450);
+    expect(metrics.expectedAdvHi).toBe(675);
   });
 
   it("pools the same cohort at group level", async () => {
@@ -520,12 +535,15 @@ describe("exports honor the on-screen filters", () => {
       ["", "blank-empty"],
       ["   ", "blank-spaces"],
     ];
+    // Lost holds every specialty (KPI sheet K12), so each segment also has its dental twin.
+    const withDental = (ids: string[]) =>
+      [...ids, ...ids.map((id) => "dental-" + id)].sort();
     const WANT = {
-      "Aged out": ["aged-60", "aged-90"],
-      "Move to Another Hospital": ["moved-chose", "moved-raw"],
-      LAMA: ["lama", "lama-spaced"],
-      "Not Responding Anymore": ["silent"],
-      "(blank)": ["blank-empty", "blank-null", "blank-spaces"],
+      "Aged out": withDental(["aged-60", "aged-90"]),
+      "Move to Another Hospital": withDental(["moved-chose", "moved-raw"]),
+      LAMA: withDental(["lama", "lama-spaced"]),
+      "Not Responding Anymore": withDental(["silent"]),
+      "(blank)": withDental(["blank-empty", "blank-null", "blank-spaces"]),
     };
     beforeEach(() => {
       fixture.db.exec("DELETE FROM care.opd_captured_ultimate");
@@ -542,7 +560,7 @@ describe("exports honor the on-screen filters", () => {
           });
         fixture.insert("opd_captured_ultimate", [
           row(uhid, "A", uhid === "lama" ? "INSURANCE" : undefined),
-          // The page filter drops these from the chart, so they must not reach a list.
+          // Every specialty is on the chart now, so these reach the list too.
           row("dental-" + uhid, "D"),
         ]);
       }

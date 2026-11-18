@@ -139,13 +139,13 @@ it("takes injected authoritative aggregates through pooled payload and the actua
   ]);
   const { document } = render(payload);
   const html = document.getElementById("view-group").innerHTML;
-  expect(html).toContain('class="k-val">40%');
+  expect(html).toContain('class="k-val">40.00%');
   expect(html).toContain("20.0 pts vs 2025-11-01");
-  expect(html).toContain("<td>40.0%</td>");
+  expect(html).toContain("<td>40.00%</td>");
   expect(html).toContain("No target");
   expect(html).not.toContain("NaN");
   expect(document.getElementById("view-cluster").innerHTML).toContain(
-    'class="k-val">62.5%',
+    'class="k-val">62.50%',
   );
 });
 it("distinguishes unavailable eligible children from real zero and rejects unauthorized selections", async () => {
@@ -214,7 +214,7 @@ it("projects scoped history only onto authorized command consumers, not hidden p
   expect(p.scopes.Group.metrics).toEqual({});
   expect(p.db.conversion.cards.admitted).toBeNull();
   expect(render(p).document.getElementById("view-group").innerHTML).toContain(
-    'class="k-val">40%',
+    'class="k-val">40.00%',
   );
   const denied = buildPagePayload(
     result,

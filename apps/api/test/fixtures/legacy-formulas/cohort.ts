@@ -71,6 +71,14 @@ const numericUhid = (field: string) =>
 // blank dimension row of an unmapped doctor (regular relationship: opvisit/admission -> doc.op_doc).
 const eligible = (field: string) =>
   `(${field} IS NULL OR ${field} NOT IN (${excluded}))`;
+// KPI sheet K21 (ideal logic): ten departments, without Emergency And Acute Care.
+const k21Excluded = EXCLUDED_SPECIALTIES.filter(
+  (s) => s !== "Emergency And Acute Care",
+)
+  .map((s) => `'${s.toLowerCase()}'`)
+  .join(",");
+const k21Eligible = (field: string) =>
+  `(${field} IS NULL OR ${field} NOT IN (${k21Excluded}))`;
 
 // Report pages Conversion - Admission and Admission Lead Lost carry the 11-specialty filter; page
 // Pipeline adds Not(doc[bi_Doc] In null), where model bi_Doc is physical department_bi. It reaches
@@ -95,7 +103,7 @@ export function headlineCtes(admissions: string): string {
  er_specialty AS (${mapping("octa_dep", "REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE')")}),
  admission_scope AS (${admissions}),
  er_captured AS (SELECT e.uhid,${numericUhid("e.uhid")} uhid_num,e.cons_date,e.location,d.v doc_,s.v dept_,COALESCE(d.conflict,0)+COALESCE(s.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e LEFT JOIN er_doctor d ON d.k=LOWER(e.doctor) LEFT JOIN er_specialty s ON s.k=LOWER(e.department) WHERE LOWER(TRIM(e.location)) IN (LOWER($4),LOWER($13)) AND ${capturedImport("e.")} AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
- headline_visits AS (SELECT o.*,s.v headline_specialty,COALESCE(s.conflict,0) specialty_conflict,CASE WHEN ${eligible("s.v")} THEN 1 ELSE 0 END eligible FROM o LEFT JOIN headline_specialty s ON s.k=${opDoctor("o.doctorname")}),
+ headline_visits AS (SELECT o.*,s.v headline_specialty,COALESCE(s.conflict,0) specialty_conflict,CASE WHEN ${k21Eligible("s.v")} THEN 1 ELSE 0 END eligible FROM o LEFT JOIN headline_specialty s ON s.k=${opDoctor("o.doctorname")}),
  admission_keys AS (SELECT a.*,a.admissiondate::date a_date,LOWER(TRIM(a.facility)) a_facility,COALESCE(${admissionDoctor("a.doctorname")},'') a_doctor,COALESCE(LOWER(a.speciality),'') a_speciality FROM admission_scope a),
  er_match AS (SELECT a.registrationno r,a.a_date ad,a.a_facility fac,a.a_doctor doc_key,a.a_speciality spec_key,
  MAX(CASE WHEN COALESCE(e.doc_,'')=a.a_doctor AND COALESCE(e.dept_,'')=a.a_speciality THEN 1 ELSE 0 END) op_match,
@@ -107,7 +115,7 @@ export function headlineCtes(admissions: string): string {
  CASE WHEN UPPER(COALESCE(admission_from,'')) LIKE '%EMERGENCY%' AND op_match=0 AND unknown_match=0 THEN 1 ELSE 0 END er_only,
  CASE WHEN UPPER(COALESCE(admission_from,'')) LIKE '%EMERGENCY%' AND op_match=0 AND unknown_match=1 THEN 1 ELSE 0 END attribution_unknown
  FROM er_attribution a),
- headline_admissions AS (SELECT a.*,CASE WHEN ${eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND er_only=0 AND attribution_unknown=0 THEN 1 ELSE 0 END eligible FROM classified_admissions a)`;
+ headline_admissions AS (SELECT a.*,CASE WHEN ${k21Eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND er_only=0 AND attribution_unknown=0 THEN 1 ELSE 0 END eligible FROM classified_admissions a)`;
 }
 
 export const HEADLINE_MAPPING_BLOCKER =

@@ -1517,3 +1517,80 @@ describe("Sharing a saved Conversion view with its unit (D-41)", () => {
     expect(after.body.views).toEqual([]);
   });
 });
+
+describe("A user's own saved Conversion department views", () => {
+  const path = "/api/octa/my-views";
+  it("saves, lists only the user's own, and deletes", async () => {
+    await seed("uh2", {
+      role: "unit-head",
+      displayName: "UH2",
+      unitKeys: ["hitech"],
+    } as never);
+    await seed("uh3", {
+      role: "unit-head",
+      displayName: "UH3",
+      unitKeys: ["hitech"],
+    } as never);
+    const view = {
+      page: "conversion",
+      name: "Without the eleven",
+      departments: ["Cardiology", "Neurology", "Cardiology"],
+    };
+    await request(app()).put(path).set(as("uh2")).send(view).expect(204);
+    await request(app())
+      .put(path)
+      .set(as("uh2"))
+      .send({ ...view, name: "Alpha", departments: ["Urology"] })
+      .expect(204);
+    const mine = await request(app())
+      .get(`${path}?page=conversion`)
+      .set(as("uh2"))
+      .expect(200);
+    // Sorted by name, duplicates dropped.
+    expect(mine.body.views).toEqual([
+      { name: "Alpha", departments: ["Urology"] },
+      { name: view.name, departments: ["Cardiology", "Neurology"] },
+    ]);
+    // Another user of the same unit never sees them.
+    const other = await request(app())
+      .get(`${path}?page=conversion`)
+      .set(as("uh3"))
+      .expect(200);
+    expect(other.body.views).toEqual([]);
+    // Only the Conversion page, and a non-empty department list.
+    await request(app())
+      .get(`${path}?page=pipeline`)
+      .set(as("uh2"))
+      .expect(400);
+    await request(app())
+      .put(path)
+      .set(as("uh2"))
+      .send({ ...view, departments: [] })
+      .expect(400);
+    // A mutation needs the CSRF header.
+    await request(app())
+      .put(path)
+      .set({ "x-test-user": "uh2" })
+      .send(view)
+      .expect(403);
+    expect(
+      mem.items(deps.tables.config).filter((i) => i.action === "my_view.save"),
+    ).toHaveLength(2);
+    // Deleting another user's name touches only that user's own views.
+    await request(app())
+      .delete(`${path}?page=conversion&name=Alpha`)
+      .set(as("uh3"))
+      .expect(204);
+    await request(app())
+      .delete(`${path}?page=conversion&name=${encodeURIComponent(view.name)}`)
+      .set(as("uh2"))
+      .expect(204);
+    const after = await request(app())
+      .get(`${path}?page=conversion`)
+      .set(as("uh2"))
+      .expect(200);
+    expect(after.body.views).toEqual([
+      { name: "Alpha", departments: ["Urology"] },
+    ]);
+  });
+});

@@ -6263,3 +6263,44 @@ dialog.octa-modal fieldset {
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* Conversion: several departments at once, with the user's own saved views. */
+.gfilter.dept-multi {
+  position: relative;
+}
+.dept-panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 30;
+  margin-top: 6px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  padding: 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+.dept-panel .dp-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+.dept-panel .dept-list {
+  max-height: 240px;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 10px;
+  font-size: 12px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.dept-panel .dept-list label {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}

@@ -281,16 +281,22 @@ export function pooledDoctorPeerConversion(
   };
 }
 
-// PRD v1.1 / D-52 supersede the older six Power BI presentation bands.
+// KPI sheet K28: up to 7 days, 8-30 days, more than a month (of the app's 90-day pipeline).
+export const PIPELINE_AGE_LABELS = [
+  "0–7 days",
+  "8–30 days",
+  "More than 1 month",
+] as const;
 export const pipelineAgeBuckets = (
   facts: Record<string, number | null>,
 ): [string, number | null][] =>
-  [
-    ["0–14 days", "pipelineAge0To14"],
-    ["15–30 days", "pipelineAge15To30"],
-    ["31–60 days", "pipelineAge31To60"],
-    ["61–89 days", "pipelineAge61To90"],
-  ].map(([label, key]) => [label, facts[key] ?? null]);
+  (
+    [
+      [PIPELINE_AGE_LABELS[0], "pipelineAge0To7"],
+      [PIPELINE_AGE_LABELS[1], "pipelineAge8To30"],
+      [PIPELINE_AGE_LABELS[2], "pipelineOver30"],
+    ] as const
+  ).map(([label, key]) => [label, facts[key] ?? null]);
 
 const BAD_LOST =
   "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
@@ -563,7 +569,7 @@ function headlineSql(filter: DataFilter, periods: Period[]): Statement {
     ? `,
  admission_feed AS (SELECT s.unit_key,w.period_id,COUNT(*) admission_feed_rows FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t WHERE a.admissiondate BETWEEN ${lo} AND ${hi} GROUP BY s.unit_key,w.period_id)`
     : "";
-  const totals = `SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN eligible=1 THEN registrationno END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown${filtered ? "" : ",COUNT(*) admission_feed_rows"} FROM headline_admissions GROUP BY unit_key,period_id`;
+  const totals = `SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown${filtered ? "" : ",COUNT(*) admission_feed_rows"} FROM headline_admissions GROUP BY unit_key,period_id`;
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
  ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}${feed},
@@ -598,6 +604,8 @@ const LEAD_COLUMNS = [
   "matrix_lost",
   "pipeline",
   "older_open",
+  "pipeline_age_0_7",
+  "pipeline_age_8_30",
   "pipeline_age_0_14",
   "pipeline_age_15_30",
   "pipeline_age_31_60",
@@ -655,9 +663,8 @@ function leadsSql(
   const columns = filtered
     ? LEAD_COLUMNS.filter((c) => c !== "lead_feed_rows")
     : LEAD_COLUMNS;
-  const leadPage = filter.doctor
-    ? "1"
-    : "CASE WHEN ld.k IS NOT NULL THEN 1 ELSE 0 END";
+  // KPI sheet K08-K13: every specialty. A user narrows by the Department filter (and its saved views).
+  const leadPage = "1";
   const pipelinePage = filter.doctor ? "1=1" : "ld.pipeline_page=1";
   const report = "kind='report' AND lead_page=1";
   const pipe = "kind='open' AND cons_date::date > current_date-90";
@@ -704,6 +711,8 @@ function leadsSql(
  SUM(CASE WHEN ${pipe} THEN 1 ELSE 0 END) pipeline,
  SUM(CASE WHEN kind='open' AND cons_date::date <= current_date-90 THEN 1 ELSE 0 END) older_open,
  AVG(CASE WHEN ${pipe} THEN (${age})::float END) pipeline_avg_age,
+ SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 0 AND 7 THEN 1 ELSE 0 END) pipeline_age_0_7,
+ SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 8 AND 30 THEN 1 ELSE 0 END) pipeline_age_8_30,
  SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 0 AND 14 THEN 1 ELSE 0 END) pipeline_age_0_14,
  SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 15 AND 30 THEN 1 ELSE 0 END) pipeline_age_15_30,
  SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 31 AND 60 THEN 1 ELSE 0 END) pipeline_age_31_60,
@@ -712,12 +721,13 @@ function leadsSql(
  COUNT(DISTINCT CASE WHEN ${pipe} THEN NULLIF(TRIM(assigned),'') END) slms,
  SUM(CASE WHEN ${pipe} AND ${age}>=14 THEN 1 ELSE 0 END) stale,
  SUM(CASE WHEN ${pipe} THEN price END)/1e5 pipeline_value_l,
+ SUM(CASE WHEN ${report} AND ${LOST} THEN price END)/1e5 lost_value_l,
  SUM(CASE WHEN ${pipe} AND price IS NULL THEN 1 ELSE 0 END) unpriced,
  SUM(CASE WHEN kind='capture' THEN 1 ELSE 0 END) headline_capture_rows,
  SUM(CASE WHEN kind='payor_gap' THEN 1 ELSE 0 END) unknown_payor_leads,
  SUM(CASE WHEN kind='payor_gap' THEN admission ELSE 0 END) unknown_payor_advised
  FROM j GROUP BY unit_key,period_id,kind,${GRAIN_COLUMNS.map((_, i) => i + 4).join(",")})
- SELECT r.unit_key,r.period_id,r.kind,${GRAIN_COLUMNS.map((c) => `a.${c}`).join(",")},${columns.map((c) => `COALESCE(a.${c},0) ${c}`).join(",")},a.pipeline_avg_age,a.pipeline_value_l FROM ranges r LEFT JOIN a ON a.unit_key=r.unit_key AND a.period_id=r.period_id AND a.kind=r.kind ORDER BY 1,2,3`,
+ SELECT r.unit_key,r.period_id,r.kind,${GRAIN_COLUMNS.map((c) => `a.${c}`).join(",")},${columns.map((c) => `COALESCE(a.${c},0) ${c}`).join(",")},a.pipeline_avg_age,a.pipeline_value_l,a.lost_value_l FROM ranges r LEFT JOIN a ON a.unit_key=r.unit_key AND a.period_id=r.period_id AND a.kind=r.kind ORDER BY 1,2,3`,
     values: ctx.values,
   };
 }
@@ -1155,16 +1165,20 @@ export function createMetricsLoader(source: AggregateSource) {
           "advised",
           "admitted",
           "hisAdm",
+          "headlineAdmitted",
           "revenueL",
           "pipeline",
           "olderOpen",
           "pipelineAvgAge",
+          "pipelineAge0To7",
+          "pipelineAge8To30",
           "pipelineAge0To14",
           "pipelineAge15To30",
           "pipelineAge31To60",
           "pipelineAge61To90",
           "pipelineOver30",
           "pipelineValueL",
+          "lostValueL",
           "lost",
           "agedOut",
           "slms",
@@ -1209,16 +1223,21 @@ export function createMetricsLoader(source: AggregateSource) {
         advised: "advised",
         admitted: "admitted",
         hisAdm: "his_adm",
+        headlineAdmitted: "headline_admitted",
         revenueL: "revenue_l",
         pipeline: "pipeline",
         olderOpen: "older_open",
         pipelineAvgAge: "pipeline_avg_age",
+        pipelineAge0To7: "pipeline_age_0_7",
+        pipelineAge8To30: "pipeline_age_8_30",
         pipelineAge0To14: "pipeline_age_0_14",
         pipelineAge15To30: "pipeline_age_15_30",
         pipelineAge31To60: "pipeline_age_31_60",
         pipelineAge61To90: "pipeline_age_61_90",
         pipelineOver30: "pipeline_over_30",
         pipelineValueL: "pipeline_value_l",
+        // KPI sheet K17: ARPD x lost leads, priced as the Pipeline Value card is.
+        lostValueL: "lost_value_l",
         lost: "lost",
         agedOut: "aged_out",
         slms: "slms",
@@ -1285,10 +1304,15 @@ export function createMetricsLoader(source: AggregateSource) {
       )
         ? QUERY_FAILED
         : HEADLINE_MAPPING_BLOCKER;
+      // Unmapped labels still stop the Pipeline page's own filter (department_bi). The window's
+      // lead metrics count every specialty now (KPI sheet K08-K13), so labels no longer blank them.
       const labelsBlockLeads = !filter.doctor && labels === "unmapped";
       if (labelsBlockLeads)
         for (const k of Object.keys(facts))
-          if (k.startsWith("pipeline") || LEAD_PAGE_FACTS.includes(k))
+          if (
+            (k.startsWith("pipeline") || LEAD_PAGE_FACTS.includes(k)) &&
+            !WINDOW_LEAD_FACTS.includes(k)
+          )
             facts[k] = null;
       // Nothing loaded for this unit and window is not a zero. The pipeline is an undated snapshot, so stays.
       // A selected doctor with no rows is a real zero, so this reads only the unit as a whole.
@@ -1311,32 +1335,29 @@ export function createMetricsLoader(source: AggregateSource) {
       // it in C6/U7/D4 and the partial reason. Null only if the count itself is unknown, or nothing is priced.
       if (facts.unpriced === null) facts.pipelineValueL = null;
       if (facts.pipeline === 0) facts.pipelineValueL = 0;
+      if (facts.lost === 0) facts.lostValueL = 0;
       const fact = (k: string) =>
         facts[k] === null
           ? unavailable("Source aggregate unavailable", "unavailable")
           : available(facts[k]);
       set(["C3", "U3", "D1"], fact("billed"));
       set(["C4", "U4"], rate(facts.captured, facts.conversionBilled));
+      // KPI sheet K09: Advised % = advised / OPD captured (K02); on the OP base, of OPD billed.
       set(
         ["C5", "U5"],
         rate(
           facts.advised,
-          // Filtered numerator over filtered base: both cards sit on the Conversion - Admission page.
-          filter.base === "advised"
-            ? facts.leadCaptured
-            : filter.doctor
-              ? facts.conversionBilled
-              : facts.headlineBilled,
+          // conversionBilled: billed, with COPC rolled into Banjara as the conversion figures are.
+          filter.base === "advised" ? facts.captured : facts.conversionBilled,
         ),
       );
       // C2/U2 are the PBI card: same page filters as the G1 numerator, so they reconcile with it.
+      // KPI sheet K19 counts admissions, not labels: only a missing feed or a failed read blanks it.
       const volumeBlocker = feedAbsent
         ? FEED_ABSENT_BLOCKER
-        : labels === "unmapped"
-          ? labelBlocker
-          : failed.has("headline")
-            ? QUERY_FAILED
-            : null;
+        : failed.has("headline")
+          ? QUERY_FAILED
+          : null;
       if (volumeBlocker) facts.hisAdm = null;
       set(
         ["C2", "U2"],
@@ -1362,11 +1383,16 @@ export function createMetricsLoader(source: AggregateSource) {
                 : headlineBlocker,
             "unavailable",
           );
+      // KPI sheet: on the OP base, OP to IP is K20 (with ER) = K19 / K01. K21 (without ER) is the
+      // sheet's ideal logic, the headline rule: headlineAdmitted / headlineBilled, read in payload.ts.
+      if (!headlineReady) facts.headlineAdmitted = null;
       set(
         ["G1", "C1", "U1", "D2"],
         filter.base === "advised"
           ? rate(facts.admitted, facts.advised)
-          : headline,
+          : facts.hisAdm === null
+            ? unavailable(volumeBlocker ?? QUERY_FAILED, "unavailable")
+            : rate(facts.hisAdm, facts.conversionBilled),
       );
       // Owner decision: conflicting care.doc mappings are counted and reported, not a blocker.
       // An ER admission whose attribution rests on one stays out of the numerator.
@@ -1663,13 +1689,11 @@ export function createMetricsLoader(source: AggregateSource) {
         headlineNote && headline.status === "available"
           ? { ...headline, note: headlineNote }
           : headline;
-      if (labelsBlockLeads) {
-        const blocked = unavailable(labelBlocker, "unavailable");
-        set(LEAD_PAGE_METRICS, blocked);
-        set(["U12"], blocked);
-        if (filter.base === "advised")
-          set(["G1", "C1", "U1", "D2", "G8", "C11"], blocked);
-      }
+      if (labelsBlockLeads)
+        set(
+          LEAD_PAGE_METRICS.filter((id) => !WINDOW_LEAD_METRICS.includes(id)),
+          unavailable(labelBlocker, "unavailable"),
+        );
       if (feedAbsent) {
         for (const k of WINDOW_LEAD_FACTS) facts[k] = null;
         set(

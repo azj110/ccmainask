@@ -640,6 +640,21 @@ describe("Recon lists (owner decision 2026-11-17)", () => {
       admissionSource: "EMERGENCY",
     });
   });
+  it("K06: prices captured-not-billed by the doctor's consultation fee, in rupees", async () => {
+    const source = vi.fn<Source>(async () => [
+      { in_list: 1, n: 3, priced: 0, aged14: 0, amount_sum: 1500, amount_n: 2 },
+      { in_list: 0, n: 5, priced: 0, aged14: 0, amount_sum: 9999, amount_n: 5 },
+    ]);
+    const r = await createListSummaryLoader(source)(base, "capNotBilled", true);
+    const [sql] = source.mock.calls[0]! as unknown as [string];
+    expect(sql).toContain("consult_fee");
+    expect(sql).toContain("MAX(CASE WHEN fee>0 THEN fee END)");
+    expect(r.summary).toMatchObject({
+      total: 3,
+      amount: 1500,
+      amountUnpriced: 1,
+    });
+  });
   it("narrows admission recon by payor like any other list", async () => {
     const { result } = await read("recon", { ...base, payor: "CTI" });
     expect(result.status).toBe("available");

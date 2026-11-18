@@ -22,17 +22,16 @@ const filter: DataFilter = {
 const profile = { unitKeys: filter.unitKeys, role: "admin" } as Parameters<
   typeof buildPayload
 >[2];
-const labels = ["0–14 days", "15–30 days", "31–60 days", "61–89 days"];
+// KPI sheet K28: up to 7 days, 8-30 days, more than a month.
+const labels = ["0–7 days", "8–30 days", "More than 1 month"];
 
-it("propagates D-52 buckets and strictly over-30 count per unit, not the home-unit counts", async () => {
+it("propagates K28 buckets and strictly over-30 count per unit, not the home-unit counts", async () => {
   const result = await createMetricsLoader(async (sql, params) =>
     statementGrid(sql, params).unitKeys.map((unit_key) => ({
       unit_key,
       pipeline: unit_key === "hitech" ? 10 : 20,
-      pipeline_age_0_14: unit_key === "hitech" ? "1" : "11",
-      pipeline_age_15_30: "2",
-      pipeline_age_31_60: "3",
-      pipeline_age_61_90: "4",
+      pipeline_age_0_7: unit_key === "hitech" ? "1" : "11",
+      pipeline_age_8_30: "2",
       pipeline_over_30: "7",
       stale: "9",
       unpriced: 0,
@@ -41,14 +40,19 @@ it("propagates D-52 buckets and strictly over-30 count per unit, not the home-un
   )(filter);
   const payload = buildPayload(result, filter, profile, "MoM", "2026-11-02");
   // Two units selected: the page reads pooled counts.
-  const buckets = labels.map((label, i) => [label, i === 0 ? 12 : (i + 1) * 2]);
+  const buckets = [
+    [labels[0], 12],
+    [labels[1], 4],
+    [labels[2], 14],
+  ];
   expect(payload.db.pipeline.ageBuckets).toEqual(buckets);
   expect(payload.db.pipeline.stale).toMatchObject({ count: 18, over1mo: 14 });
   for (const unit of result.units) {
-    const expected = labels.map((label, i) => [
-      label,
-      i === 0 && unit.key === "raipur" ? 11 : i + 1,
-    ]);
+    const expected = [
+      [labels[0], unit.key === "raipur" ? 11 : 1],
+      [labels[1], 2],
+      [labels[2], 7],
+    ];
     for (const id of ["C6", "U7", "D4"])
       expect(unit.metrics[id].value).toMatchObject({
         ageBuckets: expected,
@@ -91,6 +95,9 @@ it("uses calendar days for D-19 >=14 and D-52 boundaries; calls never reset age"
     expect(facts).toMatchObject({
       pipeline: 13,
       olderOpen: 2,
+      // K28: 0, 1, 2, 7 | 8, 13, 14, 15, 30 | 31, 60, 61, 89.
+      pipelineAge0To7: 4,
+      pipelineAge8To30: 5,
       pipelineAge0To14: 7,
       pipelineAge15To30: 2,
       pipelineAge31To60: 2,
@@ -133,7 +140,8 @@ it.each([null, undefined, "", "bad", "Infinity"])(
         pipeline: 1,
         unpriced: 0,
         pipeline_value_l: 2,
-        pipeline_age_0_14: missing,
+        pipeline_age_0_7: missing,
+        pipeline_age_8_30: missing,
         pipeline_over_30: missing,
       },
     ])({ ...filter, unitKeys: ["hitech"] });
@@ -150,6 +158,8 @@ it.each([null, undefined, "", "bad", "Infinity"])(
 it("retains real empty-cohort zeros and fails closed on source failure and COPC masking", async () => {
   const zero = {
     pipeline: 0,
+    pipeline_age_0_7: 0,
+    pipeline_age_8_30: 0,
     pipeline_age_0_14: 0,
     pipeline_age_15_30: 0,
     pipeline_age_31_60: 0,

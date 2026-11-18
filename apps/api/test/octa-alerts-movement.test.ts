@@ -323,10 +323,12 @@ describe("the read path", () => {
       status: "available",
       denominator: 200,
     });
+    // K09 Advised % on the advised base: advised over OPD captured (30 / 180).
     expect(U5).toMatchObject({
-      value: 20,
+      value: 16.67,
       status: "available",
-      denominator: 150,
+      numerator: 30,
+      denominator: 180,
     });
     expect(U1).toMatchObject({
       value: 40,

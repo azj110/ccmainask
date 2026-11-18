@@ -119,10 +119,13 @@ function copyNumber(from: object, to: object, path: string): boolean {
   return target[key] !== null;
 }
 
-const AGE_LABELS = ["0–14 days", "15–30 days", "31–60 days", "61–89 days"];
+const AGE_LABELS = ["0–7 days", "8–30 days", "More than 1 month"];
 function copyAgeBuckets(value: unknown): [string, number | null][] {
   return AGE_LABELS.map((label, i) => {
-    const row = Array.isArray(value) && value.length === 4 ? value[i] : null;
+    const row =
+      Array.isArray(value) && value.length === AGE_LABELS.length
+        ? value[i]
+        : null;
     const count =
       Array.isArray(row) &&
       row.length === 2 &&

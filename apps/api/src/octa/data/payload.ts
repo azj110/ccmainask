@@ -491,10 +491,11 @@ export function buildPayload(
     const history = {
       billed: factSeries((u) => u.facts.billed ?? null),
       captured: factSeries((u) => u.facts.captured ?? null),
-      pageBilled: factSeries((u) =>
-        filter.doctor
-          ? (u.facts.conversionBilled ?? null)
-          : (u.facts.headlineBilled ?? null),
+      // KPI sheet K01: the Conversion page's billed is every specialty's, as Compliance's.
+      pageBilled: factSeries((u) => u.facts.conversionBilled ?? null),
+      // K21, OP to IP without ER (the sheet's ideal logic): headline admissions / headline billed.
+      opipNoER: factSeries((u) =>
+        pct(u.facts.headlineAdmitted ?? null, u.facts.headlineBilled ?? null),
       ),
       capturePct: kpiSeries.compliance!,
       advisedPct: kpiSeries.advrate!,
@@ -516,12 +517,12 @@ export function buildPayload(
         ["Advised To IP Conversion", history.convPct, "pct"],
         [
           "OP To IP Conversion % (with ER)",
-          null,
-          "Not available: ER admissions are not split by month yet",
+          filter.base === "op" ? kpiSeries.opip! : null,
+          "Not available on Advised base: switch Base to OP",
         ],
         [
           "OP To IP Conversion % (w/o ER)",
-          filter.base === "op" ? kpiSeries.opip! : null,
+          filter.base === "op" ? history.opipNoER : null,
           "Not available on Advised base: switch Base to OP",
         ],
       ],
@@ -792,7 +793,10 @@ export function buildPayload(
     advIP: homeScorecard.history.convPct,
     opipER:
       filter.base === "op" ? homeScorecard.kpiSeries.opip : unavailableSeries(),
-    opipNoER: unavailableSeries(),
+    opipNoER:
+      filter.base === "op"
+        ? homeScorecard.history.opipNoER
+        : unavailableSeries(),
   };
   const ageBuckets = pipelineAgeBuckets(f);
   const moveHospital = Array.isArray(home.metrics.U11?.value)
@@ -885,8 +889,9 @@ export function buildPayload(
   // Same page-filtered cohort as the advised count beside it. A selected doctor has no PBI page
   // filter, so uses the unfiltered base, as C5 does.
   const pageCohort = (read: (key: string) => number | null) => ({
-    billed: filter.doctor ? read("conversionBilled") : read("headlineBilled"),
-    captured: filter.doctor ? read("captured") : read("leadCaptured"),
+    // KPI sheet K01/K02: the same billed and captured as Compliance, every specialty.
+    billed: read("conversionBilled"),
+    captured: read("captured"),
   });
   const unitEntry = (u: Result["units"][number], keys: string[]) => {
     const n = (k: string) => u.facts[k] ?? null;
@@ -952,7 +957,7 @@ export function buildPayload(
       leagueOpip:
         filter.base === "op"
           ? val(u, "U1")
-          : pct(n("hisAdm"), n("headlineBilled")),
+          : pct(n("hisAdm"), n("conversionBilled")),
     };
   };
   const units = Object.fromEntries([
@@ -1103,7 +1108,7 @@ export function buildPayload(
         leadLost: {
           vol: get("lost"),
           pct: pct(get("lost"), get("advised")),
-          valueLacs: null,
+          valueLacs: get("lostValueL"),
           window: window.label,
           reasons: reasonsRows,
           rows: [],
@@ -1163,11 +1168,14 @@ export function buildPayload(
           labels: monthLabels,
           rxCapture: homeScorecard.kpiSeries.compliance!,
           advIP: homeScorecard.history.convPct,
-          opipER: unavailableSeries(),
-          // U1 on OP base excludes ER-only admissions (PBI page filter).
-          opipNoER:
+          // KPI sheet K20 (with ER) and K21 (without ER), on the OP base.
+          opipER:
             filter.base === "op"
               ? homeScorecard.kpiSeries.opip!
+              : unavailableSeries(),
+          opipNoER:
+            filter.base === "op"
+              ? homeScorecard.history.opipNoER
               : unavailableSeries(),
         },
         callCoverage: {

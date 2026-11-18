@@ -147,16 +147,23 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
       .all()
       .find((r) => r.registrationno === idFor("day45"))!.eligible,
   ).toBe(1);
+  // K21 filters ten of the Pipeline page's eleven: Emergency And Acute Care stays in.
   for (const specialty of EXCLUDED_SPECIALTIES) {
     db.prepare("UPDATE care.doc SET bi_doc=? WHERE octa_doc='A'").run(
       specialty,
     );
-    expect(
-      db
-        .prepare(sql)
-        .all()
-        .every((r) => r.eligible === 0),
-    ).toBe(true);
+    const eligible = db
+      .prepare(sql)
+      .all()
+      .filter((r) => r.eligible === 1)
+      .map((r) => r.registrationno);
+    expect(eligible).toEqual(
+      specialty === "Emergency And Acute Care"
+        ? [idFor("day45"), idFor("today"), idFor("ordinary")].sort(
+            (a, b) => a - b,
+          )
+        : [],
+    );
   }
   expect(EXCLUDED_SPECIALTIES).toHaveLength(11);
   db.close();
@@ -201,15 +208,26 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
         : [],
     )(filter);
   const unit = (await load()).units[0];
+  // K20 (with ER) on the OP base: HIS admissions over OPD billed.
   expect(unit.metrics.G1).toMatchObject({
+    value: 50,
+    status: "available",
+    numerator: 50,
+    denominator: 100,
+  });
+  expect(unit.metrics.C2.value).toBe(50);
+  // K21 (without ER): the dedicated headline facts.
+  expect(unit.metrics.X4).toMatchObject({
     value: 0,
     status: "available",
     numerator: 0,
     denominator: 80,
   });
-  expect(unit.metrics.C2.value).toBe(50);
+  expect(unit.facts.headlineAdmitted).toBe(0);
   const other = await createMetricsLoader(async () => [
     {
+      billed: 80,
+      his_adm: 20,
       headline_billed: 80,
       headline_admitted: 20,
       headline_op_rows: 100,
@@ -225,15 +243,20 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
     value: 25,
     status: "available",
   });
-  expect(unit.metrics.X4.value).toBe(0);
+  expect(other.units[0].metrics.X4).toMatchObject({
+    value: 25,
+    status: "available",
+  });
   expect(
     (await load({ headline_admitted: 20 })).units[0].metrics.X4.value,
   ).toBe(25);
   // Owner decision: conflicting mappings are counted and noted, not a blocker.
   const noted = (await load({ headline_unknown: 38, headline_admitted: 20 }))
     .units[0];
-  expect(noted.metrics.G1).toMatchObject({ value: 25, status: "available" });
+  expect(noted.metrics.X4).toMatchObject({ value: 25, status: "available" });
   expect(noted.metrics.X4.note).toContain("38 rows");
+  expect(noted.metrics.G1).toMatchObject({ value: 50, status: "available" });
+  expect(noted.metrics.G1.note).toContain("38 rows");
   expect(noted.facts.headlineConflicts).toBe(38);
   for (const override of [
     { headline_op_rows: 0 },
@@ -241,9 +264,11 @@ it("uses dedicated headline facts, preserving raw volume and unknown versus zero
     { headline_capture_rows: 0 },
     { headline_unknown: null },
   ]) {
-    const m = (await load(override)).units[0].metrics;
-    expect(m.G1.value).toBeNull();
+    const { metrics: m, facts } = (await load(override)).units[0];
+    // K21 needs the headline legs; K20 reads HIS admissions and OPD billed only.
     expect(m.X4.value).toBeNull();
+    expect(facts.headlineAdmitted).toBeNull();
+    expect(m.G1.value).toBe(50);
   }
   expect(
     (
@@ -277,6 +302,8 @@ it("applies one headline formula per unit, keeps COPC semantics and reads each d
   for (const unit of UNITS) {
     const result = await createMetricsLoader(async () => [
       {
+        billed: 80,
+        his_adm: 20,
         headline_billed: 80,
         headline_admitted: 20,
         headline_op_rows: 100,
@@ -406,6 +433,8 @@ it("enables a unit once its only variant is resolved, and blocks a remaining one
   const load = (variant: number) =>
     createMetricsLoader(async () => [
       {
+        billed: 80,
+        his_adm: 20,
         headline_billed: 80,
         headline_admitted: 20,
         headline_op_rows: 100,
@@ -422,14 +451,20 @@ it("enables a unit once its only variant is resolved, and blocks a remaining one
       to: "2026-09-30",
       unitKeys: ["bhubaneswar"],
     });
-  expect((await load(0)).units[0].metrics.G1).toMatchObject({
+  // The label check gates K21 (X4), the only OP to IP rate with a specialty filter.
+  expect((await load(0)).units[0].metrics.X4).toMatchObject({
     value: 25,
     status: "available",
   });
-  expect((await load(1)).units[0].metrics.G1).toMatchObject({
+  const blocked = (await load(1)).units[0];
+  expect(blocked.metrics.X4).toMatchObject({
     value: null,
     status: "unavailable",
   });
+  expect(blocked.metrics.X4.reason).toContain("bi_doc labels");
+  expect(blocked.facts.headlineAdmitted).toBeNull();
+  // K20 (HIS admissions over OPD billed) needs no labels, so it stays.
+  expect(blocked.metrics.G1).toMatchObject({ value: 25, status: "available" });
 });
 
 it("reports an absent feed as absent, not as a zero, and keeps the pipeline snapshot", async () => {
@@ -498,6 +533,8 @@ it("notes a partial ER lookback and Nampally's ER booking without blocking the n
     expect.stringContaining("Emergency And Acute Care"),
   ]);
   const row = {
+    billed: 80,
+    his_adm: 20,
     headline_billed: 80,
     headline_admitted: 20,
     headline_op_rows: 100,
