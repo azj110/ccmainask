@@ -1344,8 +1344,9 @@
       if (key === "doctor" && filters.doctorLabel) return;
       if (filters[key] && !spec.fixed) return;
       if (key === "payorName") {
+        // CTI / Non-CTI groups stay off until the payor mapping exists (octa-app PAYOR_GROUPS_READY).
         const groups =
-          basePayor === "All"
+          basePayor === "All" && window.OCTA_PAYOR_GROUPS_READY !== false
             ? [
                 ["group:CTI", "CTI"],
                 ["group:Non-CTI", "Non-CTI"],

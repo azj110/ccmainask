@@ -3233,7 +3233,9 @@ function conversionDoctorRows(dept) {
             ["All", "CTI", "Non-CTI"]
               .map(
                 (payor) =>
-                  '<button class="mx-action" onclick="convPatients(\'' +
+                  '<button class="mx-action"' +
+                  payorLock(payor) +
+                  " onclick=\"convPatients('" +
                   args +
                   "','" +
                   payor +
@@ -4015,7 +4017,9 @@ function slmDrillRows(s, name) {
                   ["All", "CTI", "Non-CTI"]
                     .map(
                       (payor) =>
-                        '<button class="mx-action" onclick="convPatients(\'' +
+                        '<button class="mx-action"' +
+                        payorLock(payor) +
+                        " onclick=\"convPatients('" +
                         arg(dept) +
                         "','" +
                         arg(r[2]) +
@@ -4993,6 +4997,14 @@ function populatePageFilterOptions(v) {
     add(payorSelect, ["CTI", "Non-CTI"]);
     const el = document.getElementById(payorSelect);
     if (el) el.value = gstate.payor === "All" ? "" : gstate.payor;
+    // CTI and Non-CTI wait for a payor on every lead (see PAYOR_GROUPS_READY).
+    if (el && !PAYOR_GROUPS_READY)
+      [...el.options].forEach((o) => {
+        if (o.value) {
+          o.disabled = true;
+          o.title = PAYOR_GROUPS_WAIT;
+        }
+      });
   }
   if (v === "compliance") {
     add("cf-dept", DB.compliance.depts.map((d) => d[0]).sort());
@@ -5495,7 +5507,33 @@ let gstate = {
   dateTo: P.meta.window.to,
   datePreset: "Custom range",
 };
+/*
+ * CTI / Non-CTI: off until the payor data and its mapping are in place. Captured leads carry no
+ * payor of their own (admission_payor lands only after admission billing), so a lead without a
+ * same-day OPD bill has none, and the split overstates Non-CTI. Flip to true once it is mapped.
+ */
+const PAYOR_GROUPS_READY = false;
+const PAYOR_GROUPS_WAIT =
+  "CTI and Non-CTI are off until payor data and mapping are in place";
+function payorLock(payor) {
+  return PAYOR_GROUPS_READY || payor === "All"
+    ? ""
+    : ' disabled title="' + PAYOR_GROUPS_WAIT + '"';
+}
+/* The top Payor filter: All only, the others greyed, and any CTI/Non-CTI choice reset. */
+function syncPayorAvailability() {
+  window.OCTA_PAYOR_GROUPS_READY = PAYOR_GROUPS_READY;
+  if (PAYOR_GROUPS_READY) return;
+  if (gstate.payor !== "All") gstate.payor = "All";
+  document.querySelectorAll("#seg-payor button").forEach((b) => {
+    const all = b.textContent.trim() === "All";
+    b.disabled = !all;
+    b.title = all ? "" : PAYOR_GROUPS_WAIT;
+    b.classList.toggle("on", all);
+  });
+}
 function setSeg(group, val, btn) {
+  if (group === "payor" && val !== "All" && !PAYOR_GROUPS_READY) return;
   gstate[group] = val;
   btn.parentElement
     .querySelectorAll("button")
@@ -9043,7 +9081,9 @@ function fillAdvDeptTable(id) {
                 ["All", "CTI", "Non-CTI"]
                   .map(
                     (payor) =>
-                      '<button class="mx-action" onclick="advPatients(\'' +
+                      '<button class="mx-action"' +
+                      payorLock(payor) +
+                      " onclick=\"advPatients('" +
                       octaText(octaArg(dept)) +
                       "','" +
                       octaText(octaArg(r[1])) +
@@ -11268,6 +11308,7 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   syncDateLabel();
   syncDateBounds();
   rememberAuthorizedScope(P.scope);
+  syncPayorAvailability();
   populateUnitFilter(ACTIVE_UNIT);
   octaLoading = false;
   if (options.render !== false)

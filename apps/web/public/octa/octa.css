@@ -6257,3 +6257,9 @@ dialog.octa-modal fieldset {
     width: auto;
   }
 }
+/* A choice that can't be used yet (CTI / Non-CTI until payor mapping): visibly greyed. */
+.seg button:disabled,
+.mx-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
