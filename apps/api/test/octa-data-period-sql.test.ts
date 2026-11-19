@@ -368,6 +368,12 @@ it.each([
     const strip = (units: MetricsUnit[]) => {
       const out = comparable(units);
       if (filter.base === "op") for (const unit of out) delete unit.metrics.U12;
+      // Deliberate since build/formulas (2026-11-19): D5's reason names the unmatched service id, and
+      // D7 is read for a named doctor (tested in octa-section-gaps.test.ts). Neither is a formula.
+      for (const unit of out) {
+        delete unit.metrics.D5;
+        delete unit.metrics.D7;
+      }
       return out;
     };
     // Deliberate change since build/formulas: a window with no source rows is unavailable, not a zero.

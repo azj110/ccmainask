@@ -1186,71 +1186,79 @@ function oppBenchmark() {
 const OPP_SIG_GAP = 5; // "significantly below" = at least this many pts under benchmark
 // modelled compliance improvement (2 pts)
 const OPP_FORMULA_TIP =
-  "How potential opportunity is calculated: take the gap between this specialty’s current capture compliance and the approved capture target, apply it to its last 3 months of OPD billed volume to get the extra prescriptions that would be captured, then follow them downstream — multiply by the specialty advised rate (how many captures get an IP advice), by its advised-to-admission conversion rate, and by its average revenue per admission. The result is the extra revenue that closing the compliance gap to benchmark would unlock. Non-admitting specialties (very low advised or conversion) stay near zero even when compliance is low, so only specialties where capture actually turns into admissions and revenue rise to the top.";
-/* Per-specialty economics (synthetic — production reads 3-mo history + CarePro ARPD).
-   arpd = average revenue per admission for that department, in ₹.            */
+  "How potential opportunity is calculated, per department: Opportunity (₹) = (approved capture target % − the department’s capture compliance % in the selected window) × its OPD billed in the 90 days to the window’s end × its advised rate (advised ÷ captured, same 90 days) × its conversion rate (admitted from advised ÷ advised, same 90 days) × its ARPD (average revenue per admission from care.arpd, or the value saved in Settings; OPD-weighted across units). Rx/day = the extra captures ÷ 90. A department with no ARPD shows its counts and “value not available (no ARPD)”, never a sample value. Non-admitting departments (very low advised or conversion) stay near zero even when compliance is low.";
+/* Per-department economics from the Command Center section read (sections.ts deptEconomics):
+   opd3mo, captured, advised, admitted over 90 days; adv and conv as fractions; arpd in ₹ or null. */
 let DEPT_ECON = P.deptEcon;
 let CAPGAP_VIEW = "bars";
+const OPP_NO_ARPD = "value not available (no ARPD)";
 
 function sevColor() {
   return "var(--slate2)";
+}
+/* One department's capture-gap figures. opp is null when a rate or the ARPD is missing: the counts
+   still show, the value says why it is absent. */
+function oppEcon(name, billed, cap, e) {
+  const pct = billed ? Math.round((cap / billed) * 100) : 0;
+  const gap = Math.max(0, oppBenchmark() - pct);
+  const delta = gap / 100; // full capturable gap to the approved target
+  const capturesAdded = delta * e.opd3mo;
+  const advisedAdded = e.adv == null ? null : capturesAdded * e.adv;
+  const admits =
+    advisedAdded == null || e.conv == null ? null : advisedAdded * e.conv;
+  const opp = admits == null || e.arpd == null ? null : admits * e.arpd; // ₹ recoverable at benchmark
+  return {
+    name,
+    pct,
+    gap,
+    opd3mo: e.opd3mo,
+    adv: e.adv,
+    conv: e.conv,
+    arpd: e.arpd,
+    delta,
+    capturesAdded,
+    advisedAdded,
+    admits,
+    opp,
+    noValue:
+      opp != null
+        ? null
+        : e.arpd == null
+          ? OPP_NO_ARPD
+          : "value not available (no advised or conversion rate)",
+    rxPerDay: Math.round(capturesAdded / 90), // extra prescriptions/day over the 90 days
+    oppL: opp == null ? null : +octaFixed(opp / 100000, 2),
+    oppCr: opp == null ? null : +octaFixed(opp / 1e7, 2),
+  };
+}
+/* Valued departments first, by opportunity; unpriced ones after, by the captures they would add. */
+function oppSort(a, b) {
+  if ((a.opp == null) !== (b.opp == null)) return a.opp == null ? 1 : -1;
+  return a.opp != null ? b.opp - a.opp : b.capturesAdded - a.capturesAdded;
 }
 function oppRows(all) {
   if (oppBenchmark() == null) return [];
   const rows = [];
   DB.compliance.depts.forEach(([name, billed, cap]) => {
     const e = DEPT_ECON[name];
-    if (!e) return; // no economics → skip
-    const pct = billed ? Math.round((cap / billed) * 100) : 0;
-    if (pct > oppBenchmark() - OPP_SIG_GAP) return; // not significantly below benchmark
-    const delta = Math.max(0, (oppBenchmark() - pct) / 100); // full capturable gap to the approved target
-    const capturesAdded = delta * e.opd3mo;
-    const advisedAdded = capturesAdded * e.adv;
-    const admits = advisedAdded * e.conv;
-    const opp = admits * e.arpd; // ₹ recoverable at benchmark
-    const realized = (pct / 100) * e.opd3mo * e.adv * e.conv * e.arpd; // ₹ already earned at current capture
-    const rxPerDay = capturesAdded / 90; // extra prescriptions/day (3-mo ≈ 90 days)
-    rows.push({
-      name,
-      pct,
-      gap: oppBenchmark() - pct,
-      opd3mo: e.opd3mo,
-      adv: e.adv,
-      conv: e.conv,
-      arpd: e.arpd,
-      delta,
-      capturesAdded,
-      advisedAdded,
-      admits,
-      opp,
-      rxPerDay: Math.round(rxPerDay),
-      oppL: +octaFixed(opp / 100000, 2),
-      oppCr: +octaFixed(opp / 1e7, 2),
-      realizedL: +octaFixed(realized / 100000, 2),
-    });
+    if (!e) return; // no economics read → skip
+    const x = oppEcon(name, billed, cap, e);
+    if (x.pct > oppBenchmark() - OPP_SIG_GAP) return; // not significantly below benchmark
+    rows.push(x);
   });
-  rows.sort((a, b) => b.opp - a.opp);
+  rows.sort(oppSort);
   return all ? rows : rows.slice(0, 5);
 }
-/* Every specialty (with economics) ranked by opportunity — incl. at-benchmark ones (gap 0) */
+/* Every department with economics ranked by opportunity — incl. at-benchmark ones (gap 0) */
 function allDeptsOpp() {
   if (oppBenchmark() == null) return [];
   const rows = [];
   DB.compliance.depts.forEach(([name, billed, cap]) => {
     const e = DEPT_ECON[name];
     if (!e) return;
-    const pct = billed ? Math.round((cap / billed) * 100) : 0;
-    const gap = Math.max(0, oppBenchmark() - pct);
-    const opp = (gap / 100) * e.opd3mo * e.adv * e.conv * e.arpd;
-    rows.push({
-      name,
-      pct,
-      gap,
-      rxPerDay: Math.round(((gap / 100) * e.opd3mo) / 90),
-      oppCr: +octaFixed(opp / 1e7, 2),
-    });
+    rows.push(oppEcon(name, billed, cap, e));
   });
-  return rows.sort((a, b) => b.oppCr - a.oppCr);
+  return rows.sort(oppSort);
 }
 /* Doctors within a dept ranked by contribution to non-compliance (missed captures) */
 function deptNonComplianceDoctors(dept) {
@@ -1314,7 +1322,13 @@ function renderAllDeptsModal() {
       (x.gap ? fmtIN(x.rxPerDay) : "—") +
       "</td>" +
       '<td class="ad-opp">' +
-      (x.oppCr > 0 ? fmtOppCr(x.oppCr) : "—") +
+      (x.oppCr == null
+        ? x.gap
+          ? '<span class="note">' + octaText(x.noValue) + "</span>"
+          : "—"
+        : x.oppCr > 0
+          ? fmtOppCr(x.oppCr)
+          : "—") +
       "</td></tr>";
     if (open && canOpen) {
       html +=
@@ -1353,6 +1367,34 @@ function openAllDeptsOpp() {
   document.getElementById("modal-veil").classList.add("on");
 }
 function oppTip(x) {
+  const pctText = (f) =>
+    f == null ? "not available" : octaFixed(f * 100, 1) + "%";
+  if (x.opp == null)
+    return [
+      x.name +
+        ": " +
+        x.noValue +
+        "  ·  compliance " +
+        x.pct +
+        "% (−" +
+        x.gap +
+        " vs " +
+        oppBenchmark() +
+        "%)",
+      "Closing the gap on 90-day OPD (" +
+        fmtIN(x.opd3mo) +
+        ") → +" +
+        Math.round(x.capturesAdded) +
+        " captured",
+      "Advised rate " +
+        pctText(x.adv) +
+        " · conversion " +
+        pctText(x.conv) +
+        " · ARPD " +
+        (x.arpd == null
+          ? "not loaded"
+          : "₹" + octaFixed(x.arpd / 100000, 2) + "L"),
+    ];
   return [
     "Potential: ₹" +
       x.oppL +
@@ -1367,7 +1409,7 @@ function oppTip(x) {
       x.gap +
       "-pt gap to " +
       oppBenchmark() +
-      "% on 3-mo OPD (" +
+      "% on 90-day OPD (" +
       fmtIN(x.opd3mo) +
       ")",
     "→ +" +
@@ -1412,9 +1454,10 @@ function renderCapGapBody() {
     return;
   }
   const totOppCr = +octaFixed(
-    rows.reduce((a, x) => a + x.oppCr, 0),
+    rows.reduce((a, x) => a + (x.oppCr ?? 0), 0),
     2,
   );
+  const unpriced = rows.filter((x) => x.opp == null).length;
 
   if (CAPGAP_VIEW === "bars") {
     if (chartWrap) chartWrap.style.display = "none";
@@ -1446,7 +1489,9 @@ function renderCapGapBody() {
             "</span>" +
             x.name +
             '</span><span class="oc-opp">' +
-            fmtOppCr(x.oppCr) +
+            (x.oppCr == null
+              ? '<small class="note">' + octaText(x.noValue) + "</small>"
+              : fmtOppCr(x.oppCr)) +
             "</span></div>" +
             '<div class="oc-bottom"><span class="oc-bar"><span class="oc-blue" style="width:' +
             octaFixed(bluePct, 1) +
@@ -1497,7 +1542,13 @@ function renderCapGapBody() {
         oppBenchmark() +
         "% (orange). <b>₹</b> = revenue that closing the gap unlocks; <b>Rx/day</b> = extra prescriptions captured. Click a department to see the doctors driving its non-compliance. Total \u2248 <b>" +
         fmtOppCr(totOppCr) +
-        "</b>.";
+        "</b>" +
+        (unpriced
+          ? " for the priced departments; " +
+            unpriced +
+            " shown without a value (no ARPD or no rate)"
+          : "") +
+        ".";
     return;
   }
 
@@ -1505,13 +1556,26 @@ function renderCapGapBody() {
   if (host) host.style.display = "none";
   if (chartWrap) chartWrap.style.display = "";
   if (!document.getElementById("capgap-chart")) return;
-  const pts = rows.map((x) => ({
-    x: x.pct,
-    y: x.oppCr,
-    r: 7 + Math.sqrt(x.opd3mo) / 7,
-    _c: sevColor(x.pct),
-    _row: x,
-  }));
+  // A bubble needs a value: unpriced departments stay in the bars view and the all-departments list.
+  const pts = rows
+    .filter((x) => x.oppCr != null)
+    .map((x) => ({
+      x: x.pct,
+      y: x.oppCr,
+      r: 7 + Math.sqrt(x.opd3mo) / 7,
+      _c: sevColor(x.pct),
+      _row: x,
+    }));
+  if (!pts.length) {
+    if (chartWrap) chartWrap.style.display = "none";
+    if (host) {
+      host.style.display = "";
+      host.innerHTML =
+        '<div class="cg-empty">Not available: no department below the target has an ARPD to price it. Switch to the bars view for the counts.</div>';
+    }
+    if (cap) cap.innerHTML = "";
+    return;
+  }
   const maxY = Math.max.apply(
     null,
     pts.map((p) => p.y),
@@ -1605,7 +1669,7 @@ function renderCapGapBody() {
         )
         .join("") +
       "</div>" +
-      "Bubble size = 3-mo OPD volume · dashed line = " +
+      "Bubble size = 90-day OPD volume · dashed line = " +
       oppBenchmark() +
       "% benchmark. Top-left (low compliance, high opportunity) = fix first · hover for the calculation.";
 }
@@ -6509,8 +6573,11 @@ function applyReportDates() {
   syncDateLabel();
   return refreshForFilters();
 }
-/* The list behind a flash number. LMTD columns open last month's same days. MoM Var is a difference, so it opens nothing. */
+/* The list behind a flash number. LMTD columns open last month's same days. OP→IP% MTD and MoM Var
+   are ratios of two sources or a difference, with no one list behind them: on a doctor row they open
+   his doctor page, where OP consults and OP to IP sit side by side for the same dates. */
 const FLASH_LMTD = new Set([8, 10]);
+const FLASH_DOCTOR = new Set([9, 11]);
 function lastMonthWindow() {
   const back = (iso) => {
     const [y, m, d] = iso.split("-").map(Number);
@@ -6531,7 +6598,16 @@ const FLASH_LISTS = {
   12: "lost",
   13: "lost",
 };
+function flashOpens(i, doctor) {
+  return (
+    !!FLASH_LISTS[i] ||
+    (!!doctor &&
+      FLASH_DOCTOR.has(i) &&
+      window.OCTA?.permitted?.("doctor") !== false)
+  );
+}
 function flashCell(i, dept, doctor) {
+  if (FLASH_DOCTOR.has(i)) return doctor ? openDoctor(doctor) : undefined;
   const kind = FLASH_LISTS[i];
   if (!kind) return;
   return window.octaList?.(kind, {
@@ -6581,12 +6657,12 @@ function fillReport() {
       { b: 0, adv: 0, adm: 0, pipe: 0, pv: 0, lost: 0 },
     );
     const cell = (i, text, doctor) =>
-      FLASH_LISTS[i]
+      flashOpens(i, doctor)
         ? `<td style="cursor:pointer" onclick="flashCell(${i},'${octaText(octaArg(dept))}'${doctor ? `,'${octaText(octaArg(doctor))}'` : ""})">${text}</td>`
         : `<td>${text}</td>`;
     html += `<tr class="total-row"><td>${octaText(dept)}</td><td>TOTAL</td>${cell(2, fmtIN(tot.b))}${cell(3, fmtIN(tot.adv))}${cell(4, fmtIN(tot.adm))}${cell(5, fmtIN(tot.pipe))}${cell(6, octaFixed(tot.pv, 2))}${cell(7, octaPercent(ratioPct(tot.adm, tot.adv), 1))}<td>—</td><td>—</td><td>—</td><td>—</td>${cell(12, fmtIN(tot.lost))}<td>—</td></tr>`;
     drs.forEach((r) => {
-      html += `<tr><td></td><td>${octaDoctorLink(r[1])}</td>${cell(2, fmtIN(r[2]), r[1])}${cell(3, fmtIN(r[3]), r[1])}${cell(4, fmtIN(r[4]), r[1])}${cell(5, fmtIN(r[5]), r[1])}${cell(6, octaFixed(r[6], 2), r[1])}${cell(7, octaPercent(r[7], 1), r[1])}${cell(8, octaPercent(r[8], 1), r[1])}<td>${octaPercent(r[9], 1)}</td>${cell(10, octaPercent(r[10], 1), r[1])}<td>${mom(r[11])}</td>${cell(12, fmtIN(r[12]), r[1])}${cell(13, octaPercent(r[13], 1), r[1])}</tr>`;
+      html += `<tr><td></td><td>${octaDoctorLink(r[1])}</td>${cell(2, fmtIN(r[2]), r[1])}${cell(3, fmtIN(r[3]), r[1])}${cell(4, fmtIN(r[4]), r[1])}${cell(5, fmtIN(r[5]), r[1])}${cell(6, octaFixed(r[6], 2), r[1])}${cell(7, octaPercent(r[7], 1), r[1])}${cell(8, octaPercent(r[8], 1), r[1])}${cell(9, octaPercent(r[9], 1), r[1])}${cell(10, octaPercent(r[10], 1), r[1])}${cell(11, mom(r[11]), r[1])}${cell(12, fmtIN(r[12]), r[1])}${cell(13, octaPercent(r[13], 1), r[1])}</tr>`;
     });
   });
   tb.innerHTML = html;
@@ -9194,7 +9270,8 @@ const ADVISED_STATE = { service: "opip" };
 /* Service-level cards — mirror the Unit-Head command-center service metrics */
 let ADVISED_SERVICES = P.advised.services;
 
-/* Per-service detail. deptDoc rows: [dept, doctor, OPD captured, advised, advised%, admitted-from-advised%, BIC advised%] */
+/* Per-service detail. deptDoc rows: [dept, doctor, OPD captured, advised, advised%, admitted-from-advised%,
+   department BIC advised%, admitted, department BIC doctor]. BIC: 20 or more captured (sections.ts). */
 let ADVISED_DETAIL = P.advised.detail;
 
 const ADV_ACCENT = {
@@ -9321,7 +9398,11 @@ function fillAdvDeptTable(id) {
     const best = bestValues.length ? Math.max(...bestValues) : null;
     const showPct = (n, d = 2) =>
       n == null ? "Not available" : octaFixed(n, d) + "%";
-    const bestUnit = ADV_DEPT_BEST_UNIT[dept] || "—";
+    // Column 8: the department's best doctor, from the page read; otherwise a best unit if one is sent.
+    const bestUnit =
+      docs.find((r) => r[6] === best && r[8])?.[8] ||
+      ADV_DEPT_BEST_UNIT[dept] ||
+      "—";
     const open = !!advDeptExpanded[dept];
     const dk = octaArg(dept);
     const caret =
@@ -9375,7 +9456,7 @@ function fillAdvDeptTable(id) {
             showPct(r[5]) +
             "</td>" +
             '<td><span class="adv-bic" style="background:#ecf3ff;color:var(--navy3)">' +
-            advBicText(r[6], bestUnit) +
+            advBicText(r[6], r[8] || bestUnit) +
             "</span></td></tr>" +
             (advDoctorExpanded[dept + "\u0000" + r[1]]
               ? '<tr class="matrix-drill"><td colspan="6" style="text-align:left;padding-left:60px">' +
@@ -9485,7 +9566,7 @@ function renderAdvisedDetail(id) {
     "</div>" +
     '<div class="sec-title" style="margin-top:22px"><h2>Department &amp; Doctor Advices Report</h2><div class="rule"></div></div>' +
     '<div class="kpi-matrix-wrap"><table class="matrix-tbl" id="tbl-adv-dept"><thead><tr>' +
-    '<th style="text-align:left">Department</th><th>OPD Captured</th><th>Advised from Captured</th><th>Advised %</th><th>Admitted from Advised %</th><th>BIC</th>' +
+    '<th style="text-align:left">Department</th><th>OPD Captured</th><th>Advised from Captured</th><th>Advised %</th><th>Admitted from Advised %</th><th>BIC <span class="info" tabindex="0" data-tip="Best in class: the doctor in this department with the highest advised share of their own OPD captured, among doctors with 20 or more captured in the selected window, so a handful of captures cannot reach the top by chance.">i</span></th>' +
     "</tr></thead><tbody></tbody></table></div>";
 
   document.getElementById("adv-detail").innerHTML = html;

@@ -373,9 +373,10 @@ describe("SLM, Reports and Advised", () => {
       2,
       50,
       50,
+      // No HIS admissions in these synthetic rows: OP to IP and its MoM Var have nothing to divide.
       null,
       null,
-      0,
+      null,
       2,
       20,
     ]);
@@ -409,8 +410,10 @@ describe("SLM, Reports and Advised", () => {
       20,
       20,
       null,
+      // The department's best in class (20 or more captured): its rate and its doctor.
+      20,
       null,
-      null,
+      "Synthetic A",
     ]);
     expect(detail.opip!.topProc).toEqual([["Synthetic", "Advised leads", 3]]);
   });

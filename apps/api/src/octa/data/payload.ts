@@ -709,7 +709,7 @@ export function buildPayload(
     const mtd = pct(d.admitted, d.advised);
     const lmtd = prior ? pct(prior.admitted, prior.advised) : null;
     // Billed, pipeline and OP to IP have no per-doctor engine aggregate here; the
-    // Reports page table read fills billed and pipeline.
+    // Reports page table read (sections.ts) fills billed, pipeline and OP to IP MTD and LMTD.
     return [
       d.department,
       d.doctor,
@@ -722,7 +722,8 @@ export function buildPayload(
       lmtd,
       null,
       null,
-      mtd === null || lmtd === null ? null : mtd - lmtd,
+      // MoM Var is OP to IP MTD − LMTD (care.flash_report mom_variance), so it waits for that read too.
+      null,
       d.lost,
       pct(d.lost, d.advised),
     ];
@@ -1135,6 +1136,7 @@ export function buildPayload(
           pct: pct(get("admitted"), get("hisAdm")),
         },
         depts: departments,
+        // Billed, HIS admissions and OP to IP come with the Conversion section read (sections.ts).
         cardiologyDoctors: doctors
           .filter((d) => d.department === "Cardiology")
           .map((d) => [
@@ -1380,6 +1382,7 @@ export function buildPayload(
       },
     },
     linac: null,
+    // Filled by the Command Center section read (sections.ts deptEconomics).
     deptEcon: {},
     // Unit -> metric -> owner, configured entries only; an absent one reads "not configured".
     metricOwners: Object.fromEntries(

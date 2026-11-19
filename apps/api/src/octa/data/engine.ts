@@ -34,6 +34,7 @@ import {
 import { checkRequest } from "@aster/runtime";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
 import { readFigures, type Figures } from "./figure-cache.js";
+import { groupMatrixSql, specialtyPeerRate } from "./sections.js";
 import {
   arpdCte,
   canonicalUnits,
@@ -1151,8 +1152,12 @@ export function createMetricsLoader(source: AggregateSource) {
         C10: "Comparison requires validated conversion rates for the selected base",
         G10: "Priority queue requires approved rule definitions and configured thresholds",
         U13: "Problem-doctor ranking formula is not approved",
-        D5: "Procedure advice-to-billing service mapping is not validated",
-        D7: "Pooled peer conversion approved; global specialty/doctor cohort mapping remains unvalidated",
+        // Checked 2026-11-19: opd_captured_ultimate.servicename holds a 24-character object id on every
+        // advised lead in every unit, with no lookup to a name; 0 of 624 Hitech advised leads (1 Sep to
+        // 15 Oct) matched a care.master service or package name. Nothing honest to match on.
+        D5: "Advised procedure is stored as an unnamed service id, so it cannot be matched to billed service names",
+        // Set from the group-wide matrix in metricsRead for a named doctor (specialtyPeerRate).
+        D7: "Specialty peer comparison is read for a named doctor only",
       }))
         metrics[id] = unavailable(reason);
       const facts: Record<string, number | null> = Object.fromEntries(
@@ -2230,6 +2235,23 @@ export function metricsRead(
       part,
       inputs,
     );
+    // D7, How You Compare: the doctor's specialty across every unit, pooled without him.
+    if (part === "doctor" && named?.matched) {
+      const read = groupMatrixSql(filter);
+      const peers = await leads.query(read.sql, read.values).catch(() => null);
+      for (const unit of result.units) {
+        const label =
+          named.labels[UNIT_BY_KEY.get(unit.key)!.doc.trim().toLowerCase()];
+        unit.metrics.D7 = !peers
+          ? unavailable("Peer source aggregate unavailable", "unavailable")
+          : label
+            ? specialtyPeerRate(peers, label, filter.base)
+            : unavailable(
+                "Doctor has no single label in this unit's doctor master",
+                "unavailable",
+              );
+      }
+    }
     return {
       ...result,
       ...(named && !named.matched ? { doctorMatch: "none" as const } : {}),

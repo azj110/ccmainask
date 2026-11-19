@@ -232,6 +232,88 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
 }
 
 /**
+ * Every unit's department and doctor rows for the window and payor: what a doctor's "How You Compare"
+ * pools (spec E: same specialty, whole group). Case mix All, no SLM or doctor scope. Only the pooled
+ * rate built from it leaves the server, never a colleague's name or counts.
+ */
+export function groupMatrixSql(filter: DataFilter) {
+  return matrixSql(
+    {
+      from: filter.from,
+      to: filter.to,
+      unitKeys: UNITS.map((u) => u.key),
+      payor: filter.payor,
+      casemix: "All",
+      base: filter.base,
+    },
+    filter.from,
+    filter.to,
+  );
+}
+type PeerRate = {
+  value: number | null;
+  status: string;
+  reason?: string;
+};
+/**
+ * D7: the doctor's specialty group-wide, without him. Specialty is his care.doc bi_doc (the tables'
+ * department), doctors are the tables' doctor labels (care.doc department_bi), so a doctor working in
+ * several units is one doctor. The rate is D2's: admitted ÷ advised on the Advised base, HIS
+ * admissions ÷ OPD billed on the OP base. Spec E: hidden under two doctors in the specialty.
+ */
+export function specialtyPeerRate(
+  rows: Row[],
+  label: string,
+  base: "op" | "advised",
+): PeerRate {
+  const named = (r: Row) =>
+    !["(unmapped)", "(blank)"].includes(text(r, "doctor"));
+  const own = rows.filter(
+    (r) => named(r) && text(r, "doctor").toLowerCase() === label.toLowerCase(),
+  );
+  const specialties = new Set(
+    own.map((r) => text(r, "department")).filter((d) => d !== "(unmapped)"),
+  );
+  if (specialties.size !== 1)
+    return {
+      value: null,
+      status: "unavailable",
+      reason: specialties.size
+        ? "Doctor maps to more than one specialty group-wide"
+        : "Doctor has no mapped specialty in these dates",
+    };
+  const specialty = [...specialties][0]!;
+  const cohort = rows.filter(
+    (r) => named(r) && text(r, "department") === specialty,
+  );
+  if (cohort.length < 2)
+    return {
+      value: null,
+      status: "suppressed",
+      reason: "Fewer than two doctors in specialty cohort",
+    };
+  const peers = cohort.filter(
+    (r) => text(r, "doctor").toLowerCase() !== label.toLowerCase(),
+  );
+  const [outKey, baseKey] =
+    base === "advised" ? ["admitted", "advised"] : ["his_adm", "billed"];
+  const numerator = sum(peers, outKey);
+  const denominator = sum(peers, baseKey);
+  if (numerator === null || denominator === null)
+    return {
+      value: null,
+      status: "unavailable",
+      reason: "Peer source aggregate unavailable",
+    };
+  if (denominator === 0)
+    return { value: null, status: "no-data", reason: "Zero denominator" };
+  return {
+    value: Math.round((numerator / denominator) * 10000) / 100,
+    status: "available",
+  };
+}
+
+/**
  * KPI sheet K25: advised leads by lead source in the window, per table department and doctor so the
  * page filters narrow it. A blank source is its own "Not marked" segment, never dropped.
  */
@@ -253,6 +335,85 @@ function leadSourceSql(filter: DataFilter) {
 
 const DATABASE_ARPD =
   "SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd GROUP BY 1,2";
+
+/** Days of OPD volume behind the capture-gap opportunity, ending on the window's last day. */
+export const OPPORTUNITY_DAYS = 90;
+const daysBefore = (date: string, days: number) => {
+  const at = new Date(`${date}T00:00:00Z`);
+  at.setUTCDate(at.getUTCDate() - days);
+  return at.toISOString().slice(0, 10);
+};
+/**
+ * The capture-gap opportunity's inputs, per ARPD unit and department, over the OPPORTUNITY_DAYS to the
+ * window's end: OPD billed and captured (mapped doctors, as the matrix counts them), advised and
+ * admitted from advised, and the department's ARPD (care.arpd, or the saved Settings value).
+ */
+function deptEconSql(filter: DataFilter, inputs?: SavedInputs) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const f = bind(daysBefore(filter.to, OPPORTUNITY_DAYS - 1)),
+    t = bind(filter.to);
+  return {
+    values,
+    sql: `${ctes},
+ b AS (SELECT LOWER(TRIM(s.arpd_unit)) arpd_unit,${DEPARTMENT} department,COUNT(CASE WHEN mv.k IS NOT NULL THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ c AS (SELECT LOWER(TRIM(l.arpd_unit)) arpd_unit,${DEPARTMENT} department,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
+ ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)},
+ u AS (SELECT arpd_unit,department,billed,0 captured,0 advised,0 admitted FROM b UNION ALL SELECT arpd_unit,department,0,captured,advised,admitted FROM c)
+ SELECT u.arpd_unit,u.department,SUM(u.billed) billed,SUM(u.captured) captured,SUM(u.advised) advised,SUM(u.admitted) admitted,MAX(ar.price) price FROM u LEFT JOIN ar ON ar.arpd_unit=u.arpd_unit AND ar.dept=LOWER(TRIM(u.department)) GROUP BY 1,2 ORDER BY 1,2`,
+  };
+}
+export type DeptEcon = {
+  /** OPD billed, captured, advised and admitted from advised over the OPPORTUNITY_DAYS. */
+  opd3mo: number;
+  captured: number;
+  advised: number;
+  admitted: number;
+  /** Advised ÷ captured and admitted ÷ advised, as fractions; null with nothing to divide. */
+  adv: number | null;
+  conv: number | null;
+  /** ₹ per admission, OPD-weighted across units; null when a unit with OPD here has no ARPD. */
+  arpd: number | null;
+  arpdMissing: string[];
+};
+/** One entry per department, rolled up from its units. No ARPD is no value, never a sample. */
+export function deptEconomics(rows: Row[]): Record<string, DeptEcon> {
+  return Object.fromEntries(
+    [...by(rows, "department")].map(([dept, group]) => {
+      const add = (key: string) =>
+        group.reduce((n, r) => n + (num(r, key) ?? 0), 0);
+      const opd3mo = add("billed");
+      const captured = add("captured");
+      const advised = add("advised");
+      const admitted = add("admitted");
+      // Weighted by each unit's OPD volume here; any unit with volume and no price leaves it unpriced.
+      const priced = group.filter((r) => (num(r, "billed") ?? 0) > 0);
+      const missing = priced
+        .filter((r) => num(r, "price") === null)
+        .map((r) => text(r, "arpd_unit"));
+      const arpd =
+        priced.length && !missing.length
+          ? priced.reduce(
+              (n, r) => n + num(r, "price")! * num(r, "billed")!,
+              0,
+            ) / opd3mo
+          : null;
+      return [
+        dept,
+        {
+          opd3mo,
+          captured,
+          advised,
+          admitted,
+          adv: captured ? advised / captured : null,
+          conv: advised ? admitted / advised : null,
+          arpd: arpd === null ? null : Math.round(arpd),
+          arpdMissing: missing,
+        },
+      ];
+    }),
+  );
+}
 
 // Snapshot: no report dates anywhere (D-47), same cohort as the engine's p.
 function pipelineSql(filter: DataFilter, inputs?: SavedInputs) {
@@ -482,6 +643,45 @@ const doctorKey = (row: Row) =>
   `${text(row, "department")}|${text(row, "doctor")}`;
 
 const one = (n: number | null) => (n === null ? null : Math.round(n * 10) / 10);
+
+/** Best in class needs a base: a doctor with a handful of captures can reach 100% by chance. */
+export const BIC_MIN_CAPTURED = 20;
+/**
+ * The doctor with the highest advised share of his own captured prescriptions, among named doctors
+ * with at least BIC_MIN_CAPTURED captured in the window. Ties go to the larger base, then the name.
+ */
+export function bestInClass(
+  rows: Row[],
+  advisedKey: string,
+): { doctor: string; department: string; rate: number } | null {
+  let best: {
+    doctor: string;
+    department: string;
+    rate: number;
+    base: number;
+  } | null = null;
+  for (const r of rows) {
+    const base = num(r, "captured");
+    const rate = pct(num(r, advisedKey), base);
+    const doctor = text(r, "doctor");
+    if (base === null || base < BIC_MIN_CAPTURED || rate === null) continue;
+    if (doctor === "(unmapped)" || doctor === "(blank)") continue;
+    if (
+      !best ||
+      rate > best.rate ||
+      (rate === best.rate &&
+        (base > best.base || (base === best.base && doctor < best.doctor)))
+    )
+      best = { doctor, department: text(r, "department"), rate, base };
+  }
+  return (
+    best && {
+      doctor: best.doctor,
+      department: best.department,
+      rate: best.rate,
+    }
+  );
+}
 type FocusTab = {
   metric: string;
   baseKey: string;
@@ -728,7 +928,54 @@ export function createSectionLoader(source: AggregateSource) {
         available.push("diagCompliance");
       } else unavailable.diagCompliance = current && prior ? NO_TARGET : FAILED;
       const pipeline = gap ? {} : await caseMixPatch();
-      return finish({ focus, diag, db: { pipeline } });
+      // The capture-gap opportunity: the window's compliance by department, priced on 90 days of
+      // OPD, advised and conversion rates and ARPD. No OPD volume may show under the COPC mask.
+      let deptEcon: Record<string, DeptEcon> = {};
+      let compliance: Record<string, unknown> = {};
+      if (maskOpdVolume || gap)
+        unavailable.deptEcon =
+          gap ?? "OPD volume is not shown for this selection";
+      else {
+        const econ = await read(deptEconSql(filter, inputs));
+        if (econ && current) {
+          deptEcon = deptEconomics(econ);
+          compliance = {
+            depts: [...by(current, "department")].map(([name, rows]) => [
+              name,
+              sum(rows, "billed"),
+              sum(rows, "captured"),
+              sum(rows, "emr"),
+            ]),
+            deptDoctors: Object.fromEntries(
+              [...by(current, "department")].map(([name, rows]) => [
+                name,
+                rows.map((r) => [
+                  text(r, "doctor"),
+                  num(r, "billed"),
+                  num(r, "captured"),
+                  num(r, "emr"),
+                ]),
+              ]),
+            ),
+          };
+          available.push("deptEcon");
+        } else unavailable.deptEcon = FAILED;
+      }
+      return finish({
+        focus,
+        diag,
+        deptEcon,
+        ...(Object.keys(deptEcon).length
+          ? {
+              deptEconWindow: {
+                from: daysBefore(filter.to, OPPORTUNITY_DAYS - 1),
+                to: filter.to,
+                days: OPPORTUNITY_DAYS,
+              },
+            }
+          : {}),
+        db: { pipeline, compliance },
+      });
     }
     if (section === "compliance") {
       const matrix = await read(matrixSql(filter, filter.from, filter.to));
@@ -844,6 +1091,8 @@ export function createSectionLoader(source: AggregateSource) {
         const advised = total(rows, "advised");
         const admitted = total(rows, "admitted");
         const lost = total(rows, "lost");
+        // The rows' own HIS admissions (blank under a case mix: no admission field narrows by it).
+        const hisAdm = total(rows, "his_adm");
         cards = {
           billed,
           captured,
@@ -858,17 +1107,23 @@ export function createSectionLoader(source: AggregateSource) {
             await read(pipelineCubeSql(filter, inputs)),
             cardFilter,
           ),
-          // No department or doctor row exists for these.
-          hisAdm: null,
-          opip: null,
+          // KPI sheet K19 and K20 from the same department and doctor rows as the table.
+          hisAdm,
+          opip: round1(pct(hisAdm, billed)),
+          // The card is billed revenue (discharge report); the rows hold only their leads' revenue.
           revenue: null,
         };
       }
       // Pipeline columns of the department table, from the read the Pipeline card counts.
       const cube = await read(pipelineCubeSql(filter, inputs));
-      const pipelineByDept = new Map<string, { leads: number; valueL: number | null }>();
+      const pipelineByDept = new Map<
+        string,
+        { leads: number; valueL: number | null }
+      >();
       for (const [dept, rows] of cube ? by(cube, "department") : []) {
-        const values = rows.map((r) => num(r, "value_l")).filter((v) => v !== null);
+        const values = rows
+          .map((r) => num(r, "value_l"))
+          .filter((v) => v !== null);
         pipelineByDept.set(dept, {
           leads: rows.reduce((n, r) => n + (num(r, "leads") ?? 0), 0),
           valueL: values.length ? values.reduce((a, b) => a + b, 0) : null,
@@ -881,34 +1136,39 @@ export function createSectionLoader(source: AggregateSource) {
         if (!(sum(rows, "revenue_known") ?? 0)) return null;
         return rows.reduce((n, r) => n + (num(r, "revenue_l") ?? 0), 0);
       };
+      // Same row shape conversionDoctorList reads, plus lost and its share.
+      const deptDoctors = Object.fromEntries(
+        [...by(matrix, "department")].map(([name, rows]) => [
+          name,
+          rows.map((r) => {
+            const billed =
+              lostOpBase || maskOpdVolume ? null : num(r, "billed");
+            return [
+              text(r, "doctor"),
+              billed,
+              num(r, "his_adm"),
+              pct(num(r, "his_adm"), billed),
+              num(r, "captured"),
+              pct(num(r, "captured"), billed),
+              num(r, "advised"),
+              pct(num(r, "advised"), num(r, "captured")),
+              num(r, "admitted"),
+              pct(num(r, "admitted"), num(r, "advised")),
+              num(r, "lost"),
+              pct(num(r, "lost"), num(r, "advised")),
+            ];
+          }),
+        ]),
+      );
       return finish({
         db: {
           pipeline,
           conversion: {
             ...(leadSource ? { leadSource } : {}),
-            // Same row shape conversionDoctorList reads, plus lost and its share.
-            deptDoctors: Object.fromEntries(
-              [...by(matrix, "department")].map(([name, rows]) => [
-                name,
-                rows.map((r) => {
-                  const billed =
-                    lostOpBase || maskOpdVolume ? null : num(r, "billed");
-                  return [
-                    text(r, "doctor"),
-                    billed,
-                    num(r, "his_adm"),
-                    pct(num(r, "his_adm"), billed),
-                    num(r, "captured"),
-                    pct(num(r, "captured"), billed),
-                    num(r, "advised"),
-                    pct(num(r, "advised"), num(r, "captured")),
-                    num(r, "admitted"),
-                    pct(num(r, "admitted"), num(r, "advised")),
-                    num(r, "lost"),
-                    pct(num(r, "lost"), num(r, "advised")),
-                  ];
-                }),
-              ]),
+            deptDoctors,
+            // The static payload's ten columns, now with billed, HIS admissions and OP to IP filled.
+            cardiologyDoctors: (deptDoctors.Cardiology ?? []).map((row) =>
+              row.slice(0, 10),
             ),
             depts: [...by(matrix, "department")].map(([name, rows]) => {
               const billed =
@@ -969,19 +1229,31 @@ export function createSectionLoader(source: AggregateSource) {
         ) => {
           const advised = sum(rows, id);
           const share = pct(advised, captured);
+          const best = bestInClass(rows, id);
+          const deptBest = new Map(
+            [...by(rows, "department")].map(([dept, group]) => [
+              dept,
+              bestInClass(group, id),
+            ]),
+          );
           detail[id] = {
             fulfilledLabel: label,
             funnel: { captured, advised, ...stage },
-            deptDoc: rows.map((r) => [
-              text(r, "department"),
-              text(r, "doctor"),
-              num(r, "captured"),
-              num(r, id),
-              pct(num(r, id), num(r, "captured")),
-              done ? pct(num(r, done), num(r, id)) : null,
-              null,
-              done ? num(r, done) : null,
-            ]),
+            // Columns 6 and 8: the department's best in class, as a rate and a doctor's name.
+            deptDoc: rows.map((r) => {
+              const bic = deptBest.get(text(r, "department"));
+              return [
+                text(r, "department"),
+                text(r, "doctor"),
+                num(r, "captured"),
+                num(r, id),
+                pct(num(r, id), num(r, "captured")),
+                done ? pct(num(r, done), num(r, id)) : null,
+                bic ? round1(bic.rate) : null,
+                done ? num(r, done) : null,
+                bic?.doctor ?? null,
+              ];
+            }),
             breakup: {
               title: "Advised share of captured",
               centerLbl: "Advised",
@@ -989,9 +1261,11 @@ export function createSectionLoader(source: AggregateSource) {
               aVal: share === null ? null : Number(share.toFixed(1)),
               bLbl: "Not advised",
               bVal: share === null ? null : Number((100 - share).toFixed(1)),
-              bestLbl: "BIC",
-              bestVal: null,
-              bestName: FAILED,
+              bestLbl: `BIC (doctors with ${BIC_MIN_CAPTURED}+ captured)`,
+              bestVal: best ? round1(best.rate) : null,
+              bestName: best
+                ? `${best.doctor} (${best.department})`
+                : `Not available: no doctor has ${BIC_MIN_CAPTURED} or more captured`,
             },
             status: "available",
           };
@@ -1285,6 +1559,12 @@ export function createSectionLoader(source: AggregateSource) {
       openRows.set(key, entry);
     }
     available.push("reportsFlash");
+    // KPI sheet K20 per doctor: HIS admissions ÷ OPD billed, for the window and for the same days of
+    // the month before. No OPD volume may show under the COPC mask, so neither may a rate built on it.
+    const opToIp = (row: Row | undefined) =>
+      row && !maskOpdVolume
+        ? pct(num(row, "his_adm"), num(row, "billed"))
+        : null;
     return finish({
       reports: {
         flash: current.map((r) => {
@@ -1294,6 +1574,8 @@ export function createSectionLoader(source: AggregateSource) {
             ? pct(num(last, "admitted"), num(last, "advised"))
             : null;
           const pipe = openRows.get(doctorKey(r));
+          const opMtd = opToIp(r);
+          const opLmtd = opToIp(last);
           return [
             text(r, "department"),
             text(r, "doctor"),
@@ -1304,9 +1586,10 @@ export function createSectionLoader(source: AggregateSource) {
             pipe ? pipe.value : 0,
             mtd,
             lmtd,
-            null,
-            null,
-            mtd === null || lmtd === null ? null : mtd - lmtd,
+            opMtd,
+            opLmtd,
+            // MoM Var follows OP to IP, as the hospital's Flash tracker's mom_variance does (MTD − LMTD, points).
+            opMtd === null || opLmtd === null ? null : opMtd - opLmtd,
             num(r, "lost"),
             pct(num(r, "lost"), num(r, "advised")),
           ];
