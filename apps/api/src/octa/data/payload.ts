@@ -34,6 +34,36 @@ const monthLabelsFor = (date: string) =>
     ),
   );
 
+/**
+ * A monthly count target over a date window: each calendar month the window touches contributes its
+ * share of the month's days (a full month counts whole). Rounded to a whole admission.
+ */
+export function proRatedMonthlyTarget(
+  monthly: number,
+  from: string,
+  to: string,
+): number {
+  const day = (iso: string) =>
+    Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
+  const start = day(from),
+    end = day(to);
+  let total = 0;
+  for (
+    let at = new Date(Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, 1));
+    at.getTime() <= end;
+    at = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1))
+  ) {
+    const first = at.getTime();
+    const last = Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 0);
+    const days = Math.round((last - first) / 86_400_000) + 1;
+    const covered =
+      Math.round((Math.min(last, end) - Math.max(first, start)) / 86_400_000) +
+      1;
+    if (covered > 0) total += (monthly * covered) / days;
+  }
+  return Math.round(total);
+}
+
 // Pool source counts, never displayed percentages. A missing eligible child is
 // unavailable; a successful zero denominator still contributes its real counts.
 /**
@@ -685,6 +715,53 @@ export function buildPayload(
           (card.fact ? (now.facts?.[`${card.key}Denominator`] ?? null) : null),
       };
     });
+    /**
+     * Spec v2 D-33 Admission Volume: the HIS admission count (KPI sheet K19, the Actual Admissions
+     * figure) for the scope, against the previous period the other cards use, or against the approved
+     * ADMISSION_VOLUME_TARGET. That target is admissions per unit per month: a scope's is the sum of its
+     * units' targets, pro-rated to the window's days, and only when every unit has one approved.
+     */
+    const admissionVolume = (() => {
+      const now = current.metrics.U2;
+      const value = val(current, "U2");
+      const monthlyTargets = keys.map((key) => {
+        const t = configFor(key)?.targets.ADMISSION_VOLUME_TARGET;
+        return t?.approval === "approved" && typeof t.value === "number"
+          ? t.value
+          : null;
+      });
+      const set = monthlyTargets.filter((t): t is number => t !== null);
+      const perMonth =
+        keys.length && set.length === keys.length
+          ? set.reduce((a, b) => a + b, 0)
+          : null;
+      return {
+        key: "admissionVolume",
+        label: "Admission Volume",
+        currentValue: value,
+        previousValue: previous ? val(aggregate(previous.units), "U2") : null,
+        comparisonLabel: previous ? `${previous.from} – ${previous.to}` : null,
+        series: monthly.map((units) =>
+          units.length ? val(aggregate(units), "U2") : null,
+        ),
+        status: value !== null ? "available" : "source_unavailable",
+        reason: value === null ? (now?.reason ?? NOT_AVAILABLE) : null,
+        target:
+          perMonth === null
+            ? null
+            : {
+                monthly: perMonth,
+                window: proRatedMonthlyTarget(perMonth, filter.from, filter.to),
+              },
+        targetReason:
+          perMonth !== null
+            ? null
+            : set.length
+              ? `Target not set for ${keys.length - set.length} of ${keys.length} units`
+              : "Target not set",
+        nav: "goAdmissionService()",
+      };
+    })();
     const matrix = Object.fromEntries(
       SCORECARDS.map((card) => {
         const value = cmdKpis.find((c) => c.key === card.key)!.currentValue;
@@ -710,6 +787,7 @@ export function buildPayload(
     );
     return {
       cmdKpis,
+      admissionVolume,
       matrix,
       kpiSeries,
       history,

@@ -869,7 +869,7 @@ function renderCommand() {
     .join("");
   document.getElementById("view-command").innerHTML = `
   <div class="sec-title" style="margin-top:16px"><h2><span class="unit-scope-name">${ACTIVE_UNIT}</span> — unit vitals</h2><div class="rule"></div><span class="mtd-tag" title="Unless a different date range is selected, all figures are Month-to-Date">MTD by default</span></div>
-  <div class="kgrid kgrid-4">${cards}${olderOpenCard(P.units[ACTIVE_UNIT]?.ruleInput?.olderOpenN)}${configurationReferences(P.scope.units.filter((u) => u.name === ACTIVE_UNIT))}</div>
+  <div class="kgrid kgrid-4">${cards}${admissionVolumeCard(P.units[ACTIVE_UNIT], "command")}${olderOpenCard(P.units[ACTIVE_UNIT]?.ruleInput?.olderOpenN)}${configurationReferences(P.scope.units.filter((u) => u.name === ACTIVE_UNIT))}</div>
 
   <div class="cmd-mom-wrap" style="margin-top:22px">${cmdMomTabs()}<div id="cmd-mom-body">${cmdMomBody()}</div></div>
 
@@ -2402,26 +2402,31 @@ function renderCompliance() {
     true,
     FILTERED_TREND,
   );
+  // Read by the Compliance section, by month; a failed or blocked read says why.
+  const trendReason = (key) =>
+    r.filtered
+      ? FILTERED_TREND
+      : P.meta.unavailable?.[key]?.reason || "not loaded yet";
   ctChart(
     "ct-octa",
-    [],
+    unitWide(r.trend.octaShare),
     "#0566ff",
     true,
-    "the OCTA and EMR split is read for the selected dates, not by month",
+    trendReason("trendOctaShare"),
   );
   ctChart(
     "ct-cnb",
-    [],
+    unitWide(r.trend.capNotBilled),
     "#f94839",
     false,
-    "hospital admissions are not yet matched to these patients",
+    trendReason("trendCapNotBilled"),
   );
   ctChart(
     "ct-bnc",
-    [],
+    unitWide(r.trend.billedNotCap),
     C.navy3,
     false,
-    "hospital admissions are not yet matched to these patients",
+    trendReason("trendBilledNotCap"),
   );
   fillComplianceTables();
   fillReconCounts();
@@ -4067,6 +4072,108 @@ function fillConversionTable() {
 function olderOpenCard() {
   return "";
 }
+/* Spec v2 D-33 Admission Volume: the scope's HIS admissions (the Actual Admissions figure), beside the
+   KPI cards, compared with the previous period or the approved monthly target through a toggle. */
+let ADM_VOL_COMPARE = "previous";
+const ADM_VOL_CARDS = {};
+// slot: the view the card sits on, so a re-render replaces its entry rather than adding one.
+function admissionVolumeCard(scorecard, slot) {
+  const a = scorecard?.admissionVolume;
+  if (!a) return "";
+  const id = "admvol-" + slot;
+  ADM_VOL_CARDS[id] = a;
+  return admissionVolumeHtml(id, a);
+}
+function admissionVolumeHtml(id, a) {
+  const vsTarget = ADM_VOL_COMPARE === "target";
+  const curr = Number.isFinite(a.currentValue) ? a.currentValue : null;
+  const delta = (base, against) => {
+    const d = curr - base;
+    const cls = d === 0 ? "" : d > 0 ? "up-good" : "down-bad";
+    const arrow = d === 0 ? "→" : d > 0 ? "▲" : "▼";
+    return (
+      '<span class="k-delta ' +
+      cls +
+      '">' +
+      arrow +
+      " " +
+      fmtIN(Math.abs(d)) +
+      (base ? " (" + octaFixed((Math.abs(d) / base) * 100, 1) + "%)" : "") +
+      " " +
+      octaText(against) +
+      "</span>"
+    );
+  };
+  const plain = (text) => '<span class="k-delta">' + octaText(text) + "</span>";
+  const target = a.target;
+  const compare =
+    curr == null
+      ? ""
+      : vsTarget
+        ? target && Number.isFinite(target.window)
+          ? delta(target.window, "vs target for these dates")
+          : plain(a.targetReason || "Target not set")
+        : Number.isFinite(a.previousValue)
+          ? delta(a.previousValue, "vs " + (a.comparisonLabel || "last period"))
+          : plain("Previous period: Not available");
+  const t = kpiTrend(a.series || []);
+  const toggle = (mode, text) =>
+    '<button type="button" class="' +
+    (ADM_VOL_COMPARE === mode ? "on" : "") +
+    '" aria-pressed="' +
+    (ADM_VOL_COMPARE === mode) +
+    '" onclick="event.stopPropagation();setAdmVolCompare(\'' +
+    mode +
+    "')\">" +
+    text +
+    "</button>";
+  return (
+    '<div class="kcard neutral" id="' +
+    id +
+    '" style="cursor:pointer" onclick="' +
+    octaAction(a.nav || "goAdmissionService()") +
+    '"><div class="k-top"><div class="k-lbl">' +
+    octaText(a.label || "Admission Volume") +
+    ' <span class="info" tabindex="0" data-tip="HIS admissions in the selected dates, dialysis excluded (the Actual Admissions figure). Compared with the previous period or the approved monthly target, pro-rated to these dates.">i</span></div>' +
+    '<div class="seg" role="group" aria-label="Compare Admission Volume with">' +
+    toggle("previous", "vs last period") +
+    toggle("target", "vs target") +
+    "</div></div>" +
+    '<div class="k-val">' +
+    (curr == null ? "Not available" : fmtIN(curr)) +
+    "</div>" +
+    (curr == null && a.reason ? octaCaveat(a.reason) : "") +
+    compare +
+    sparkline(t.points, {
+      color: "var(--navy3)",
+      labels: t.labels,
+      suffix: "",
+    }) +
+    (t.points.some((v) => v != null)
+      ? '<div class="k-months">' +
+        t.labels.map((l) => "<span>" + l + "</span>").join("") +
+        "</div>"
+      : "") +
+    '<div class="k-foot">' +
+    (vsTarget && target && Number.isFinite(target.monthly)
+      ? '<div class="k-line"><span class="k-k">Target</span><span class="k-v">' +
+        fmtIN(target.monthly) +
+        " / month</span></div>" +
+        '<div class="k-line"><span class="k-k">For these dates</span><span class="k-v">' +
+        fmtIN(target.window) +
+        "</span></div>"
+      : "") +
+    "</div></div>"
+  );
+}
+function setAdmVolCompare(mode) {
+  ADM_VOL_COMPARE = mode === "target" ? "target" : "previous";
+  Object.entries(ADM_VOL_CARDS).forEach(([id, a]) => {
+    const el = document.getElementById(id);
+    if (el) el.outerHTML = admissionVolumeHtml(id, a);
+  });
+}
+window.setAdmVolCompare = setAdmVolCompare;
 /* ---------------- PIPELINE ---------------- */
 /* KPI sheet K28: up to 7 days, 8-30 days, more than a month. */
 const CUBE_AGE_BANDS = {
@@ -7609,6 +7716,8 @@ const SETTINGS_TARGET_LABELS = {
   ADVISED_TARGET: "Advised % target",
   ADVISED_TO_IP_TARGET: "Advised to IP % target",
   OPIP_TARGET: "OP to IP % (with ER) target",
+  ADMISSION_VOLUME_TARGET:
+    "Admission volume target (admissions per unit, per month)",
   ADVISED_NORM_LOW: "IP advised norm — lower bound",
   ADVISED_NORM_HIGH: "IP advised norm — upper bound",
   T_STALE: "Stale lead age",
@@ -7621,7 +7730,8 @@ function settingsTargetUnit(key) {
   if (/_SLA_H$/.test(key)) return "hours";
   if (key === "T_STALE" || key === "ESCALATION_AGE") return "days";
   if (key === "AVG_REALISATION_L" || key === "LEAK_RED_L") return "₹L";
-  if (key === "MISSED_RED_N") return "count";
+  if (key === "MISSED_RED_N" || key === "ADMISSION_VOLUME_TARGET")
+    return "count";
   if (/^COACH_|^WONPCT/.test(key)) return "×";
   return "%";
 }
@@ -9871,7 +9981,9 @@ function renderAdvised() {
       "var(--navy3)",
       "adv",
       false,
-      "no diagnosis source is mapped for Medical Management advice",
+      // Redshift 2026-11-19: care.emr diagnosis holds the text 'None' on every row; its provisional
+      // diagnosis is uncoded free text on about one in ten Medical Management advised leads.
+      "the EMR's diagnosis field is empty on every record, so diagnoses can't be ranked",
     ) +
     "</div>" +
     "  </div>" +
@@ -11263,6 +11375,7 @@ function scopedKpiCards(scope, label, units) {
         });
       })
       .join("") +
+    admissionVolumeCard(scorecard, scope) +
     // Older open leads belong to the Pipeline page; the cluster view leaves them out.
     (scope === "cluster"
       ? ""

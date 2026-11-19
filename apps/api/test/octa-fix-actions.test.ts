@@ -2040,7 +2040,7 @@ describe("#18 Add user form and cluster save", () => {
 });
 
 describe("#9 charts and tables name what has no source", () => {
-  it("draws Compliance from its history, and names the three with no history", () => {
+  it("draws Compliance from its history, and says why a monthly read is missing", () => {
     const ui = bootWith(compliancePayload as never);
     ui.run("state.view='compliance';renderCompliance()");
     const cfg = (id: string) =>
@@ -2052,17 +2052,25 @@ describe("#9 charts and tables name what has no source", () => {
     expect(cfg("[9,10]")).toBeTruthy();
     expect(cfg("[3,5]")).toBeTruthy();
     expect(cfg("[40,50]")).toBeTruthy();
-    // A series with no history says why, in the chart's own place.
+    // The Compliance section's monthly reads: OCTA share, captured-not-billed, billed-not-captured.
+    ui.run(
+      "DB.compliance.trend.octaShare=[88.5,90];DB.compliance.trend.capNotBilled=[874,1354];renderCompliance()",
+    );
+    expect(cfg("[88.5,90]")).toBeTruthy();
+    expect(cfg("[874,1354]")).toBeTruthy();
+    // A read that failed or can't run says why, in the chart's own place.
     const added: { textContent: string }[] = [];
-    Object.assign(ui.node("ct-octa"), {
+    Object.assign(ui.node("ct-bnc"), {
       parentNode: {
         querySelector: () => null,
         appendChild: (n: { textContent: string }) => added.push(n),
       },
     });
-    ui.run("renderCompliance()");
+    ui.run(
+      "P.meta.unavailable=P.meta.unavailable||{};P.meta.unavailable.trendBilledNotCap={status:'source_unavailable',reason:'billed visits carry no case mix; set Case mix to All'};renderCompliance()",
+    );
     expect(added[0]!.textContent).toBe(
-      "Not available: the OCTA and EMR split is read for the selected dates, not by month",
+      "Not available: billed visits carry no case mix; set Case mix to All",
     );
   });
   it("puts Trendline on Advised, with a chart per service", () => {

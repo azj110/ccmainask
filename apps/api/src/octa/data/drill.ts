@@ -4,6 +4,7 @@ import {
   capturedImport,
   CONVERSION_BILLS,
   CONVERSION_SERVICES,
+  emrCapture,
   LEAD_ARPD_SELECT,
   LEAD_DOC_SELECT,
   LEAD_LABEL_SELECT,
@@ -17,6 +18,7 @@ import {
   payorIs,
   visitPayorOn,
   visitPayorSelect,
+  HIS_DOCTOR,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { resolveDoctor, type AggregateSource } from "./engine.js";
@@ -164,8 +166,6 @@ const opvisitOf = (captured: string) =>
         `WHEN LOWER(${sqlText(u.captured)}) THEN LOWER(${sqlText(u.opvisit!)})`,
     )
     .join(" ")} END`;
-/** HIS doctor name to its OCTA spelling, department and OCTA department, from care.doc. One row per key. */
-const HIS_DOCTOR = `SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept,MAX(LOWER(TRIM(octa_dep))) odep FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2`;
 /** The captured columns a non-lead row doesn't have, as NULLs of the right type. */
 const LEAD_ONLY_NULLS = `NULL::varchar assigned,NULL::varchar admissiontype,NULL::float estimate,NULL::varchar challenge,NULL::varchar last_activity_date,NULL::varchar note,NULL::varchar followupdate,1 rank_in_concat,NULL::varchar "captured by",NULL::varchar lead_lost_reason,NULL::varchar servicename`;
 /** The selected units' names in one source table, so every scan reads only those units. */
@@ -834,7 +834,7 @@ function listStatement(
       : ` AND COALESCE(NULLIF(TRIM(c.source),''),'Not marked')=${bind(filter.leadSource)}::varchar`) +
     (filter.capturedSource === undefined
       ? ""
-      : ` AND c."captured by" IS ${filter.capturedSource === "EMR" ? "NULL" : "NOT NULL"}`) +
+      : ` AND ${filter.capturedSource === "EMR" ? "" : "NOT "}${emrCapture("c.")}`) +
     (filter.uhids === undefined
       ? ""
       : ` AND TRIM(c.uhid::varchar) IN (${filter.uhids.map((u) => bind(u) + "::varchar").join(",")})`) +
