@@ -193,17 +193,41 @@ const LEAD_JOIN = `LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(l.doc_unit)) AN
 const VISIT_JOIN = `LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(s.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' ')) ${mappedVisitJoin("LOWER(TRIM(s.doc_unit))", "o.doctorname")}`;
 const MAPPED_LEAD = "ml.k IS NOT NULL";
 
+/**
+ * The department and doctor table: OPD billed (HIS visits), the window's leads, and (owner request
+ * 2026-11-19) each row's HIS admissions and converted-lead revenue, so Admitted (HIS), OP to IP and
+ * Revenue fill per department, as their cards do. HIS admissions follow KPI sheet K19 (dialysis
+ * excluded) and map to a department through the admitting doctor's HIS name (care.doc op_doc), as
+ * billed visits do; an admission whose doctor does not map is counted on the unmapped row. A case
+ * mix filter has no admission field to narrow by, so admissions are left blank under one.
+ */
 function matrixSql(filter: DataFilter, from: string, to: string) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
   const f = bind(from),
     t = bind(to);
+  const hospitals = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      return `SELECT ${bind(unit.doc)}::varchar doc_unit,${bind(unit.admission)}::varchar adm`;
+    })
+    .join(" UNION ALL ");
+  const admissions = filter.casemix === "All";
   return {
     values,
     sql: `${ctes},
  b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN mv.k IS NOT NULL THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
- c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN l."captured by" IS NULL AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2)
- SELECT COALESCE(b.department,c.department) department,COALESCE(b.doctor,c.doctor) doctor,COALESCE(b.billed,0) billed,COALESCE(c.captured,0) captured,COALESCE(c.emr,0) emr,COALESCE(c.advised,0) advised,COALESCE(c.admitted,0) admitted,COALESCE(c.lost,0) lost FROM b FULL OUTER JOIN c ON b.department=c.department AND b.doctor=c.doctor ORDER BY 1,2`,
+ c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN l."captured by" IS NULL AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 THEN l.admission_rev::float END)/1e5 revenue_l,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 AND l.admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
+ hospital AS (${hospitals}),
+ a AS (${
+   admissions
+     ? `SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${f}::date AND ${t}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' GROUP BY 1,2`
+     : "SELECT NULL::varchar department,NULL::varchar doctor,0 his_adm WHERE 1=0"
+ }),
+ u AS (SELECT department,doctor,billed,0 captured,0 emr,0 advised,0 admitted,0 lost,NULL::float revenue_l,0 revenue_known,0 his_adm FROM b
+  UNION ALL SELECT department,doctor,0,captured,emr,advised,admitted,lost,revenue_l,revenue_known,0 FROM c
+  UNION ALL SELECT department,doctor,0,0,0,0,0,0,NULL::float,0,his_adm FROM a)
+ SELECT department,doctor,SUM(billed) billed,SUM(captured) captured,SUM(emr) emr,SUM(advised) advised,SUM(admitted) admitted,SUM(lost) lost,SUM(revenue_l) revenue_l,SUM(revenue_known) revenue_known,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2 ORDER BY 1,2`,
   };
 }
 
@@ -335,6 +359,13 @@ export const monthKeysFor = (date: string) =>
  * whose SLM completed a call; organic is the rest of the converted.
  */
 // The month key is aliased ym: month is a reserved word in Redshift and fails as a bare alias.
+/**
+ * KPI sheet K36/K37/K38 (owner decision 2026-11-19): a converted lead is inorganic only when its SLM
+ * marked a call completed before the patient's admission. The admission is the lead's first HIS
+ * admission at its unit's hospital within the 90-day conversion window; a converted lead with no
+ * such admission found keeps any completed call. Follow-ups per conversion (K38) are the calls
+ * made before admission on those inorganic leads, per inorganic lead.
+ */
 function callCoverageSql(filter: DataFilter) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
@@ -342,12 +373,22 @@ function callCoverageSql(filter: DataFilter) {
     t = bind(filter.to);
   const since = `DATEADD(month,-12,DATE_TRUNC('month',${t}::date))`;
   const open = "COALESCE(l.conv,0)=0 AND COALESCE(l.lost,0)<>1";
+  const hospitals = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      return `SELECT ${bind(unit.captured)}::varchar loc,${bind(unit.admission)}::varchar adm`;
+    })
+    .join(" UNION ALL ");
+  const before = "(a.ad IS NULL OR r.call_at<a.ad)";
   return {
     values,
     sql: `${ctes},
- l AS (SELECT DATE_TRUNC('month',cons_date::date)::date m,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,TRIM(uhid::varchar) uhid,${docKeyOf("doctor")} k,cons_date::date d,"admission converted" conv,"admission lost" lost FROM leads WHERE admission=1 AND cons_date::date>=${since} AND cons_date::date<=${t}::date),
- c AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d,MAX(CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END) done,MAX(CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END) tried,COUNT(*) calls FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date GROUP BY 1,2,3)
- SELECT TO_CHAR(l.m,'YYYY-MM') ym,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window,SUM(CASE WHEN l.in_window=1 AND l.conv=1 THEN COALESCE(c.calls,0) ELSE 0 END) calls_on_won_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
+ l AS (SELECT DATE_TRUNC('month',cons_date::date)::date m,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,TRIM(uhid::varchar) uhid,${docKeyOf("doctor")} k,cons_date::date d,LOWER(TRIM(location)) loc,"admission converted" conv,"admission lost" lost FROM leads WHERE admission=1 AND cons_date::date>=${since} AND cons_date::date<=${t}::date),
+ hospital AS (${hospitals}),
+ a AS (SELECT l.uhid,l.k,l.d,MIN(x.admissiondate) ad FROM l JOIN hospital h ON LOWER(h.loc)=l.loc JOIN care.admission_report x ON TRIM(x.registrationno::varchar)=l.uhid AND LOWER(TRIM(x.facility))=LOWER(h.adm) AND x.admissiondate::date BETWEEN l.d AND l.d+90 WHERE l.conv=1 GROUP BY 1,2,3),
+ r AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d,CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END done,CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END tried,CAST(NULLIF(LEFT(activity_date,19),'') AS timestamp) call_at FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date),
+ c AS (SELECT r.uhid,r.k,r.d,MAX(r.done) done,MAX(r.tried) tried,MAX(CASE WHEN r.done=1 AND ${before} THEN 1 ELSE 0 END) done_before,SUM(CASE WHEN ${before} THEN 1 ELSE 0 END) calls_before FROM r LEFT JOIN a ON a.uhid=r.uhid AND a.k=r.k AND a.d=r.d GROUP BY 1,2,3)
+ SELECT TO_CHAR(l.m,'YYYY-MM') ym,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done_before=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window,SUM(CASE WHEN l.in_window=1 AND l.conv=1 AND c.done_before=1 THEN 1 ELSE 0 END) inorganic_window,SUM(CASE WHEN l.in_window=1 AND l.conv=1 AND c.done_before=1 THEN c.calls_before ELSE 0 END) calls_on_inorganic_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
   };
 }
 
@@ -818,6 +859,23 @@ export function createSectionLoader(source: AggregateSource) {
           revenue: null,
         };
       }
+      // Pipeline columns of the department table, from the read the Pipeline card counts.
+      const cube = await read(pipelineCubeSql(filter, inputs));
+      const pipelineByDept = new Map<string, { leads: number; valueL: number | null }>();
+      for (const [dept, rows] of cube ? by(cube, "department") : []) {
+        const values = rows.map((r) => num(r, "value_l")).filter((v) => v !== null);
+        pipelineByDept.set(dept, {
+          leads: rows.reduce((n, r) => n + (num(r, "leads") ?? 0), 0),
+          valueL: values.length ? values.reduce((a, b) => a + b, 0) : null,
+        });
+      }
+      // Revenue (₹ lakhs) of a department's converted leads; none billed yet is no figure, not zero.
+      const revenueOf = (rows: Row[], admitted: number | null) => {
+        if (admitted === null) return null;
+        if (admitted === 0) return 0;
+        if (!(sum(rows, "revenue_known") ?? 0)) return null;
+        return rows.reduce((n, r) => n + (num(r, "revenue_l") ?? 0), 0);
+      };
       return finish({
         db: {
           pipeline,
@@ -833,8 +891,8 @@ export function createSectionLoader(source: AggregateSource) {
                   return [
                     text(r, "doctor"),
                     billed,
-                    null,
-                    null,
+                    num(r, "his_adm"),
+                    pct(num(r, "his_adm"), billed),
                     num(r, "captured"),
                     pct(num(r, "captured"), billed),
                     num(r, "advised"),
@@ -854,12 +912,15 @@ export function createSectionLoader(source: AggregateSource) {
               const advised = sum(rows, "advised");
               const admitted = sum(rows, "admitted");
               const lost = sum(rows, "lost");
+              const hisAdm = sum(rows, "his_adm");
+              const open = pipelineByDept.get(name);
               return [
                 name,
                 billed,
-                null,
-                null,
-                null,
+                hisAdm,
+                // KPI sheet K20 by department: HIS admissions ÷ OPD billed.
+                pct(hisAdm, billed),
+                revenueOf(rows, admitted),
                 captured,
                 pct(captured, billed),
                 advised,
@@ -868,8 +929,11 @@ export function createSectionLoader(source: AggregateSource) {
                 pct(admitted, advised),
                 lost,
                 pct(lost, advised),
-                null,
-                null,
+                // As on today, as the Pipeline card: the department's open advised leads.
+                cube ? (open?.leads ?? 0) : null,
+                cube ? pct(open?.leads ?? 0, advised) : null,
+                cube ? (open?.valueL ?? null) : null,
+                // KPI sheet K18 (spillover) is not built yet.
                 null,
               ];
             }),
@@ -1093,8 +1157,8 @@ export function createSectionLoader(source: AggregateSource) {
             return row ? pct(num(row, key), worked(row)) : null;
           });
         const labels = months.map((m) => m.label);
-        const callsOnWon = sum(coverage, "calls_on_won_window");
-        const convertedWindow = sum(coverage, "converted_window");
+        const callsOnInorganic = sum(coverage, "calls_on_inorganic_window");
+        const inorganicWindow = sum(coverage, "inorganic_window");
         calls = {
           callCoverage: {
             labels,
@@ -1116,11 +1180,12 @@ export function createSectionLoader(source: AggregateSource) {
                 ? null
                 : all - inorganic;
             }),
-            // KPI sheet K38: every follow-up call on the window's converted leads, per conversion (1 dp).
+            // KPI sheet K38: the follow-up calls made before admission on the window's inorganic
+            // conversions (a call completed before admission), per such conversion (1 dp).
             fuPerConv:
-              callsOnWon === null || !convertedWindow
+              callsOnInorganic === null || !inorganicWindow
                 ? null
-                : Math.round((callsOnWon / convertedWindow) * 10) / 10,
+                : Math.round((callsOnInorganic / inorganicWindow) * 10) / 10,
           },
         };
       } else unavailable.slmCallCoverage = unavailable.slmConverted = FAILED;

@@ -1076,7 +1076,11 @@ export function buildPayload(
           convPct: pct(get("admitted"), get("advised")),
           pipeline: pipelineSnapshot,
           hisAdm: get("hisAdm"),
-          opip: filter.base === "op" ? val(home, "U1") : null,
+          // KPI sheet K20: HIS admissions ÷ OPD billed, a hospital fact whatever the page's base.
+          opip:
+            filter.base === "op"
+              ? val(home, "U1")
+              : pct(get("hisAdm"), get("conversionBilled")),
           revenue: get("revenueL"),
         },
         opdRevenueL: null,

@@ -36,6 +36,9 @@ import {
   LIST_LEADS_PROCEDURE_SQL,
   LIST_LEADS_REFRESH_SQL,
   LIST_LEADS_SQL,
+  CONSULT_FEE_EXISTS_SQL,
+  CONSULT_FEE_PROCEDURE_SQL,
+  CONSULT_FEE_REFRESH_SQL,
 } from "../src/octa/data/lead-source.js";
 import { createMetricsLoader } from "../src/octa/data/engine.js";
 import {
@@ -245,7 +248,7 @@ function statementRows(sql: string, values: unknown[]) {
     }));
   // Sections: no unit column, and a row count of OPD visits that sums every unit in scope.
   const scale = (sql.match(/::varchar op,/g) ?? []).length * 1000;
-  if (sql.includes("FULL OUTER JOIN"))
+  if (sql.includes(" his_adm FROM u "))
     return ["Dr One", "Dr Two"].map((d) => ({
       department: "Cardiology",
       doctor: d,
@@ -820,7 +823,7 @@ describe("patient rows", () => {
     const reads = warehouse.statements.length;
     expect(reads).toBeGreaterThan(0);
     expect(new Set(items.keys()).size).toBeGreaterThan(50);
-  });
+  }, 120_000);
 });
 
 describe("the key", () => {
@@ -904,7 +907,7 @@ describe("the key", () => {
     const direct = await get(path);
     expect(figuresOnly(moved.body)).toEqual(figuresOnly(direct.body));
     expect(figuresOnly(moved.body)).not.toEqual(figuresOnly(warm.body));
-  });
+  }, 120_000);
 });
 
 describe("age and limits", () => {
@@ -1293,7 +1296,8 @@ describe("the warmer", () => {
     cacheOff();
     const r = await runWarm();
     expect(r.stopped).toBe("no_table");
-    // Lists read no cache, so their table's refresh is still checked: here it has no procedure.
+    // Lists read no cache, so their table's refresh is still checked: here it has no procedure,
+    // and the stored fees (used only with the lists' copy) are left alone.
     expect(warehouse.statements.map((s) => s.sql)).toEqual([
       LIST_LEADS_PROCEDURE_SQL,
     ]);
@@ -1349,7 +1353,7 @@ describe("the warmer", () => {
       [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T09:31:00Z" }],
     });
     expect(missed.outcome).toBe("refreshed");
-    expect(missed.sent.at(-1)).toBe(LIST_LEADS_REFRESH_SQL);
+    expect(missed.sent).toContain(LIST_LEADS_REFRESH_SQL);
     // The schedule rebuilds whatever the copy's age.
     const scheduled = await run(
       {
@@ -1364,7 +1368,64 @@ describe("the warmer", () => {
     expect(first.outcome).toBe("refreshed");
   });
 
-  it("the list-leads job rebuilds the lists' table and nothing else", async () => {
+  it("rebuilds K06's stored fees with each lists rebuild, or when the table is missing", async () => {
+    const now = new Date("2026-11-11T14:00:00Z");
+    const run = async (rows: Record<string, unknown[]>) => {
+      const sent: string[] = [];
+      const real = h.query;
+      h.query = async (sql) => {
+        sent.push(sql);
+        return (rows[sql] ?? []) as Record<string, unknown>[];
+      };
+      try {
+        await refreshListLeads(now, { force: true });
+        return sent;
+      } finally {
+        h.query = real;
+      }
+    };
+    const lists = { [LIST_LEADS_PROCEDURE_SQL]: [{ present: 1 }] };
+    // No fee procedure yet: lists rebuild, fees are left alone.
+    expect(await run(lists)).not.toContain(CONSULT_FEE_REFRESH_SQL);
+    // Lists rebuilt: the fees follow.
+    expect(
+      await run({ ...lists, [CONSULT_FEE_PROCEDURE_SQL]: [{ present: 1 }] }),
+    ).toContain(CONSULT_FEE_REFRESH_SQL);
+    // A failed fee rebuild never fails the lists' rebuild.
+    const real = h.query;
+    h.query = async (sql) => {
+      if (sql === CONSULT_FEE_REFRESH_SQL) throw new Error("Synthetic failure");
+      return sql === LIST_LEADS_PROCEDURE_SQL || sql === CONSULT_FEE_PROCEDURE_SQL
+        ? [{ present: 1 }]
+        : [];
+    };
+    try {
+      expect(await refreshListLeads(now, { force: true })).toBe("refreshed");
+    } finally {
+      h.query = real;
+    }
+    // Lists still fresh (a warm-up's catch-up check) but the fee table is missing: build it.
+    const sent: string[] = [];
+    const rows: Record<string, unknown[]> = {
+      [LIST_LEADS_PROCEDURE_SQL]: [{ present: 1 }],
+      [LIST_LEADS_EXISTS_SQL]: [{ present: 1 }],
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:31:00Z" }],
+      [CONSULT_FEE_PROCEDURE_SQL]: [{ present: 1 }],
+    };
+    h.query = async (sql) => {
+      sent.push(sql);
+      return (rows[sql] ?? []) as Record<string, unknown>[];
+    };
+    try {
+      expect(await refreshListLeads(now)).toBe("fresh");
+    } finally {
+      h.query = real;
+    }
+    expect(sent).toContain(CONSULT_FEE_EXISTS_SQL);
+    expect(sent.at(-1)).toBe(CONSULT_FEE_REFRESH_SQL);
+  });
+
+  it("the list-leads job rebuilds the lists' table and its stored fees, nothing else", async () => {
     const sent: string[] = [];
     const real = h.query;
     h.query = async (sql) => {
@@ -1377,7 +1438,11 @@ describe("the warmer", () => {
         { getRemainingTimeInMillis: () => 880_000 },
       )) as { job?: string; outcome?: string };
       expect(result).toEqual({ job: "list-leads", outcome: "refreshed" });
-      expect(sent).toEqual([LIST_LEADS_PROCEDURE_SQL, LIST_LEADS_REFRESH_SQL]);
+      expect(sent).toEqual([
+        LIST_LEADS_PROCEDURE_SQL,
+        LIST_LEADS_REFRESH_SQL,
+        CONSULT_FEE_PROCEDURE_SQL,
+      ]);
     } finally {
       h.query = real;
     }

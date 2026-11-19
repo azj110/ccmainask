@@ -60,7 +60,8 @@ const route = (sql: string): Rows => {
         inorganic: 1,
         done_window: 0,
         converted_window: 0,
-        calls_on_won_window: 0,
+        inorganic_window: 0,
+        calls_on_inorganic_window: 0,
       },
       {
         ym: "2026-03",
@@ -73,7 +74,8 @@ const route = (sql: string): Rows => {
         inorganic: 3,
         done_window: 4,
         converted_window: 4,
-        calls_on_won_window: 7,
+        inorganic_window: 3,
+        calls_on_inorganic_window: 7,
       },
     ];
   if (sql.includes("SUM(is_open)"))
@@ -184,7 +186,9 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
       const one = loader();
       await one.load(section, { ...filter, unitKeys: ["hitech"] });
       expect(all.source.mock.calls.length).toBe(one.source.mock.calls.length);
-      expect(all.source.mock.calls.length).toBeLessThanOrEqual(3);
+      // Conversion reads four: the table, lead source, case mix and the pipeline the table's
+      // as-on-today columns come from.
+      expect(all.source.mock.calls.length).toBeLessThanOrEqual(4);
     }
   });
   it("binds every value and scopes only the selected units", async () => {
@@ -326,16 +330,19 @@ describe("SLM, Reports and Advised", () => {
     expect(s.callCoverage.attemptedNC.slice(11)).toEqual([1, 2]);
     expect(s.converted.inorganic.slice(11)).toEqual([1, 3]);
     expect(s.converted.organic.slice(11)).toEqual([1, 1]);
-    // KPI sheet K38: every call on the window's converted leads (7) per conversion (4), 1 dp.
-    expect(s.converted.fuPerConv).toBe(1.8);
+    // KPI sheet K38: calls before admission on the window's inorganic conversions (7) per such
+    // conversion (3), 1 dp.
+    expect(s.converted.fuPerConv).toBe(2.3);
     const sql = source.mock.calls
       .map((c) => c[0] as string)
       .find((q) => q.includes(" inorganic,"))!;
     expect(sql).toContain("care.call_center_data");
     expect(sql).toContain("'Rescheduled Call'");
     expect(sql).toContain("'Wrong Number'");
-    expect(sql).toContain("COUNT(*) calls");
-    expect(sql).toContain("calls_on_won_window");
+    expect(sql).toContain("calls_on_inorganic_window");
+    // K36: a completed call counts only when it came before the HIS admission.
+    expect(sql).toContain("care.admission_report");
+    expect(sql).toContain("r.call_at<a.ad");
   });
   it("blanks only call coverage and the organic split when the call-centre read fails", async () => {
     const source = vi.fn(async (sql: string) => {

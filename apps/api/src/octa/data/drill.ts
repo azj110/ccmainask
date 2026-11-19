@@ -127,7 +127,7 @@ const OPEN_ADVISED =
 const CALL_STATUS =
   "CASE WHEN c.call_done=1 THEN 'Follow-up completed' WHEN c.call_tried=1 THEN 'Attempted, not completed' ELSE 'Not attempted' END";
 const CONVERSION_TYPE =
-  "CASE WHEN c.call_done=1 THEN 'Inorganic' ELSE 'Organic' END";
+  "CASE WHEN c.call_done_before=1 THEN 'Inorganic' ELSE 'Organic' END";
 /**
  * Recon lists (owner decision 2026-11-17). A patient is matched across sources by UHID: HIS writes it
  * as registrationno, OCTA as uhid. Each source is shaped like a captured row (columns this file reads)
@@ -139,6 +139,15 @@ const unitCase = (column: string, field: "opvisit" | "admission") =>
   `CASE LOWER(TRIM(${column})) ${UNITS.filter((u) => u[field])
     .map((u) => `WHEN LOWER(${sqlText(u[field]!)}) THEN ${sqlText(u.captured)}`)
     .join(" ")} END`;
+/**
+ * KPI sheet K36 (owner decision 2026-11-19): a converted lead is inorganic only when a call was marked
+ * completed before the patient's admission: the first HIS admission at the lead's hospital within
+ * the 90-day window. A converted lead with no admission found keeps any completed call. Same rule
+ * as the SLM page's call-coverage figures (sections.ts callCoverageSql).
+ */
+const CONVERTED_ADMISSION = `SELECT TRIM(l.uhid::varchar) uhid,${LEAD_DOCTOR_KEY("l.doctor")} k,l.cons_date::date d,MIN(a.admissiondate) ad FROM care.opd_captured_ultimate l JOIN care.admission_report a ON TRIM(a.registrationno::varchar)=TRIM(l.uhid::varchar) AND LOWER(${unitCase("a.facility", "admission")})=LOWER(TRIM(l.location)) AND a.admissiondate::date BETWEEN l.cons_date::date AND l.cons_date::date+90 WHERE l.admission=1 AND l."admission converted"=1 GROUP BY 1,2,3`;
+const CALLS_BEFORE_ADMISSION = `SELECT r.uhid::varchar uhid,${LEAD_DOCTOR_KEY("r.doctor")} k,r.date::date d,MAX(CASE WHEN r.disposition='Call Completed' AND (m.ad IS NULL OR CAST(NULLIF(LEFT(r.activity_date,19),'') AS timestamp)<m.ad) THEN 1 ELSE 0 END) call_done_before FROM care.call_center_data r LEFT JOIN (${CONVERTED_ADMISSION}) m ON m.uhid=r.uhid::varchar AND m.k=${LEAD_DOCTOR_KEY("r.doctor")} AND m.d=r.date::date GROUP BY 1,2,3`;
+const CONVERTED_WITH_CALLS = `(SELECT c0.*,cc.call_done,cc.call_tried,cc.call_last,COALESCE(cb.call_done_before,0) call_done_before FROM care.opd_captured_ultimate c0 LEFT JOIN (${CALLS_BY_LEAD}) cc ON cc.uhid=TRIM(c0.uhid::varchar) AND cc.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cc.d=c0.cons_date::date LEFT JOIN (${CALLS_BEFORE_ADMISSION}) cb ON cb.uhid=TRIM(c0.uhid::varchar) AND cb.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cb.d=c0.cons_date::date) c`;
 const docUnitOf = (captured: string) =>
   `CASE LOWER(TRIM(${captured})) ${UNITS.map((u) => `WHEN LOWER(${sqlText(u.captured)}) THEN LOWER(${sqlText(u.doc)})`).join(" ")} END`;
 const opvisitOf = (captured: string) =>
@@ -186,6 +195,48 @@ const billedNotCaptured = (
       WHERE cap.uhid IS NULL) c`;
 };
 /** OCTA captures with no OPD bill in HIS on the same key. */
+/**
+ * Median billed first-consultation charge per OCTA doctor and captured location (K06 fallback). Too
+ * slow to read on every list open (six months of care.master), so care.refresh_octa_consult_fee()
+ * stores it in care.octa_consult_fee on the lists' schedule (docs/sql/octa-consult-fee.sql); lists
+ * read that table. This text is the procedure's source: regenerate the SQL file when it changes.
+ */
+export const CONSULT_FEE_TABLE = "care.octa_consult_fee";
+export const BILLED_CONSULT_FEE = `SELECT dm.loc,dm.k,MEDIAN(bm.fee) fee FROM (SELECT LOWER(TRIM("facility name")) fac,${DOCTOR_KEY('"rendering doctor"')} hk,"gross amount" fee FROM care.master WHERE opip='OPD' AND "invoice date">=current_date-180 AND "gross amount">100 AND UPPER("service name") LIKE '%CONSULTATION%' AND UPPER("service name") NOT LIKE '%FOLLOW%' AND UPPER("service name") NOT LIKE '%PRE-ANAESTHESIA%' AND UPPER("service name") NOT LIKE '%DIETICIAN%') bm JOIN (SELECT DISTINCT u.loc,u.fac,${DOCTOR_KEY("d.octa_doc")} k,${DOCTOR_KEY("d.op_doc")} hk FROM care.doc d JOIN (${UNITS.filter((u) => u.master)
+  .map(
+    (u) =>
+      `SELECT LOWER(${sqlText(u.doc)}) du,LOWER(${sqlText(u.captured)}) loc,LOWER(${sqlText(u.master!)}) fac`,
+  )
+  .join(" UNION ALL ")}) u ON u.du=LOWER(TRIM(d.unit)) WHERE d.octa_doc IS NOT NULL AND d.op_doc IS NOT NULL) dm ON dm.fac=bm.fac AND dm.hk=bm.hk GROUP BY 1,2`;
+/** The SQL file that creates care.refresh_octa_consult_fee() (docs/sql/octa-consult-fee.sql). */
+export const consultFeeProcedureSql = () => `-- OCTA K06 (revenue leakage): each doctor's billed consultation charge, stored.
+--
+-- Why: where care.doc has no consultation tariff (Nampally and Indore carry none), leakage prices a
+-- captured-not-billed visit at the doctor's median billed first-consultation charge over the last
+-- 180 days, from care.master. Reading that on every list open took 7-12 s, at the app's 12 s limit.
+--
+-- What it changes: it ADDS one table (care.octa_consult_fee: location, doctor key, fee, refreshed_at;
+-- no patient data) and one procedure (care.refresh_octa_consult_fee). It touches nothing else.
+--
+-- How it stays fresh: the app's warm Lambda calls the procedure each time it rebuilds the lists'
+-- table (9 am, noon, 3, 6 and 9 pm IST), and builds it if it is missing.
+--
+-- Generated from apps/api/src/octa/data/drill.ts by scripts/sql/octa-consult-fee.mjs: edit there.
+--
+-- To remove: DROP PROCEDURE care.refresh_octa_consult_fee(); DROP TABLE care.octa_consult_fee;
+-- (captured-not-billed lists then report unavailable until it is rebuilt).
+
+CREATE OR REPLACE PROCEDURE care.refresh_octa_consult_fee() AS $$
+BEGIN
+  DROP TABLE IF EXISTS care.octa_consult_fee_next;
+  CREATE TABLE care.octa_consult_fee_next DISTSTYLE ALL SORTKEY (loc, k) AS
+  SELECT q.loc, q.k, q.fee, GETDATE() AS refreshed_at
+  FROM (${BILLED_CONSULT_FEE}) q;
+  DROP TABLE IF EXISTS care.octa_consult_fee;
+  ALTER TABLE care.octa_consult_fee_next RENAME TO octa_consult_fee;
+END;
+$$ LANGUAGE plpgsql;
+`;
 const capturedNotBilled = (
   filter: DrillFilter,
   bind: (v: unknown) => string,
@@ -193,8 +244,13 @@ const capturedNotBilled = (
   const from = `${bind(filter.from)}::date`,
     to = `${bind(filter.to)}::date`;
   // K06: the consultation tariff of the patient's doctor, from care.doc (a fee of 0 is no tariff).
-  return `(SELECT c0.*,tf.fee consult_fee FROM care.opd_captured_ultimate c0
+  // Where the tariff master has none (Nampally and Indore carry no fees), the doctor's median billed
+  // first-consultation charge at that hospital over the last 180 days, from care.master: the HIS
+  // doctor name (rendering doctor) maps to OCTA's through care.doc op_doc. Follow-ups, PAC and
+  // dietician lines and charges of ₹100 or less are not a consultation tariff.
+  return `(SELECT c0.*,COALESCE(tf.fee,bf.fee) consult_fee FROM care.opd_captured_ultimate c0
       LEFT JOIN (SELECT LOWER(TRIM(unit)) du,${DOCTOR_KEY("octa_doc")} k,MAX(CASE WHEN fee>0 THEN fee END) fee FROM care.doc WHERE octa_doc IS NOT NULL GROUP BY 1,2) tf ON tf.du=${docUnitOf("c0.location")} AND tf.k=${DOCTOR_KEY("c0.doctor")}
+      LEFT JOIN ${CONSULT_FEE_TABLE} bf ON bf.loc=LOWER(TRIM(c0.location)) AND bf.k=${DOCTOR_KEY("c0.doctor")}
       LEFT JOIN (${billKeys(from, to, filter)}) b ON b.loc=LOWER(TRIM(c0.location)) AND b.uhid=TRIM(c0.uhid::varchar) AND b.d=c0.cons_date::date AND b.doc=${DOCTOR_KEY("c0.doctor")} AND b.dep=LOWER(TRIM(c0.department))
       WHERE c0.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(c0.location)) IN (${namesIn(filter, "captured")}) AND b.uhid IS NULL) c`;
 };
@@ -272,7 +328,7 @@ export const LIST_SOURCES: Record<string, ListSource | null> = {
     status: CALL_STATUS,
   },
   converted: {
-    relation: LEADS_WITH_CALLS,
+    relation: CONVERTED_WITH_CALLS,
     population: 'c.admission=1 AND c."admission converted"=1',
     extra: { conversionType: CONVERSION_TYPE },
     status: CONVERSION_TYPE,

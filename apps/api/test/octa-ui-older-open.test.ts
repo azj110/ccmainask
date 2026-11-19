@@ -421,7 +421,7 @@ it.each([null, 0])(
   "formats unavailable pipeline values without units or invented shares (%s)",
   async (value) => {
     const { context, document } = await boot();
-    expect(runInContext("fmtIN(0, ' L', '₹')", context)).toBe("₹0 L");
+    expect(runInContext("fmtIN(0, ' L', '₹')", context)).toBe("₹0.00 L");
     expect(runInContext("fmtIN(null, ' L', '₹')", context)).toBe(
       "Not available",
     );

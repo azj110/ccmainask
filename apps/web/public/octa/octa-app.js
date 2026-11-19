@@ -51,16 +51,16 @@ function octaClearViews() {
 }
 
 const C = {
-  navy: "#101F4B",
+  navy: "#080f1a",
   navy2: "#22376F",
-  navy3: "#31509E",
-  blue: "#5F74B8",
-  teal: "#0E7C86",
+  navy3: "#0566ff",
+  blue: "#4d8dff",
+  teal: "#0566ff",
   tealL: "#8FD8C6",
-  amber: "#B45309",
-  red: "#A61B29",
+  amber: "#9a6b00",
+  red: "#d92d20",
   redL: "#F5A3A0",
-  slate: "#8F8A79",
+  slate: "#647491",
   line: "#E4DDCE",
 };
 
@@ -92,7 +92,8 @@ const fmtIN = (n, suffix = "", prefix = "") =>
   n == null || (typeof n === "number" && !Number.isFinite(n))
     ? "Not available"
     : prefix +
-      (typeof n === "number" && suffix.includes("%")
+      // KPI sheet: percentages and ₹ lakhs (" L") at 2 dp.
+      (typeof n === "number" && (suffix.includes("%") || suffix.trim() === "L")
         ? pct2(n)
         : n.toLocaleString("en-IN")) +
       suffix;
@@ -632,6 +633,7 @@ function applyFilters() {
     (fd && fd.value) ||
     "";
   state.slm = (fsl && fsl.value) || "";
+  syncConvDeptsButton();
   const v = state.view;
   const chosen = {};
   for (const id of PAGE_FILTER_IDS[v] || []) {
@@ -757,7 +759,7 @@ function makeChart(id, cfg) {
 if (typeof Chart !== "undefined") {
   Chart.defaults.font.family = "'IBM Plex Sans',sans-serif";
   Chart.defaults.font.size = 11;
-  Chart.defaults.color = "#5D5A4E";
+  Chart.defaults.color = "#354869";
 }
 
 /* Reference-only: exact stored units, not approved targets, eligibility or query windows. */
@@ -933,7 +935,7 @@ function watchCmdBlocks() {
       '.cmdx-caret::before{content:"\\25B8";display:inline-block;margin-right:6px;transition:transform .15s}' +
       ".cmd-block[open] .cmdx-caret::before{transform:rotate(90deg)}" +
       ".cmdx-count{font-weight:400;color:var(--slate2)}" +
-      ".cmd-block>summary:focus-visible{outline:2px solid var(--teal,#3E97A1);outline-offset:2px}" +
+      ".cmd-block>summary:focus-visible{outline:2px solid var(--teal,#0566ff);outline-offset:2px}" +
       "@media print{#view-command{zoom:.6}}";
     document.head.append(style);
   }
@@ -1510,7 +1512,7 @@ function renderCapGapBody() {
       { x: oppBenchmark(), y: 0 },
       { x: oppBenchmark(), y: maxY * 1.15 },
     ],
-    borderColor: "#3F8E70",
+    borderColor: "#08a742",
     borderDash: [5, 4],
     borderWidth: 1.4,
     pointRadius: 0,
@@ -1545,7 +1547,7 @@ function renderCapGapBody() {
           title: {
             display: true,
             text: "Compliance % (further left = bigger gap)",
-            color: "#7C879E",
+            color: "#647491",
             font: { size: 9 },
           },
           min: minX,
@@ -1556,7 +1558,7 @@ function renderCapGapBody() {
           title: {
             display: true,
             text: "Opportunity ₹Cr →",
-            color: "#7C879E",
+            color: "#647491",
             font: { size: 9 },
           },
           min: 0,
@@ -1691,7 +1693,7 @@ function buildInsightCharts() {
   const data = ag.worst
     .map((w) => w.pct)
     .concat([ag.orgAvg, ag.best ? ag.best.pct : null]);
-  const cols = ag.worst.map(() => "#31509E").concat(["#5D5A4E", "#5D5A4E"]);
+  const cols = ag.worst.map(() => "#0566ff").concat(["#354869", "#354869"]);
   makeChart("ins-advgap", {
     type: "bar",
     data: {
@@ -2232,7 +2234,7 @@ function renderCompliance() {
   <div class="sec-title"><h2>Coordinator Compliance Report</h2><div class="rule"></div></div>
   <div class="tbl-actionbar"><button class="mx-action lg" onclick="openComplianceAction('coord')">✉ Action — alert a coordinator's SLM</button></div>
   <div class="kpi-matrix-wrap"><table class="matrix-tbl comp-tbl" id="tbl-comp-coord"><thead><tr><th style="text-align:left">Coordinator</th><th>Dept</th><th>Doctor</th><th>Doctor's Billed</th><th>Captured</th><th>Compliance %</th></tr></thead><tbody></tbody></table></div>
-  <div class="dq" style="background:#EDF1FA;border-color:#CBD7F2;color:#2A3B6E"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg><div><b>Reading this table:</b> multiple coordinators can serve one doctor, so "Doctor's Billed" repeats by design. Compliance % = this coordinator's captures ÷ doctor's billed; column totals do not sum to unit OPD.</div></div>`;
+  <div class="dq" style="background:#ecf3ff;border-color:#dae8ff;color:#354869"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg><div><b>Reading this table:</b> multiple coordinators can serve one doctor, so "Doctor's Billed" repeats by design. Compliance % = this coordinator's captures ÷ doctor's billed; column totals do not sum to unit OPD.</div></div>`;
   const CT_LABELS = r.trend.labels;
   const ctChart = (id, series, color, pct, unavailableReason) => {
     const t = trendAgg(CT_LABELS, series);
@@ -2268,7 +2270,7 @@ function renderCompliance() {
             grid: { display: false },
             ticks: {
               font: { size: 8 },
-              color: "#7C879E",
+              color: "#647491",
               autoSkip: false,
               maxRotation: 52,
               minRotation: 52,
@@ -2292,28 +2294,28 @@ function renderCompliance() {
   ctChart(
     "ct-captured",
     unitWide(r.trend.captured),
-    "#3E97A1",
+    "#0566ff",
     false,
     FILTERED_TREND,
   );
   ctChart(
     "ct-rate",
     unitWide(r.trend.capture),
-    "#C9853A",
+    "#e0a800",
     true,
     FILTERED_TREND,
   );
   ctChart(
     "ct-octa",
     [],
-    "#3E97A1",
+    "#0566ff",
     true,
     "the OCTA and EMR split is read for the selected dates, not by month",
   );
   ctChart(
     "ct-cnb",
     [],
-    "#C0503F",
+    "#f94839",
     false,
     "hospital admissions are not yet matched to these patients",
   );
@@ -2615,15 +2617,46 @@ function openComplianceAction(kind) {
 /* ---------------- CONVERSION ---------------- */
 /* funnel-step footer: target line + vs-last-month delta (pp for %, count otherwise) */
 function fstepFoot(o) {
-  // A footer with no figure only made every funnel card taller.
+  // A row with no figure only made every funnel card taller.
+  const rows = [];
   const missing = /Not available/.test(String(o.metaVal ?? "Not available"));
-  return o.metaLabel && !missing
-    ? '<div class="fs-foot"><span>' +
-        o.metaLabel +
-        "</span> " +
-        o.metaVal +
-        "</div>"
-    : "";
+  if (o.metaLabel && !missing)
+    rows.push(
+      `<div class="fs-fl"><span class="ffk">${o.metaLabel}</span><span class="ffv">${o.metaVal}</span></div>`,
+    );
+  // The Admin-approved benchmark for this stage, coloured by whether the figure meets it.
+  if (Number.isFinite(o.target)) {
+    const met = Number.isFinite(o.curr)
+      ? o.goodDir === "down"
+        ? o.curr <= o.target
+        : o.curr >= o.target
+      : null;
+    rows.push(
+      `<div class="fs-fl"><span class="ffk">Target</span><span class="ffv ${met === null ? "" : met ? "delta-good" : "delta-bad"}">${o.goodDir === "down" ? "≤" : ""}${octaPctText(o.target)}</span></div>`,
+    );
+  }
+  // Last full month from the page's own monthly history (rates only: a window's count against a
+  // whole month's would mislead). Up is good unless the stage reads lower-is-better.
+  if (Number.isFinite(o.prev) && Number.isFinite(o.curr)) {
+    const d = o.curr - o.prev;
+    const flat = Math.abs(d) < 0.05;
+    const good = o.goodDir === "down" ? d < 0 : d > 0;
+    rows.push(
+      `<div class="fs-fl"><span class="ffk">vs last mo</span><span class="ffv delta-${flat ? "flat" : good ? "good" : "bad"}">${flat ? "→" : d > 0 ? "▲" : "▼"} ${octaFixed(Math.abs(d), 2)} pts</span></div>`,
+    );
+  }
+  return rows.length ? '<div class="fs-foot">' + rows.join("") + "</div>" : "";
+}
+/* The month before the window's last month, from a 13-month series ending in that month. */
+function lastMonthOf(series) {
+  return Array.isArray(series) && series.length > 1
+    ? series[series.length - 2]
+    : null;
+}
+/* A funnel stage's approved target in percent (Settings → Targets), or null. */
+function funnelTarget(name) {
+  const value = approvedRuleConfig(ACTIVE_UNIT)?.[name];
+  return Number.isFinite(value) ? value * 100 : null;
 }
 /* ---- Conversion: several departments at once, and the user's own saved views of them ---- */
 let CONV_DEPTS = [];
@@ -2640,7 +2673,7 @@ function syncConvDeptsButton() {
       ? CONV_DEPTS.length + " departments ▾"
       : CONV_DEPTS.length === 1
         ? CONV_DEPTS[0] + " ▾"
-        : "Choose ▾";
+        : (document.getElementById("conv-dept")?.value || "All") + " ▾";
 }
 function setConvDepts(list) {
   CONV_DEPTS = [...new Set(list)];
@@ -2813,6 +2846,8 @@ function conversionView() {
     depts,
     pipelineValueL: tiles.pipelineValueL,
     opdRevenueL: null,
+    // K25 under the page filters: the server's breakdown of the same advised leads as the tiles.
+    leadSource: Array.isArray(tiles.leadSource) ? tiles.leadSource : null,
     cards: {
       billed: tiles.billed,
       captured: tiles.captured,
@@ -2859,17 +2894,17 @@ function renderConversion() {
     <div class="funnel-wrap" style="margin-top:14px">
       <div class="funnel-row">
         <div class="fstep f-billed" style="cursor:pointer" onclick="funnelStage('billed','OPD Billed')"><div class="fs-lbl">OPD Billed</div><div class="fs-val">${fmtIN(k.billed)}</div><div class="fs-sub">HIS · base</div>
-          ${fstepFoot({ metaLabel: "OPD Revenue", metaVal: fmtIN(cv.opdRevenueL, " L", "₹"), prev: null, curr: k.billed, unit: "", goodDir: "up", isCount: true })}</div>
+          ${fstepFoot({ metaLabel: "OPD Revenue", metaVal: fmtIN(cv.opdRevenueL, " L", "₹") })}</div>
         <div class="fstep f-captured" style="cursor:pointer" onclick="funnelStage('captured','Captured')"><div class="fs-lbl">Captured</div><div class="fs-val">${fmtIN(k.captured)}</div><div class="fs-pct">${octaPctText(k.capPct)} of billed</div>
-          ${fstepFoot({ prev: null, curr: k.capPct, unit: "%", goodDir: "up" })}</div>
+          ${fstepFoot({ target: funnelTarget("COMPLIANCE_TARGET"), curr: k.capPct, prev: cv.filtered ? null : lastMonthOf(cv.trend?.capPct), goodDir: "up" })}</div>
         <div class="fstep f-advised" style="cursor:pointer" onclick="funnelStage('advised','Advised')"><div class="fs-lbl">Advised</div><div class="fs-val">${fmtIN(k.advised)}</div><div class="fs-pct">${octaPctText(k.advPct)} of ${cv.filtered || BASIS !== "op" ? "captured" : "billed"}</div>
-          ${fstepFoot({ prev: null, curr: k.advPct, unit: "%", goodDir: "up" })}</div>
+          ${fstepFoot({ target: cv.filtered || BASIS !== "op" ? funnelTarget("ADVISED_TARGET") : null, curr: k.advPct, prev: cv.filtered ? null : lastMonthOf(cv.trend?.advPct), goodDir: "up" })}</div>
         <div class="fstep f-converted" style="cursor:pointer" onclick="funnelStage('admitted','Converted')"><div class="fs-lbl">Converted</div><div class="fs-val">${fmtIN(k.admitted)}</div><div class="fs-pct">${octaPctText(k.convPct)} of advised</div>
-          ${fstepFoot({ prev: null, curr: k.convPct, unit: "%", goodDir: "up" })}</div>
+          ${fstepFoot({ target: funnelTarget("ADVISED_TO_IP_TARGET"), curr: k.convPct, prev: cv.filtered ? null : lastMonthOf(cv.trend?.advIP), goodDir: "up" })}</div>
         <div class="fstep f-pipeline" style="cursor:pointer" onclick="funnelStage('pipeline','Pipeline, as on today')"><div class="fs-lbl">Pipeline · as on today</div><div class="fs-val">${fmtIN(k.pipeline)}</div><div class="fs-pct">${pct(k.pipeline, k.advised, "%")} of advised</div>
-          ${fstepFoot({ metaLabel: "Value", metaVal: fmtIN(cv.pipelineValueL, " L", "₹"), prev: null, curr: k.pipeline, unit: "", goodDir: "up", isCount: true })}</div>
+          ${fstepFoot({ metaLabel: "Value", metaVal: fmtIN(cv.pipelineValueL, " L", "₹") })}</div>
         <div class="fstep f-lost" style="cursor:pointer" onclick="funnelStage('lost','Lost')"><div class="fs-lbl">Lost</div><div class="fs-val">${fmtIN(cv.leadLost.vol)}</div><div class="fs-pct">${octaPctText(cv.leadLost.pct)} of advised</div>
-          ${fstepFoot({ prev: null, curr: cv.leadLost.pct, unit: "%", goodDir: "down" })}</div>
+          ${fstepFoot({ curr: cv.leadLost.pct, prev: cv.filtered ? null : lastMonthOf(cv.trend?.lostPct), goodDir: "down" })}</div>
       </div>
       ${
         /* With no figure in it, the panel only stretched every funnel card to its height. */
@@ -2914,7 +2949,7 @@ function renderConversion() {
 
     <div class="grid g-2 pit-panel" style="margin-top:16px">
       <div class="card chart-card"><div class="cc-head"><h3>Lead Lost Details</h3><button class="mx-action" onclick="openModal('leadlost')">Details</button></div><div class="ch-sub"><b style="color:var(--red)">${fmtIN(cv.leadLost.vol)} lost · ${octaPctText(cv.leadLost.pct)} · ${fmtIN(cv.leadLost.valueLacs, " L", "₹")}</b>${cv.moveHospital.vol == null ? "" : ` · ${fmtIN(cv.moveHospital.vol)} moved to another hospital`}</div><div class="chart-box tall"><canvas id="ch-lost"></canvas></div>${cv.moveHospital.vol == null ? "" : `<div class="lost-highlight">⚠ <b>${fmtIN(cv.moveHospital.vol)} patients moved to another hospital.</b> <span class="q-link" onclick="openModal('movehosp')">view patients →</span></div>`}</div>
-      <div class="card chart-card"><div class="cc-head"><h3>Lead Source</h3><button class="mx-action" onclick="openModal('leadsource')">Details</button></div><div class="ch-sub">${leadSourceSub()}</div><div class="chart-box tall"><canvas id="ch-source"></canvas></div></div>
+      <div class="card chart-card"><div class="cc-head"><h3>Lead Source</h3><button class="mx-action" onclick="openModal('leadsource')">Details</button></div><div class="ch-sub">${leadSourceSub(cv.leadSource)}</div><div class="chart-box tall"><canvas id="ch-source"></canvas></div></div>
     </div>
 
     ${pageInsightBlock("Insights & actionables", ["conversion", "attribution", "opipBand", "lostConc", "coaching", "effort", "recon"])}
@@ -2926,16 +2961,16 @@ function renderConversion() {
   const lostReasons = cv.leadLost.reasons;
   const moveIdx = lostReasons.findIndex((x) => /another hospital/i.test(x[0]));
   const lostBase = [
-    "#8F8A79",
-    "#2A459C",
-    "#B45309",
-    "#101F4B",
+    "#647491",
+    "#0566ff",
+    "#9a6b00",
+    "#080f1a",
     "#7C3AED",
     "#DB6BA2",
     "#E8590C",
-    "#A61B29",
-    "#5F74B8",
-    "#0E7C86",
+    "#d92d20",
+    "#4d8dff",
+    "#0566ff",
     "#EAB308",
     "#DC2626",
   ];
@@ -2995,7 +3030,8 @@ function renderConversion() {
       maintainAspectRatio: false,
     },
   });
-  const sourceRows = DB.conversion.leadSource || [];
+  const sourceRows = cv.leadSource || [];
+  LEAD_SOURCE_SHOWN = cv.leadSource || null;
   const sourceBase = sourceRows.reduce((n, r) => n + (Number(r[1]) || 0), 0);
   const sourceText = (r) =>
     r[0] +
@@ -3011,10 +3047,10 @@ function renderConversion() {
           data: sourceRows.map((r) => r[1]),
           backgroundColor: [
             "#E3E7F0",
-            "#2A459C",
-            "#0E7C86",
-            "#B45309",
-            "#5F74B8",
+            "#0566ff",
+            "#0566ff",
+            "#9a6b00",
+            "#4d8dff",
           ],
           borderWidth: 2,
           borderColor: "#fff",
@@ -3082,17 +3118,17 @@ function renderConversion() {
     });
   };
   cvTrend("ct-cv-billed", cv.trend.billed, C.navy2, false);
-  cvTrend("ct-cv-cap", cv.trend.capPct, "#3E97A1", true);
-  cvTrend("ct-cv-adv", cv.trend.advPct, "#C9853A", true);
-  cvTrend("ct-cv-conv", cv.trend.advIP, "#3E97A1", true);
+  cvTrend("ct-cv-cap", cv.trend.capPct, "#0566ff", true);
+  cvTrend("ct-cv-adv", cv.trend.advPct, "#e0a800", true);
+  cvTrend("ct-cv-conv", cv.trend.advIP, "#0566ff", true);
   cvTrend(
     "ct-cv-opip",
     cv.trend.opipER,
-    "#C9853A",
+    "#e0a800",
     true,
     "this is an OP-base series; switch Base to OP",
   );
-  cvTrend("ct-cv-lost", cv.trend.lostPct, "#C0503F", true);
+  cvTrend("ct-cv-lost", cv.trend.lostPct, "#f94839", true);
   fillConversionTable();
   void loadConvViews();
   refreshConvTemplateSel();
@@ -3719,6 +3755,9 @@ function fillConversionTable() {
     `<td>${v == null ? "—" : typeof v === "number" && !Number.isInteger(v) ? octaFixed(v, v < 1 ? 2 : 1) : fmtIN(v)}</td>`;
   const tp = (v) =>
     `<td>${v == null ? "—" : (typeof v === "number" && !Number.isInteger(v) ? octaFixed(v, 2) : v) + "%"}</td>`;
+  // ₹ lakhs at 2 dp (KPI sheet).
+  const tl = (v) =>
+    `<td>${v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>`;
   const tb = document.querySelector("#tbl-conv tbody");
   tb.innerHTML =
     rows
@@ -3742,7 +3781,7 @@ function fillConversionTable() {
           pv,
         ] = d;
         const deptOpen = !!CONV_OPEN.depts[dept];
-        let html = `<tr><td><button class="expand-btn" onclick="toggleConvDept('${octaText(octaArg(dept))}')" aria-label="Expand department doctors">${deptOpen ? "−" : "+"}</button>${octaText(dept)}</td>${td(b)}${td(adm)}${opip == null ? "<td>—</td>" : tp(opip)}${td(rev)}${td(cap)}<td>${comp == null ? "—" : octaPctText(comp)}</td>${td(advN)}${advP == null ? "<td>—</td>" : tp(advP)}${td(admAdv)}${conv == null ? "<td>—</td>" : tp(conv)}${td(lost)}${lostP == null ? "<td>—</td>" : tp(lostP)}${td(pipe)}${pipeP == null ? "<td>—</td>" : tp(pipeP)}${td(pv)}<td>—</td></tr>`;
+        let html = `<tr><td><button class="expand-btn" onclick="toggleConvDept('${octaText(octaArg(dept))}')" aria-label="Expand department doctors">${deptOpen ? "−" : "+"}</button>${octaText(dept)}</td>${td(b)}${td(adm)}${opip == null ? "<td>—</td>" : tp(opip)}${tl(rev)}${td(cap)}<td>${comp == null ? "—" : octaPctText(comp)}</td>${td(advN)}${advP == null ? "<td>—</td>" : tp(advP)}${td(admAdv)}${conv == null ? "<td>—</td>" : tp(conv)}${td(lost)}${lostP == null ? "<td>—</td>" : tp(lostP)}${td(pipe)}${pipeP == null ? "<td>—</td>" : tp(pipeP)}${tl(pv)}<td>—</td></tr>`;
         if (deptOpen) html += conversionDoctorRows(dept);
         return html;
       })
@@ -3943,7 +3982,7 @@ function renderPipeline() {
         {
           data: p.challenges.map((x) => x[1]),
           backgroundColor: p.challenges.map((x, i) =>
-            i < 2 ? "#A61B29" : "#1C3475",
+            i < 2 ? "#d92d20" : "#1C3475",
           ),
           borderRadius: 6,
         },
@@ -4539,8 +4578,8 @@ function renderReconModal() {
     TRACKED = DB.conversion.cards.admitted;
   const wLabels = ["HIS admits"],
     wData = [[0, START]],
-    wCols = ["#28395F"];
-  const decCols = ["#A61B29", "#B45309", "#C9853A", "#3A5591", "#8F8A79"];
+    wCols = ["#0566ff"];
+  const decCols = ["#d92d20", "#9a6b00", "#e0a800", "#0566ff", "#647491"];
   let run = START;
   order.forEach((rk, i) => {
     const c = cnt[rk] || 0;
@@ -4551,7 +4590,7 @@ function renderReconModal() {
   });
   wLabels.push("Via advised funnel");
   wData.push([0, TRACKED]);
-  wCols.push("#3F8E70");
+  wCols.push("#08a742");
   document.getElementById("m-body").innerHTML =
     '<div class="m-kpis"><div class="mk"><div class="v">' +
     fmtIN(DB.conversion.cards.hisAdm) +
@@ -4785,8 +4824,9 @@ function downloadLostList() {
 }
 
 /* KPI sheet K25: how many advised leads carry a source. */
-function leadSourceSub() {
-  const rows = DB.conversion.leadSource;
+/* The rows the Lead Source chart last drew, so its Details table shows the same filtered counts. */
+let LEAD_SOURCE_SHOWN = null;
+function leadSourceSub(rows) {
   if (!Array.isArray(rows) || !rows.length)
     return "where advised leads originate · Not available";
   const base = rows.reduce((n, r) => n + (Number(r[1]) || 0), 0);
@@ -4949,11 +4989,11 @@ function openModal(key) {
           {
             data: o.leak.map((x) => x[1]),
             backgroundColor: [
-              "#A61B29",
-              "#B45309",
-              "#C9853A",
-              "#3A5591",
-              "#8F8A79",
+              "#d92d20",
+              "#9a6b00",
+              "#e0a800",
+              "#0566ff",
+              "#647491",
             ],
             borderRadius: 4,
           },
@@ -5165,7 +5205,7 @@ const PAGE_FILTERS = {
   compliance:
     '<div class="gfilter"><span class="gf-lbl">Department</span><select id="cf-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="cf-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Coordinator</span><select id="cf-coord" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
   conversion:
-    '<div class="gfilter"><span class="gf-lbl">Department</span><select id="conv-dept" class="gf-sel" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select></div><div class="gfilter dept-multi"><span class="gf-lbl">Departments</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">Choose ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="conv-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Payor</span><select id="conv-payor" class="gf-sel" onchange="setPagePayor(this.value)"><option value="">All</option></select></div>',
+    '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="conv-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Payor</span><select id="conv-payor" class="gf-sel" onchange="setPagePayor(this.value)"><option value="">All</option></select></div>',
   pipeline:
     '<div class="gfilter"><span class="gf-lbl">Department</span><select id="pipe-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="pipe-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Payor</span><select id="pipe-payor" class="gf-sel" onchange="setPagePayor(this.value)"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Lead Age</span><select id="pipe-age" class="gf-sel" onchange="applyFilters()"><option value="">All</option><option>0–7 days</option><option>8–30 days</option><option>More than 1 month</option></select></div><div class="gfilter"><span class="gf-lbl">Challenge</span><select id="pipe-chal" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
   slm: '<div class="gfilter"><span class="gf-lbl">Department</span><select id="slm-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="slm-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Payor</span><select id="slm-payor" class="gf-sel" onchange="setPagePayor(this.value)"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">SLM</span><select id="slm-slm" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
@@ -5620,7 +5660,7 @@ function kpiCard(cfg) {
           : cfg.accent === "green"
             ? "var(--green)"
             : cfg.accent === "teal"
-              ? "#0E7C7B"
+              ? "#0566ff"
               : "var(--navy3)";
   const isBest =
     cfg.bestValue != null &&
@@ -6763,16 +6803,16 @@ function generateCustomReport() {
 }
 function drawCustomChart(type, labels, data, label) {
   const palette = [
-    "#101F4B",
-    "#0E7C86",
-    "#B45309",
-    "#31509E",
+    "#080f1a",
+    "#0566ff",
+    "#9a6b00",
+    "#0566ff",
     "#7C3AED",
     "#DB6BA2",
-    "#5F74B8",
-    "#8F8A79",
-    "#2A459C",
-    "#A61B29",
+    "#4d8dff",
+    "#647491",
+    "#0566ff",
+    "#d92d20",
     "#0EA5A5",
     "#EAB308",
   ];
@@ -6787,8 +6827,8 @@ function drawCustomChart(type, labels, data, label) {
           data: data,
           backgroundColor: isPie
             ? labels.map((_, i) => palette[i % palette.length])
-            : "#31509E",
-          borderColor: isPie ? "#fff" : "#101F4B",
+            : "#0566ff",
+          borderColor: isPie ? "#fff" : "#080f1a",
           borderWidth: isPie ? 2 : 0,
           fill: type === "line" ? false : undefined,
           tension: 0.3,
@@ -8105,7 +8145,7 @@ function renderSettings() {
   );
   const thresholds = settingsThresholdRows(cfg);
   v.innerHTML = `
-  <div class="dq" style="background:#EDF1FA;border-color:#CBD7F2;color:#2A3B6E;margin-top:16px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg><div><b>Admin only.</b> Changes here alter what each role sees and how the rule engine computes insights across every unit. Saving targets approves that exact version with your identity and timestamp in the version history and audit log. Missing targets remain unconfigured.</div></div>
+  <div class="dq" style="background:#ecf3ff;border-color:#dae8ff;color:#354869;margin-top:16px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg><div><b>Admin only.</b> Changes here alter what each role sees and how the rule engine computes insights across every unit. Saving targets approves that exact version with your identity and timestamp in the version history and audit log. Missing targets remain unconfigured.</div></div>
 
   <div class="sec-title"><h2>Access control</h2><div class="rule"></div></div>
   <div id="staff-directory" role="region" aria-label="Staff directory"><p role="status">Loading staff directory…</p></div>
@@ -9133,12 +9173,12 @@ let ADVISED_DETAIL = P.advised.detail;
 const ADV_ACCENT = {
   opip: "var(--red)",
   opp: "var(--amber2)",
-  pet: "#0E7C7B",
+  pet: "#0566ff",
   ct: "var(--amber2)",
   mri: "var(--amber2)",
   pharm: "var(--amber2)",
   lab: "var(--red)",
-  linac: "#0E7C7B",
+  linac: "#0566ff",
 };
 
 /* Constant top-5 medical-management diagnoses (unit-wide) — independent of the
@@ -9307,7 +9347,7 @@ function fillAdvDeptTable(id) {
             "</td><td>" +
             showPct(r[5]) +
             "</td>" +
-            '<td><span class="adv-bic" style="background:#EEF2FA;color:var(--navy3)">' +
+            '<td><span class="adv-bic" style="background:#ecf3ff;color:var(--navy3)">' +
             advBicText(r[6], bestUnit) +
             "</span></td></tr>" +
             (advDoctorExpanded[dept + "\u0000" + r[1]]
@@ -10281,7 +10321,7 @@ function complianceVisual(d) {
   const x = (v) => L + (plot * v) / 100;
   const barY = 34,
     barH = 30;
-  const GREENS = ["#3F8E70", "#57A184", "#72B69B", "#8FCAB3", "#AEDCC9"];
+  const GREENS = ["#08a742", "#57A184", "#72B69B", "#8FCAB3", "#AEDCC9"];
   let cursor = now,
     seg = "";
   rows.forEach(function (r, i) {
@@ -10462,7 +10502,7 @@ function complianceVisual(d) {
       (px(100) - px(0)) +
       '" height="' +
       h +
-      '" fill="#F1F0EA" rx="2"/>' +
+      '" fill="#f6f7f9" rx="2"/>' +
       '<rect x="' +
       px(0) +
       '" y="' +
@@ -10539,7 +10579,7 @@ function complianceVisual(d) {
     H2 +
     '" xmlns="http://www.w3.org/2000/svg" font-family="Aptos, Segoe UI, Arial, sans-serif">' +
     '<defs><pattern id="cvzHatch" width="5" height="5" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">' +
-    '<rect width="5" height="5" fill="#F1F0EA"/><line x1="0" y1="0" x2="0" y2="5" stroke="#D8DCE4" stroke-width="2"/></pattern></defs>' +
+    '<rect width="5" height="5" fill="#f6f7f9"/><line x1="0" y1="0" x2="0" y2="5" stroke="#D8DCE4" stroke-width="2"/></pattern></defs>' +
     '<text x="' +
     px(0) +
     '" y="9" font-size="9" fill="var(--slate2)">0%</text>' +
@@ -11864,6 +11904,7 @@ Object.assign(window, {
   toggleConvDepts,
   clearConvDepts,
   tickAllConvDepts,
+  octaLeadSourceRows: () => LEAD_SOURCE_SHOWN,
   applyConvDeptsPanel,
   pickConvView,
   saveConvView,

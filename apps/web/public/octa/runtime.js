@@ -3073,7 +3073,8 @@
         }).catch(fail);
       // KPI sheet K25: advised leads by source, with each source's share of advised.
       if (key === "leadsource") {
-        const rows = payload?.db?.conversion?.leadSource;
+        const rows =
+          window.octaLeadSourceRows?.() ?? payload?.db?.conversion?.leadSource;
         const d = modal("Lead source", "Advised leads in this window");
         if (!Array.isArray(rows) || !rows.length) {
           element("div", "Not available for this selection.", d, {
@@ -3378,7 +3379,11 @@
           : "All",
       });
       Object.entries(pageFilter).forEach(([key, value]) => q.set(key, value));
-      return (await request(api + "/section/" + view + "?" + q)).cards ?? null;
+      const res = await request(api + "/section/" + view + "?" + q);
+      // The Conversion page's Lead Source chart narrows with the same page filters as the tiles.
+      return res.cards
+        ? { ...res.cards, leadSource: res.patch?.db?.conversion?.leadSource ?? null }
+        : null;
     },
   };
   let staffRequest = 0;

@@ -12,8 +12,66 @@ import {
 // Stop short of the Lambda timeout so outcomes can still be persisted.
 const FINALIZE_MARGIN_MS = 5000;
 
-export function createScheduledEntry(env: NodeJS.ProcessEnv) {
+/**
+ * CloudFormation's after-deploy call (Custom::OctaWarmAfterDeploy in own-uat-stack.ts). It is
+ * answered at once, so a slow or failed warm-up never holds the stack, then a new release's
+ * figures are read into the cache: the first page load after a deploy is never a cold one.
+ */
+type DeployEvent = {
+  RequestType: "Create" | "Update" | "Delete";
+  ResponseURL: string;
+  StackId: string;
+  RequestId: string;
+  LogicalResourceId: string;
+  ResourceType: string;
+};
+export const isDeployEvent = (event: unknown): event is DeployEvent => {
+  const e = event as Partial<DeployEvent> | null;
+  if (!e || e.ResourceType !== "Custom::OctaWarmAfterDeploy") return false;
+  if (!["Create", "Update", "Delete"].includes(String(e.RequestType)))
+    return false;
+  try {
+    const url = new URL(String(e.ResponseURL));
+    return (
+      url.protocol === "https:" &&
+      url.hostname.endsWith(".amazonaws.com") &&
+      [e.StackId, e.RequestId, e.LogicalResourceId].every(
+        (v) => typeof v === "string" && v.length > 0,
+      )
+    );
+  } catch {
+    return false;
+  }
+};
+async function answerDeploy(
+  event: DeployEvent,
+  send: typeof fetch,
+): Promise<void> {
+  const body = JSON.stringify({
+    Status: "SUCCESS",
+    PhysicalResourceId: "octa-warm-after-deploy",
+    StackId: event.StackId,
+    RequestId: event.RequestId,
+    LogicalResourceId: event.LogicalResourceId,
+    Data: {},
+  });
+  await send(event.ResponseURL, {
+    method: "PUT",
+    headers: { "content-type": "", "content-length": String(body.length) },
+    body,
+  });
+}
+
+export function createScheduledEntry(
+  env: NodeJS.ProcessEnv,
+  send: typeof fetch = fetch,
+) {
   return async (event: unknown, context?: LambdaClock) => {
+    if (isDeployEvent(event)) {
+      await answerDeploy(event, send);
+      if (event.RequestType === "Delete") return { job: "deploy", warmed: false };
+      event = { octaScheduled: true, job: "warm" };
+    }
     if (!isScheduledEvent(event))
       throw new Error("Not a scheduled event: refused");
     if (!env.ASTER_GOVERNANCE_CONFIG_TABLE_NAME)

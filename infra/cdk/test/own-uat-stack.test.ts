@@ -128,6 +128,14 @@ describe("own UAT stack", () => {
     });
   });
 
+  it("warms the figure cache once per release, right after it deploys", () => {
+    const t = synth();
+    t.hasResourceProperties("Custom::OctaWarmAfterDeploy", {
+      ServiceToken: { "Fn::GetAtt": [Match.stringLikeRegexp("^WarmFunction"), "Arn"] },
+      Release: "a".repeat(64),
+    });
+  });
+
   it("refuses bad inputs", () => {
     expect(() => synth({ ...base, suffix: "" })).toThrow();
     expect(() => synth({ ...base, suffix: "Ayush" })).toThrow();

@@ -1,6 +1,7 @@
 import {
   BootstraplessSynthesizer,
   CfnOutput,
+  CfnResource,
   Duration,
   RemovalPolicy,
   Stack,
@@ -318,6 +319,18 @@ export class OwnUatStack extends Stack {
         }),
       ],
     });
+
+    // ---- First load after every deploy: CloudFormation calls the warm Lambda once per release
+    // (a new artifactSha256 is an Update). The Lambda answers CloudFormation before it warms, so
+    // the stack never waits on the warm-up; the API's first page then reads a filled cache.
+    const warmAfterDeploy = new CfnResource(this, "WarmAfterDeploy", {
+      type: "Custom::OctaWarmAfterDeploy",
+      properties: {
+        ServiceToken: warmFn.functionArn,
+        Release: i.artifactSha256,
+      },
+    });
+    warmAfterDeploy.node.addDependency(apiFn);
 
     new CfnOutput(this, "SiteUrl", { value: appUrl });
     new CfnOutput(this, "AdmissionStoreArn", {

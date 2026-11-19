@@ -28,6 +28,9 @@ import {
   lastListLeadsSlot,
   LIST_LEADS_PROCEDURE_SQL,
   LIST_LEADS_REFRESH_SQL,
+  CONSULT_FEE_EXISTS_SQL,
+  CONSULT_FEE_PROCEDURE_SQL,
+  CONSULT_FEE_REFRESH_SQL,
   LIST_LEADS_SQL,
 } from "./lead-source.js";
 import { SLM_OWN_PAGES } from "./projection.js";
@@ -390,11 +393,52 @@ export async function refreshListLeads(
           ms: Date.now() - started,
         }),
       );
+    // Only where the lists' copy is in use: without it, lists read live and the fees wait.
+    if (outcome !== "absent") await refreshConsultFee(outcome === "refreshed");
     return outcome;
   } catch (error) {
     console.error(
       JSON.stringify({
         event: "octa_list_leads_refresh_failed",
+        message: String((error as Error)?.message ?? error).slice(0, 200),
+      }),
+    );
+    return "failed";
+  }
+}
+
+/**
+ * K06's stored fees, rebuilt with each lists rebuild, or whenever the table is missing. Its own
+ * connection and budget: the rebuild reads six months of billing (about a minute). A failure is
+ * logged and leaves the last copy in place; it never fails the lists' rebuild.
+ */
+export async function refreshConsultFee(
+  listsRebuilt: boolean,
+): Promise<"refreshed" | "fresh" | "absent" | "failed"> {
+  const started = Date.now();
+  try {
+    const outcome = await warmSource.connect(
+      async (query) => {
+        if (!(await query(CONSULT_FEE_PROCEDURE_SQL, []))[0]) return "absent";
+        if (!listsRebuilt && (await query(CONSULT_FEE_EXISTS_SQL, []))[0])
+          return "fresh";
+        await query(CONSULT_FEE_REFRESH_SQL, []);
+        return "refreshed";
+      },
+      { budgetMs: TASK_BUDGET_MS, statementMs: TASK_BUDGET_MS - 5_000 },
+    );
+    if (outcome === "refreshed")
+      console.log(
+        JSON.stringify({
+          event: "octa_consult_fee_refreshed",
+          ms: Date.now() - started,
+        }),
+      );
+    return outcome;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "octa_consult_fee_refresh_failed",
         message: String((error as Error)?.message ?? error).slice(0, 200),
       }),
     );
@@ -534,18 +578,42 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
       continue;
     }
     const tally: Tally = newTally();
+    let failure: string | null = null;
     try {
       await warmSource.connect(
         async (query) => {
-          await run(readThrough(store, stamp, query, tally));
+          const noted: AggregateSource = async (sql, values) => {
+            try {
+              return await query(sql, values);
+            } catch (error) {
+              failure = String((error as Error)?.message ?? error).slice(0, 160);
+              throw error;
+            }
+          };
+          await run(readThrough(store, stamp, noted, tally));
           // A data-quality log line once a run, not once per unit.
           if (index === 0) await logDocConflicts(query, task.filter);
         },
         { budgetMs: TASK_BUDGET_MS, statementMs: STATEMENT_MS },
       );
-    } catch {
+    } catch (error) {
       tally.failures++;
+      failure = String((error as Error)?.message ?? error).slice(0, 160);
     }
+    if (tally.failures)
+      // Which read failed, so a run that stops "busy" can be traced (no patient data: a plan entry).
+      console.error(
+        JSON.stringify({
+          event: "octa_warm_task_failed",
+          section: task.section ?? null,
+          part: task.metrics?.part ?? null,
+          units: task.filter.unitKeys,
+          from: task.filter.from,
+          to: task.filter.to,
+          base: task.filter.base,
+          message: failure,
+        }),
+      );
     result.statements.read += tally.reads;
     result.statements.reused += tally.hits;
     result.statements.failed += tally.failures;
