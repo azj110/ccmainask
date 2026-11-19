@@ -131,7 +131,9 @@ export const SERVICES: readonly (readonly [string, string, string])[] = [
   [
     "pharmacy",
     "pharmacy",
-    `"department name" IN ('OP PHARMACY-CH','OP PHARMACY-CHOPC')`,
+    // Every unit's outpatient pharmacy: OP PHARMACY-CH/-BJO/-COO/-BBO/-MSO, "OP pharmacy (Indore)",
+    // "OP PHARMACY (Malakpet)" and the like (care.master, Oct-Nov 2026). Not IP, OT, Cath Lab or ER.
+    `UPPER(TRIM("department name")) LIKE 'OP PHARMACY%'`,
   ],
   ["lab", "lab", `"department name"='LABORATORY'`],
 ];

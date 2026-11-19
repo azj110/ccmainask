@@ -1743,22 +1743,29 @@ export function createMetricsLoader(source: AggregateSource) {
                 : name === "pharmacy" || name === "lab"
                   ? number(service, `${name}_visits`)
                   : facts.conversionBilled;
+            // Owner decision 2026-11-19: billing that covers only part of the window (lands a day or
+            // two behind, or starts inside it) keeps the rate, with the gap named; only a window the
+            // feed doesn't reach at all, or a service the unit never billed, leaves it blank.
+            const partialBilling =
+              !!billingWhy && /does not cover all the selected dates/.test(billingWhy);
             const noBilling =
-              billingWhy ??
+              (partialBilling ? null : billingWhy) ??
               serviceGap(billing?.rows ?? [], name, {
                 from: filter.from,
                 to: filter.to,
               });
+            const counted = rate(n, d);
             const result =
               (number(service, "master_source_rows") ?? 0) <= 0
                 ? unavailable(
                     "No billing feed rows in selected period",
                     "no-source",
                   )
-                : // Rates over days the feed has not reached would read as low, not as missing.
-                  noBilling
+                : noBilling
                   ? unavailable(noBilling, "no-source")
-                  : rate(n, d);
+                  : partialBilling && counted.status === "available"
+                    ? { ...counted, note: billingWhy! }
+                    : counted;
             set(ids, result);
             if (name === "lab") {
               facts.labPct =

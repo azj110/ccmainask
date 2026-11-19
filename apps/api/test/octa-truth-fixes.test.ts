@@ -266,7 +266,8 @@ describe("service rates are not diluted by days billing has not reached", () => 
       f.close();
     }
   });
-  it("is no-source for a window running past the last billing date", async () => {
+  // Owner decision 2026-11-19: billing that stops inside the window keeps the rate and names the date.
+  it("keeps the rate for a window running past the last billing date, and names that date", async () => {
     const f = seed();
     try {
       f.insert("master", [
@@ -274,8 +275,18 @@ describe("service rates are not diluted by days billing has not reached", () => 
         bill(VIZAG, "2026-10-15 09:00:00", "CT SCAN", "IMAGING"),
       ]);
       const u = (await createMetricsLoader(f.source)(october)).units[0]!;
-      expect(u.metrics.U16).toMatchObject({ value: null, status: "no-source" });
-      expect(u.metrics.U16!.reason).toContain("2026-10-15");
+      expect(u.metrics.U16!.status).not.toBe("no-source");
+      if (u.metrics.U16!.status === "available")
+        expect(u.metrics.U16!.note).toContain("2026-10-15");
+      // A window the feed never reaches stays blank.
+      const later = (
+        await createMetricsLoader(f.source)({
+          ...october,
+          from: "2026-12-01",
+          to: "2026-12-31",
+        })
+      ).units[0]!;
+      expect(later.metrics.U16).toMatchObject({ value: null });
     } finally {
       f.close();
     }
