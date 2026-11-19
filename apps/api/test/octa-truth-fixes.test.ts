@@ -537,6 +537,44 @@ describe("the later reads", () => {
         expect(db.slm.monthly.advIP).toEqual(["advIP"]);
       },
     );
+    it("a history read carries the Admission Volume card's previous period and trend, never blanks", () => {
+      const payload = fake("op") as unknown as {
+        units: Record<string, Record<string, unknown>>;
+      };
+      payload.units.Hitech!.admissionVolume = {
+        currentValue: 120,
+        previousValue: 98,
+        comparisonLabel: "2026-10-01 – 2026-10-19",
+        series: [null, 90, 110],
+      };
+      payload.units.Nampally = {
+        ...payload.units.Hitech,
+        admissionVolume: {
+          currentValue: 40,
+          previousValue: null,
+          comparisonLabel: null,
+          series: [null, null],
+        },
+      };
+      const late = latePatch(
+        payload as unknown as Parameters<typeof latePatch>[0],
+        { detail: "history", part: "leads" },
+        "op",
+      );
+      const row = (name: string) =>
+        late.scorecards.find((x) => x.name === name)!.patch as {
+          admissionVolume?: Record<string, unknown>;
+        };
+      expect(row("Hitech").admissionVolume).toEqual({
+        previousValue: 98,
+        comparisonLabel: "2026-10-01 – 2026-10-19",
+        series: [null, 90, 110],
+      });
+      // Nothing filled: nothing sent, so the card keeps what it has.
+      expect(row("Nampally").admissionVolume).toEqual({});
+      expect(JSON.stringify(late.scorecards)).not.toContain("currentValue");
+    });
+
     it("each Month-on-month row comes from the read that fills it", () => {
       expect(mom("leads")).toEqual({
         Admission: { 0: ["capture"], 1: ["conv"] },

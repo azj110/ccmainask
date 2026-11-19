@@ -56,6 +56,7 @@ type Scorecard = {
   kpiSeries?: Record<string, unknown>;
   matrix?: Record<string, unknown>;
   momRows?: Record<string, [string, unknown[] | null, string][]>;
+  admissionVolume?: Record<string, unknown>;
 };
 /** Series by Command MoM service and row position: a row belongs to the read that fills it. */
 type MomCells = Record<string, Record<number, unknown[]>>;
@@ -173,9 +174,26 @@ export function latePatch(
             cards.map((key) => MATRIX_KEY[key]!),
           ),
         }
-      : card.kpiSeries
-        ? { kpiSeries: someKeys(card.kpiSeries, cards) }
-        : {};
+      : {
+          ...(card.kpiSeries
+            ? { kpiSeries: someKeys(card.kpiSeries, cards) }
+            : {}),
+          // The Admission Volume card's previous period and trend come with the history reads, as
+          // the other cards' do. Only filled fields travel, so a read without them never blanks it.
+          ...(card.admissionVolume
+            ? {
+                admissionVolume: Object.fromEntries(
+                  HISTORY_FIELDS.flatMap((field) => {
+                    const v = card.admissionVolume![field];
+                    const filled = Array.isArray(v)
+                      ? v.some((x) => x !== null)
+                      : v !== null && v !== undefined;
+                    return filled ? [[field, v]] : [];
+                  }),
+                ),
+              }
+            : {}),
+        };
   const scorecards: LateResult["scorecards"] = (
     [
       ["units", payload.units],
