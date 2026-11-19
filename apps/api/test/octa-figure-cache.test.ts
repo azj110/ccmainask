@@ -1150,10 +1150,11 @@ describe("the warmer", () => {
       "service",
       "leads",
       "headline",
-      "mom",
       ...SECTION_PAGES,
     ])
       expect(parts.has(part as never)).toBe(true);
+    // The Reports section reads the month-on-month grid, so no engine "mom" read is warmed.
+    expect(parts.has("mom" as never)).toBe(false);
     // Current month first.
     expect(plan[0]!.filter.from).toBe("2026-11-01");
     expect(plan[0]!.filter.unitKeys).toEqual(ALL);
@@ -1183,7 +1184,6 @@ describe("the warmer", () => {
           `payload?detail=service&${query}&base=${base}&${thisMonth}`,
           `payload?detail=history&part=leads&${query}&base=${base}&${thisMonth}`,
           `payload?detail=history&part=service&${query}&base=${base}&${thisMonth}`,
-          `payload?detail=history&part=mom&${query}&base=${base}&${thisMonth}`,
           ...(base === "op"
             ? [
                 `payload?detail=history&part=headline&${query}&base=${base}&${thisMonth}`,
@@ -1404,7 +1404,8 @@ describe("the warmer", () => {
     const real = h.query;
     h.query = async (sql) => {
       if (sql === CONSULT_FEE_REFRESH_SQL) throw new Error("Synthetic failure");
-      return sql === LIST_LEADS_PROCEDURE_SQL || sql === CONSULT_FEE_PROCEDURE_SQL
+      return sql === LIST_LEADS_PROCEDURE_SQL ||
+        sql === CONSULT_FEE_PROCEDURE_SQL
         ? [{ present: 1 }]
         : [];
     };
@@ -1535,7 +1536,12 @@ describe("page filters on a section", () => {
     const pipeline = await get(`section/pipeline?${q}&slm=S`);
     expect(pipeline.body.cards).toMatchObject({ leads: 6, valueL: 3.5 });
     const none = await get(`section/pipeline?${q}&slm=Nobody`);
-    expect(none.body.cards).toMatchObject({ leads: 0, valueL: null });
+    // No open lead is a real ₹0 (K16), and nothing left out for want of an ARPD.
+    expect(none.body.cards).toMatchObject({
+      leads: 0,
+      valueL: 0,
+      valueUnpriced: 0,
+    });
     const slm = await get(`section/slm?${q}&slm=S`);
     expect(slm.body.cards).toMatchObject({
       captured: 9,
@@ -1864,7 +1870,11 @@ describe("list summaries through the figure cache", () => {
     // Warm entries answer without the source.
     warehouse.statements = [];
     const second = await summary();
-    expect(warehouse.statements.filter((s) => !/pg_class|MAX\(refreshed_at\)|FEED|doc/i.test(s.sql)).length).toBe(0);
+    expect(
+      warehouse.statements.filter(
+        (s) => !/pg_class|MAX\(refreshed_at\)|FEED|doc/i.test(s.sql),
+      ).length,
+    ).toBe(0);
     expect((second as { summary?: unknown }).summary).toEqual(
       (first as { summary?: unknown }).summary,
     );
@@ -1886,7 +1896,9 @@ describe("list summaries through the figure cache", () => {
       "2026-11-08",
     ]);
     // Next month: the new month's first day.
-    expect(replayHotList(entry, Date.parse("2026-12-03T06:00:00Z")).filter.from).toBe("2026-12-01");
+    expect(
+      replayHotList(entry, Date.parse("2026-12-03T06:00:00Z")).filter.from,
+    ).toBe("2026-12-01");
     // A window of the last 7 days keeps its length.
     const week = hotListOf(
       "lost",
@@ -1916,11 +1928,18 @@ describe("list summaries through the figure cache", () => {
     expect(hot.map((h) => (h.request as { kind: string }).kind)).toEqual([
       "capNotBilled",
     ]);
-    expect(JSON.stringify(hot)).not.toMatch(/uhid|patient_?name|registration|mobile/i);
+    expect(JSON.stringify(hot)).not.toMatch(
+      /uhid|patient_?name|registration|mobile/i,
+    );
     const plan = warmPlan(new Date("2026-11-07T12:00:00Z"), [], [], hot);
     const at = plan.findIndex((t) => t.list);
     expect(at).toBeGreaterThan(0);
-    expect(plan[at]!.list).toEqual({ kind: "capNotBilled", patientDetail: false });
-    expect(plan.slice(0, at).every((t) => t.filter.from === "2026-11-01")).toBe(true);
+    expect(plan[at]!.list).toEqual({
+      kind: "capNotBilled",
+      patientDetail: false,
+    });
+    expect(plan.slice(0, at).every((t) => t.filter.from === "2026-11-01")).toBe(
+      true,
+    );
   });
 });

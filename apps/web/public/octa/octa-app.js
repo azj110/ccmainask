@@ -4148,16 +4148,37 @@ function fillConversionTable() {
           spill,
         ] = d;
         const deptOpen = !!CONV_OPEN.depts[dept];
-        let html = `<tr><td><button class="expand-btn" onclick="toggleConvDept('${octaText(octaArg(dept))}')" aria-label="Expand department doctors">${deptOpen ? "−" : "+"}</button>${octaText(dept)}</td>${td(b)}${td(adm)}${opip == null ? "<td>—</td>" : tp(opip)}${tl(rev)}${td(cap)}<td>${comp == null ? "—" : octaPctText(comp)}</td>${td(advN)}${advP == null ? "<td>—</td>" : tp(advP)}${td(admAdv)}${conv == null ? "<td>—</td>" : tp(conv)}${td(lost)}${lostP == null ? "<td>—</td>" : tp(lostP)}${td(pipe)}${pipeP == null ? "<td>—</td>" : tp(pipeP)}${tl(pv)}${td(spill)}</tr>`;
+        let html = `<tr><td><button class="expand-btn" onclick="toggleConvDept('${octaText(octaArg(dept))}')" aria-label="Expand department doctors">${deptOpen ? "−" : "+"}</button>${octaText(dept)}</td>${td(b)}${td(adm)}${opip == null ? "<td>—</td>" : tp(opip)}${tl(rev)}${td(cap)}<td>${comp == null ? "—" : octaPctText(comp)}</td>${td(advN)}${advP == null ? "<td>—</td>" : tp(advP)}${td(admAdv)}${conv == null ? "<td>—</td>" : tp(conv)}${td(lost)}${lostP == null ? "<td>—</td>" : tp(lostP)}${td(pipe)}${pipeP == null ? "<td>—</td>" : tp(pipeP)}${pv == null && pipe > 0 ? "<td>No ARPD</td>" : tl(pv)}${td(spill)}</tr>`;
         if (deptOpen) html += conversionDoctorRows(dept);
         return html;
       })
       .join("") +
     (cv.filtered
       ? ""
-      : `<tr class="total-row"><td>Total</td><td>${fmtIN(cv.cards.billed)}</td><td>${fmtIN(cv.cards.hisAdm)}</td><td>${octaPctText(cv.cards.opip)}</td><td>${fmtIN(cv.cards.revenue)}</td><td>${fmtIN(cv.cards.captured)}</td><td>${octaPctText(cv.cards.capPct)}</td><td>${fmtIN(cv.cards.advised)}</td><td>${octaPctText(cv.cards.advPct)}</td><td>${fmtIN(cv.cards.admitted)}</td><td>${octaPctText(cv.cards.convPct)}</td><td>${fmtIN(cv.leadLost.vol)}</td><td>${octaPctText(cv.leadLost.pct)}</td><td>${fmtIN(cv.cards.pipeline)}</td><td>—</td><td>—</td><td>${fmtIN(cv.spillover)}</td></tr>`);
+      : `<tr class="total-row"><td>Total</td><td>${fmtIN(cv.cards.billed)}</td><td>${fmtIN(cv.cards.hisAdm)}</td><td>${octaPctText(cv.cards.opip)}</td><td>${fmtIN(cv.cards.revenue)}</td><td>${fmtIN(cv.cards.captured)}</td><td>${octaPctText(cv.cards.capPct)}</td><td>${fmtIN(cv.cards.advised)}</td><td>${octaPctText(cv.cards.advPct)}</td><td>${fmtIN(cv.cards.admitted)}</td><td>${octaPctText(cv.cards.convPct)}</td><td>${fmtIN(cv.leadLost.vol)}</td><td>${octaPctText(cv.leadLost.pct)}</td><td>${fmtIN(cv.cards.pipeline)}</td><td>—</td>${convValueTotal(cv.pipelineValue)}<td>${fmtIN(cv.spillover)}</td></tr>`);
   applyConvColClasses();
   applyConvColVisibility();
+}
+/* K16 total: the priced leads' value, and which open leads it leaves out for want of an ARPD. */
+function convValueTotal(v) {
+  if (!v) return "<td>—</td>";
+  const text =
+    v.valueL == null
+      ? "No ARPD"
+      : Number(v.valueL).toLocaleString("en-IN", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+  return (
+    "<td>" +
+    text +
+    (v.note
+      ? ' <span class="info" tabindex="0" data-tip="' +
+        octaText(v.note) +
+        '">i</span>'
+      : "") +
+    "</td>"
+  );
 }
 /* Owner decision 2026-11-19: no separate card for leads open 90 days or more. Kept as a function so
    every page that placed it renders nothing in its place. */
@@ -4393,7 +4414,7 @@ function renderPipeline() {
   <div class="grid g-kpi" style="margin-top:16px">
     ${olderOpenCard(p.olderOpen)}
     <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Source-open advised leads aged 0–89 days. Snapshot as of today. On day 91 a lead counts as Lost, reason Aged out.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
-    <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub"> view UHID detail →</div></div>
+    <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub">${p.valueNote && !p.filtered ? octaText(p.valueNote) + " · " : ""} view UHID detail →</div></div>
     <div class="ucard amber"><div class="u-lbl">Average Lead Age</div><div class="u-val">${fmtIN(p.avgAge, "<small> days</small>")}</div><div class="u-sub">volume-weighted</div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Stale leads (≥14 days)',title:'Stale leads — UHID detail',sub:'Lead age 14 days or more',ageSubset:'stale',total:${Number.isFinite(p.stale.count) ? p.stale.count : "null"}})"><div class="u-lbl">Stale share (≥14 d)</div><div class="u-val">${fmtIN(p.stale.pct, "<small>%</small>")}</div><div class="u-sub"><span>${fmtIN(p.stale.count)} leads</span> · view UHID detail →</div></div>
     <div class="ucard red clickable" onclick="openPipeDetail({label:'Estimate coverage',title:'Estimate coverage — UHID detail',sub:'Every open lead, with and without an estimate; see Estimate amount',total:${Number.isFinite(p.vol) ? p.vol : "null"}})"><div class="u-lbl">Estimate coverage</div><div class="u-val">${pct(p.estimate.yes, p.vol, "<small>%</small>")}</div><div class="u-sub">${fmtIN(p.estimate.yes)} of ${fmtIN(p.vol)} with estimates · view detail →</div></div>
@@ -4482,12 +4503,12 @@ function fillPipelineSlm() {
         const agePill = octaMarkup(
           `<span class="pill neutral">${octaText(fmtIN(age, " d"))}</span>`,
         );
-        return `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${octaDoctorLink(r[2])}</td><td>${fmtIN(r[3])}</td><td>${fmtIN(r[4], "%")}</td><td>${octaFixed(r[5], 2)}</td><td>${r[6] == null ? "Not available" : octaFixed(r[6], 2) + "%"}</td><td>${agePill}</td></tr>`;
+        return `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${octaDoctorLink(r[2])}</td><td>${fmtIN(r[3])}</td><td>${fmtIN(r[4], "%")}</td><td>${r[5] == null && r[3] > 0 ? "No ARPD" : octaFixed(r[5], 2)}</td><td>${r[5] == null && r[3] > 0 ? "No ARPD" : r[6] == null ? "Not available" : octaFixed(r[6], 2) + "%"}</td><td>${agePill}</td></tr>`;
       })
       .join("") +
     (state.slm || p.filtered
       ? ""
-      : `<tr class="total-row"><td colspan="3">Total (all rows)</td><td>${fmtIN(p.slmTotal.vol)}</td><td>${pct(p.slmTotal.vol, p.slmTotal.vol, "%")}</td><td>${fmtIN(p.slmTotal.valLacs)}</td><td>${pct(p.slmTotal.valLacs, p.slmTotal.valLacs, "%")}</td><td>${fmtIN(p.slmTotal.avgAge, " d")}</td></tr>`);
+      : `<tr class="total-row"><td colspan="3">Total (all rows)</td><td>${fmtIN(p.slmTotal.vol)}</td><td>${pct(p.slmTotal.vol, p.slmTotal.vol, "%")}</td><td>${fmtIN(p.slmTotal.valLacs)}${p.valueNote ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '">i</span>' : ""}</td><td>${pct(p.slmTotal.valLacs, p.slmTotal.valLacs, "%")}</td><td>${fmtIN(p.slmTotal.avgAge, " d")}</td></tr>`);
 }
 
 /* ---------------- SLM CONVERSION ANALYSIS (mirrors source layout) ---------------- */
@@ -6867,6 +6888,8 @@ async function drillUnit(name) {
 /* MOM Detailed Report — replicated from the uploaded Conversions (Wayforward) tracker, Apr26-Jul26(1-4) window */
 let MOM_HEADERS = P.reports.momHeaders;
 let MOM_DATA = P.reports.momData;
+/* Why a column is blank, by column position (sections.ts momGrid): shown on its header. */
+let MOM_NOTES = P.reports.momNotes || {};
 
 let REPORT_DATA = P.reports.flash;
 
@@ -6918,12 +6941,12 @@ function renderReports() {
     </div>
   </div>
   <div class="tbl-wrap"><table id="tbl-report"><thead><tr>
-    <th>Department</th><th>Doctor</th><th>OPD Billed</th><th>Adm Advised</th><th>Adm from Advised</th><th>Pipeline (as on today)</th><th>Pipeline Value ₹L (as on today)</th><th>Conv% Adv (MTD)</th><th>Conv% Adv (LMTD)</th><th>OP→IP% MTD</th><th>OP→IP% LMTD</th><th>MoM Var</th><th>Lost</th><th>Lost%</th>
+    <th>Department</th><th>Doctor</th><th>OPD Billed</th><th>Adm Advised</th><th>Adm from Advised</th><th>Pipeline (as on today)</th><th>Pipeline Value ₹L (as on today)${P.reports.flashValueNote ? ' <span class="info" tabindex="0" data-tip="' + octaText(P.reports.flashValueNote) + '">i</span>' : ""}</th><th>Conv% Adv (MTD)</th><th>Conv% Adv (LMTD)</th><th>OP→IP% MTD</th><th>OP→IP% LMTD</th><th>MoM Var</th><th>Lost</th><th>Lost%</th>
   </tr></thead><tbody></tbody></table></div>
 
   <div class="sec-title" style="margin-top:26px"><h2>MOM Detailed Report</h2><div class="rule"></div><span class="note">month-on-month advised→admitted by doctor · selected reporting window</span></div>
   <div class="tbl-actionbar"><button class="mx-action lg" onclick="exportMomXLS()">⬇ Download Excel</button><span class="note" style="margin-left:12px">${MOM_DATA.length} rows · all columns from source tracker</span></div>
-  <div class="tbl-wrap" style="overflow:auto;max-height:680px;border-radius:12px;padding:0"><table id="tbl-mom" class="mom-tbl"><thead><tr>${MOM_HEADERS.map((h, i) => "<th" + (i < 2 ? ' class="mom-sticky"' : "") + ">" + h + "</th>").join("")}</tr></thead><tbody>${momRowsHTML()}</tbody></table></div>`;
+  <div class="tbl-wrap" style="overflow:auto;max-height:680px;border-radius:12px;padding:0"><table id="tbl-mom" class="mom-tbl"><thead><tr>${MOM_HEADERS.map((h, i) => "<th" + (i < 2 ? ' class="mom-sticky"' : "") + ">" + h + (MOM_NOTES[i] ? ' <span class="info" tabindex="0" data-tip="' + octaText(MOM_NOTES[i]) + '">i</span>' : "") + "</th>").join("")}</tr></thead><tbody>${momRowsHTML()}</tbody></table></div>`;
   const rd = document.getElementById("rep-dept");
   [...new Set(REPORT_DATA.map((r) => r[0]))].sort().forEach((x) => {
     const o = document.createElement("option");
@@ -7043,18 +7066,19 @@ function fillReport() {
         adv: add(a.adv, r[3]),
         adm: add(a.adm, r[4]),
         pipe: add(a.pipe, r[5]),
-        pv: add(a.pv, r[6]),
+        // Priced leads only (K16): a doctor with no ARPD adds nothing, and says so on his row.
+        pv: r[6] == null ? a.pv : (a.pv ?? 0) + r[6],
         lost: add(a.lost, r[12]),
       }),
-      { b: 0, adv: 0, adm: 0, pipe: 0, pv: 0, lost: 0 },
+      { b: 0, adv: 0, adm: 0, pipe: 0, pv: null, lost: 0 },
     );
     const cell = (i, text, doctor) =>
       flashOpens(i, doctor)
         ? `<td style="cursor:pointer" onclick="flashCell(${i},'${octaText(octaArg(dept))}'${doctor ? `,'${octaText(octaArg(doctor))}'` : ""})">${text}</td>`
         : `<td>${text}</td>`;
-    html += `<tr class="total-row"><td>${octaText(dept)}</td><td>TOTAL</td>${cell(2, fmtIN(tot.b))}${cell(3, fmtIN(tot.adv))}${cell(4, fmtIN(tot.adm))}${cell(5, fmtIN(tot.pipe))}${cell(6, octaFixed(tot.pv, 2))}${cell(7, octaPercent(ratioPct(tot.adm, tot.adv), 1))}<td>—</td><td>—</td><td>—</td><td>—</td>${cell(12, fmtIN(tot.lost))}<td>—</td></tr>`;
+    html += `<tr class="total-row"><td>${octaText(dept)}</td><td>TOTAL</td>${cell(2, fmtIN(tot.b))}${cell(3, fmtIN(tot.adv))}${cell(4, fmtIN(tot.adm))}${cell(5, fmtIN(tot.pipe))}${cell(6, tot.pv == null && tot.pipe > 0 ? "No ARPD" : octaFixed(tot.pv ?? 0, 2))}${cell(7, octaPercent(ratioPct(tot.adm, tot.adv), 1))}<td>—</td><td>—</td><td>—</td><td>—</td>${cell(12, fmtIN(tot.lost))}<td>—</td></tr>`;
     drs.forEach((r) => {
-      html += `<tr><td></td><td>${octaDoctorLink(r[1])}</td>${cell(2, fmtIN(r[2]), r[1])}${cell(3, fmtIN(r[3]), r[1])}${cell(4, fmtIN(r[4]), r[1])}${cell(5, fmtIN(r[5]), r[1])}${cell(6, octaFixed(r[6], 2), r[1])}${cell(7, octaPercent(r[7], 1), r[1])}${cell(8, octaPercent(r[8], 1), r[1])}${cell(9, octaPercent(r[9], 1), r[1])}${cell(10, octaPercent(r[10], 1), r[1])}${cell(11, mom(r[11]), r[1])}${cell(12, fmtIN(r[12]), r[1])}${cell(13, octaPercent(r[13], 1), r[1])}</tr>`;
+      html += `<tr><td></td><td>${octaDoctorLink(r[1])}</td>${cell(2, fmtIN(r[2]), r[1])}${cell(3, fmtIN(r[3]), r[1])}${cell(4, fmtIN(r[4]), r[1])}${cell(5, fmtIN(r[5]), r[1])}${cell(6, r[6] == null && r[5] > 0 ? "No ARPD" : octaFixed(r[6], 2), r[1])}${cell(7, octaPercent(r[7], 1), r[1])}${cell(8, octaPercent(r[8], 1), r[1])}${cell(9, octaPercent(r[9], 1), r[1])}${cell(10, octaPercent(r[10], 1), r[1])}${cell(11, mom(r[11]), r[1])}${cell(12, fmtIN(r[12]), r[1])}${cell(13, octaPercent(r[13], 1), r[1])}</tr>`;
     });
   });
   tb.innerHTML = html;
@@ -7397,7 +7421,7 @@ function momRowsHTML() {
             (i < 2 ? ' class="mom-sticky"' : "") +
             (i >= 27 ? ' class="mom-remark"' : "") +
             ">" +
-            momFmt(v, i) +
+            (i === 22 && v == null && row[20] > 0 ? "No ARPD" : momFmt(v, i)) +
             "</td>",
         )
         .join("") +
@@ -10124,9 +10148,12 @@ function renderAdvised() {
           unit: s.unit,
           // The unit's own 13-month series, as Command Center shows it; the service row's own series
           // holds only the months its later read has reached.
-          series: (Array.isArray(live.series) && live.series.some((x) => x != null)
-            ? live.series
-            : null) || v.series || s.series,
+          series:
+            (Array.isArray(live.series) && live.series.some((x) => x != null)
+              ? live.series
+              : null) ||
+            v.series ||
+            s.series,
           goodDir: "up",
           target: live.target ?? null,
           targetApproved: live.targetApproved === true,
@@ -12063,6 +12090,7 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
 
   MOM_HEADERS = P.reports.momHeaders;
   MOM_DATA = P.reports.momData;
+  MOM_NOTES = P.reports.momNotes || {};
   REPORT_DATA = P.reports.flash;
   SETTINGS_STATE = P.settings;
   EXC_STATE = P.settings.exceptions;

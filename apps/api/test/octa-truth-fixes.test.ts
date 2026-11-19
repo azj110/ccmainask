@@ -645,7 +645,6 @@ describe("the later reads", () => {
       "leads",
       "headline",
       "service",
-      "mom",
     ]);
     // OP to IP is a trend on the Advised base too (owner: fill it when the cache makes it affordable).
     expect(parts("advised")).toEqual(parts("op"));

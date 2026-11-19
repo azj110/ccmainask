@@ -102,13 +102,59 @@ const matches = (row: Row, filter: CardFilter) =>
 /** No rows match: a real zero for counts, nothing to divide for rates. */
 const total = (rows: Row[], key: string): number | null =>
   rows.length ? sum(rows, key) : 0;
+/**
+ * KPI sheet K16, pipeline value = ARPD × open leads, totalled over the leads that have an ARPD (owner
+ * decision 2026-11-19): a department with no ARPD no longer blanks every total, its leads are left out
+ * and the gap is stated. No open leads is a real ₹0; open leads none of which is priced is no figure.
+ */
+export type PricedValue = {
+  valueL: number | null;
+  /** Open leads left out: their department has no ARPD (care.arpd or Settings). */
+  unpriced: number;
+  departments: string[];
+  note: string | null;
+};
+export function pricedValue(
+  rows: Row[],
+  keys: { leads: string; value: string; unpriced: string } = {
+    leads: "leads",
+    value: "value_l",
+    unpriced: "unpriced",
+  },
+): PricedValue {
+  const leads = rows.reduce((n, r) => n + (num(r, keys.leads) ?? 0), 0);
+  const values = rows
+    .map((r) => num(r, keys.value))
+    .filter((v): v is number => v !== null);
+  const gaps = rows.filter((r) => (num(r, keys.unpriced) ?? 0) > 0);
+  const unpriced = gaps.reduce((n, r) => n + num(r, keys.unpriced)!, 0);
+  const departments = [...new Set(gaps.map((r) => text(r, "department")))]
+    .filter((d) => d !== "(blank)")
+    .sort();
+  return {
+    valueL: values.length
+      ? values.reduce((a, b) => a + b, 0)
+      : leads
+        ? null
+        : 0,
+    unpriced,
+    departments,
+    note: unpricedNote(unpriced, departments),
+  };
+}
+export const unpricedNote = (unpriced: number, departments: string[]) =>
+  unpriced
+    ? `Excludes ${unpriced} open lead${unpriced === 1 ? "" : "s"} in ${departments.length === 1 ? "a department" : "departments"} with no ARPD${departments.length ? ` (${departments.join(", ")})` : ""}`
+    : null;
 const pipelineCards = (cube: Row[] | null, filter: CardFilter) => {
-  if (!cube) return { pipeline: null, pipelineValueL: null };
+  if (!cube)
+    return { pipeline: null, pipelineValueL: null, valueUnpriced: null };
   const rows = cube.filter((r) => matches(r, filter));
-  const values = rows.map((r) => num(r, "value_l")).filter((v) => v !== null);
+  const value = pricedValue(rows);
   return {
     pipeline: total(rows, "leads"),
-    pipelineValueL: values.length ? values.reduce((a, b) => a + b, 0) : null,
+    pipelineValueL: value.valueL,
+    valueUnpriced: value.unpriced,
   };
 };
 
@@ -433,7 +479,7 @@ function pipelineSql(filter: DataFilter, inputs?: SavedInputs) {
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) leads,SUM(ar.price)/1e5 value_l,AVG((current_date-l.cons_date::date)::float) avg_age,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN 1 ELSE 0 END) stale,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN ar.price END)/1e5 stale_value_l,AVG(CASE WHEN current_date-l.cons_date::date>=14 THEN (current_date-l.cons_date::date)::float END) stale_avg_age FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,AVG((current_date-l.cons_date::date)::float) avg_age,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN 1 ELSE 0 END) stale,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN ar.price END)/1e5 stale_value_l,AVG(CASE WHEN current_date-l.cons_date::date>=14 THEN (current_date-l.cons_date::date)::float END) stale_avg_age FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -452,7 +498,7 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 AND ar.price IS NULL THEN 1 ELSE 0 END) page_unpriced,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
   };
 }
 
@@ -477,6 +523,23 @@ function coordinatorSql(filter: DataFilter) {
   return {
     values,
     sql: `${ctes} SELECT INITCAP(CASE WHEN l."captured by"='dr' THEN 'sadhwini' WHEN ${emrCapture("l.")} THEN 'EMR' ELSE l."captured by" END) coordinator,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+
+/** Calendar months the Reports page's month-on-month grid shows, ending at the window's last day. */
+export const MOM_MONTHS = 9;
+/**
+ * The month-on-month grid's "<Mon> Adv-Adm" cells: per table department and doctor, the leads advised
+ * in each calendar month (by consult date) and those admitted from them, the same counts the Flash
+ * Report's Adm Advised and Adm from Advised read. The last month runs to the window's last day.
+ */
+function momSql(filter: DataFilter) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const t = bind(filter.to);
+  return {
+    values,
+    sql: `${ctes} SELECT TO_CHAR(DATE_TRUNC('month',l.cons_date::date),'YYYY-MM') ym,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN DATEADD(month,-${MOM_MONTHS - 1},DATE_TRUNC('month',${t}::date)) AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -990,6 +1053,154 @@ export type SectionOptions = {
     advisedToIp?: number | null;
   };
 };
+/** Why a month-on-month column is blank on every row: no source, or a rule that withholds it. */
+export const MOM_NO_SOURCE = {
+  wayforward:
+    "Not available: the tracker's way-forward cases are marked by hand outside OCTA, and no source field records them",
+  revenue:
+    "Admission revenue of the doctor's converted leads (the leads' admission revenue, ₹). Blank where none of them has revenue recorded: the source has left it empty on most leads since October 2026",
+  remarks:
+    "Open leads as on today by the challenge the SLM marked. Patient-level remarks are on the Pipeline page's lists",
+  pipelinePct:
+    "Open leads as on today ÷ the window's advised, as the SLM report reads it",
+};
+type OpenByDoctor = Map<
+  string,
+  {
+    leads: number;
+    value: number | null;
+    challenges: (readonly [string, number])[];
+  }
+>;
+/**
+ * The Reports page's month-on-month grid, in the v21 tracker's 28 column positions (octa-app.js momFmt
+ * formats by index; rates are fractions). Every figure is the Reports section's own read: the window's
+ * department and doctor matrix (billed, captured, advised, admitted, HIS admissions, lost, revenue),
+ * the open pipeline as on today, and the advised and admitted per calendar month (momSql).
+ */
+export function momGrid({
+  current,
+  months,
+  open,
+  to,
+  maskOpdVolume,
+  caseMix,
+  valueNote,
+}: {
+  current: Row[];
+  /** null: the monthly read failed, so the month cells are blank, never zero. */
+  months: Row[] | null;
+  open: OpenByDoctor;
+  to: string;
+  maskOpdVolume: boolean;
+  /** A case mix filter narrows the leads but not OPD billed, so no rate divides one by the other. */
+  caseMix: boolean;
+  valueNote: string | null;
+}) {
+  const keys = monthKeysFor(to).slice(-MOM_MONTHS);
+  const byMonth = new Map(
+    (months ?? []).map((r) => [`${text(r, "ym")}|${doctorKey(r)}`, r]),
+  );
+  const ratio = (n: number | null, d: number | null) =>
+    n === null || d === null || d === 0 ? null : n / d;
+  const momHeaders = [
+    "Department",
+    "Doctor",
+    ...keys.map((m) => m.label + " Adv-Adm"),
+    "Selected range Adv-Adm Converted",
+    "OPD Billed",
+    "OPD Captured",
+    "Compliance %",
+    "Advised from Captured",
+    "Advised %",
+    "Admitted from Advised",
+    "Admitted (HIS)",
+    "OP To IP Conv %",
+    "Pipeline",
+    "Pipeline %",
+    "Pipeline Value (Lacs)",
+    "Lost Leads",
+    "Lost %",
+    "Wayforward cases",
+    "Revenue",
+    "Pipeline Remarks",
+  ];
+  const momData = current.map((r) => {
+    const key = doctorKey(r);
+    const billed = maskOpdVolume ? null : num(r, "billed");
+    const captured = num(r, "captured");
+    const advised = num(r, "advised");
+    const admitted = num(r, "admitted");
+    const hisAdm = num(r, "his_adm");
+    const lost = num(r, "lost");
+    const pipe = open.get(key);
+    const pipeline = pipe?.leads ?? 0;
+    const known = num(r, "revenue_known") ?? 0;
+    const revenueL = num(r, "revenue_l");
+    return [
+      text(r, "department"),
+      text(r, "doctor"),
+      ...keys.map(({ key: ym }) => {
+        if (!months) return null;
+        // A doctor with no lead that month advised none: a read that succeeded says 0-0.
+        const m = byMonth.get(`${ym}|${key}`);
+        return `${m ? (num(m, "advised") ?? 0) : 0}-${m ? (num(m, "admitted") ?? 0) : 0}`;
+      }),
+      `${advised ?? 0}-${admitted ?? 0}`,
+      billed,
+      captured,
+      caseMix ? null : ratio(captured, billed),
+      advised,
+      ratio(advised, captured),
+      admitted,
+      hisAdm,
+      maskOpdVolume ? null : ratio(hisAdm, billed),
+      pipeline,
+      ratio(pipeline, advised),
+      pipe
+        ? pipe.value === null
+          ? null
+          : Math.round(pipe.value * 100) / 100
+        : 0,
+      lost,
+      ratio(lost, advised),
+      null,
+      // ₹, as momFmt prints it; nothing converted is ₹0, converted with no revenue recorded is blank.
+      admitted === 0
+        ? 0
+        : known && revenueL !== null
+          ? Math.round(revenueL * 1e5)
+          : null,
+      pipe && pipe.leads
+        ? pipe.challenges.map(([name, n]) => `${name}: ${n}`).join(" · ")
+        : null,
+    ];
+  });
+  const momNotes: Record<number, string> = {
+    21: MOM_NO_SOURCE.pipelinePct,
+    25: MOM_NO_SOURCE.wayforward,
+    26: MOM_NO_SOURCE.revenue,
+    27: MOM_NO_SOURCE.remarks,
+    22:
+      "ARPD × open leads as on today (KPI sheet K16)" +
+      (valueNote ? `. ${valueNote}` : ""),
+  };
+  if (!months)
+    keys.forEach((_, i) => {
+      momNotes[2 + i] = "Not available: the monthly read failed";
+    });
+  if (maskOpdVolume)
+    for (const i of [12, 14, 19])
+      momNotes[i] = "OPD volume is not shown for this selection";
+  else if (caseMix)
+    momNotes[14] =
+      "Not shown under a case mix filter: OPD billed has no case mix";
+  if (caseMix)
+    momNotes[18] = momNotes[19] =
+      "Not shown under a case mix filter: HIS admissions have no case mix";
+  return { momHeaders, momData, momNotes };
+}
+
 export function createSectionLoader(source: AggregateSource) {
   return async (
     section: SectionPage,
@@ -1043,7 +1254,7 @@ export function createSectionLoader(source: AggregateSource) {
         "pipelineChallenges",
       ],
       slm: ["slmReport", "slmCallCoverage", "slmConverted"],
-      reports: ["reportsFlash"],
+      reports: ["reportsFlash", "reportsMom"],
       command: ["focus", "diagCompliance", "pipelineCaseMix"],
     };
     if (section !== "compliance" && section !== "command") {
@@ -1405,15 +1616,13 @@ export function createSectionLoader(source: AggregateSource) {
         string,
         { leads: number; valueL: number | null }
       >();
-      for (const [dept, rows] of cube ? by(cube, "department") : []) {
-        const values = rows
-          .map((r) => num(r, "value_l"))
-          .filter((v) => v !== null);
+      for (const [dept, rows] of cube ? by(cube, "department") : [])
         pipelineByDept.set(dept, {
           leads: rows.reduce((n, r) => n + (num(r, "leads") ?? 0), 0),
-          valueL: values.length ? values.reduce((a, b) => a + b, 0) : null,
+          valueL: pricedValue(rows).valueL,
         });
-      }
+      // The Total row's value: every priced lead, the unpriced ones named (K16).
+      const pipelineValue = cube ? pricedValue(cube) : null;
       // Revenue (₹ lakhs) of a department's converted leads; none billed yet is no figure, not zero.
       const revenueOf = (rows: Row[], admitted: number | null) => {
         if (admitted === null) return null;
@@ -1452,6 +1661,10 @@ export function createSectionLoader(source: AggregateSource) {
           conversion: {
             ...(leadSource ? { leadSource } : {}),
             deptDoctors,
+            pipelineValue: pipelineValue && {
+              valueL: pipelineValue.valueL,
+              note: pipelineValue.note,
+            },
             // K18 for the whole selection: every spillover row, mapped to a department or not.
             spillover: spill ? (total(spill, "spillover") ?? 0) : null,
             // The static payload's ten columns, now with billed, HIS admissions and OP to IP filled.
@@ -1485,7 +1698,8 @@ export function createSectionLoader(source: AggregateSource) {
                 // As on today, as the Pipeline card: the department's open advised leads.
                 cube ? (open?.leads ?? 0) : null,
                 cube ? pct(open?.leads ?? 0, advised) : null,
-                cube ? (open?.valueL ?? null) : null,
+                // No open lead is ₹0; open leads with no ARPD at all are no figure ("No ARPD").
+                cube ? (open ? open.valueL : 0) : null,
                 // KPI sheet K18: last month's advice admitted this month (spilloverSql).
                 spillOf(name),
               ];
@@ -1721,7 +1935,8 @@ export function createSectionLoader(source: AggregateSource) {
         : null;
       if (rows) {
         const leads = sum(rows, "leads");
-        const value = sum(rows, "value_l");
+        // Shares of the priced total: a row with no ARPD keeps a blank value and share (K16).
+        const priced = pricedValue(rows);
         const yes = sum(rows, "estimate_yes");
         pipeline.slmRows = rows.map((r) => [
           text(r, "slm"),
@@ -1730,9 +1945,12 @@ export function createSectionLoader(source: AggregateSource) {
           num(r, "leads"),
           pct(num(r, "leads"), leads),
           num(r, "value_l"),
-          pct(num(r, "value_l"), value),
+          pct(num(r, "value_l"), priced.valueL),
           num(r, "avg_age"),
+          // Open leads in this row with no ARPD, for its "No ARPD" mark.
+          num(r, "unpriced"),
         ]);
+        pipeline.valueNote = priced.note;
         pipeline.estimate = {
           yes,
           no: leads === null || yes === null ? null : leads - yes,
@@ -1772,6 +1990,7 @@ export function createSectionLoader(source: AggregateSource) {
                   ...r,
                   leads: r.page_leads,
                   value_l: r.page_value_l,
+                  unpriced: r.page_unpriced,
                   age_days: r.page_age_days,
                   estimate_yes: r.page_estimate_yes,
                 },
@@ -1792,6 +2011,8 @@ export function createSectionLoader(source: AggregateSource) {
         cards = {
           leads,
           valueL: open.pipelineValueL,
+          // Open leads the value leaves out, their department having no ARPD.
+          valueUnpriced: open.valueUnpriced,
           avgAge: days === null || !leads ? null : round1(days / leads),
           stale,
           stalePct: pct(stale, leads),
@@ -1895,11 +2116,38 @@ export function createSectionLoader(source: AggregateSource) {
           // Today's open leads over the window's advised, as v21 shows it; the heading says as on today.
           pipePct: round1(pct(total(kept, "pipeline"), advised)),
           pipeVal: open.pipelineValueL,
+          pipeValUnpriced: open.valueUnpriced,
           // Owner decision 2026-11-09: the window's own open leads too, as the SLM PBIP counts them.
           pipeWindow: total(kept, "pipeline_window"),
         };
       }
       const slmTotal = (key: string) => sum(rows, key);
+      /*
+       * Prescription capture (%), as the SLM PBIP's SLM report reads it: the SLM's captured leads ÷ the
+       * OPD billed of the doctors those captures are on (each doctor's whole billed: a visit carries no
+       * SLM). Over 100% is real there: an SLM's doctor can have more captures than billed visits. No OPD
+       * volume under the COPC mask, and none under a case mix filter, which billed has no field for.
+       */
+      const billedRows =
+        maskOpdVolume || filter.casemix !== "All"
+          ? null
+          : await read(matrixSql(filter, filter.from, filter.to));
+      const billedOf = billedRows
+        ? new Map(billedRows.map((r) => [doctorKey(r), num(r, "billed")]))
+        : null;
+      const rxCap = (group: Row[]) => {
+        if (!billedOf) return null;
+        const doctors = new Set(
+          group.filter((r) => (num(r, "captured") ?? 0) > 0).map(doctorKey),
+        );
+        let billed = 0;
+        for (const key of doctors) {
+          const n = billedOf.get(key);
+          if (n === null) return null;
+          billed += n ?? 0;
+        }
+        return pct(sum(group, "captured"), billed);
+      };
       return finish({
         db: {
           slm: {
@@ -1913,7 +2161,7 @@ export function createSectionLoader(source: AggregateSource) {
               pct(sum(group, "lost"), sum(group, "advised")),
               sum(group, "pipeline"),
               pct(sum(group, "pipeline"), sum(group, "advised")),
-              null,
+              rxCap(group),
               sum(group, "pipeline_window"),
             ]),
             // The rows the page filters narrow and each SLM row expands to.
@@ -1938,7 +2186,7 @@ export function createSectionLoader(source: AggregateSource) {
               pipe: slmTotal("pipeline"),
               pipePct: pct(slmTotal("pipeline"), slmTotal("advised")),
               pipeWindow: slmTotal("pipeline_window"),
-              rxCap: null,
+              rxCap: rxCap(rows),
             },
             ...calls,
           },
@@ -1949,27 +2197,52 @@ export function createSectionLoader(source: AggregateSource) {
     const prior = await read(
       matrixSql(filter, previousMonth(filter.from), previousMonth(filter.to)),
     );
-    const open = await read(pipelineSql(filter, inputs));
+    // The open pipeline by doctor and challenge (as on today), priced per K16.
+    const open = await read(pipelineCubeSql(filter, inputs));
     if (!current || !prior || !open) return blocked(tables.reports, FAILED);
+    const months = await read(momSql(filter));
     const priorRows = new Map(prior.map((r) => [doctorKey(r), r]));
-    const openRows = new Map<string, { leads: number; value: number | null }>();
-    for (const r of open) {
-      const key = doctorKey(r);
-      const entry = openRows.get(key) ?? { leads: 0, value: 0 };
-      entry.leads += num(r, "leads") ?? 0;
-      entry.value =
-        entry.value === null || num(r, "value_l") === null
-          ? null
-          : entry.value + num(r, "value_l")!;
-      openRows.set(key, entry);
-    }
-    available.push("reportsFlash");
+    const openRows = new Map(
+      [
+        ...by(
+          open.map((r) => ({ ...r, doctor_key: doctorKey(r) })),
+          "doctor_key",
+        ),
+      ].map(([key, rows]) => [
+        key,
+        {
+          leads: rows.reduce((n, r) => n + (num(r, "leads") ?? 0), 0),
+          value: pricedValue(rows).valueL,
+          // The Pipeline page's challenge tags, most leads first; untagged leads say so.
+          challenges: [...by(rows, "challenge")]
+            .map(
+              ([name, group]) =>
+                [
+                  name === "(blank)" ? "No challenge marked" : name,
+                  group.reduce((n, r) => n + (num(r, "leads") ?? 0), 0),
+                ] as const,
+            )
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+        },
+      ]),
+    );
+    const openValue = pricedValue(open);
+    available.push("reportsFlash", "reportsMom");
     // KPI sheet K20 per doctor: HIS admissions ÷ OPD billed, for the window and for the same days of
     // the month before. No OPD volume may show under the COPC mask, so neither may a rate built on it.
     const opToIp = (row: Row | undefined) =>
       row && !maskOpdVolume
         ? pct(num(row, "his_adm"), num(row, "billed"))
         : null;
+    const mom = momGrid({
+      current,
+      months,
+      open: openRows,
+      to: filter.to,
+      maskOpdVolume,
+      caseMix: filter.casemix !== "All",
+      valueNote: openValue.note,
+    });
     return finish({
       reports: {
         flash: current.map((r) => {
@@ -1988,6 +2261,7 @@ export function createSectionLoader(source: AggregateSource) {
             num(r, "advised"),
             num(r, "admitted"),
             pipe?.leads ?? 0,
+            // Priced leads only (K16); a doctor whose open leads have no ARPD has no value.
             pipe ? pipe.value : 0,
             mtd,
             lmtd,
@@ -1999,6 +2273,8 @@ export function createSectionLoader(source: AggregateSource) {
             pct(num(r, "lost"), num(r, "advised")),
           ];
         }),
+        flashValueNote: openValue.note,
+        ...mom,
       },
     });
   };

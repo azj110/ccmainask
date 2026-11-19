@@ -508,7 +508,6 @@ describe("reads after first paint", () => {
       { detail: "history", part: "leads" },
       { detail: "history", part: "headline" },
       { detail: "history", part: "service" },
-      { detail: "history", part: "mom" },
     ]);
   });
   it("answers a history part with history alone, never a current figure", async () => {

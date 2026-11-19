@@ -24,7 +24,8 @@ export function lateRequests(
     // base, so with the cache on this is the OP base's entry, and its own 12 s request when cold.
     { detail: "history", part: "headline" },
     { detail: "history", part: "service" },
-    { detail: "history", part: "mom" },
+    // No "mom" read: the Reports section reads the month-on-month grid itself (sections.ts momGrid),
+    // so a later engine read can no longer overwrite it with a grid missing those columns.
   ];
 }
 

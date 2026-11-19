@@ -113,7 +113,26 @@ const route = (sql: string): Rows => {
       },
     ];
   if (sql.includes(" on_page,"))
-    return [{ challenge: "Synthetic challenge", leads: 10 }];
+    return [
+      {
+        slm: "Synthetic SLM",
+        department: "Cardiology",
+        doctor: "Synthetic A",
+        challenge: "Synthetic challenge",
+        leads: 4,
+        value_l: 2,
+        unpriced: 0,
+      },
+      {
+        slm: "Other SLM",
+        department: "Cardiology",
+        doctor: "Synthetic B",
+        challenge: "Synthetic challenge",
+        leads: 6,
+        value_l: null,
+        unpriced: 6,
+      },
+    ];
   if (sql.includes(") slm,") && !sql.includes("SUM(is_open)"))
     return [
       {
@@ -349,8 +368,9 @@ describe("pipeline", () => {
     expect(p.estimate).toEqual({ yes: 1, no: 9 });
     expect(p.challenges).toEqual([["Synthetic challenge", 10]]);
     expect(p.slmRows).toEqual([
-      ["Synthetic SLM", "Cardiology", "Synthetic A", 4, 40, 2, null, 20],
-      ["Other SLM", "Cardiology", "Synthetic B", 6, 60, null, null, 2],
+      // Value share of the priced total (K16); the unpriced row keeps no value and no share.
+      ["Synthetic SLM", "Cardiology", "Synthetic A", 4, 40, 2, 100, 20, null],
+      ["Other SLM", "Cardiology", "Synthetic B", 6, 60, null, null, 2, null],
     ]);
     expect(p.staleHot).toEqual([
       ["Synthetic SLM", "Synthetic A", "Cardiology", 3, 1.5, 25],
