@@ -187,6 +187,15 @@ export const LEAD_PAGE_DOCTORS = `lead_doc AS (${LEAD_DOC_SELECT})`;
  */
 export const MAPPED_DOCTORS = `mapped_doc AS (SELECT DISTINCT LOWER(TRIM(unit)) doc_unit,'op'::varchar side,LOWER(RTRIM(op_doc)) k FROM care.doc WHERE department_bi IS NOT NULL AND op_doc IS NOT NULL
  UNION SELECT DISTINCT LOWER(TRIM(unit)),'octa'::varchar,LOWER(RTRIM(octa_doc)) FROM care.doc WHERE department_bi IS NOT NULL AND octa_doc IS NOT NULL)`;
+/**
+ * A capture entered in the EMR rather than through OCTA. The PBIP reads a blank "captured by" as EMR
+ * (opd_captured.tmdl:1106), but the source writes the literal 'EMR .' instead: no captured row since
+ * 2025-11 has a blank one (Redshift, 2026-11-19), so both spellings count.
+ */
+export const emrCapture = (prefix = "") =>
+  `(${prefix}"captured by" IS NULL OR UPPER(TRIM(${prefix}"captured by")) IN ('EMR','EMR.','EMR .'))`;
+/** HIS doctor name to its OCTA spelling, department and OCTA department, from care.doc. One row per key. */
+export const HIS_DOCTOR = `SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept,MAX(LOWER(TRIM(octa_dep))) odep FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2`;
 /** Joins mapped_doc for a visit row; docUnit is the scope's doc unit, already lower-cased and trimmed. */
 export const mappedVisitJoin = (docUnit: string, field: string, alias = "mv") =>
   `LEFT JOIN mapped_doc ${alias} ON ${alias}.side='op' AND ${alias}.doc_unit=${docUnit} AND ${alias}.k=${opDoctor(field)}`;

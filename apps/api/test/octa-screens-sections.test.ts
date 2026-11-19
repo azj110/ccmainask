@@ -248,12 +248,74 @@ describe("compliance", () => {
     expect(c).not.toHaveProperty("recon");
     expect(r.available).not.toContain("reconciliation");
   });
-  it("treats a null 'captured by' as EMR, the PBIP rule", async () => {
+  it("treats a null 'captured by' as EMR, the PBIP rule, and the source's 'EMR .' too", async () => {
     const { source, load } = loader();
     await load("compliance", filter);
     const sql = source.mock.calls.map((c) => c[0]).join("\n");
-    expect(sql).toContain(`"captured by" IS NULL`);
-    expect(sql).toContain(`COALESCE(l."captured by",'EMR')`);
+    const emr = `(l."captured by" IS NULL OR UPPER(TRIM(l."captured by")) IN ('EMR','EMR.','EMR .'))`;
+    // The split card, the coordinator label and the monthly split all read the same rule.
+    expect(sql).toContain(`SUM(CASE WHEN ${emr} AND`);
+    expect(sql).toContain(`WHEN ${emr} THEN 'EMR'`);
+    expect(sql.split(emr).length - 1).toBeGreaterThanOrEqual(3);
+  });
+  it("draws the three monthly trends from two grouped statements, 13 months to the window's end", async () => {
+    const trend = (sql: string): Rows | null =>
+      !sql.includes("COUNT(*) base,")
+        ? null
+        : sql.includes(" emr FROM leads")
+          ? [
+              // A month with captures: 30 of 200 never billed, 50 of them from the EMR.
+              { ym: "2026-03", base: 200, n: 30, captured: 200, emr: 50 },
+              { ym: "2026-02", base: 100, n: 0, captured: 100, emr: 0 },
+            ]
+          : [
+              { ym: "2026-03", base: 300, n: 120 },
+              { ym: "2025-03", base: 10, n: 4 },
+            ];
+    const source = vi.fn(async (sql: string) => trend(sql) ?? route(sql));
+    const r = await createSectionLoader(source)("compliance", filter);
+    const t = (
+      r.patch.db as { compliance: { trend: Record<string, unknown[]> } }
+    ).compliance.trend;
+    const blank = Array.from({ length: 13 }, () => null);
+    // Months with no row read as no figure; a real zero stays zero.
+    expect(t.octaShare).toEqual([...blank.slice(0, 11), 100, 75]);
+    expect(t.capNotBilled).toEqual([...blank.slice(0, 11), 0, 30]);
+    expect(t.billedNotCap).toEqual([4, ...blank.slice(0, 11), 120]);
+    expect(r.available).toEqual(
+      expect.arrayContaining([
+        "trendOctaShare",
+        "trendCapNotBilled",
+        "trendBilledNotCap",
+      ]),
+    );
+    const sql = source.mock.calls
+      .map((c) => c[0])
+      .filter((s) => s.includes("COUNT(*) base,"));
+    expect(sql).toHaveLength(2);
+    // Date-bounded to the 12 months before the window's month, and the K05/K07 same-day key.
+    for (const s of sql) {
+      expect(s).toContain("DATEADD(month,-12,DATE_TRUNC('month',");
+      expect(s).toMatch(/\.uhid=.*\.d=.*\.doc=.*\.dep=/);
+    }
+  });
+  it("leaves billed-not-captured blank under a case mix, and a failed read blanks only its charts", async () => {
+    const mixed = loader();
+    const r = await mixed.load("compliance", { ...filter, casemix: "Medical" });
+    expect(r.unavailable.trendBilledNotCap).toBe(
+      "billed visits carry no case mix; set Case mix to All",
+    );
+    expect(
+      mixed.source.mock.calls.some(
+        (c) =>
+          c[0].includes("COUNT(*) base,") && !c[0].includes(" emr FROM leads"),
+      ),
+    ).toBe(false);
+    const failing = loader((sql) => sql.includes(" emr FROM leads"));
+    const f = await failing.load("compliance", filter);
+    expect(f.unavailable.trendOctaShare).toBe("Not available");
+    expect(f.unavailable.trendCapNotBilled).toBe("Not available");
+    expect(f.available).toContain("complianceDepartments");
   });
 });
 

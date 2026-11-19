@@ -18,6 +18,8 @@ const TARGETS = {
   ADVISED_TO_IP_TARGET: ["fraction", "conversion"],
   // KPI sheet benchmark: OP to IP (with ER), K20, on the OP base.
   OPIP_TARGET: ["fraction", "conversion"],
+  // Spec v2 D-33: HIS admissions per unit per month, a count; a scope sums its units' targets.
+  ADMISSION_VOLUME_TARGET: ["count", "conversion"],
   COMPLIANCE_RED: ["fraction", "compliance"],
   COMPLIANCE_EXCELLENT: ["fraction", "compliance"],
   ADVISED_NORM_LOW: ["fraction", "conversion"],

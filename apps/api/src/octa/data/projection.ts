@@ -247,7 +247,37 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       target.matrix = {};
       Reflect.deleteProperty(target, "totals");
       Reflect.deleteProperty(target, "reasons");
+      Reflect.deleteProperty(target, "admissionVolume");
       return;
+    }
+    // Admission Volume (D-33): its count, previous count, monthly series and approved target only.
+    {
+      const from = source.admissionVolume;
+      const card = target.admissionVolume;
+      for (const key of ["currentValue", "previousValue"])
+        available = copyNumber(from, card, key) || available;
+      card.series = from.series.map((n) =>
+        typeof n === "number" && Number.isFinite(n) ? n : null,
+      );
+      card.status =
+        from.status === "available" ? "available" : "source_unavailable";
+      card.reason = typeof from.reason === "string" ? from.reason : null;
+      card.comparisonLabel =
+        typeof from.comparisonLabel === "string" &&
+        /^\d{4}-\d{2}-\d{2} – \d{4}-\d{2}-\d{2}$/.test(from.comparisonLabel)
+          ? from.comparisonLabel
+          : null;
+      card.target =
+        from.target &&
+        Number.isFinite(from.target.monthly) &&
+        Number.isFinite(from.target.window)
+          ? { monthly: from.target.monthly, window: from.target.window }
+          : null;
+      card.targetReason = card.target
+        ? null
+        : typeof from.targetReason === "string"
+          ? from.targetReason
+          : "Target not set";
     }
     for (const key of ["billed", "admissions", "lost", "revenueL", "olderOpen"])
       available = copyNumber(source, target, `totals.${key}`) || available;

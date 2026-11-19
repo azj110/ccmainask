@@ -11,6 +11,8 @@ import {
 import { UNIT_BY_KEY, UNITS } from "../units.js";
 import {
   capturedImport,
+  emrCapture,
+  HIS_DOCTOR,
   LEAD_DOC_SELECT,
   MAPPED_DOCTORS,
   mappedLeadJoin,
@@ -29,7 +31,7 @@ import type { AggregateSource, DataFilter } from "./engine.js";
  *
  * Definitions follow the Hitech PBIP (table:line in opd_captured.tmdl unless noted):
  * - Coordinator: "captured by", null -> EMR, the whole value 'dr' -> 'sadhwini', Text.Proper (:1106-1110)
- * - EMR share: captured rows whose "captured by" is null (:1106)
+ * - EMR share: captured rows whose "captured by" is null (:1106) or the source's 'EMR .' (cohort.ts emrCapture)
  * - Estimate given: estimate is not blank ('Estimate Status', :767)
  * - Department and doctor labels: doc physical bi_doc and department_bi (doc.tmdl:127-130)
  * Not implemented, no validated source: recon episodes, OPP, LINAC. Those stay in
@@ -217,7 +219,7 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
     values,
     sql: `${ctes},
  b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN mv.k IS NOT NULL THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
- c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN l."captured by" IS NULL AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 THEN l.admission_rev::float END)/1e5 revenue_l,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 AND l.admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
+ c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN ${emrCapture("l.")} AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 THEN l.admission_rev::float END)/1e5 revenue_l,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 AND l.admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
  hospital AS (${hospitals}),
  a AS (${
    admissions
@@ -307,7 +309,61 @@ function coordinatorSql(filter: DataFilter) {
     t = bind(filter.to);
   return {
     values,
-    sql: `${ctes} SELECT INITCAP(CASE WHEN l."captured by"='dr' THEN 'sadhwini' ELSE COALESCE(l."captured by",'EMR') END) coordinator,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
+    sql: `${ctes} SELECT INITCAP(CASE WHEN l."captured by"='dr' THEN 'sadhwini' WHEN ${emrCapture("l.")} THEN 'EMR' ELSE l."captured by" END) coordinator,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+
+/**
+ * The Compliance page's monthly trends, the 13 months ending at the window's last day (monthKeysFor),
+ * unit-wide as its other monthly charts. Each is one grouped statement over those months.
+ */
+const trendSince = (t: string) =>
+  `DATEADD(month,-12,DATE_TRUNC('month',${t}::date))`;
+const MONTH_OF = (column: string) =>
+  `TO_CHAR(DATE_TRUNC('month',${column}),'YYYY-MM')`;
+const MAPPED_LEAD_JOIN = mappedLeadJoin("LOWER(TRIM(l.doc_unit))", "l.doctor");
+/**
+ * KPI sheet K05/K07 by month, the same rule as the Recon lists (drill.ts capturedNotBilled,
+ * billedNotCaptured): a capture and an OPD bill match on UHID + date + doctor + department within the
+ * unit, the bill's doctor and department read in OCTA's spelling through care.doc (op_doc -> octa_doc,
+ * octa_dep). Captured, not billed counts the Captured card's doctors (MAPPED_DOCTORS), as its list
+ * does; billed, not captured counts each distinct visit row, as its list does. base is the month's
+ * captures or visits, so a month with none reads as no figure rather than a zero. The captured side
+ * also splits the month's captures by source, as the EMR vs OCTA card does (cohort.ts emrCapture):
+ * the same rows, so it costs no further statement.
+ */
+function reconTrendSql(
+  filter: DataFilter,
+  side: "capNotBilled" | "billedNotCap",
+) {
+  const values: unknown[] = [];
+  // Billed, not captured: every capture can match a bill, whatever its payor, case mix or SLM, as in
+  // the list.
+  const anyLead = { ...filter, payor: "All", casemix: "All" } as DataFilter;
+  delete anyLead.slmScope;
+  const { bind, ctes } = scopeCtes(
+    side === "billedNotCap" ? anyLead : filter,
+    values,
+  );
+  const t = bind(filter.to);
+  const since = trendSince(t);
+  const billPayor =
+    filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`;
+  // A bill keyed in OCTA's spelling; a doctor care.doc doesn't map keeps a NULL key and never matches.
+  const bills = `SELECT LOWER(s.loc) loc,TRIM(o.registrationno::varchar) uhid,o.date::date d,${docKeyOf("dm.octa")} doc,dm.odep dep,o.patientname,o.doctorname,o.companyname,o.comptype FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=LOWER(TRIM(s.doc_unit)) AND dm.k=${docKeyOf("o.doctorname")} WHERE o.date BETWEEN ${since} AND ${t}::date${billPayor}`;
+  if (side === "capNotBilled")
+    return {
+      values,
+      sql: `${ctes},
+ b AS (SELECT DISTINCT loc,uhid,d,doc,dep FROM (${bills}) x)
+ SELECT ${MONTH_OF("l.cons_date::date")} ym,COUNT(*) base,SUM(CASE WHEN b.uhid IS NULL THEN 1 ELSE 0 END) n,COUNT(l.uhid) captured,SUM(CASE WHEN ${emrCapture("l.")} AND l.uhid IS NOT NULL THEN 1 ELSE 0 END) emr FROM leads l ${MAPPED_LEAD_JOIN} LEFT JOIN b ON b.loc=LOWER(TRIM(l.location)) AND b.uhid=TRIM(l.uhid::varchar) AND b.d=l.cons_date::date AND b.doc=${docKeyOf("l.doctor")} AND b.dep=LOWER(TRIM(l.department)) WHERE ${MAPPED_LEAD} AND l.cons_date::date BETWEEN ${since} AND ${t}::date GROUP BY 1 ORDER BY 1`,
+    };
+  return {
+    values,
+    sql: `${ctes},
+ v AS (SELECT DISTINCT loc,d,uhid,patientname,doctorname,companyname,comptype,doc,dep FROM (${bills}) x),
+ cap AS (SELECT DISTINCT LOWER(TRIM(location)) loc,TRIM(uhid::varchar) uhid,cons_date::date d,${docKeyOf("doctor")} doc,LOWER(TRIM(department)) dep FROM leads WHERE cons_date::date BETWEEN ${since} AND ${t}::date)
+ SELECT ${MONTH_OF("v.d")} ym,COUNT(*) base,SUM(CASE WHEN cap.uhid IS NULL THEN 1 ELSE 0 END) n FROM v LEFT JOIN cap ON cap.loc=v.loc AND cap.uhid=v.uhid AND cap.d=v.d AND cap.doc=v.doc AND cap.dep=v.dep GROUP BY 1 ORDER BY 1`,
   };
 }
 
@@ -619,7 +675,14 @@ export function createSectionLoader(source: AggregateSource) {
       return finish({});
     };
     const tables: Record<SectionPage, string[]> = {
-      compliance: ["complianceDepartments", "coordinators", "emrOctaSplit"],
+      compliance: [
+        "complianceDepartments",
+        "coordinators",
+        "emrOctaSplit",
+        "trendOctaShare",
+        "trendCapNotBilled",
+        "trendBilledNotCap",
+      ],
       conversion: ["departmentTables"],
       advised: ["advisedDetail", "advisedProcedures"],
       pipeline: [
@@ -775,6 +838,56 @@ export function createSectionLoader(source: AggregateSource) {
         ]);
         available.push("coordinators");
       } else unavailable.coordinators = FAILED;
+      // Monthly trends: one statement each, so a failure blanks only its own chart.
+      const months = monthKeysFor(filter.to);
+      const monthly = (
+        rows: Row[] | null,
+        value: (row: Row) => number | null,
+      ) => {
+        if (!rows) return null;
+        const byMonth = new Map(rows.map((r) => [text(r, "ym"), r]));
+        // A month with nothing to count has no row: no figure, not a zero.
+        return months.map(({ key }) => {
+          const row = byMonth.get(key);
+          return row && (num(row, "base") ?? 0) > 0 ? value(row) : null;
+        });
+      };
+      const trend: Record<string, unknown> = {};
+      const captures = await read(reconTrendSql(filter, "capNotBilled"));
+      // OCTA's share of the month's captures (the Captured card's doctors, as the split card).
+      const octaShare = monthly(captures, (r) =>
+        round1(
+          pct(
+            num(r, "captured") === null || num(r, "emr") === null
+              ? null
+              : num(r, "captured")! - num(r, "emr")!,
+            num(r, "captured"),
+          ),
+        ),
+      );
+      const capNotBilled = monthly(captures, (r) => num(r, "n"));
+      if (octaShare && capNotBilled) {
+        trend.octaShare = octaShare;
+        trend.capNotBilled = capNotBilled;
+        available.push("trendOctaShare", "trendCapNotBilled");
+      } else
+        unavailable.trendOctaShare = unavailable.trendCapNotBilled = FAILED;
+      // A billed visit has no case mix, and a COPC-for-conversion selection may show no OPD count.
+      const bncBlocked = maskOpdVolume
+        ? "OPD volume is not shown for this selection"
+        : filter.casemix !== "All"
+          ? "billed visits carry no case mix; set Case mix to All"
+          : null;
+      const billedNotCap = bncBlocked
+        ? null
+        : monthly(await read(reconTrendSql(filter, "billedNotCap")), (r) =>
+            num(r, "n"),
+          );
+      if (billedNotCap) {
+        trend.billedNotCap = billedNotCap;
+        available.push("trendBilledNotCap");
+      } else unavailable.trendBilledNotCap = bncBlocked ?? FAILED;
+      compliance.trend = trend;
       if (cardFilter && matrix) {
         // A coordinator's captures come from their own rows; the doctors they captured for bring the OPD.
         const byCoordinator = cardFilter.coordinator
