@@ -10122,7 +10122,11 @@ function renderAdvised() {
         return kpiCard({
           label: v.label || s.label,
           unit: s.unit,
-          series: v.series || s.series,
+          // The unit's own 13-month series, as Command Center shows it; the service row's own series
+          // holds only the months its later read has reached.
+          series: (Array.isArray(live.series) && live.series.some((x) => x != null)
+            ? live.series
+            : null) || v.series || s.series,
           goodDir: "up",
           target: live.target ?? null,
           targetApproved: live.targetApproved === true,
