@@ -347,6 +347,29 @@ describe("a clicked doctor label finds that doctor, exactly", () => {
     }
     expect((await captured("Dr Asha Raj")).n).toBe(1);
   });
+  it("pools his specialty without him for How You Compare, and hides it alone", async () => {
+    const f = setup();
+    f.insert("opd_captured_ultimate", [
+      leadRow(HITECH.captured, "dr.asha raj", "6", { converted: 1 }),
+    ]);
+    const d7 = async (doctor: string) =>
+      (
+        await metricsRead(
+          march({ doctor }),
+          false,
+          "doctor",
+          undefined,
+        )(f.source)
+      ).units.find((u) => u.key === "hitech")!.metrics.D7;
+    // Cardiology: Dr Asha Raj, the one peer, converted 1 of her 2 advised.
+    expect(await d7("Dr Asha Rao")).toEqual({ value: 50, status: "available" });
+    // Neuro has one doctor (two spellings, one label): spec E hides the comparison.
+    expect(await d7("Dr B Sen")).toMatchObject({
+      value: null,
+      reason: "Fewer than two doctors in specialty cohort",
+    });
+    f.close();
+  });
 });
 
 describe("warm list", () => {

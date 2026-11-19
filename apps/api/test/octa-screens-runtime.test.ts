@@ -1041,8 +1041,12 @@ describe("Doctor page (item 6)", () => {
   });
   it("gives every missing figure a plain reason, with no source names", async () => {
     const text = await open();
-    expect(text).toContain("Not available yet because doctors aren't grouped");
-    expect(text).toContain("Not available yet because advised procedures");
+    expect(text).toContain(
+      "Not available because this doctor's specialty peers group-wide",
+    );
+    expect(text).toContain(
+      "Not available because advised procedures are recorded as unnamed service codes",
+    );
     expect(text).not.toContain("worked out for a doctor sign-in");
     expect(text).toContain("no billed visits for these dates");
     expect(text).not.toContain("Mapping not validated");

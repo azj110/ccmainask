@@ -284,7 +284,8 @@ describe("report grids for export", () => {
         20,
         null,
         null,
-        30,
+        // MoM Var is OP to IP MTD − LMTD: it waits for the Reports section read.
+        null,
         1,
         10,
       ],

@@ -3731,8 +3731,8 @@ export const flows = {
     const cmp = await uh.locator("#view-doctor .doc-cmp").innerText();
     check(
       "DP-compare",
-      "How You Compare says why it has no figure, names no colleague",
-      /aren't grouped by specialty/.test(cmp) &&
+      "How You Compare gives the pooled specialty rate or says why not, names no colleague",
+      /Same specialty, whole group|specialty peers group-wide/.test(cmp) &&
         !/Dr Bala|Dr Chitra|Dr Dev/.test(cmp),
       cmp,
       DOCTOR,
@@ -3741,7 +3741,7 @@ export const flows = {
     check(
       "DP-mix",
       "Procedure Mix says why it has no rows",
-      /aren't matched to billing/.test(mix),
+      /unnamed service codes/.test(mix),
       mix,
       DOCTOR,
     );

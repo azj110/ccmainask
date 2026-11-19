@@ -395,9 +395,10 @@ describe("SLM, Reports and Advised", () => {
       2,
       50,
       50,
+      // No HIS admissions in these synthetic rows: OP to IP and its MoM Var have nothing to divide.
       null,
       null,
-      0,
+      null,
       2,
       20,
     ]);
@@ -473,6 +474,18 @@ describe("SLM, Reports and Advised", () => {
       ["ct", "lab", "mri", "opip", "pet", "pharm"].sort(),
     );
     expect(r.unavailable).toHaveProperty("conversionServices");
+    // Columns 6 and 8: the department's best in class (20 or more captured), rate and doctor.
+    expect((detail.ct!.deptDoc as unknown[][])[0]).toEqual([
+      "Cardiology",
+      "Synthetic A",
+      100,
+      20,
+      20,
+      null,
+      20,
+      null,
+      "Synthetic A",
+    ]);
   });
 });
 
