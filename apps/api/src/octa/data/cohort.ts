@@ -97,13 +97,49 @@ export const visitPayorOn = (alias: string) =>
 // Hitech-and-Nampally March 2026 admissions; a name with two types stays NULL rather than picking one.
 export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM("company type")))=1 THEN MIN("company type") END t FROM care.master GROUP BY 1)`;
 
+/** Source lost reasons that are not a lost patient: such a lead is neither Lost nor counted against it. */
+export const BAD_LOST =
+  "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
+/** The source's own expiries. They are already marked lost by the source and read as Aged out. */
+const SOURCE_EXPIRED = (prefix = "") =>
+  `${prefix}lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days')`;
+/** Calendar days after which an open advised lead leaves the pipeline (D-50): age 90 is day 91. */
+export const LEAD_LIFE_DAYS = 90;
+/**
+ * Spec D-50/D-53: an advised lead the source still holds open (not converted, not marked lost) on
+ * day 91 since its consult date, calendar age 90 or more, is Lost with the reason "Aged out". The
+ * exact complement of the pipeline's age under 90, so Won + Lost + Pipeline = Advised. A lead that
+ * converts later is marked converted by the source and is Won, never this. Column prefix: "" or "c.".
+ */
+export const agedOutLead = (prefix = "") =>
+  `(${prefix}admission=1 AND ${prefix}"admission converted"=0 AND ${prefix}"admission lost"=0 AND ${prefix}cons_date::date <= current_date-${LEAD_LIFE_DAYS})`;
+/** Marked lost by the source, with a reason that is a lost patient. */
+export const markedLostLead = (prefix = "") =>
+  `(${prefix}admission=1 AND ${prefix}"admission converted"=0 AND ${prefix}"admission lost"=1 AND COALESCE(${prefix}lead_lost_reason,'') NOT IN (${BAD_LOST}))`;
+/**
+ * Every Lost figure: marked lost by the source, or aged out (agedOutLead). The two never overlap,
+ * since one needs the source's lost flag and the other its absence, so nothing counts twice.
+ */
+export const lostLead = (prefix = "") =>
+  `(${markedLostLead(prefix)} OR ${agedOutLead(prefix)})`;
+/**
+ * Within Lost, the leads in the "Aged out" segment: the source's 60- and 90-day expiries, which it
+ * has already marked lost, and the leads aged out here (lost flag still 0).
+ */
+export const agedOutWithinLost = (prefix = "") =>
+  `(${prefix}"admission lost"=0 OR ${SOURCE_EXPIRED(prefix)})`;
+/** What a lost list shows as a lead's reason: the source's, or "Aged out" for one aged out here. */
+export const leadLostReason = (prefix = "") =>
+  `CASE WHEN ${agedOutLead(prefix)} THEN 'Aged out' ELSE ${prefix}lead_lost_reason END`;
+
 /**
  * The lost-reason segment of a lead: what the chart labels and the list narrows by, so the two can't
  * disagree. Open-ended on purpose, since any other reason is its own segment as the source wrote it.
- * No reason, or only blanks, is the one "(blank)" segment. Column prefix: "" or "c.".
+ * No reason, or only blanks, is the one "(blank)" segment. Only ever read on a Lost lead (lostLead),
+ * so a lead without the source's lost flag here is one aged out. Column prefix: "" or "c.".
  */
 export const lostReasonGroup = (prefix = "") =>
-  `CASE WHEN ${prefix}lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 'Aged out' WHEN ${prefix}lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(NULLIF(TRIM(${prefix}lead_lost_reason),''),'(blank)') END`;
+  `CASE WHEN ${agedOutWithinLost(prefix)} THEN 'Aged out' WHEN ${prefix}lead_lost_reason LIKE 'Chose another hospital%' THEN 'Move to Another Hospital' ELSE COALESCE(NULLIF(TRIM(${prefix}lead_lost_reason),''),'(blank)') END`;
 
 /** What a list calls a lead's admission type: the Case Mix rule, with anything else as Unclassified. */
 export const leadAdmissionType = (prefix = "") =>

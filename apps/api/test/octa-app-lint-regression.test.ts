@@ -86,9 +86,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
       "Open 90 days or more",
     );
   expect(output.join("\n")).not.toContain("openOlderOpen");
-  // Re-pinned 2026-11-19: KPI deltas read "▲ 22.00% vs last month" (owner: % at 2 dp, never pts; the
-  // comparison in words) and the League BIC column follows Base. Nothing else rendered changed.
+  // Re-pinned 2026-11-19: the removed 90+ day card, then the Pipeline Volume tooltip saying a lead
+  // counts as Lost (Aged out) on day 91 (D-53). No other rendered change.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("0db48994f7bd1b22423378cd0c702670b41e6e4e4bf4e17d88e7fe716cc9a040");
+  ).toBe("9a7f8bf2dbd4bfb9807adb7595d6a729265628640b5c29982366f2a82fc398f6");
 });

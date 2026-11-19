@@ -15,6 +15,7 @@ import { createMetricsLoader } from "../src/octa/data/engine.js";
 import {
   LEAD_ARPD_SELECT,
   LEAD_PRICE_DOC_SELECT,
+  lostLead,
   lostReasonGroup,
   payorIs,
 } from "../src/octa/data/cohort.js";
@@ -147,10 +148,12 @@ describe("a list's rows and tiles read one population", () => {
       expect(tileValues).toContain(bound);
     }
     if (kind === "lost") {
-      // Widened to advised for its share; in_list marks exactly the rows the list holds.
-      const list = rowSql.split(" AND c.admission=1 AND ")[1]!.split("\n")[0]!;
+      // Widened to advised for its share; in_list marks exactly the rows the list holds: marked
+      // lost or aged out (D-53), narrowed by the reason segment when one is chosen.
+      expect(rowSql).toContain(` AND ${lostLead("c.")}`);
+      expect(tileSql).toContain(" AND c.admission=1");
       expect(tileSql).toContain(
-        `CASE WHEN ${list.startsWith('c."admission converted"') ? "c.admission=1 AND " + list.split(" AND " + lostReasonGroup("c."))[0] : list}`,
+        `CASE WHEN ${lostLead("c.")}${narrow.reasonGroup === undefined ? " THEN" : ` AND ${lostReasonGroup("c.")}=`}`,
       );
     } else expect(scopeOf(tileSql)).toBe(scopeOf(rowSql));
     // No identifier ever leaves in the tile read.

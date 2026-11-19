@@ -102,10 +102,13 @@ describe("OCTA patient drill", () => {
         bucket: "Aged out",
       },
     ]);
-    expect(source.mock.calls[0][0]).toContain("c.lead_lost_reason AS reason");
+    // The source's reason, or "Aged out" for a lead aged out at day 91 (D-53).
+    expect(source.mock.calls[0][0]).toContain(
+      "ELSE c.lead_lost_reason END AS reason",
+    );
     await load(filter, "lost", 1, 50, false);
     expect(source.mock.calls[1][0]).not.toContain(
-      "c.lead_lost_reason AS reason",
+      "ELSE c.lead_lost_reason END AS reason",
     );
   });
   it("shows the signed-off patient fields to authorized reads and masks identifiers otherwise", async () => {

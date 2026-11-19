@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { DataFilter } from "./engine.js";
 
 // Owner-approved calendar ages, always intersected with the 0–89 pipeline.
-// 90+ remains the separate olderOpen kind, never a pipeline subset or Lost.
+// 90+ is never a pipeline subset: those leads are Lost, reason Aged out (D-53); the olderOpen
+// kind still lists them as today's snapshot.
 export const ageSubsetSchema = z.enum([
   "stale",
   "0-7",

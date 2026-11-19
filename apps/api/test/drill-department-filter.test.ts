@@ -376,9 +376,10 @@ it.each(["olderOpen", "lost"])(
         doctor: "Doctor A",
       })
       .expect(200);
-    expect(list.body.rows.map((row: { uhid: string }) => row.uhid)).toEqual([
-      kind === "olderOpen" ? "older" : "lost",
-    ]);
+    // "older" is open at 100 days, so the lost list holds it too, aged out (D-53).
+    expect(list.body.rows.map((row: { uhid: string }) => row.uhid)).toEqual(
+      kind === "olderOpen" ? ["older"] : ["lost", "older"],
+    );
     const input = { ...body(), kind, patientDetail: true };
     const payload: Record<string, unknown> = input;
     delete payload.ageSubset;
@@ -386,7 +387,9 @@ it.each(["olderOpen", "lost"])(
       .post("/api/octa/actions/export")
       .send(payload)
       .expect(200);
-    expect(csv.headers["x-export-row-count"]).toBe("1");
+    expect(csv.headers["x-export-row-count"]).toBe(
+      kind === "olderOpen" ? "1" : "2",
+    );
     expect(csv.text).toContain(`"${kind === "olderOpen" ? "older" : "lost"}"`);
   },
 );

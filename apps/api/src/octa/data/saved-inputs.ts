@@ -23,6 +23,14 @@ export const SERVICE_FLAGS = [
 ] as const;
 export type ServiceFlag = (typeof SERVICE_FLAGS)[number];
 export const DEFAULT_SERVICE_DAYS = 7;
+/**
+ * Owner decision 2026-11-19: radiotherapy starts after simulation and planning, so a LINAC advice
+ * converts on a radiotherapy bill within 15 days by default. A unit can still save its own window.
+ */
+export const LINAC_DEFAULT_DAYS = 15;
+/** A service's conversion window when nothing is saved for it. */
+export const defaultServiceDays = (flag: ServiceFlag): number =>
+  flag === "linac" ? LINAC_DEFAULT_DAYS : DEFAULT_SERVICE_DAYS;
 
 type Saved = { version: number | null; scope: string | null };
 export type SavedInputs = {
@@ -112,7 +120,7 @@ export function inputSource(inputs: SavedInputs, unitKey: string): InputSource {
                 days: w.days,
                 ...(w.version === null ? {} : { version: w.version }),
               }
-            : { source: "default" as const, days: DEFAULT_SERVICE_DAYS },
+            : { source: "default" as const, days: defaultServiceDays(flag) },
         ];
       }),
     ) as InputSource["serviceWindows"],
@@ -157,12 +165,16 @@ export function arpdCte(
 }
 
 /**
- * Days a bill still counts after the visit or advice, by service and unit. Null with nothing saved, and
- * the statement stays today's. days() is a validated integer from 1 to 365 (see configuration.ts).
+ * Days a bill still counts after the visit or advice, by service and unit: the saved window, else the
+ * service's default (defaultServiceDays). Null when every one of the statement's services is at 7 days,
+ * and the statement stays today's. flags: the services the statement matches; LINAC's 15-day default
+ * makes a statement with LINAC always take its windows from here. days() is a validated integer from
+ * 1 to 365 (see configuration.ts).
  */
 export function serviceDays(
   inputs: SavedInputs | undefined,
   unitKeys: string[],
+  flags: readonly ServiceFlag[] = SERVICE_FLAGS,
 ): null | {
   longest: number;
   limit: (
@@ -172,15 +184,15 @@ export function serviceDays(
   ) => string;
 } {
   const of = (key: string, flag: ServiceFlag) =>
-    inputs?.windows[owner(key)]?.[flag]?.days ?? DEFAULT_SERVICE_DAYS;
-  const all = unitKeys.flatMap((k) => SERVICE_FLAGS.map((f) => of(k, f)));
+    inputs?.windows[owner(key)]?.[flag]?.days ?? defaultServiceDays(flag);
+  const all = unitKeys.flatMap((k) => flags.map((f) => of(k, f)));
   if (all.every((d) => d === DEFAULT_SERVICE_DAYS)) return null;
   return {
     longest: Math.max(...all),
     limit: (flag, unitColumn, bind) => {
       const days = unitKeys.map((k) => of(k, flag));
       if (days.every((d) => d === days[0])) return String(days[0]);
-      return `CASE ${unitColumn} ${unitKeys.map((k) => `WHEN ${bind(k)}::varchar THEN ${of(k, flag)}`).join(" ")} ELSE ${DEFAULT_SERVICE_DAYS} END`;
+      return `CASE ${unitColumn} ${unitKeys.map((k) => `WHEN ${bind(k)}::varchar THEN ${of(k, flag)}`).join(" ")} ELSE ${defaultServiceDays(flag)} END`;
     },
   };
 }
@@ -202,7 +214,11 @@ export function serviceCoverage(
   ),
 ): string {
   const keys = [...new Set(billingUnits.map((u) => u.unitKey))];
-  const saved = serviceDays(inputs, keys);
+  const saved = serviceDays(
+    inputs,
+    keys,
+    SERVICE_FLAGS.filter((flag) => services.some(([name]) => name === flag)),
+  );
   const longest = saved?.longest ?? DEFAULT_SERVICE_DAYS;
   const limit = (flag: ServiceFlag) =>
     saved

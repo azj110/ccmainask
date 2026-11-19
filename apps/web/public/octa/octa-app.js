@@ -2981,7 +2981,7 @@ function conversionView() {
         ? rows.filter((x) => !doc || x[0] === doc).map((x) => [d, ...x])
         : [],
   );
-  // Rows: [department, doctor, billed, -, -, captured, -, advised, -, admitted, -, lost]
+  // Rows: [department, doctor, billed, -, -, captured, -, advised, -, admitted, -, lost, -, spillover]
   const depts = doc
     ? [...new Set(doctorRows.map((x) => x[0]))].map((d) => {
         const rows = doctorRows.filter((x) => x[0] === d);
@@ -2989,7 +2989,8 @@ function conversionView() {
           captured = sumOf(rows, (x) => x[5]),
           advised = sumOf(rows, (x) => x[7]),
           admitted = sumOf(rows, (x) => x[9]),
-          lost = sumOf(rows, (x) => x[11]);
+          lost = sumOf(rows, (x) => x[11]),
+          spill = sumOf(rows, (x) => x[13]);
         return [
           d,
           billed,
@@ -3007,6 +3008,7 @@ function conversionView() {
           null,
           null,
           null,
+          spill,
         ];
       })
     : cv.depts.filter((d) => inDept(d[0]));
@@ -3353,7 +3355,7 @@ const SVC_TABS = {
 /* What converted means, per service: the card's info text says the same. */
 const SVC_RULE = {
   linac:
-    "Advised: a prescription captured in Radiation Oncology (the radiation oncologist's advice). Converted: a radiotherapy bill (IGRT, VMAT, IMRT, 3DCRT, SRS/SBRT, simulation or RT planning) at the unit within the saved LINAC window, default 7 days. Consultation bills don't count.",
+    "Advised: a prescription captured in Radiation Oncology (the radiation oncologist's advice). Converted: a radiotherapy bill (IGRT, VMAT, IMRT, 3DCRT, SRS/SBRT, simulation or RT planning) at the unit within the saved LINAC window, default 15 days. Consultation bills don't count.",
   opp: "Advised: the prescription's OPP flag. Converted: the unit marks the procedure converted after advice (D-06). A unit that never marks it shows 0 converted.",
   usg: "Advised: the prescription's USG flag. Converted: an ultrasound or doppler bill at the unit within the saved USG window, default 7 days.",
 };
@@ -3800,6 +3802,7 @@ function conversionDoctorRows(dept) {
         conv,
         lost,
         lostP,
+        spill,
       ]) => {
         const open = CONV_OPEN.doctors[dept + "\u0000" + name];
         const args = octaText(octaArg(dept)) + "','" + octaText(octaArg(name));
@@ -3824,6 +3827,7 @@ function conversionDoctorRows(dept) {
           n(lost) +
           p(lostP) +
           dash.repeat(3) +
+          n(spill) +
           "</tr>";
         if (open)
           row +=
@@ -3867,6 +3871,13 @@ const CONV_COLS = [
   "Pipeline Value (₹ Lacs, as on today)",
   "Spillover Adm.",
 ];
+/* KPI sheet K18 and spec D-53, worded as the server counts them (sections.spilloverSql, cohort.lostLead). */
+const CONV_COL_TIPS = {
+  "Lost Leads":
+    "Advised leads in the window marked lost by the unit, plus leads still open on day 91 after the consult, which count as lost with the reason Aged out. A lead that converts later is Won.",
+  "Spillover Adm.":
+    "Converted leads admitted in the selected dates whose consult was in the calendar month before the month of admission. Across several months, each admission is compared with the month before its own. The admission is the patient's first HIS admission at the unit within 90 days of the consult.",
+};
 let CONV_SORT = { idx: 1, dir: "desc" };
 function setConvSort(idx) {
   if (CONV_SORT.idx === idx) {
@@ -3893,6 +3904,11 @@ function convHead() {
       i +
       ')">' +
       c +
+      (CONV_COL_TIPS[c]
+        ? ' <span class="info" tabindex="0" data-tip="' +
+          octaText(CONV_COL_TIPS[c]) +
+          '">i</span>'
+        : "") +
       " " +
       ar +
       "</th>"
@@ -4129,16 +4145,17 @@ function fillConversionTable() {
           pipe,
           pipeP,
           pv,
+          spill,
         ] = d;
         const deptOpen = !!CONV_OPEN.depts[dept];
-        let html = `<tr><td><button class="expand-btn" onclick="toggleConvDept('${octaText(octaArg(dept))}')" aria-label="Expand department doctors">${deptOpen ? "−" : "+"}</button>${octaText(dept)}</td>${td(b)}${td(adm)}${opip == null ? "<td>—</td>" : tp(opip)}${tl(rev)}${td(cap)}<td>${comp == null ? "—" : octaPctText(comp)}</td>${td(advN)}${advP == null ? "<td>—</td>" : tp(advP)}${td(admAdv)}${conv == null ? "<td>—</td>" : tp(conv)}${td(lost)}${lostP == null ? "<td>—</td>" : tp(lostP)}${td(pipe)}${pipeP == null ? "<td>—</td>" : tp(pipeP)}${tl(pv)}<td>—</td></tr>`;
+        let html = `<tr><td><button class="expand-btn" onclick="toggleConvDept('${octaText(octaArg(dept))}')" aria-label="Expand department doctors">${deptOpen ? "−" : "+"}</button>${octaText(dept)}</td>${td(b)}${td(adm)}${opip == null ? "<td>—</td>" : tp(opip)}${tl(rev)}${td(cap)}<td>${comp == null ? "—" : octaPctText(comp)}</td>${td(advN)}${advP == null ? "<td>—</td>" : tp(advP)}${td(admAdv)}${conv == null ? "<td>—</td>" : tp(conv)}${td(lost)}${lostP == null ? "<td>—</td>" : tp(lostP)}${td(pipe)}${pipeP == null ? "<td>—</td>" : tp(pipeP)}${tl(pv)}${td(spill)}</tr>`;
         if (deptOpen) html += conversionDoctorRows(dept);
         return html;
       })
       .join("") +
     (cv.filtered
       ? ""
-      : `<tr class="total-row"><td>Total</td><td>${fmtIN(cv.cards.billed)}</td><td>${fmtIN(cv.cards.hisAdm)}</td><td>${octaPctText(cv.cards.opip)}</td><td>${fmtIN(cv.cards.revenue)}</td><td>${fmtIN(cv.cards.captured)}</td><td>${octaPctText(cv.cards.capPct)}</td><td>${fmtIN(cv.cards.advised)}</td><td>${octaPctText(cv.cards.advPct)}</td><td>${fmtIN(cv.cards.admitted)}</td><td>${octaPctText(cv.cards.convPct)}</td><td>${fmtIN(cv.leadLost.vol)}</td><td>${octaPctText(cv.leadLost.pct)}</td><td>${fmtIN(cv.cards.pipeline)}</td><td>—</td><td>—</td><td>—</td></tr>`);
+      : `<tr class="total-row"><td>Total</td><td>${fmtIN(cv.cards.billed)}</td><td>${fmtIN(cv.cards.hisAdm)}</td><td>${octaPctText(cv.cards.opip)}</td><td>${fmtIN(cv.cards.revenue)}</td><td>${fmtIN(cv.cards.captured)}</td><td>${octaPctText(cv.cards.capPct)}</td><td>${fmtIN(cv.cards.advised)}</td><td>${octaPctText(cv.cards.advPct)}</td><td>${fmtIN(cv.cards.admitted)}</td><td>${octaPctText(cv.cards.convPct)}</td><td>${fmtIN(cv.leadLost.vol)}</td><td>${octaPctText(cv.leadLost.pct)}</td><td>${fmtIN(cv.cards.pipeline)}</td><td>—</td><td>—</td><td>${fmtIN(cv.spillover)}</td></tr>`);
   applyConvColClasses();
   applyConvColVisibility();
 }
@@ -4375,7 +4392,7 @@ function renderPipeline() {
   <div style="margin-top:12px"><span class="asof-note" style="margin-left:0">${octaText(pipelineAsOn())} · since inception</span></div>
   <div class="grid g-kpi" style="margin-top:16px">
     ${olderOpenCard(p.olderOpen)}
-    <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Source-open advised leads aged 0–89 days. Snapshot as of today.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
+    <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Source-open advised leads aged 0–89 days. Snapshot as of today. On day 91 a lead counts as Lost, reason Aged out.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub"> view UHID detail →</div></div>
     <div class="ucard amber"><div class="u-lbl">Average Lead Age</div><div class="u-val">${fmtIN(p.avgAge, "<small> days</small>")}</div><div class="u-sub">volume-weighted</div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Stale leads (≥14 days)',title:'Stale leads — UHID detail',sub:'Lead age 14 days or more',ageSubset:'stale',total:${Number.isFinite(p.stale.count) ? p.stale.count : "null"}})"><div class="u-lbl">Stale share (≥14 d)</div><div class="u-val">${fmtIN(p.stale.pct, "<small>%</small>")}</div><div class="u-sub"><span>${fmtIN(p.stale.count)} leads</span> · view UHID detail →</div></div>
@@ -4657,7 +4674,7 @@ function renderSlm() {
   </tbody></table></div>
 
   <div class="eyebrow"><h2>Detailed SLM Conversion Report</h2></div>
-  <div class="tbl-wrap"><table id="tbl-slm-rep"><thead><tr><th>SLM</th><th>Total OPD Captured</th><th>Advised From Captured</th><th>Won</th><th>Won (%)</th><th>Lost</th><th>Lost (%)</th><th>Pipeline (as on today)</th><th>Pipeline (%) (as on today)</th><th>Pipeline (in window) <span class="info" tabindex="0" data-tip="Advised leads of the selected window still open: neither converted nor lost. The Power BI SLM report counts pipeline this way.">i</span></th><th>Prescription capture (%)</th><th>Advised to IP (%)</th></tr></thead><tbody></tbody></table></div>
+  <div class="tbl-wrap"><table id="tbl-slm-rep"><thead><tr><th>SLM</th><th>Total OPD Captured</th><th>Advised From Captured</th><th>Won</th><th>Won (%)</th><th>Lost</th><th>Lost (%)</th><th>Pipeline (as on today)</th><th>Pipeline (%) (as on today)</th><th>Pipeline (in window) <span class="info" tabindex="0" data-tip="Advised leads of the selected window still open: neither converted nor lost, and under 90 days old (on day 91 a lead is Lost, reason Aged out).">i</span></th><th>Prescription capture (%)</th><th>Advised to IP (%)</th></tr></thead><tbody></tbody></table></div>
 `;
   fillSlmReport();
 }
@@ -8670,7 +8687,7 @@ function renderSettings() {
   <div id="target-history" role="region" aria-label="Target version history"><p role="status">Loading target history…</p></div>
 
   <div class="sec-title"><h2>Service windows</h2><div class="rule"></div></div>
-  <p class="note">How many days after the advice a billed service counts as converted, per service and unit. Default 7 days. Blank means no override at this scope; inherited values appear separately.</p>
+  <p class="note">How many days after the advice a billed service counts as converted, per service and unit. Default 7 days (LINAC 15 days). Blank means no override at this scope; inherited values appear separately.</p>
   <label for="service-window-scope">Edit scope</label>
   <select id="service-window-scope" onchange="renderServiceWindows()"><option value="group">Group</option>${P.scope.units.map((u) => '<option value="' + octaText(u.unitId) + '">' + octaText(u.name) + "</option>").join("")}</select>
   <div class="tbl-wrap"><table><thead><tr><th scope="col">Service</th><th scope="col">Override (days)</th><th scope="col">Effective at selected unit</th></tr></thead><tbody id="service-window-body"></tbody></table></div>

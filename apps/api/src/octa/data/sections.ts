@@ -15,8 +15,10 @@ import {
   CONVERSION_SERVICES,
   emrCapture,
   HIS_DOCTOR,
+  LEAD_LIFE_DAYS,
   LEAD_DOC_SELECT,
   LINAC_DEPARTMENT_SELECT,
+  lostLead,
   MAPPED_DOCTORS,
   mappedLeadJoin,
   mappedVisitJoin,
@@ -126,11 +128,9 @@ const sum = (rows: Row[], key: string): number | null =>
     : null;
 
 const FAILED = "Not available";
-const BAD_LOST =
-  "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
-const lostLead = (p = "") =>
-  `${p}admission=1 AND ${p}"admission converted"=0 AND ${p}"admission lost"=1 AND COALESCE(${p}lead_lost_reason,'') NOT IN (${BAD_LOST})`;
-const OPEN = `admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-90 AND cons_date::date <= current_date`;
+// Lost is the source's lost marks and the leads aged out at 90 days (cohort.lostLead, D-50/D-53);
+// OPEN is what is left of the advised: neither won nor lost, under 90 days old.
+const OPEN = `admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-${LEAD_LIFE_DAYS} AND cons_date::date <= current_date`;
 
 /** COPC conversion rolls into Banjara, so neither half is a complete cohort alone. */
 export function conversionGap(filter: DataFilter): string | null {
@@ -546,7 +546,7 @@ function slmSql(filter: DataFilter) {
     // department and doctor so the page filters and each row's expansion read the same counts.
     sql: `${ctes},
  l AS (SELECT *,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} THEN 1 ELSE 0 END is_open FROM leads)
- SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 THEN 1 ELSE 0 END) pipeline_window FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-${LEAD_LIFE_DAYS} THEN 1 ELSE 0 END) pipeline_window FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -600,7 +600,8 @@ function callCoverageSql(filter: DataFilter) {
   const f = bind(filter.from),
     t = bind(filter.to);
   const since = `DATEADD(month,-12,DATE_TRUNC('month',${t}::date))`;
-  const open = "COALESCE(l.conv,0)=0 AND COALESCE(l.lost,0)<>1";
+  // Open: neither converted nor lost, and under 90 days old (a lead aged out is Lost, D-53).
+  const open = `COALESCE(l.conv,0)=0 AND COALESCE(l.lost,0)<>1 AND l.d > current_date-${LEAD_LIFE_DAYS}`;
   const hospitals = filter.unitKeys
     .map((key) => {
       const unit = UNIT_BY_KEY.get(key)!;
@@ -617,6 +618,71 @@ function callCoverageSql(filter: DataFilter) {
  r AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d,CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END done,CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END tried,CAST(NULLIF(LEFT(activity_date,19),'') AS timestamp) call_at FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date),
  c AS (SELECT r.uhid,r.k,r.d,MAX(r.done) done,MAX(r.tried) tried,MAX(CASE WHEN r.done=1 AND ${before} THEN 1 ELSE 0 END) done_before,SUM(CASE WHEN ${before} THEN 1 ELSE 0 END) calls_before FROM r LEFT JOIN a ON a.uhid=r.uhid AND a.k=r.k AND a.d=r.d GROUP BY 1,2,3)
  SELECT TO_CHAR(l.m,'YYYY-MM') ym,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done_before=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window,SUM(CASE WHEN l.in_window=1 AND l.conv=1 AND c.done_before=1 THEN 1 ELSE 0 END) inorganic_window,SUM(CASE WHEN l.in_window=1 AND l.conv=1 AND c.done_before=1 THEN c.calls_before ELSE 0 END) calls_on_inorganic_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
+  };
+}
+
+/**
+ * The calendar months a window touches, each clipped to the window, with the whole month before it:
+ * [admitted from, admitted to, advised from, advised to] as YYYY-MM-DD.
+ */
+export function spilloverMonths(
+  from: string,
+  to: string,
+): [string, string, string, string][] {
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const months: [string, string, string, string][] = [];
+  let y = Number(from.slice(0, 4)),
+    m = Number(from.slice(5, 7)) - 1;
+  for (;;) {
+    const start = day(new Date(Date.UTC(y, m, 1)));
+    if (start > to) break;
+    const end = day(new Date(Date.UTC(y, m + 1, 0)));
+    months.push([
+      start < from ? from : start,
+      end > to ? to : end,
+      day(new Date(Date.UTC(y, m - 1, 1))),
+      day(new Date(Date.UTC(y, m, 0))),
+    ]);
+    m += 1;
+  }
+  return months;
+}
+/**
+ * KPI sheet K18, Spillover admissions (owner decision 2026-11-19): converted advised leads admitted in
+ * the window whose advice (consult date) was in the calendar month before the month of admission. A
+ * window inside one month counts last month's advice admitted this month; a window across months
+ * compares each admission with the month before its own. The admission is the one the app matches to
+ * a converted lead everywhere (callCoverageSql): the patient's first HIS admission at the unit's
+ * hospital within 90 days of the consult. Counted per lead, like Admitted from Advised, under the
+ * lead's mapped department and doctor; a converted lead with no such admission found is not counted.
+ */
+function spilloverSql(filter: DataFilter) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const months = spilloverMonths(filter.from, filter.to);
+  const hospitals = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      return `SELECT ${bind(unit.captured)}::varchar loc,${bind(unit.admission)}::varchar adm`;
+    })
+    .join(" UNION ALL ");
+  // "at" is reserved in Redshift, so the span columns are spelt out.
+  const spans = months
+    .map(
+      (m) =>
+        `SELECT ${["adm_from", "adm_to", "adv_from", "adv_to"].map((name, i) => `${bind(m[i])}::date ${name}`).join(",")}`,
+    )
+    .join(" UNION ALL ");
+  const lo = bind(months[0]![2]),
+    hi = bind(filter.to);
+  return {
+    values,
+    sql: `${ctes},
+ hospital AS (${hospitals}),
+ spans AS (SELECT * FROM (${spans}) x),
+ l AS (SELECT TRIM(l.uhid::varchar) uhid,l.cons_date::date d,LOWER(TRIM(l.location)) loc,${DEPARTMENT} department,${DOCTOR} doctor FROM leads l ${LEAD_JOIN} WHERE l.admission=1 AND l."admission converted"=1 AND l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date),
+ a AS (SELECT l.uhid,l.d,l.loc,l.department,l.doctor,MIN(x.admissiondate::date) ad FROM l JOIN hospital h ON LOWER(h.loc)=l.loc JOIN care.admission_report x ON TRIM(x.registrationno::varchar)=l.uhid AND LOWER(TRIM(x.facility))=LOWER(h.adm) AND x.admissiondate::date BETWEEN l.d AND l.d+90 GROUP BY 1,2,3,4,5)
+ SELECT a.department,a.doctor,COUNT(*) spillover FROM a JOIN spans s ON a.ad BETWEEN s.adm_from AND s.adm_to AND a.d BETWEEN s.adv_from AND s.adv_to GROUP BY 1,2 ORDER BY 1,2`,
   };
 }
 
@@ -1282,6 +1348,20 @@ export function createSectionLoader(source: AggregateSource) {
         : null;
       if (leadSource) available.push("leadSource");
       else unavailable.leadSource = FAILED;
+      // K18: a failure here blanks only the Spillover column.
+      const spill = await read(spilloverSql(filter));
+      if (spill) available.push("spillover");
+      else unavailable.spillover = FAILED;
+      const spillOf = (department: string, doctor?: string) =>
+        spill
+          ? spill
+              .filter(
+                (r) =>
+                  text(r, "department") === department &&
+                  (doctor === undefined || text(r, "doctor") === doctor),
+              )
+              .reduce((n, r) => n + (num(r, "spillover") ?? 0), 0)
+          : null;
       if (cardFilter) {
         const rows = matrix.filter((r) => matches(r, cardFilter));
         const billed =
@@ -1311,6 +1391,12 @@ export function createSectionLoader(source: AggregateSource) {
           opip: round1(pct(hisAdm, billed)),
           // The card is billed revenue (discharge report); the rows hold only their leads' revenue.
           revenue: null,
+          spillover: spill
+            ? total(
+                spill.filter((r) => matches(r, cardFilter)),
+                "spillover",
+              )
+            : null,
         };
       }
       // Pipeline columns of the department table, from the read the Pipeline card counts.
@@ -1335,7 +1421,7 @@ export function createSectionLoader(source: AggregateSource) {
         if (!(sum(rows, "revenue_known") ?? 0)) return null;
         return rows.reduce((n, r) => n + (num(r, "revenue_l") ?? 0), 0);
       };
-      // Same row shape conversionDoctorList reads, plus lost and its share.
+      // Same row shape conversionDoctorList reads, plus lost, its share and spillover (K18).
       const deptDoctors = Object.fromEntries(
         [...by(matrix, "department")].map(([name, rows]) => [
           name,
@@ -1355,6 +1441,7 @@ export function createSectionLoader(source: AggregateSource) {
               pct(num(r, "admitted"), num(r, "advised")),
               num(r, "lost"),
               pct(num(r, "lost"), num(r, "advised")),
+              spillOf(name, text(r, "doctor")),
             ];
           }),
         ]),
@@ -1365,6 +1452,8 @@ export function createSectionLoader(source: AggregateSource) {
           conversion: {
             ...(leadSource ? { leadSource } : {}),
             deptDoctors,
+            // K18 for the whole selection: every spillover row, mapped to a department or not.
+            spillover: spill ? (total(spill, "spillover") ?? 0) : null,
             // The static payload's ten columns, now with billed, HIS admissions and OP to IP filled.
             cardiologyDoctors: (deptDoctors.Cardiology ?? []).map((row) =>
               row.slice(0, 10),
@@ -1397,8 +1486,8 @@ export function createSectionLoader(source: AggregateSource) {
                 cube ? (open?.leads ?? 0) : null,
                 cube ? pct(open?.leads ?? 0, advised) : null,
                 cube ? (open?.valueL ?? null) : null,
-                // KPI sheet K18 (spillover) is not built yet.
-                null,
+                // KPI sheet K18: last month's advice admitted this month (spilloverSql).
+                spillOf(name),
               ];
             }),
           },
