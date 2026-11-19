@@ -622,7 +622,8 @@ it("reports Pipeline metrics unavailable, not zero, when a unit's labels do not 
   for (const id of ["G1", "C5", "C7", "U5", "U8", "D3", "G9"])
     expect(unmapped.metrics[id].reason ?? "").not.toContain("bi_doc labels");
   expect(unmapped.metrics.G1.status).toBe("available");
-  expect(unmapped.metrics.C7.value).toBe(0);
+  // Its one lead, open since March, is past day 91: Lost, reason Aged out (D-53).
+  expect(unmapped.metrics.C7.value).toBe(1);
   // Compliance has no page filter, so it stays.
   expect(unmapped.metrics.C4.status).toBe("available");
 });
@@ -709,7 +710,8 @@ it("groups U12 by the doc mapping, in PBI's proper case, with the same totals", 
       captured: 0,
       advised: 2,
       admitted: 0,
-      lost: 0,
+      // Open since March: past day 91, so Lost, reason Aged out (D-53). Won + Lost = Advised.
+      lost: 2,
       conversionPct: 0,
     },
     {
@@ -718,7 +720,7 @@ it("groups U12 by the doc mapping, in PBI's proper case, with the same totals", 
       captured: 3,
       advised: 3,
       admitted: 1,
-      lost: 1,
+      lost: 2,
       conversionPct: 33.33,
     },
     {
@@ -727,7 +729,7 @@ it("groups U12 by the doc mapping, in PBI's proper case, with the same totals", 
       captured: 1,
       advised: 1,
       admitted: 0,
-      lost: 0,
+      lost: 1,
       conversionPct: 0,
     },
   ]);

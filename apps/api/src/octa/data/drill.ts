@@ -15,6 +15,11 @@ import {
   leadEstimateGiven,
   leadPayorName,
   lostReasonGroup,
+  agedOutLead,
+  agedOutWithinLost,
+  LEAD_LIFE_DAYS,
+  leadLostReason,
+  lostLead,
   payorIs,
   visitPayorOn,
   visitPayorSelect,
@@ -131,8 +136,8 @@ const LEAD_DOCTOR_KEY = (column: string) =>
   `LOWER(REGEXP_REPLACE(TRIM(${column}),' +',' '))`;
 const CALLS_BY_LEAD = `SELECT uhid::varchar uhid,${LEAD_DOCTOR_KEY("doctor")} k,date::date d,MAX(CASE WHEN disposition='Call Completed' THEN 1 ELSE 0 END) call_done,MAX(CASE WHEN disposition IN ('DNP','DND','Wrong Number','Rescheduled Call') THEN 1 ELSE 0 END) call_tried,MAX(LEFT(activity_date,19)) call_last FROM care.call_center_data GROUP BY 1,2,3`;
 const LEADS_WITH_CALLS = `(SELECT c0.*,cc.call_done,cc.call_tried,cc.call_last FROM care.opd_captured_ultimate c0 LEFT JOIN (${CALLS_BY_LEAD}) cc ON cc.uhid=TRIM(c0.uhid::varchar) AND cc.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cc.d=c0.cons_date::date) c`;
-const OPEN_ADVISED =
-  'c.admission=1 AND c."admission converted"=0 AND COALESCE(c."admission lost",0)<>1';
+// Open: neither converted nor lost, and under 90 days old (a lead aged out is Lost, D-53).
+const OPEN_ADVISED = `c.admission=1 AND c."admission converted"=0 AND COALESCE(c."admission lost",0)<>1 AND c.cons_date::date > current_date-${LEAD_LIFE_DAYS}`;
 const CALL_STATUS =
   "CASE WHEN c.call_done=1 THEN 'Follow-up completed' WHEN c.call_tried=1 THEN 'Attempted, not completed' ELSE 'Not attempted' END";
 const CONVERSION_TYPE =
@@ -385,10 +390,8 @@ export type DrillResult = {
 };
 export const NO_BILLING_FEED = "No billing source for this unit";
 const hasBilling = (key: string) => !!UNIT_BY_KEY.get(key)?.master;
-const BAD_LOST =
-  "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
-const AGED =
-  "c.lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days')";
+// Within a lost list, the Aged out bucket: the source's expiries and the leads aged out at 90 days.
+const AGED = agedOutWithinLost("c.");
 
 export const UNVERIFIED: Record<string, string> = {
   recon:
@@ -740,7 +743,7 @@ function listStatement(
         ? bucket
         : open
           ? "c.challenge"
-          : "c.lead_lost_reason";
+          : leadLostReason("c.");
   const serviceStatus =
     kind === "opp" || filter.adviceFlag === "opp"
       ? OPP_STATUS
@@ -756,7 +759,7 @@ function listStatement(
       : open
         ? "'Open'"
         : funnel
-          ? `CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted' WHEN c.admission=1 AND c."admission lost"=1 THEN 'Lost' WHEN c.admission=1 THEN 'Open' ELSE 'Captured' END`
+          ? `CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted' WHEN c.admission=1 AND c."admission lost"=1 THEN 'Lost' WHEN ${agedOutLead("c.")} THEN 'Lost' WHEN c.admission=1 THEN 'Open' ELSE 'Captured' END`
           : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
   const identified = (expression: string, cast = "varchar") =>
     patientDetail ? expression : `NULL::${cast}`;
@@ -777,7 +780,7 @@ function listStatement(
             : "c.admission=1"
           : kind === "admitted"
             ? 'c.admission=1 AND c."admission converted"=1'
-            : `c.admission=1 AND c."admission converted"=0 AND c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN (${BAD_LOST})`;
+            : lostLead("c.");
   const labels =
     (filter.deptLabel === undefined
       ? ""

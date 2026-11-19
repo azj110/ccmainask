@@ -1154,7 +1154,8 @@ describe("#10 #11 list and section reads", () => {
     const c = (conv.patch.db as { conversion: { deptDoctors: object } })
       .conversion;
     expect(c.deptDoctors).toEqual({
-      D: [["Dr", 10, null, null, 8, 80, 4, 50, 1, 25, 1, 25]],
+      // Last: K18 spillover, from its own read (here the same stub row, which has none).
+      D: [["Dr", 10, null, null, 8, 80, 4, 50, 1, 25, 1, 25, 0]],
     });
     const slm = await createSectionLoader(async () => [
       {

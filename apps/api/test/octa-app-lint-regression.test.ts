@@ -86,8 +86,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
       "Open 90 days or more",
     );
   expect(output.join("\n")).not.toContain("openOlderOpen");
-  // Re-pinned 2026-11-19: the only rendered change from the previous pin is the removed 90+ day card.
+  // Re-pinned 2026-11-19: the removed 90+ day card, then the Pipeline Volume tooltip saying a lead
+  // counts as Lost (Aged out) on day 91 (D-53). No other rendered change.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("5eed8db195325b30f09a23e8b88195d21db6d90c269b3ec503ac83c1663554d7");
+  ).toBe("cd60a0bd8b11afd8babe78dc9887bc0b6b5e928bd6704d28208ed6a5e2439fb9");
 });

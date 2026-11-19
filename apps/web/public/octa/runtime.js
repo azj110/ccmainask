@@ -945,7 +945,7 @@
     ],
     olderOpen: [
       "Older open leads — UHID detail",
-      "Open 90 days or more · outside the pipeline, not Lost",
+      "Open 90 days or more · counted as Lost, reason Aged out",
     ],
     lost: ["Lost leads — UHID detail", "Patients lost in this window"],
     captured: [

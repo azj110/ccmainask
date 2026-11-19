@@ -5,6 +5,7 @@ import {
   type DataFilter,
 } from "../src/octa/data/engine.js";
 import { createDrillLoader } from "../src/octa/data/drill.js";
+import { leadLostReason, lostLead } from "../src/octa/data/cohort.js";
 import { leadRow, metricFixture } from "./fixtures/metric-sqlite.js";
 
 const filter: DataFilter = {
@@ -16,7 +17,7 @@ const filter: DataFilter = {
   base: "advised",
 };
 
-it("honours source Lost/60-day expiration without recomputing loss from age", async () => {
+it("honours source Lost and expirations, and ages an open lead out to Lost at day 91 (D-53)", async () => {
   const f = metricFixture("2026-11-02");
   f.insert("doc", [
     ["HITECH", "OP A", "A", "Cardiology", "Dr A", "Raw A", "RAW A"],
@@ -42,10 +43,12 @@ it("honours source Lost/60-day expiration without recomputing loss from age", as
   ]);
   const summary = (await createMetricsLoader(f.source)(filter)).units[0];
   f.close();
-  expect(summary.facts.lost).toBe(3);
-  expect(summary.facts.agedOut).toBe(2);
+  // Leads 4 and 5 are still open in the source, consulted 2026-03-10: past day 91 on 2026-11-02,
+  // so Lost, reason Aged out. The converted lead 6 stays Won; 7 was never advised; 8 is a bad entry.
+  expect(summary.facts.lost).toBe(5);
+  expect(summary.facts.agedOut).toBe(4);
   expect(summary.metrics.G9.value).toEqual([
-    { reason: "Aged out", count: 2 },
+    { reason: "Aged out", count: 4 },
     { reason: "LAMA", count: 1 },
   ]);
   let drill = "";
@@ -85,13 +88,16 @@ it("honours source Lost/60-day expiration without recomputing loss from age", as
         .all()
         .map((r) => r.id);
     // The drill uses the same source status rule and retains raw loss reason for authorized detail.
-    const drillPopulation = drill.match(
-      /AND c.admission=1 AND c\."admission converted"=0 AND (.*?)\n\s*ORDER BY/s,
-    )![1];
+    expect(drill).toContain(` AND ${lostLead("c.")}`);
+    // Day 91 is calendar age 90: open90 ages out, the open lead consulted 60 days ago does not.
     expect(
-      ids(`admission=1 AND "admission converted"=0 AND ${drillPopulation}`),
-    ).toEqual(["expired60", "expired90", "hospital"]);
-    expect(drill).toContain("c.lead_lost_reason AS reason");
+      ids(
+        lostLead()
+          .replaceAll("cons_date::date", "date(cons_date)")
+          .replaceAll("current_date-90", "date('2026-11-02','-90 days')"),
+      ),
+    ).toEqual(["expired60", "expired90", "hospital", "open90", "open91"]);
+    expect(drill).toContain(`${leadLostReason("c.")} AS reason`);
     expect(drill).toContain(
       "THEN 'Aged out' ELSE 'Hospital lost' END AS bucket",
     );

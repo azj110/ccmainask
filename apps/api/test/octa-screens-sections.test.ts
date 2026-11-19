@@ -208,9 +208,9 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
       const one = loader();
       await one.load(section, { ...filter, unitKeys: ["hitech"] });
       expect(all.source.mock.calls.length).toBe(one.source.mock.calls.length);
-      // Conversion reads four: the table, lead source, case mix and the pipeline the table's
-      // as-on-today columns come from.
-      expect(all.source.mock.calls.length).toBeLessThanOrEqual(4);
+      // Conversion reads five: the table, lead source, K18 spillover, case mix and the pipeline the
+      // table's as-on-today columns come from.
+      expect(all.source.mock.calls.length).toBeLessThanOrEqual(5);
     }
   });
   it("binds every value and scopes only the selected units", async () => {
@@ -629,10 +629,15 @@ describe("one failed query blanks only its own tables (item 8)", () => {
 });
 
 it("reads only columns named in the Redshift catalog snapshot", () => {
-  const code = readFileSync(
-    new URL("../src/octa/data/sections.ts", import.meta.url),
-    "utf8",
-  );
+  // The lost rule lives in cohort.ts (lostLead), which sections reads through.
+  const code = ["sections.ts", "cohort.ts"]
+    .map((file) =>
+      readFileSync(
+        new URL(`../src/octa/data/${file}`, import.meta.url),
+        "utf8",
+      ),
+    )
+    .join("\n");
   for (const column of [
     "challenge",
     "estimate",

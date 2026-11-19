@@ -6,6 +6,7 @@ import {
 } from "../src/octa/data/engine.js";
 import { buildPayload, NO_LINAC } from "../src/octa/data/payload.js";
 import { createSectionLoader } from "../src/octa/data/sections.js";
+import { inputSource, serviceDays } from "../src/octa/data/saved-inputs.js";
 import { UNIT_BY_KEY } from "../src/octa/units.js";
 import {
   coveredBilling,
@@ -216,5 +217,69 @@ describe("the LINAC card", () => {
     const card = payload({ linacDept: 0, linacPct: null });
     expect(card.currentValue).toBeNull();
     expect(card.reason).toBe(NO_LINAC);
+  });
+});
+
+describe("LINAC converts within 15 days by default (owner 2026-11-19)", () => {
+  // Day 12 after the advice: inside LINAC's 15-day default, outside every other service's 7.
+  const late = () => {
+    const f = setup();
+    f.insert("master", [
+      bill(
+        "4",
+        "2026-03-22",
+        "RADIATION ONCOLOGY RADIOTHERAPY",
+        "RADIATION ONCOLOGY",
+      ),
+      bill("2", "2026-03-22", "ULTRASOUND"),
+    ]);
+    return f;
+  };
+  it("counts a radiotherapy bill on day 12, and not an ultrasound bill on day 12", async () => {
+    const f = late();
+    try {
+      const unit = (await createMetricsLoader(coveredBilling(f.source))(march))
+        .units[0]!;
+      expect(unit.facts).toMatchObject({
+        linacAdvised: 2,
+        linacConverted: 2,
+        usgAdvised: 2,
+        usgConverted: 1,
+      });
+      const r = await createSectionLoader(f.source)("advised", march);
+      const detail = (
+        r.patch.advised as { detail: Record<string, Record<string, unknown>> }
+      ).detail;
+      expect(detail.linac!.funnel).toMatchObject({ advised: 2, fulfilled: 2 });
+      expect(detail.usg!.funnel).toMatchObject({ advised: 2, fulfilled: 1 });
+    } finally {
+      f.close();
+    }
+  });
+  it("reports 15 days as LINAC's default window and keeps 7 for the others", () => {
+    const source = inputSource({ arpd: {}, windows: {} }, "hitech");
+    expect(source.serviceWindows.linac).toEqual({
+      source: "default",
+      days: 15,
+    });
+    expect(source.serviceWindows.usg).toEqual({ source: "default", days: 7 });
+    // Nothing saved and no LINAC in the statement: the statement stays at 7 days.
+    expect(serviceDays(undefined, ["hitech"], ["pet", "ct"])).toBeNull();
+    expect(
+      serviceDays(undefined, ["hitech"], ["usg", "linac"])!.limit(
+        "linac",
+        "u",
+        String,
+      ),
+    ).toBe("15");
+  });
+  it("lets a unit's saved LINAC window replace the default", () => {
+    const saved = {
+      arpd: {},
+      windows: { hitech: { linac: { days: 5, version: 1, scope: "hitech" } } },
+    };
+    const days = serviceDays(saved, ["hitech"], ["usg", "linac"])!;
+    expect(days.limit("linac", "u", String)).toBe("5");
+    expect(days.limit("usg", "u", String)).toBe("7");
   });
 });

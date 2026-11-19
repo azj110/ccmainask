@@ -20,6 +20,8 @@ import {
   LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
   lostReasonGroup,
+  lostLead,
+  agedOutWithinLost,
   MAPPED_DOCTORS,
   mappedLeadJoin,
   mappedVisitJoin,
@@ -309,9 +311,8 @@ export const pipelineAgeBuckets = (
     ] as const
   ).map(([label, key]) => [label, facts[key] ?? null]);
 
-const BAD_LOST =
-  "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
-const LOST = `admission=1 AND "admission converted"=0 AND "admission lost"=1 AND COALESCE(lead_lost_reason,'') NOT IN (${BAD_LOST})`;
+// Marked lost by the source, or aged out at 90 days (cohort.lostLead, spec D-50/D-53).
+const LOST = lostLead();
 
 const LEAD_PAGE_FACTS = [
   "leadCaptured",
@@ -643,9 +644,10 @@ const GRAIN_COLUMNS = [
  * report (a window), open (the undated pipeline snapshot, period -1, current read only) and capture
  * (the ER lookback that gates the headline, without doctor, case mix or payor).
  * Aggregates only; the pipeline has no report-date predicate. PRD v1.1 / D-19: calendar age >=14,
- * unaffected by SLM calls. Owner 2026-11-02: operational pipeline <90 days; older source-open stays
- * Open separately. Never derive Lost from this cutoff: source status controls Lost, including
- * 60-day expirations. U12 is sliced by doc[department_bi] and doc[bi_Doc]: physical bi_doc and
+ * unaffected by SLM calls. Owner 2026-11-02: operational pipeline <90 days. Spec D-50/D-53 (owner 2026-11-19):
+ * a lead the source still holds open at 90 days or more is Lost, reason Aged out (cohort.lostLead),
+ * alongside the source's own lost marks and 60/90-day expirations; older_open counts the same leads
+ * as an as-on-today snapshot. U12 is sliced by doc[department_bi] and doc[bi_Doc]: physical bi_doc and
  * department_bi through Text.Proper (doc.tmdl:127-130). octa_doc is non-unique, so one row per doctor
  * keeps totals additive; a doctor without a single value goes to the blank row.
  */
@@ -713,7 +715,7 @@ function leadsSql(
  SUM(CASE WHEN kind='report' AND "admission converted"=1 THEN 1 ELSE 0 END) revenue_converted,
  SUM(CASE WHEN kind='report' AND "admission converted"=1 AND admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known,
  SUM(CASE WHEN ${report} AND ${LOST} THEN 1 ELSE 0 END) lost,
- SUM(CASE WHEN ${report} AND ${LOST} AND lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days') THEN 1 ELSE 0 END) aged_out,
+ SUM(CASE WHEN ${report} AND ${LOST} AND ${agedOutWithinLost()} THEN 1 ELSE 0 END) aged_out,
  SUM(CASE WHEN ${report} AND admission=1 AND admissiontype IN ('Surgery','DC') THEN "admission converted" ELSE 0 END) surgical,
  SUM(CASE WHEN ${report} AND admission=1 AND admissiontype='MM' THEN "admission converted" ELSE 0 END) medical,
  SUM(CASE WHEN ${report} AND ${LOST} THEN 1 ELSE 0 END) lost_reason_rows,
@@ -758,7 +760,7 @@ function serviceSql(
   const { lo, hi } = ctx.bounds();
   const advised = filter.base === "advised";
   // A saved window replaces the 7 days for its service. Nothing saved leaves the statement as it was.
-  const saved = serviceDays(inputs, unitKeys);
+  const saved = serviceDays(inputs, unitKeys, FLAGS as ServiceFlag[]);
   const longest = saved?.longest ?? 7;
   const within = (flag: string) =>
     saved
@@ -839,7 +841,8 @@ function conversionFlagsSql(
   const scope = ctx.scope(["op", "loc", "mst"], unitKeys);
   const windows = ctx.windows();
   const { lo, hi } = ctx.bounds();
-  const saved = serviceDays(inputs, unitKeys);
+  // LINAC's 15-day default (saved-inputs.defaultServiceDays) always gives this statement windows.
+  const saved = serviceDays(inputs, unitKeys, ["usg", "linac"]);
   const longest = saved?.longest ?? 7;
   const days = (flag: ServiceFlag) =>
     saved ? saved.limit(flag, "a.unit_key", (v) => ctx.bind(v)) : "7";
