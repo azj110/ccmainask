@@ -115,9 +115,24 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
     const flagged = children
       .filter((u) => u.metrics[id]?.note)
       .map((u) => u.label);
+    // A billing feed that stops short of the dates says so plainly, unit by unit; any other unit note
+    // still sends the reader to the unit.
+    const lagged = children.filter((u) =>
+      /^Billing last landed \d{4}-\d{2}-\d{2}, so it does not cover/.test(
+        u.metrics[id]?.note ?? "",
+      ),
+    );
     const caveat = flagged.length
       ? {
-          note: `Not comparable across all units: see ${flagged.join(", ")}. Open the unit for the reason.`,
+          note:
+            lagged.length === flagged.length
+              ? lagged
+                  .map(
+                    (u) =>
+                      `${u.label} billing runs to ${u.metrics[id]!.note!.slice(20, 30)}`,
+                  )
+                  .join("; ")
+              : `Not comparable across all units: see ${flagged.join(", ")}. Open the unit for the reason.`,
         }
       : {};
     // Owner request 2026-11-19: revenue is the sum of the units that have it, naming the rest. IP

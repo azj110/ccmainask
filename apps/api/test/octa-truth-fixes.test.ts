@@ -300,6 +300,24 @@ describe("all-units totals state their coverage", () => {
     metrics: m as MetricsUnit["metrics"],
     facts: {},
   });
+  it("says plainly which unit's billing runs short, instead of 'not comparable'", () => {
+    const pooled = poolMetrics([
+      unit("hitech", {
+        U16: {
+          value: 30,
+          status: "available",
+          numerator: 3,
+          denominator: 10,
+          note: "Billing last landed 2026-11-17, so it does not cover all the selected dates",
+        },
+      }),
+      unit("nampally", {
+        U16: { value: 20, status: "available", numerator: 2, denominator: 10 },
+      }),
+    ]);
+    expect(pooled.metrics.U16!.value).toBe(25);
+    expect(pooled.metrics.U16!.note).toBe("hitech billing runs to 2026-11-17");
+  });
   it("gives no total when a unit lacks data, and says how many have it", () => {
     const pooled = poolMetrics([
       unit("hitech", { C7: { value: 2, status: "available" } }),
