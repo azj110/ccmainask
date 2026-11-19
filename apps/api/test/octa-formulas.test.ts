@@ -42,6 +42,7 @@ function fixture() {
     CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,department_bi,octa_dep,op_dep);
     CREATE TABLE care.arpd(unit,odep,arpd);
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab);
+    CREATE VIEW care.octa_list_leads AS SELECT *,NULL usg,NULL opp,NULL "opp converted",NULL servicename FROM care.opd_captured_ultimate;
     CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname);
     CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality);
     CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name");`);
@@ -197,8 +198,8 @@ it("logs a failed core query by class and message, never values or parameters", 
     doctor: "Dr Secret Name",
   });
   expect(result.units[0].metrics.G1.status).toBe("unavailable");
-  // One line per failed statement.
-  expect(spy).toHaveBeenCalledTimes(5);
+  // One line per failed statement, OPP/LINAC/USG's own read included.
+  expect(spy).toHaveBeenCalledTimes(6);
   const line = String(spy.mock.calls[0][0]);
   expect(JSON.parse(line)).toMatchObject({
     event: "octa_metrics_source_failed",
@@ -228,6 +229,7 @@ it("logs one line per failed grouped batch rather than one per replayed window",
     .map(([line]) => JSON.parse(String(line)))
     .filter((line) => line.message === "period failed");
   expect(failed.map((line) => line.kind).sort()).toEqual([
+    "flags",
     "headline",
     "leads",
     "service",

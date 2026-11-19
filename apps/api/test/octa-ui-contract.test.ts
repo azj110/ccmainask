@@ -658,7 +658,7 @@ it("distinguishes unavailable drills from an empty successful result", async () 
     "ACTIVE_UNIT = 'hitech'; OCTA_RENDER.selectedUnit = 'hitech'",
     context,
   );
-  await context.OCTA.drill("opp");
+  await context.OCTA.drill("billed");
   const unavailable = calls.at(-1)!;
   expect(unavailable.status).toBe(200);
   expect(unavailable.body.status).toBe("source_unavailable");
@@ -1188,7 +1188,6 @@ it("reports a server refusal for reports without a source and exposes all three 
     "downloadCustomPDF",
     "exportReportXLS",
     "exportMomXLS",
-    "downloadOppReport",
   ]) {
     await ui.context[fn]();
     expect(ui.page.textContent).toContain("couldn't be read");
@@ -1470,8 +1469,8 @@ it("does not broaden named subset modals or lost selections", async () => {
   }
   // No list exists for these: an explicit state, and no request at all.
   const requests = ui.calls.length;
-  // Lead source (K25) is read from the page's own data now; OPP still has no list.
-  for (const key of ["oppleak", "unknown"]) {
+  // Lead source (K25) is read from the page's own data now; OPP's leakage opens its own list.
+  for (const key of ["unknown"]) {
     await ui.context.openModal(key);
     expect(ui.document.getElementById("octa-dialog")!.textContent).toContain(
       "Not available yet",

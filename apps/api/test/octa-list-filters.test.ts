@@ -346,7 +346,8 @@ describe("filters are refused where the rows can't honor them", () => {
     [{ estimateGiven: "Maybe" }, "lost"],
     [{ admissionType: "Other" }, "lost"],
     [{ listStatus: "x" }, "lost"],
-    [{ payorName: "x" }, "opp"],
+    [{ payorName: "x" }, "billed"],
+    [{ listStatus: "x" }, "advised"],
     [{ sortBy: "password" }, "lost"],
   ])("%j on %s", async (narrow, kind) => {
     const source = vi.fn<Source>(async () => []);
@@ -670,14 +671,15 @@ describe("lists waiting on a source mapping", () => {
   };
   it("stay unavailable, read nothing, until their entry is set", async () => {
     // The three SLM lists got their entries from the SLM PBIP on 2026-11-09, the Recon lists on
-    // 2026-11-17; OPP still waits for its service IDs.
-    expect(LIST_SOURCES.opp ?? null).toBeNull();
+    // 2026-11-17, OPP its own on 2026-11-19 (the captured row's opp flags). Billed visits have none.
+    expect(LIST_SOURCES.billed ?? null).toBeNull();
+    expect(LIST_SOURCES.opp?.population).toBe('c."opp"=1');
     for (const kind of ["recon", "billedNotCap", "capNotBilled"])
       expect(LIST_SOURCES[kind]?.relation).toBeTypeOf("function");
     for (const kind of ["neverCalled", "calls", "converted"])
       expect(LIST_SOURCES[kind]?.relation).toContain("care.call_center_data");
     const source = vi.fn<Source>(async () => []);
-    for (const kind of ["opp"]) {
+    for (const kind of ["billed"]) {
       expect(
         (await createDrillLoader(source)(base, kind, 1, 10, true)).status,
       ).toBe("unavailable");

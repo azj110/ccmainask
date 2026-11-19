@@ -136,6 +136,72 @@ export const SERVICES: readonly (readonly [string, string, string])[] = [
   ["lab", "lab", `"department name"='LABORATORY'`],
 ];
 
+/**
+ * care.master's patient number as the captured row writes it. From November 2026 the feed carries
+ * "30034549.0" for every unit but Healthcity-Vizag (Hi-Tech: 108,565 of 109,812 November rows), which
+ * matched no captured UHID and left every bill-matched service conversion at zero. The suffix is cut,
+ * nothing else changes, so earlier months and Healthcity read exactly as before.
+ */
+export const masterUhid = (alias = "m") => {
+  const raw = `TRIM(${alias}."registration no"::varchar)`;
+  return `CASE WHEN ${raw} LIKE '%.0' THEN SUBSTRING(${raw},1,LENGTH(${raw})-2) ELSE ${raw} END`;
+};
+
+/**
+ * Ultrasound bills: care.master OPD imaging lines in the ULTRASOUND and DOPPLERS sub departments
+ * (verified 2026-11-19 on November rows of all 11 units: whole abdomen, KUB, TVS, small parts,
+ * carotid and limb dopplers). Advice is the captured row's usg flag.
+ */
+export const USG_BILL = `"sub department name" IN ('ULTRASOUND','DOPPLERS')`;
+/**
+ * Radiotherapy bills (LINAC): Radiation Oncology's RADIOTHERAPY sub departments, OP and IP (IGRT,
+ * VMAT, IMRT, 3DCRT, SRS/SBRT, simulation and RT planning). The department's CONSULTATION sub
+ * departments are left out: the Radiation Oncology consultation is the advice, not the conversion.
+ */
+export const LINAC_BILL = `"sub department name" LIKE 'RADIATION ONCOLOGY RADIOTHERAPY%'`;
+/**
+ * Advised to LINAC: a captured prescription in the Radiation Oncology department. There is no LINAC
+ * advice flag on the captured row; the radiation oncologist's prescription is the advice for
+ * radiotherapy (verified 2026-11-19: Raipur 64 and Hi-Tech 10 such rows in 1-18 November, none elsewhere).
+ */
+export const linacAdvice = (prefix = "") =>
+  `LOWER(TRIM(${prefix}department))='radiation oncology'`;
+/** A unit runs LINAC when its doctor master names a Radiation Oncology department (spec E: named at onboarding). */
+export const LINAC_DEPARTMENT_SELECT =
+  "SELECT LOWER(TRIM(unit)) doc_unit,1 linac_dept FROM care.doc WHERE UPPER(TRIM(bi_doc))='RADIATION ONCOLOGY' GROUP BY LOWER(TRIM(unit))";
+
+/**
+ * Every service a Conversion tab shows: its advice on a captured row, and how it converts. A billed
+ * service converts on a bill of its own inside the saved window (coverage column `bill`); OPP converts
+ * when the unit marks the procedure converted after advice (spec D-06), so it has no bill.
+ */
+export const CONVERSION_SERVICES: readonly {
+  id: string;
+  advice: (prefix: string) => string;
+  bill: string | null;
+  marked?: (prefix: string) => string;
+}[] = [
+  { id: "pet", advice: (p) => `${p}"petct"=1`, bill: "pet" },
+  { id: "ct", advice: (p) => `${p}"ctscan"=1`, bill: "ct" },
+  { id: "mri", advice: (p) => `${p}"mri"=1`, bill: "mri" },
+  { id: "usg", advice: (p) => `${p}"usg"=1`, bill: "usg" },
+  { id: "lab", advice: (p) => `${p}"lab"=1`, bill: "lab" },
+  { id: "pharm", advice: (p) => `${p}"pharmacy"=1`, bill: "pharmacy" },
+  { id: "linac", advice: linacAdvice, bill: "linac" },
+  {
+    id: "opp",
+    advice: (p) => `${p}"opp"=1`,
+    bill: null,
+    marked: (p) => `${p}"opp converted"=1`,
+  },
+];
+/** The bills a Conversion tab matches: the engine's services, then ultrasound and radiotherapy. */
+export const CONVERSION_BILLS: readonly (readonly [string, string])[] = [
+  ...SERVICES.map(([name, , predicate]) => [name, predicate] as const),
+  ["usg", USG_BILL],
+  ["linac", LINAC_BILL],
+];
+
 // Shared import eligibility only: ER lookback must NOT inherit report dates,
 // selected doctor/casemix, admission-advice flags or headline exclusions.
 export const capturedImport = (prefix = "") =>

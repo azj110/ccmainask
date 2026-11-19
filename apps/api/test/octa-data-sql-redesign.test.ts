@@ -113,11 +113,12 @@ it("reads every selected unit in one statement per fact table, never per unit", 
   try {
     const load = createMetricsLoader(f.source);
     const unitKeys = ["hitech", "banjara", "copc", "nampally", "raipur"];
+    // Five fact tables, and OPP/LINAC/USG's read of the lists' copy.
     await load({ ...filter, unitKeys });
-    expect(f.statements).toHaveLength(5);
+    expect(f.statements).toHaveLength(6);
     f.statements.length = 0;
     await load({ ...filter, unitKeys }, true);
-    expect(f.statements).toHaveLength(5);
+    expect(f.statements).toHaveLength(6);
     for (const { sql } of f.statements) {
       // A second reference would evaluate the whole view again.
       expect(
@@ -138,7 +139,7 @@ it("reads history apart from the current window, without the pipeline snapshot",
     f.statements.length = 0;
     const history = await load(filter, "history");
     expect(history.units).toEqual([]);
-    expect(f.statements).toHaveLength(5);
+    expect(f.statements).toHaveLength(6);
     expect(
       f.statements.some(({ sql }) => sql.includes("'open'::varchar")),
     ).toBe(false);

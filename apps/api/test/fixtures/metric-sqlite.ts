@@ -61,7 +61,8 @@ export function metricFixture(today?: string) {
   db.exec(`ATTACH DATABASE ':memory:' AS care;
     CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,department_bi,octa_dep,op_dep);
     CREATE TABLE care.arpd(unit,odep,arpd);
-    CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab,admission_payor,name,challenge,estimate,estimate_payors,last_activity_date,note,followupdate);
+    CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab,admission_payor,name,challenge,estimate,estimate_payors,last_activity_date,note,followupdate,usg,opp,"opp converted",servicename);
+    CREATE VIEW care.octa_list_leads AS SELECT * FROM care.opd_captured_ultimate;
     CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname,comptype);
     CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality,companyname);
     CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name","company name","company type");`);

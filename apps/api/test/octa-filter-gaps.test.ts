@@ -689,18 +689,17 @@ describe("exports honor the on-screen filters", () => {
     expect(f.source).not.toHaveBeenCalled();
   });
 
-  it("keeps a procedure export unavailable, reading nothing, until OPP has a source", async () => {
-    const r = await send({
+  it("narrows an OPP export to the procedure on screen", async () => {
+    await send({
       format: "xlsx",
       kind: "opp",
       procedure: "Angioplasty",
-    }).expect(503);
-    expect(r.body).toMatchObject({
-      error: "source_unavailable",
-      reason: expect.stringContaining("OPP"),
     });
-    expect(r.headers["content-disposition"]).toBeUndefined();
-    expect(f.source).not.toHaveBeenCalled();
+    const read = f.source.mock.calls.find(([sql]) =>
+      String(sql).includes('c."opp"=1'),
+    );
+    expect(read?.[0]).toContain("servicename");
+    expect(read?.[1]).toContain("Angioplasty");
   });
 
   it("still denies doctors, whatever the filter", async () => {

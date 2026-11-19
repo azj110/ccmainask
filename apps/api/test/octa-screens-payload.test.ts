@@ -221,7 +221,7 @@ describe("the PRD's ten KPI cards (item 3)", () => {
       "Advised to IP %",
     );
   });
-  it("keeps blocked OPP and LINAC explicit: no value, no zero, a stated reason", async () => {
+  it("keeps OPP and LINAC explicit without their read: no value, no zero, a stated reason", async () => {
     const one = { ...filter, unitKeys: ["hitech"] };
     const p = buildPagePayload(
       await load(one),
@@ -234,7 +234,7 @@ describe("the PRD's ten KPI cards (item 3)", () => {
       const card = p.cmdKpis.find((c) => c.key === key)!;
       expect(card.currentValue).toBeNull();
       expect(card.status).not.toBe("available");
-      expect(card.reason).toMatch(/service|Radiation Oncology/);
+      expect(card.reason).toMatch(/OPP, LINAC and USG|LINAC|not available/i);
       expect(card.series.every((v) => v === null)).toBe(true);
     }
   });

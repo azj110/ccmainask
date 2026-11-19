@@ -83,7 +83,7 @@ it("returns 13 real months and clamped custom comparison windows with bounded re
     from: "2023-03-30",
     to: "2023-03-31",
   });
-  expect(calls).toHaveLength(5);
+  expect(calls).toHaveLength(6);
   expect(result.units[0].facts.pipeline).toBe(12);
   for (const period of [
     ...periods.months,
@@ -99,7 +99,8 @@ it("returns 13 real months and clamped custom comparison windows with bounded re
     );
   }
   const grouped = calls.filter((q) => q.sql.includes("windows AS ("));
-  expect(grouped).toHaveLength(4);
+  // Four fact tables and OPP/LINAC/USG's read.
+  expect(grouped).toHaveLength(5);
   // Current window plus 13 months and 3 comparisons, all in one read.
   for (const q of grouped) {
     expect(q.sql.match(/::integer period_id/g)).toHaveLength(17);
@@ -190,7 +191,7 @@ it("preserves source failure, unsupported filters and authorized scope in every 
     throw new Error("private source message");
   });
   const result = await load(filter, true);
-  expect(calls).toBe(5);
+  expect(calls).toBe(6);
   expect(
     result.periods!.months.every(
       (p) => p.units[0].metrics.G1.status === "unavailable",

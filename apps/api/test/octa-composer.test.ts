@@ -992,7 +992,7 @@ describe("an email from a narrowed list", () => {
     expect(source).not.toHaveBeenCalled();
   });
 
-  it("keeps a procedure attachment unavailable until OPP has a source", async () => {
+  it("attaches the OPP patients behind a procedure, read from the source", async () => {
     const r = await compose({
       action: "rowEmail",
       selection: {
@@ -1000,8 +1000,13 @@ describe("an email from a narrowed list", () => {
         filters: { ...dates, procedure: "Synthetic" },
       },
     });
-    expect(r.status).toBe(503);
-    expect(fixture.statements).toHaveLength(0);
+    expect(r.status).toBe(200);
+    expect(
+      fixture.statements.some(
+        ({ sql, params }) =>
+          sql.includes('c."opp"=1') && params.includes("Synthetic"),
+      ),
+    ).toBe(true);
   });
 
   it("still denies a doctor, narrowed or not", async () => {

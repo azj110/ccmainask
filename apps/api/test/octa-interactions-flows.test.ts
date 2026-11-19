@@ -162,23 +162,51 @@ describe("drill chain", () => {
 });
 
 describe("OPP as procedures", () => {
-  it("is a procedure view, unavailable until service IDs exist", () => {
-    const { run, node } = bootApp();
+  const opp = {
+    fulfilledLabel: "Converted",
+    funnel: {
+      captured: 200,
+      advised: 14,
+      fulfilled: 6,
+      fulfilledBase: 14,
+      agedOver7: 5,
+    },
+    deptDoc: [["Cardiology", "Dr A", 200, 14, 7, 42.86, null, 6, 14]],
+    unitNotes: [],
+    procedures: [
+      ["Angiogram", 10, 5],
+      ["Biopsy", 4, 1],
+    ],
+    status: "available",
+  };
+  it("is a procedure view, converted on the unit's mark, with its two leakage tiles", () => {
+    const { run, node } = bootApp((p) => {
+      p.advised.detail.opp = opp;
+    });
     run("renderOpp()");
     const html = node("svc-opp").innerHTML as string;
     expect(html).not.toMatch(/Rx Issued|Pharmacy|Filled Outside|scripts/i);
     expect(html).toContain("Top 5 Opportunities");
-    expect(html).toMatch(/Not available/);
-    expect(node("opp-top5-body").innerHTML).toMatch(/service IDs/i);
+    expect(html).toContain("marks the procedure converted");
+    expect(html).toContain("openModal('oppleak')");
+    expect(html).toContain("openOppAged()");
+    // 14 advised, 6 converted: 8 not converted, 5 of them a week past advice.
+    expect(html).toContain(">8<");
+    expect(html).toContain(">5<");
     expect(html).not.toContain("NaN");
+  });
+
+  it("waits for its read, and never shows a figure before it lands", () => {
+    const { run, node } = bootApp();
+    run("renderOpp()");
+    const html = node("svc-opp").innerHTML as string;
+    expect(html).toMatch(/Loading this service/);
+    expect(html).not.toMatch(/\d+\.\d{2}%/);
   });
 
   it("fills Top 5 at procedure grain with advised, converted, conversion", () => {
     const { run, node } = bootApp((p) => {
-      p.opp.procedures = [
-        ["Angiogram", 10, 5],
-        ["Biopsy", 4, 1],
-      ];
+      p.advised.detail.opp = opp;
     });
     run("renderOpp()");
     const body = node("opp-top5-body").innerHTML as string;
@@ -187,14 +215,20 @@ describe("OPP as procedures", () => {
     expect(body).toContain("openOppProcedure(");
   });
 
-  it("marks LINAC and Radiation Oncology visibly unavailable", () => {
+  it("says per unit where there is no LINAC, and what converted means", () => {
     const { run, node } = bootApp((p) => {
-      p.linac = null;
+      p.advised.detail.linac = {
+        ...opp,
+        fulfilledLabel: "Billed",
+        procedures: undefined,
+        unitNotes: ["Unit has no LINAC: Malakpet."],
+      };
     });
     run("renderLinac()");
-    expect(node("svc-linac").innerHTML).toMatch(
-      /Radiation Oncology.*Not available/s,
-    );
+    const html = node("svc-linac").innerHTML as string;
+    expect(html).toContain("Unit has no LINAC: Malakpet.");
+    expect(html).toMatch(/Radiation Oncology/);
+    expect(html).toContain("Consultation bills don");
   });
 });
 
@@ -351,7 +385,7 @@ describe("Conversion tabs and charts", () => {
     run("renderSvcOther('CT')");
     expect(node("svc-other").innerHTML).toContain("25.00%");
     run("renderSvcOther('USG')");
-    expect(node("svc-other").innerHTML).toMatch(/Not available/);
+    expect(node("svc-other").innerHTML).toMatch(/Loading this service/);
   });
 
   it("makes bar and doughnut charts drillable, and trend points read in place", () => {

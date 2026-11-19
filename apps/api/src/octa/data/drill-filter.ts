@@ -34,13 +34,30 @@ export const procedureSchema = departmentSchema.refine((v) => v.length > 0);
 // from the raw captured values, so a row's list narrows by the label it was counted under.
 export const labelSchema = departmentSchema.refine((v) => v.length > 0);
 // The Advised page's service cards; each is an advice flag column on the captured row.
-export const adviceFlagSchema = z.enum(["ct", "mri", "pet", "pharm", "lab"]);
+export const adviceFlagSchema = z.enum([
+  "ct",
+  "mri",
+  "pet",
+  "pharm",
+  "lab",
+  "usg",
+  "linac",
+  "opp",
+]);
 // A segment label from cohort.lostReasonGroup. The grouping is open-ended, so a value is checked
 // only at this boundary and compared with that same expression: an unknown one matches no rows.
 export const reasonGroupSchema = departmentSchema.refine((v) => v.length > 0);
 // v21's Lead Age bands on a list without the pipeline's own age subsets.
 // KPI sheet K28 buckets: up to 7 days, 8-30 days, more than a month. 8-14 and 15-30 stay accepted.
-export const leadAgeSchema = z.enum(["0-7", "8-30", "8-14", "15-30", "over30"]);
+export const leadAgeSchema = z.enum([
+  "0-7",
+  "8-30",
+  "8-14",
+  "15-30",
+  "over30",
+  // OPP's second leakage tile: still not converted a week after advice.
+  "over7",
+]);
 export const leadAgeBounds: Record<
   z.infer<typeof leadAgeSchema>,
   readonly [number, number]
@@ -50,6 +67,7 @@ export const leadAgeBounds: Record<
   "8-14": [8, 14],
   "15-30": [15, 30],
   over30: [31, 1000000],
+  over7: [8, 1000000],
 };
 export const admissionTypeSchema = z.enum([
   "Medical",
@@ -59,8 +77,11 @@ export const admissionTypeSchema = z.enum([
 export const estimateGivenSchema = z.enum(["Yes", "No"]);
 /** The Compliance split bar: EMR is a captured row with no "captured by", as the bar counts it. */
 export const capturedSourceSchema = z.enum(["OCTA", "EMR"]);
-/** A service funnel's last stage: advised for the service and billed for it within the saved window. */
-export const convertedSchema = z.literal("1");
+/**
+ * A service funnel's last stage: advised for the service and billed for it within the saved window
+ * (OPP: marked converted by the unit). "0" is the rest of the advised, the stage's leakage.
+ */
+export const convertedSchema = z.enum(["1", "0"]);
 /** The page tables and service funnels count every doctor, not only the Conversion page's cohort. */
 export const pageCohortSchema = z.literal("all");
 /** The filters inside a patient-list popup, beyond those the file routes already had. */
@@ -181,6 +202,7 @@ export const LIST_FILTER_KINDS: readonly string[] = [
   "neverCalled",
   "calls",
   "converted",
+  "opp",
 ];
 /** A filter the rows can't honor is refused, never ignored: the file would hold the broader list. */
 export const narrowingFits = (kind: string, n: Narrowing): boolean =>
@@ -196,7 +218,7 @@ export const narrowingFits = (kind: string, n: Narrowing): boolean =>
     (LIST_FILTER_KINDS.includes(kind) &&
       !["pipeline", "olderOpen"].includes(kind))) &&
   ((n.listStatus === undefined && n.listSource === undefined) ||
-    ["recon", "calls", "converted"].includes(kind)) &&
+    ["recon", "calls", "converted", "opp"].includes(kind)) &&
   (n.capturedSource === undefined || kind === "captured") &&
   (n.leadSource === undefined || CAPTURED_LIST_KINDS.includes(kind)) &&
   // Billed-within-the-window only means something for one service.

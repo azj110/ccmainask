@@ -188,7 +188,7 @@ it("keeps unvalidated lists lazy and source exceptions sanitized", async () => {
       (
         await createExportLoader(fixture.source)(
           { ...filter, payor },
-          "opp",
+          "billed",
           false,
         )
       ).status,

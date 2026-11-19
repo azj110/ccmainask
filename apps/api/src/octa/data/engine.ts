@@ -12,6 +12,11 @@ import {
   FEED_ABSENT_BLOCKER,
   headlineCaveats,
   LABEL_PROFILE,
+  LINAC_BILL,
+  LINAC_DEPARTMENT_SELECT,
+  linacAdvice,
+  masterUhid,
+  USG_BILL,
   LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
   lostReasonGroup,
@@ -26,7 +31,7 @@ import {
   visitPayorSelect,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
-import { withLeadSource, type LeadSource } from "./lead-source.js";
+import { LIST_LEADS, withLeadSource, type LeadSource } from "./lead-source.js";
 import {
   loadRedshiftCredentials,
   type RedshiftCredentials,
@@ -371,7 +376,8 @@ type QueryKind =
   | "headline"
   | "service"
   | "coverage"
-  | "capture";
+  | "capture"
+  | "flags";
 type Period = { from: string; to: string; skip?: boolean };
 type Statement = { sql: string; values: unknown[] };
 type Source = {
@@ -758,7 +764,7 @@ function serviceSql(
   // A bill only ever joins to the visits or advice of this read. With a doctor selected those are few,
   // so reading only those patients' bills gives the same matches for far less.
   const bills = (only = "") =>
-    `b AS (SELECT s.unit_key,TRIM(m."registration no"::varchar) r,m."invoice date"::date dt,${SERVICES.map(([name, , predicate]) => `MAX(CASE WHEN ${predicate} THEN 1 ELSE 0 END) ${name}`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst WHERE ${inPeriod} AND (${SERVICES.map(([, , predicate]) => predicate).join(" OR ")})${only && ` AND TRIM(m."registration no"::varchar) IN (SELECT r FROM ${only})`} GROUP BY s.unit_key,TRIM(m."registration no"::varchar),m."invoice date"::date)`;
+    `b AS (SELECT s.unit_key,${masterUhid()} r,m."invoice date"::date dt,${SERVICES.map(([name, , predicate]) => `MAX(CASE WHEN ${predicate} THEN 1 ELSE 0 END) ${name}`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst WHERE ${inPeriod} AND (${SERVICES.map(([, , predicate]) => predicate).join(" OR ")})${only && ` AND ${masterUhid()} IN (SELECT r FROM ${only})`} GROUP BY s.unit_key,${masterUhid()},m."invoice date"::date)`;
   const matched = (from: string) =>
     `SELECT a.unit_key,a.period_id,a.r,a.dt,${FLAGS.map((n) => `MAX(CASE WHEN ${from === "advice" ? `a.${n}=1 AND ` : ""}b.${n}=1${within(n)} THEN 1 ELSE 0 END) ${n}`).join(",")} FROM ${from} a JOIN b ON b.unit_key=a.unit_key AND b.r=a.r AND b.dt BETWEEN a.dt AND a.dt+${longest} GROUP BY a.unit_key,a.period_id,a.r,a.dt`;
   if (advised) {
@@ -801,6 +807,55 @@ function serviceSql(
  ${rows},
  a AS (SELECT rc.unit_key,rc.period_id,rc.master_source_rows,${FLAGS.flatMap((n) => [`rc.${n}_rows`, `vc.visits ${n}_visits`, `bc.${n}_billed`]).join(",")} FROM rc LEFT JOIN vc ON vc.unit_key=rc.unit_key AND vc.period_id=rc.period_id LEFT JOIN bc ON bc.unit_key=rc.unit_key AND bc.period_id=rc.period_id)
  ${ctx.filled(columns)}`,
+    values: ctx.values,
+  };
+}
+
+/**
+ * OPP, LINAC and ultrasound, per unit and window, beside the billed services. Their advice sits on
+ * columns the cards' summary table does not carry (opp, "opp converted", usg), so this one statement
+ * reads the lists' copy of the captured rows (care.octa_list_leads, rebuilt five times a day) by name.
+ * - OPP: advised on the opp flag; converted when the unit marks the procedure converted (spec D-06).
+ * - LINAC: advised is a captured prescription in Radiation Oncology; converted on a radiotherapy bill
+ *   within the saved LINAC window. linac_dept says whether the unit names a Radiation Oncology department.
+ * - USG: advised on the usg flag; converted on an ultrasound or doppler bill within the saved USG window.
+ * Patient-date pairs, as the billed services count them.
+ */
+function conversionFlagsSql(
+  filter: DataFilter,
+  periods: Period[],
+  inputs?: SavedInputs,
+): Statement | null {
+  // As the billed services: a unit with no billing feed is read by no statement that reads bills.
+  const unitKeys = filter.unitKeys.filter((k) => UNIT_BY_KEY.get(k)!.master);
+  if (!unitKeys.length) return null;
+  const ctx = new StatementContext(filter, periods);
+  const scope = ctx.scope(["op", "loc", "mst"], unitKeys);
+  const windows = ctx.windows();
+  const { lo, hi } = ctx.bounds();
+  const saved = serviceDays(inputs, unitKeys);
+  const longest = saved?.longest ?? 7;
+  const days = (flag: ServiceFlag) =>
+    saved ? saved.limit(flag, "a.unit_key", (v) => ctx.bind(v)) : "7";
+  const payor = ctx.visitPayor();
+  const cohort = ctx.leadCohort();
+  const counts = [
+    "opp_advised",
+    "opp_converted",
+    "usg_advised",
+    "usg_converted",
+    "linac_advised",
+    "linac_converted",
+  ];
+  return {
+    sql: `WITH ${scope},${windows},${payor.cte}
+ linac_units AS (${LINAC_DEPARTMENT_SELECT}),
+ b AS (SELECT s.unit_key,${masterUhid()} r,m."invoice date"::date dt,MAX(CASE WHEN ${USG_BILL} THEN 1 ELSE 0 END) usg,MAX(CASE WHEN ${LINAC_BILL} THEN 1 ELSE 0 END) linac FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst WHERE m."invoice date">=${lo} AND m."invoice date"<${hi}+${longest + 1} AND (${USG_BILL} OR ${LINAC_BILL}) GROUP BY s.unit_key,${masterUhid()},m."invoice date"::date),
+ advice AS (SELECT s.unit_key,w.period_id,TRIM(c.uhid::varchar) r,c.cons_date::date dt,MAX(CASE WHEN c."opp"=1 THEN 1 ELSE 0 END) opp,MAX(CASE WHEN c."opp"=1 AND c."opp converted"=1 THEN 1 ELSE 0 END) opp_marked,MAX(CASE WHEN c."usg"=1 THEN 1 ELSE 0 END) usg,MAX(CASE WHEN ${linacAdvice("c.")} THEN 1 ELSE 0 END) linac FROM ${LIST_LEADS} c JOIN scope s ON LOWER(TRIM(c.location))=s.loc JOIN windows w ON c.cons_date::date BETWEEN w.f AND w.t ${payor.join} WHERE c.cons_date::date BETWEEN ${lo} AND ${hi} AND ${capturedImport("c.")} AND ${cohort || "1=1"} GROUP BY s.unit_key,w.period_id,TRIM(c.uhid::varchar),c.cons_date::date),
+ am AS (SELECT a.unit_key,a.period_id,a.r,a.dt,MAX(CASE WHEN a.usg=1 AND b.usg=1 AND b.dt<=a.dt+${days("usg")} THEN 1 ELSE 0 END) usg,MAX(CASE WHEN a.linac=1 AND b.linac=1 AND b.dt<=a.dt+${days("linac")} THEN 1 ELSE 0 END) linac FROM advice a JOIN b ON b.unit_key=a.unit_key AND b.r=a.r AND b.dt BETWEEN a.dt AND a.dt+${longest} WHERE a.usg=1 OR a.linac=1 GROUP BY a.unit_key,a.period_id,a.r,a.dt),
+ ag AS (SELECT a.unit_key,a.period_id,SUM(a.opp) opp_advised,SUM(a.opp_marked) opp_converted,SUM(a.usg) usg_advised,SUM(COALESCE(m.usg,0)) usg_converted,SUM(a.linac) linac_advised,SUM(COALESCE(m.linac,0)) linac_converted FROM advice a LEFT JOIN am m ON m.unit_key=a.unit_key AND m.period_id=a.period_id AND m.r=a.r AND m.dt=a.dt GROUP BY a.unit_key,a.period_id),
+ k AS (SELECT DISTINCT s.unit_key,s.doc_unit,w.period_id FROM scope s CROSS JOIN windows w WHERE s.own=1)
+ SELECT k.unit_key,k.period_id,${counts.map((c) => `COALESCE(ag.${c},0) ${c}`).join(",")},COALESCE(lu.linac_dept,0) linac_dept FROM k LEFT JOIN ag ON ag.unit_key=k.unit_key AND ag.period_id=k.period_id LEFT JOIN linac_units lu ON lu.doc_unit=k.doc_unit ORDER BY 1,2`,
     values: ctx.values,
   };
 }
@@ -1109,6 +1164,8 @@ const SERVICE_METRICS: Record<ServiceFlag, string[]> = {
   mri: ["G5", "U17", "D11"],
   pharmacy: ["G6", "U14", "D8"],
   lab: [],
+  usg: [],
+  linac: [],
 };
 
 /** false: current window. true: current and history in one read. "history": history only. */
@@ -1189,6 +1246,19 @@ export function createMetricsLoader(source: AggregateSource) {
           "labPct",
           "labNumerator",
           "labDenominator",
+          "oppAdvised",
+          "oppConverted",
+          "linacDept",
+          "linacAdvised",
+          "linacConverted",
+          "linacPct",
+          "linacNumerator",
+          "linacDenominator",
+          "usgAdvised",
+          "usgConverted",
+          "usgPct",
+          "usgNumerator",
+          "usgDenominator",
           "headlineConflicts",
           "unknownPayorLeads",
           "unknownPayorAdvised",
@@ -1695,10 +1765,58 @@ export function createMetricsLoader(source: AggregateSource) {
           );
         }
       }
-      metrics.G2 = unavailable(
-        "OPP service catalogue has missing service IDs; validated master service-ID mapping required (legacy OPP feed is stopped)",
-        "no-source",
-      );
+      // OPP (G2), LINAC and USG, from the flags read. Each base divides as the billed services do:
+      // converted over advised, or over OPD billed on the OP base.
+      if (!unit.master)
+        metrics.G2 = unavailable("Not available for this unit", "no-source");
+      else if (part === "core")
+        metrics.G2 = unavailable(LATE_LOADING, "pending");
+      else {
+        const rows = batch("flags", key, period);
+        // No row, or a row without the counts, is a read that didn't answer.
+        if (
+          !rows ||
+          rows instanceof Error ||
+          number(rollup(rows), "opp_advised") === null
+        )
+          metrics.G2 = unavailable(
+            "OPP, LINAC and USG figures could not be read",
+            "unavailable",
+          );
+        else {
+          const flags = rollup(rows);
+          const over = (name: string) =>
+            rate(
+              number(flags, `${name}_converted`),
+              filter.base === "advised"
+                ? number(flags, `${name}_advised`)
+                : facts.conversionBilled,
+            );
+          const opp = over("opp");
+          // The unit marks an OPP conversion by hand: none marked reads as a real zero, and says so.
+          metrics.G2 =
+            opp.status === "available" &&
+            opp.value === 0 &&
+            (number(flags, "opp_advised") ?? 0) > 0
+              ? {
+                  ...opp,
+                  note: "No OPP conversion marked by the unit in these dates. OPP counts when the unit marks the procedure converted after advice.",
+                }
+              : opp;
+          facts.oppAdvised = number(flags, "opp_advised");
+          facts.oppConverted = number(flags, "opp_converted");
+          facts.linacDept = number(flags, "linac_dept");
+          for (const name of ["linac", "usg"]) {
+            const result = over(name);
+            facts[`${name}Advised`] = number(flags, `${name}_advised`);
+            facts[`${name}Converted`] = number(flags, `${name}_converted`);
+            facts[`${name}Numerator`] = result.numerator ?? null;
+            facts[`${name}Denominator`] = result.denominator ?? null;
+            facts[`${name}Pct`] =
+              typeof result.value === "number" ? result.value : null;
+          }
+        }
+      }
       set(
         ["X1", "X2", "X3"],
         unavailable("Special view dropped by D-36", "dropped"),
@@ -1763,12 +1881,14 @@ export function createMetricsLoader(source: AggregateSource) {
         facts.hisAdm = null;
         if (filter.base === "op") {
           set(
-            ["G1", "C1", "U1", "D2", "C5", "U5", ...serviceIds],
+            ["G1", "C1", "U1", "D2", "C5", "U5", "G2", ...serviceIds],
             unavailable("OP denominator has no validated case-mix mapping"),
           );
-          facts.labPct = null;
-          facts.labNumerator = null;
-          facts.labDenominator = null;
+          for (const name of ["lab", "linac", "usg"]) {
+            facts[`${name}Pct`] = null;
+            facts[`${name}Numerator`] = null;
+            facts[`${name}Denominator`] = null;
+          }
         }
       }
       if (
@@ -1938,6 +2058,11 @@ export function createMetricsLoader(source: AggregateSource) {
       visitsSql(filter, periods),
     ];
     const serviceRead: [QueryKind, Statement | null] = ["service", service];
+    // OPP, LINAC and USG: read with the services, after them, so a slow read costs only these three.
+    const flagsRead: [QueryKind, Statement | null] = [
+      "flags",
+      conversionFlagsSql(filter, periods, inputs),
+    ];
     const statements: [QueryKind, Statement | null][] =
       part === "service"
         ? [
@@ -1945,6 +2070,7 @@ export function createMetricsLoader(source: AggregateSource) {
             // Only the OP base divides by visits.
             ...(op ? [visits] : []),
             serviceRead,
+            flagsRead,
           ]
         : part === "leads"
           ? [labels, visits, ["leads", leadsSql(filter, periods, false, false)]]
@@ -1978,6 +2104,7 @@ export function createMetricsLoader(source: AggregateSource) {
                       ][])
                     : []),
                   ...(!op && part !== "core" ? [serviceRead] : []),
+                  ...(part !== "core" ? [flagsRead] : []),
                 ];
     // The Doctor page: no doctor-by-doctor grain, since its figures are one doctor's, and its headline
     // ahead of its services, so a slow month costs the services, which say so, and not the headline.
@@ -1988,6 +2115,7 @@ export function createMetricsLoader(source: AggregateSource) {
       ["leads", leadsSql(filter, periods, snapshot, false, inputs)],
       ["headline", headlineSql(filter, periods)],
       serviceRead,
+      flagsRead,
     ];
     for (const [kind, statement] of part === "doctor"
       ? doctorPage
@@ -1998,7 +2126,8 @@ export function createMetricsLoader(source: AggregateSource) {
         results.set(kind, await source(statement.sql, statement.values));
       } catch (error) {
         logSourceFailure(kind, error);
-        failed.push(kind);
+        // OPP, LINAC and USG say so on their own cards; the rest of the read still stands.
+        if (kind !== "flags") failed.push(kind);
         results.set(kind, new Error("Metric statement unavailable"));
       }
     }

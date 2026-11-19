@@ -982,8 +982,10 @@ describe("#9 trends read the monthly history", () => {
     );
     expect(rows.LAB![1]![1]![3]).toBe(12);
     expect(rows.CT![1]![1]![3]).toBe(30);
-    expect(rows.USG![1]![1]).toBeNull();
-    expect(rows.USG![1]![2]).toContain("no USG billing source");
+    // USG reads its own advice and ultrasound bills now; this fixture has none, so no figures.
+    expect(rows.USG![1]![1]!.every((v) => v === null)).toBe(true);
+    expect(rows.USG![1]![2]).toBe("pct");
+    expect(rows.USG![2]![1]).toBeNull();
   });
   it("sends nothing of it to a page that may not read it", () => {
     const p = buildPagePayload(
@@ -1045,7 +1047,12 @@ describe("#10 #11 list and section reads", () => {
     );
     expect(converted.sql).toContain("'Inorganic'");
   });
-  it.each(["billed", "opp"])(
+  it("reads OPP from the captured rows: advised on the flag, converted on the unit's mark", async () => {
+    const opp = await read("opp");
+    expect(opp.sql).toContain('c."opp"=1');
+    expect(opp.sql).toContain(`CASE WHEN c."opp converted"=1 THEN 'Converted'`);
+  });
+  it.each(["billed"])(
     "opens %s as an honest unavailable list with no source read",
     async (kind) => {
       const { result, sql } = await read(kind);
@@ -1860,13 +1867,14 @@ describe("#12 Reports", () => {
     ui.run("applyReportDates()");
     expect(ui.run("refreshes")).toBe(1);
   });
-  it("offers Conversion and UHID lists, and names why Opportunity is not", () => {
+  it("offers Conversion, UHID and OPP patient lists", () => {
     const ui = bootWith(flash);
     ui.run("renderReports()");
     const page = String(ui.node("view-reports").innerHTML);
     expect(page).toContain("downloadConvReport()");
     expect(page).toContain("downloadPipeUhid()");
-    expect(page).toContain("Opportunity report: Not available");
+    expect(page).toContain("downloadOppReport()");
+    expect(page).not.toContain("out of the launch scope");
     expect(page).not.toContain("Download unavailable");
   });
   it("hands the export the builder's chosen columns once generated", () => {

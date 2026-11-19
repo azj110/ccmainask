@@ -452,6 +452,12 @@ function selectView(v, opts) {
     NAV_STACK.push(navSnapshot());
   }
   if (state.view !== v) TABLE_SORT.clear();
+  if (state.view !== v && v === "conversion" && CONV_TAB !== "Admission") {
+    CONV_TAB = "Admission";
+    // A page drawn earlier keeps its DOM: show Admission again.
+    const t = document.querySelector("#svc-tabs button");
+    if (t) svcTab(t, "Admission");
+  }
   state.view = v;
   document
     .querySelectorAll(".nav-btn")
@@ -681,6 +687,11 @@ function syncChartUnavailable(el, unavailable, reason) {
 /* The services a list can narrow its advice to (drill-filter adviceFlagSchema). */
 const ADVICE_FLAGS = ["ct", "mri", "pet", "pharm", "lab"];
 const CHART_DRILLS = {
+  // A Conversion tab's split and leakage bars: the patients behind the segment or bar.
+  "svc-split": (label) =>
+    svcPatients("", "", "All", /^not /i.test(label || "") ? "0" : "1"),
+  "svc-dept": (label) =>
+    label ? svcPatients(label, "", "All", "0") : undefined,
   "ch-lost": (label) => window.openLostModal?.({ reasonGroup: label }),
   "ch-age": (label) => openPipeDetail({ age: label, label }),
   "ch-challenge": (label) => openPipeDetail({ challenge: label, label }),
@@ -2980,7 +2991,7 @@ function renderConversion() {
   </div>
   <div id="svc-opp" style="display:none"></div>
   <div id="svc-linac" style="display:none"></div>
-  <div id="svc-other" style="display:none;margin-top:16px"><div class="empty-state"><b id="svc-other-title">Conversion – PET-CT</b>Not available. This service's funnel, report and lost-lead analysis have no data yet.</div></div>`;
+  <div id="svc-other" style="display:none;margin-top:16px"></div>`;
   const lostReasons = cv.leadLost.reasons;
   const moveIdx = lostReasons.findIndex((x) => /another hospital/i.test(x[0]));
   const lostBase = [
@@ -3155,258 +3166,431 @@ function renderConversion() {
   fillConversionTable();
   void loadConvViews();
   refreshConvTemplateSel();
+  if (CONV_TAB !== "Admission") {
+    const t = [...document.querySelectorAll("#svc-tabs button")].find(
+      (b) => b.textContent === "Conversion – " + CONV_TAB,
+    );
+    if (t) svcTab(t, CONV_TAB);
+  }
 }
-let OPP_RENDERED = false;
+/* The tab in view: the page always opens on Admission (spec D.3), and a redraw keeps the tab. */
+let CONV_TAB = "Admission";
 function svcTab(btn, svc) {
+  CONV_TAB = svc;
   document
     .querySelectorAll("#svc-tabs button")
     .forEach((b) => b.classList.toggle("on", b === btn));
-  const isAdm = svc === "Admission",
-    isOpp = svc === "OPP",
-    isLin = svc === "LINAC";
-  const built = isAdm || isOpp || isLin;
-  document.getElementById("svc-admission").style.display = isAdm ? "" : "none";
-  document.getElementById("svc-opp").style.display = isOpp ? "" : "none";
-  document.getElementById("svc-linac").style.display = isLin ? "" : "none";
-  document.getElementById("svc-other").style.display = built ? "none" : "";
-  if (isOpp) {
-    if (!OPP_RENDERED) {
-      renderOpp();
-      OPP_RENDERED = true;
-    }
-    syncTrendPanels(); // OPP has its own PIT / Trendline panels
-  }
-  if (isLin) {
-    if (!LINAC_RENDERED) {
-      renderLinac();
-      LINAC_RENDERED = true;
-    }
-  }
-  if (!built) renderSvcOther(svc);
-}
-const SVC_OTHER_IDS = {
-  "PET-CT": "pet",
-  CT: "ct",
-  MRI: "mri",
-  USG: "usg",
-  LAB: "lab",
-  Pharmacy: "pharm",
-};
-/* PET-CT, CT, MRI, USG, LAB and Pharmacy read the advised detail the server returns. */
-function renderSvcOther(svc) {
-  const host = document.getElementById("svc-other");
-  if (!host) return;
-  const detail = ADVISED_DETAIL?.[SVC_OTHER_IDS[svc]];
-  const funnel = detail?.funnel;
-  if (!funnel) {
-    host.innerHTML =
-      '<div class="empty-state"><b id="svc-other-title">Conversion – ' +
-      octaText(svc) +
-      "</b>Not available: this service has no data yet.</div>";
-    return;
-  }
-  const rate = (a, b) =>
-    Number.isFinite(a) && b > 0
-      ? octaFixed((a / b) * 100, 2) + "%"
-      : "Not available";
-  host.innerHTML =
-    '<div class="funnel-wrap"><div class="funnel-row">' +
-    [
-      ["Captured", funnel.captured, "", "captured"],
-      [
-        "Advised",
-        funnel.advised,
-        rate(funnel.advised, funnel.captured) + " of captured",
-        "advised",
-        1,
-      ],
-      [
-        detail.fulfilledLabel || "Fulfilled",
-        funnel.fulfilled,
-        rate(funnel.fulfilled, funnel.fulfilledBase ?? funnel.advised) +
-          " of advised",
-        "advised",
-        2,
-      ],
-    ]
-      .map(
-        ([label, value, sub, kind, stage]) =>
-          '<div class="fstep" style="cursor:pointer" onclick="funnelStage(\'' +
-          kind +
-          "','" +
-          octaText(octaArg(svc + " · " + label)) +
-          "','" +
-          SVC_OTHER_IDS[svc] +
-          "'," +
-          (stage || 0) +
-          ')"><div class="fs-lbl">' +
-          octaText(label) +
-          '</div><div class="fs-val">' +
-          fmtIN(value) +
-          '</div><div class="fs-pct">' +
-          octaText(sub) +
-          "</div></div>",
-      )
-      .join("") +
-    "</div></div>" +
-    // Owner decision 2026-11-07: both counts stay, each says what it counts.
-    '<div class="note" style="margin-top:8px">' +
-    octaText(
-      funnel.fulfilledReason
-        ? "Not available because this unit has no billing feed."
-        : "These stages count lead rows. The service's card counts patient-date pairs, so its % can differ slightly.",
-    ) +
-    "</div>";
+  const s = SVC_TABS[svc];
+  document.getElementById("svc-admission").style.display = s ? "none" : "";
+  for (const id of ["svc-opp", "svc-linac", "svc-other"])
+    document.getElementById(id).style.display =
+      s && s.host === id ? "" : "none";
+  for (const id of ["svc-opp", "svc-linac", "svc-other"])
+    if (!s || s.host !== id) document.getElementById(id).innerHTML = "";
+  if (s) renderServiceTab(svc);
+  syncTrendPanels();
 }
 /* ---------------------------------------------------------------------------
-   Conversion \u2013 LINAC. Radiotherapy is a conversion service in its own right,
-   so it gets a full page here rather than a card on the Advised page.
-   Same shape as Conversion \u2013 Admission: diagnosis, funnel, department/doctor
-   report, intent split and the top procedures / diagnoses driving it.
+   Conversion – PET-CT, CT, MRI, USG, LAB, Pharmacy, LINAC and OPP. Spec D.3: the same layout as
+   Admission, from each service's own rows in the Advised section read (sections.ts
+   conversionServicesSql): funnel, department → doctor → payor → patients, the advised that did not
+   convert, and the monthly trend from the service's card series.
    --------------------------------------------------------------------------- */
-let LINAC_RENDERED = false;
-let LINAC_DATA = P.linac;
-function renderLinac() {
-  if (!LINAC_DATA) {
-    const el = document.getElementById("svc-linac");
-    if (el)
-      el.innerHTML =
-        '<div class="empty-state"><b>Conversion – LINAC · Radiation Oncology</b>Not available — this service launches without a validated source.</div>';
+const SVC_TABS = {
+  "PET-CT": { id: "pet", host: "svc-other", name: "PET-CT" },
+  CT: { id: "ct", host: "svc-other", name: "CT" },
+  MRI: { id: "mri", host: "svc-other", name: "MRI" },
+  USG: { id: "usg", host: "svc-other", name: "USG" },
+  LAB: { id: "lab", host: "svc-other", name: "Lab" },
+  Pharmacy: { id: "pharm", host: "svc-other", name: "Pharmacy" },
+  LINAC: { id: "linac", host: "svc-linac", name: "LINAC" },
+  OPP: { id: "opp", host: "svc-opp", name: "OPP" },
+};
+/* What converted means, per service: the card's info text says the same. */
+const SVC_RULE = {
+  linac:
+    "Advised: a prescription captured in Radiation Oncology (the radiation oncologist's advice). Converted: a radiotherapy bill (IGRT, VMAT, IMRT, 3DCRT, SRS/SBRT, simulation or RT planning) at the unit within the saved LINAC window, default 7 days. Consultation bills don't count.",
+  opp: "Advised: the prescription's OPP flag. Converted: the unit marks the procedure converted after advice (D-06). A unit that never marks it shows 0 converted.",
+  usg: "Advised: the prescription's USG flag. Converted: an ultrasound or doppler bill at the unit within the saved USG window, default 7 days.",
+};
+const svcRule = (s) =>
+  SVC_RULE[s.id] ||
+  "Advised: the prescription's " +
+    s.name +
+    " flag. Converted: a " +
+    s.name +
+    " bill at the unit within the saved service window, default 7 days.";
+let SVC_CURRENT = null;
+const SVC_OPEN = { depts: {}, doctors: {} };
+/* The page's department and doctor filters carry into every tab. */
+function svcRows(detail) {
+  const dept = pf("conv-dept"),
+    doc = pf("conv-doctor");
+  const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
+  return (detail?.deptDoc || []).filter(
+    (r) =>
+      (many ? many.includes(r[0]) : !dept || r[0] === dept) &&
+      (!doc || r[1] === doc),
+  );
+}
+const svcSum = (rows, i) =>
+  rows.length && rows.every((r) => Number.isFinite(r[i]))
+    ? rows.reduce((n, r) => n + r[i], 0)
+    : null;
+const svcLeft = (advised, converted, base) =>
+  Number.isFinite(converted) && Number.isFinite(base ?? advised)
+    ? Math.max(0, (base ?? advised) - converted)
+    : null;
+function svcPatients(dept, doctor, payor, converted) {
+  const s = SVC_CURRENT;
+  if (!s) return;
+  return window.octaList?.("advised", {
+    pageCohort: "all",
+    adviceFlag: s.id,
+    ...(dept ? { deptLabel: dept } : {}),
+    ...(doctor ? { doctorLabel: doctor } : {}),
+    ...(payor ? { payor } : {}),
+    ...(converted ? { converted } : {}),
+    title: [
+      s.name,
+      converted === "1"
+        ? "converted"
+        : converted === "0"
+          ? "advised, not converted"
+          : "advised",
+      doctor || dept || "",
+      payor && payor !== "All" ? payor : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  });
+}
+function toggleSvcDept(dept) {
+  SVC_OPEN.depts[dept] = !SVC_OPEN.depts[dept];
+  fillSvcTable();
+}
+function toggleSvcDoctor(key) {
+  SVC_OPEN.doctors[key] = !SVC_OPEN.doctors[key];
+  fillSvcTable();
+}
+/* Department → Doctor → Payor → patient list, as the Admission conversion report. */
+function fillSvcTable() {
+  const s = SVC_CURRENT;
+  const tb = document.querySelector("#tbl-svc tbody");
+  if (!s || !tb) return;
+  const rows = svcRows(ADVISED_DETAIL?.[s.id]).filter((r) => r[3] > 0);
+  if (!rows.length) {
+    tb.innerHTML =
+      '<tr><td colspan="7" class="note">Nothing here: no ' +
+      octaText(s.name) +
+      " advice in these dates.</td></tr>";
     return;
   }
-  const L = LINAC_DATA;
-  const d = ADVISED_DETAIL.linac;
-  const advPct = octaFixed((L.advised / L.captured) * 100, 2);
-  const startPct = octaFixed((L.started / L.advised) * 100, 1);
-  const opLinac = octaFixed((L.started / L.billed) * 100, 2);
-
-  const deptRows = d.deptDoc
-    .map(function (r) {
-      return (
-        '<tr><td style="text-align:left">' +
-        r[0] +
-        '</td><td style="text-align:left">' +
-        octaText(r[1]) +
+  const groups = {};
+  rows.forEach((r) => (groups[r[0]] = groups[r[0]] || []).push(r));
+  const cells = (cap, adv, conv, base) =>
+    "<td>" +
+    fmtIN(cap) +
+    "</td><td>" +
+    fmtIN(adv) +
+    "</td><td>" +
+    octaPctText(pctOf(adv, cap)) +
+    "</td><td>" +
+    fmtIN(conv) +
+    "</td><td>" +
+    octaPctText(pctOf(conv, base ?? adv)) +
+    "</td><td>" +
+    fmtIN(svcLeft(adv, conv, base)) +
+    "</td>";
+  tb.innerHTML = Object.keys(groups)
+    .sort((a, b) => svcSum(groups[b], 3) - svcSum(groups[a], 3))
+    .map((dept) => {
+      const docs = groups[dept];
+      const open = !!SVC_OPEN.depts[dept];
+      let html =
+        '<tr class="matrix-row" style="cursor:pointer" onclick="toggleSvcDept(\'' +
+        octaText(octaArg(dept)) +
+        '\')"><td style="text-align:left"><span class="mx-caret">' +
+        (open ? "▾" : "▸") +
+        "</span> " +
+        octaText(dept) +
         "</td>" +
-        "<td>" +
-        fmtIN(r[2]) +
-        "</td><td>" +
-        fmtIN(r[3]) +
-        "</td><td>" +
-        octaFixed(r[4], 1) +
-        "%</td>" +
-        "<td>" +
-        r[5] +
-        '%</td><td class="mx-value">' +
-        octaFixed(r[6], 1) +
-        "%</td></tr>"
-      );
+        cells(
+          svcSum(docs, 2),
+          svcSum(docs, 3),
+          svcSum(docs, 7),
+          svcSum(docs, 8),
+        ) +
+        "</tr>";
+      if (open)
+        html += docs
+          .sort((a, b) => b[3] - a[3])
+          .map((r) => {
+            const key = dept + "\u0000" + r[1];
+            const args =
+              octaText(octaArg(dept)) + "','" + octaText(octaArg(r[1]));
+            return (
+              '<tr class="matrix-drill" style="cursor:pointer" onclick="toggleSvcDoctor(\'' +
+              octaText(octaArg(key)) +
+              '\')"><td style="text-align:left;padding-left:38px"><span class="mx-caret">' +
+              (SVC_OPEN.doctors[key] ? "▾" : "▸") +
+              '</span> <span onclick="event.stopPropagation()">' +
+              octaDoctorLink(r[1]) +
+              "</span></td>" +
+              cells(r[2], r[3], r[7], r[8]) +
+              "</tr>" +
+              (SVC_OPEN.doctors[key]
+                ? '<tr class="matrix-drill"><td colspan="7" style="text-align:left;padding-left:60px">' +
+                  ["All", "CTI", "Non-CTI"]
+                    .map(
+                      (payor) =>
+                        '<button class="mx-action"' +
+                        payorLock(payor) +
+                        " onclick=\"svcPatients('" +
+                        args +
+                        "','" +
+                        payor +
+                        "')\">" +
+                        payor +
+                        " patients →</button>",
+                    )
+                    .join(" ") +
+                  ' <button class="mx-action" onclick="svcPatients(\'' +
+                  args +
+                  "','All','0')\">Not converted →</button></td></tr>"
+                : "")
+            );
+          })
+          .join("");
+      return html;
     })
     .join("");
-  const procRows = d.topProc
-    .map(function (r) {
-      return (
-        '<tr><td style="text-align:left">' +
-        r[0] +
-        '</td><td style="text-align:left">' +
-        r[1] +
-        '</td><td style="text-align:left">' +
-        r[2] +
-        "</td><td>" +
-        r[3] +
-        "</td></tr>"
-      );
-    })
+}
+/* The service's monthly rate: its Command Center card series (USG, with no card, its own). */
+function svcSeries(id) {
+  const card = (P.units[ACTIVE_UNIT]?.cmdKpis || CMD_KPIS).find(
+    (k) => k.key === id,
+  );
+  return P.units[ACTIVE_UNIT]?.kpiSeries?.[id] ?? card?.series ?? [];
+}
+function renderServiceTab(tab) {
+  const s = SVC_TABS[tab];
+  const host = s && document.getElementById(s.host);
+  if (!host) return;
+  SVC_CURRENT = s;
+  SVC_OPEN.depts = {};
+  SVC_OPEN.doctors = {};
+  // The Advised page's read holds every service's rows; this tab asks for it once.
+  window.OCTA?.loadSection?.("advised");
+  const detail = ADVISED_DETAIL?.[s.id];
+  const title = "Conversion – " + tab;
+  if (!detail?.funnel) {
+    const failed =
+      P.meta.unavailable?.conversionServices ||
+      P.meta.unavailable?.advisedDetail ||
+      P.meta.unavailable?.["section:advised"];
+    host.innerHTML =
+      '<div class="empty-state"><b id="svc-other-title">' +
+      octaText(title) +
+      "</b>" +
+      (failed
+        ? "Not available: this service's figures couldn't be read. Try again shortly."
+        : "Loading this service's figures…") +
+      "</div>";
+    return;
+  }
+  const filtered =
+    !!pf("conv-dept") || !!pf("conv-doctor") || CONV_DEPTS.length > 1;
+  const rows = svcRows(detail);
+  const f = detail.funnel;
+  const captured = filtered ? svcSum(rows, 2) : f.captured;
+  const advised = filtered ? svcSum(rows, 3) : f.advised;
+  const converted = filtered ? svcSum(rows, 7) : f.fulfilled;
+  const base = filtered ? svcSum(rows, 8) : (f.fulfilledBase ?? f.advised);
+  const left = svcLeft(advised, converted, base);
+  const convPct = pctOf(converted, base);
+  const label = s.id === "opp" ? "Converted" : "Billed in window";
+  const notes = (detail.unitNotes || [])
+    .map((n) => '<div class="note">' + octaText(n) + "</div>")
     .join("");
-  const dxRows = d.topDx
-    .map(function (r) {
-      return (
-        '<tr><td style="text-align:left">' +
-        r[0] +
-        '</td><td style="text-align:left">' +
-        r[1] +
-        "</td><td>" +
-        r[2] +
-        "</td></tr>"
-      );
-    })
-    .join("");
-
-  document.getElementById("svc-linac").innerHTML =
-    diagPanel("linac") +
-    '<div class="pit-panel">' +
-    '<div class="funnel-wrap" style="margin-top:14px"><div class="funnel-row">' +
-    '<div class="fstep f-billed"><div class="fs-lbl">OPD Billed</div><div class="fs-val">' +
-    fmtIN(L.billed) +
-    '</div><div class="fs-sub">HIS \u00b7 base</div></div>' +
-    '<div class="fstep f-captured"><div class="fs-lbl">Captured</div><div class="fs-val">' +
-    fmtIN(L.captured) +
+  const step = (cls, lbl, value, sub, kind, stage, foot) =>
+    '<div class="fstep ' +
+    cls +
+    '" style="cursor:pointer" onclick="' +
+    (stage === 3
+      ? "svcPatients('','','All','0')"
+      : "funnelStage('" +
+        kind +
+        "','" +
+        octaText(octaArg(tab + " · " + lbl)) +
+        "','" +
+        s.id +
+        "'," +
+        stage +
+        ")") +
+    '"><div class="fs-lbl">' +
+    octaText(lbl) +
+    '</div><div class="fs-val">' +
+    fmtIN(value) +
     '</div><div class="fs-pct">' +
-    octaFixed((L.captured / L.billed) * 100, 0) +
-    "% of billed</div></div>" +
-    '<div class="fstep f-advised"><div class="fs-lbl">RT Advised</div><div class="fs-val">' +
-    fmtIN(L.advised) +
-    '</div><div class="fs-pct">' +
-    advPct +
-    "% of captured</div></div>" +
-    '<div class="fstep f-converted"><div class="fs-lbl">Course Started</div><div class="fs-val">' +
-    fmtIN(L.started) +
-    '</div><div class="fs-pct">' +
-    startPct +
-    "% of advised</div></div>" +
-    '<div class="fstep f-pipeline"><div class="fs-lbl">Pipeline · as on today</div><div class="fs-val">' +
-    fmtIN(L.pipeline) +
-    '</div><div class="fs-pct">' +
-    octaFixed((L.pipeline / L.advised) * 100, 0) +
-    "% of advised</div></div>" +
-    '<div class="fstep f-lost"><div class="fs-lbl">Lost</div><div class="fs-val">' +
-    fmtIN(L.lost) +
-    '</div><div class="fs-pct">' +
-    octaFixed((L.lost / L.advised) * 100, 0) +
-    "% of advised</div></div>" +
+    octaText(sub) +
     "</div>" +
-    '<div class="funnel-side"><div class="ha-card">' +
-    '<div class="ha-head"><span class="ha-title">LINAC Actuals</span><span class="ha-tag">HIS</span></div>' +
-    '<div class="ha-metrics">' +
-    '<div class="ha-m"><span class="ha-k">RT Revenue</span><span class="ha-v">\u20B9' +
-    L.revenueL +
-    " L</span></div>" +
-    '<div class="ha-m"><span class="ha-k">Avg Course Value</span><span class="ha-v">\u20B9' +
-    L.avgCourseL +
-    " L</span></div>" +
-    '<div class="ha-m"><span class="ha-k">OP \u2192 LINAC %</span><span class="ha-v">' +
-    opLinac +
-    "%</span></div>" +
-    '<div class="ha-m"><span class="ha-k">Machine Utilisation</span><span class="ha-v">' +
-    L.machineUtil +
-    "%</span></div>" +
-    '<div class="ha-m"><span class="ha-k">Avg Wait to Start</span><span class="ha-v">' +
-    L.waitDays +
-    " days</span></div>" +
-    "</div></div></div>" +
-    "</div></div>" +
-    '<div class="sec-title" style="margin-top:22px"><h2>Department &amp; Doctor RT Advices Report</h2><div class="rule"></div></div>' +
-    '<div class="kpi-matrix-wrap"><table class="matrix-tbl"><thead><tr>' +
-    '<th style="text-align:left">Department</th><th style="text-align:left">Doctor</th><th>OPD Captured</th>' +
-    "<th>RT Advised</th><th>Advised %</th><th>Started from Advised %</th><th>BIC</th>" +
-    "</tr></thead><tbody>" +
-    deptRows +
-    "</tbody></table></div>" +
-    '<div class="adv-two-col">' +
-    '<div><div class="sec-title"><h2>Top 5 RT Procedures</h2><div class="rule"></div></div>' +
-    '<div class="kpi-matrix-wrap"><table class="matrix-tbl"><thead><tr><th style="text-align:left">Procedure</th><th style="text-align:left">Department</th><th style="text-align:left">Doctor</th><th>Cases</th></tr></thead><tbody>' +
-    procRows +
-    "</tbody></table></div></div>" +
-    '<div><div class="sec-title"><h2>Top 5 Diagnoses</h2><div class="rule"></div></div>' +
-    '<div class="kpi-matrix-wrap"><table class="matrix-tbl"><thead><tr><th style="text-align:left">Diagnosis</th><th style="text-align:left">Department</th><th>Cases</th></tr></thead><tbody>' +
-    dxRows +
-    "</tbody></table></div></div>" +
+    (foot || "") +
     "</div>";
+  const series = svcSeries(s.id);
+  host.innerHTML =
+    (s.id === "linac" || s.id === "opp" ? "" : diagPanel(s.id)) +
+    '<div class="note" style="margin-top:12px">' +
+    octaText(svcRule(s)) +
+    "</div>" +
+    notes +
+    '<div class="pit-panel"><div class="funnel-wrap" style="margin-top:14px"><div class="funnel-row">' +
+    step(
+      "f-captured",
+      "Captured",
+      captured,
+      "OPD prescriptions",
+      "captured",
+      0,
+    ) +
+    step(
+      "f-advised",
+      s.name + " advised",
+      advised,
+      octaPctText(pctOf(advised, captured)) + " of captured",
+      "advised",
+      1,
+    ) +
+    step(
+      "f-converted",
+      label,
+      converted,
+      octaPctText(convPct) + " of advised",
+      "advised",
+      2,
+      fstepFoot({
+        curr: convPct,
+        prev: filtered || BASIS === "op" ? null : lastMonthOf(series),
+        goodDir: "up",
+      }),
+    ) +
+    step(
+      "f-lost",
+      "Advised, not converted",
+      left,
+      octaPctText(pctOf(left, base)) + " of advised",
+      "advised",
+      3,
+    ) +
+    "</div></div>" +
+    (s.id === "opp" ? oppTiles(left, advised) : "") +
+    '<div class="grid g-2" style="margin-top:16px">' +
+    '<div class="card chart-card"><div class="cc-head"><h3>Converted vs not converted</h3></div><div class="ch-sub">' +
+    octaText(s.name) +
+    " advised in these dates · tap a segment for its patients</div>" +
+    '<div class="chart-box tall"><canvas id="svc-split"></canvas></div></div>' +
+    '<div class="card chart-card"><div class="cc-head"><h3>Advised, not converted — by department</h3></div><div class="ch-sub">where ' +
+    octaText(s.name) +
+    " leaks · tap a bar for its patients</div>" +
+    '<div class="chart-box tall"><canvas id="svc-dept"></canvas></div></div>' +
+    "</div></div>" +
+    '<div class="comp-trend-grid trend-panel" style="display:none">' +
+    '<div class="ucard teal"><div class="u-lbl">' +
+    octaText(
+      svcLabel(s.id, (BASIS === "adv" ? "Advised" : "OP") + " to " + s.name),
+    ) +
+    ' %</div><div class="tcard-box"><canvas id="ct-svc-rate"></canvas></div><div class="u-sub">monthly · the Command Center rate</div></div>' +
+    "</div>" +
+    '<div class="sec-title"><h2>' +
+    octaText(s.name) +
+    ' conversion report</h2><div class="rule"></div><span class="note">department → doctor → payor → patients</span></div>' +
+    '<div class="tbl-wrap"><table id="tbl-svc" class="matrix-tbl"><thead><tr><th style="text-align:left">Department</th><th>OPD Captured</th><th>Advised</th><th>Advised %</th><th>' +
+    octaText(label) +
+    "</th><th>Conversion %</th><th>Not converted</th></tr></thead><tbody></tbody></table></div>" +
+    (s.id === "opp" ? oppTopFive() : "");
+  fillSvcTable();
+  if (s.id === "opp") fillOppTable();
+  makeChart("svc-split", {
+    type: "doughnut",
+    data: {
+      labels: [label, "Not converted"],
+      datasets: [
+        {
+          data: [converted, left],
+          backgroundColor: ["#0566ff", "#C7CEDC"],
+          borderWidth: 2,
+          borderColor: "#fff",
+        },
+      ],
+    },
+    options: {
+      cutout: "62%",
+      plugins: { legend: { position: "right" } },
+      maintainAspectRatio: false,
+    },
+  });
+  const byDept = {};
+  rows.forEach((r) => {
+    const n = svcLeft(r[3], r[7], r[8]);
+    if (Number.isFinite(n) && n > 0) byDept[r[0]] = (byDept[r[0]] || 0) + n;
+  });
+  const top = Object.entries(byDept)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10);
+  makeChart("svc-dept", {
+    unavailableReason: "every advised patient converted, or none was advised",
+    type: "bar",
+    data: {
+      labels: top.map((x) => x[0]),
+      datasets: [
+        {
+          data: top.map((x) => x[1]),
+          backgroundColor: "#f94839",
+          borderRadius: 4,
+        },
+      ],
+    },
+    options: {
+      indexAxis: "y",
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { font: { size: 9 } } },
+        y: { grid: { display: false }, ticks: { font: { size: 9 } } },
+      },
+      maintainAspectRatio: false,
+    },
+  });
+  const t = trendAgg(P.meta.monthLabels, filtered ? [] : series);
+  makeChart("ct-svc-rate", {
+    unavailableReason: filtered ? FILTERED_TREND : undefined,
+    type: "line",
+    data: {
+      labels: t.labels,
+      datasets: [
+        {
+          data: t.series,
+          borderColor: "#0566ff",
+          backgroundColor: "rgba(40,57,95,.06)",
+          fill: true,
+          tension: 0.35,
+          pointRadius: 2,
+        },
+      ],
+    },
+    options: {
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { ticks: { font: { size: 9 }, callback: (v) => v + "%" } },
+        x: { grid: { display: false }, ticks: { font: { size: 9 } } },
+      },
+      maintainAspectRatio: false,
+    },
+  });
+  syncTrendPanels();
 }
 /* deep-link from the Command Center "Advised to LINAC %" card */
 function goLinacService() {
   go("conversion");
-  LINAC_RENDERED = false; // conversion re-renders wipe the container
   const tabs = document.querySelectorAll("#svc-tabs button");
   const t = [...tabs].find((b) => /LINAC/.test(b.textContent));
   if (t) svcTab(t, "LINAC");
@@ -3414,7 +3598,6 @@ function goLinacService() {
 /* deep-link from the Command Center "OP to OPP %" card */
 function goOppService() {
   go("conversion");
-  OPP_RENDERED = false; // conversion re-renders wipe the container
   const tabs = document.querySelectorAll("#svc-tabs button");
   const t = [...tabs].find((b) => /OPP/.test(b.textContent));
   if (t) svcTab(t, "OPP");
@@ -4974,63 +5157,6 @@ function openModal(key) {
       <span class="m-count" id="sv-count"></span>
     </div><div id="sv-table"></div>`;
     fillSlmConv();
-  } else if (key === "oppleak") {
-    const o = OPP_DATA;
-    const tot = o.leak.reduce((a, x) => a + x[1], 0);
-    T.textContent = "Why prescriptions are filled outside";
-    S.textContent =
-      fmtIN(o.cards.rxOut) +
-      " scripts leaked this window · recoverable pharmacy revenue";
-    B.innerHTML =
-      '<div class="m-kpis"><div class="mk"><div class="v">' +
-      fmtIN(o.cards.rxIssued) +
-      '</div><div class="l">Rx issued</div></div><div class="mk"><div class="v">' +
-      fmtIN(o.cards.rxIn) +
-      '</div><div class="l">Filled in-house</div></div><div class="mk hot"><div class="v">' +
-      fmtIN(o.cards.rxOut) +
-      '</div><div class="l">Filled outside</div></div><div class="mk hot"><div class="v">' +
-      octaFixed(100 - o.cards.fillPct, 1) +
-      '%</div><div class="l">Leakage</div></div></div>' +
-      '<div class="recon-wf-title">Leakage reasons (coordinator-logged)</div>' +
-      '<div class="recon-wf"><canvas id="opp-leak-chart"></canvas></div>' +
-      tableHTML(
-        ["Reason", "Scripts", "Share"],
-        o.leak.map((x) => [
-          x[0],
-          fmtIN(x[1]),
-          octaFixed((x[1] / tot) * 100, 2) + "%",
-        ]),
-      );
-    document.getElementById("modal-veil").classList.add("on");
-    makeChart("opp-leak-chart", {
-      type: "bar",
-      data: {
-        labels: o.leak.map((x) => x[0]),
-        datasets: [
-          {
-            data: o.leak.map((x) => x[1]),
-            backgroundColor: [
-              "#d92d20",
-              "#9a6b00",
-              "#e0a800",
-              "#0566ff",
-              "#647491",
-            ],
-            borderRadius: 4,
-          },
-        ],
-      },
-      options: {
-        indexAxis: "y",
-        plugins: { legend: { display: false } },
-        scales: {
-          x: { ticks: { font: { size: 9 } } },
-          y: { grid: { display: false }, ticks: { font: { size: 9.5 } } },
-        },
-        maintainAspectRatio: false,
-      },
-    });
-    return;
   } else if (key === "stalehot") {
     T.textContent = "Stale high-value leads";
     S.textContent =
@@ -6440,7 +6566,7 @@ function renderReports() {
   <div class="tbl-actionbar" id="rep-other-reports">
     <button class="mx-action lg" onclick="downloadConvReport()">⬇ Conversion report</button>
     <button class="mx-action lg" onclick="downloadPipeUhid()">⬇ Pipeline UHID list</button>
-    <span class="note" style="margin-left:6px">Opportunity report: Not available · OPP is out of the launch scope and its service IDs are not loaded</span>
+    <button class="mx-action lg" onclick="downloadOppReport()">⬇ OPP patient list</button>
   </div>
   <div class="custom-builder" id="custom-builder" style="display:none">
     <div class="cb-hd">Custom Report Builder</div>
@@ -7561,7 +7687,7 @@ function settingsExtraSections() {
     '<div class="tbl-wrap"><table><thead><tr><th style="text-align:left">Unit</th><th>Cluster</th></tr></thead><tbody>' +
     unitRows(clusterOptions) +
     '</tbody></table></div><button class="btn" style="margin-top:10px" type="button" onclick="saveClusters()">Save clusters</button> <span id="clusters-status" role="status"></span>' +
-    '<div class="sec-title"><h2>PET and OPP capability</h2><div class="rule"></div><span class="note">no PET hides its cards · no OPP IDs means OPP shows no conversions · LINAC launches unavailable</span></div>' +
+    '<div class="sec-title"><h2>PET and OPP capability</h2><div class="rule"></div><span class="note">no PET hides its cards · OPP counts the unit’s own conversion mark · LINAC follows the unit’s Radiation Oncology department unless set here</span></div>' +
     '<div class="tbl-wrap"><table><thead><tr><th style="text-align:left">Unit</th><th>PET</th><th>LINAC</th><th>OPP service IDs (one per line)</th></tr></thead><tbody>' +
     unitRows(
       (u) =>
@@ -9699,95 +9825,100 @@ function renderAdvised() {
   );
 }
 
-/* ================= OPP CONVERSION (OP → Out-Patient Pharmacy) ================= */
-/* All synthetic — production reads pharmacy bills joined to OPD bills on UHID+date. */
-let OPP_DATA = P.opp;
+/* ================= OPP CONVERSION (OP → outpatient procedure, spec D.9) ================= */
+/* OPP counts when the unit marks the procedure converted after advice (D-06), read from the
+   captured rows' opp flags with every other service (sections.ts conversionServicesSql). */
 function renderOpp() {
-  const o = OPP_DATA || {};
-  const k = o.cards || {};
-  const rate = (a, b) =>
-    Number.isFinite(a) && b > 0
-      ? octaFixed((a / b) * 100, 2) + "%"
-      : "Not available";
-  const step = (cls, label, value, sub) =>
-    '<div class="fstep ' +
-    cls +
-    '"><div class="fs-lbl">' +
-    label +
-    '</div><div class="fs-val">' +
+  renderServiceTab("OPP");
+}
+function renderLinac() {
+  renderServiceTab("LINAC");
+}
+function renderSvcOther(tab) {
+  renderServiceTab(tab);
+}
+/* The two leakage tiles: every advised OPP not marked converted, and those a week past advice. */
+function oppTiles(left, advised) {
+  const aged = ADVISED_DETAIL?.opp?.funnel?.agedOver7;
+  const tile = (label, value, sub, onclick) =>
+    '<div class="ucard red clickable" onclick="' +
+    onclick +
+    '"><div class="u-lbl">' +
+    octaText(label) +
+    '</div><div class="u-val">' +
     fmtIN(value) +
-    '</div><div class="fs-pct">' +
+    '</div><div class="u-sub">' +
     octaText(sub) +
     "</div></div>";
-  document.getElementById("svc-opp").innerHTML =
-    '<div class="note" style="margin-top:12px">OPP counts when a procedure is marked converted after advice. Values stay Not available until the unit\u2019s OPP service IDs exist.</div>' +
-    '<div class="pit-panel"><div class="funnel-wrap" style="margin-top:14px"><div class="funnel-row">' +
-    step("f-billed", "OPD Billed", k.billed, "HIS · base") +
-    step(
-      "f-advised",
-      "Advised",
-      k.advised,
-      rate(k.advised, k.billed) + " of billed",
+  return (
+    '<div class="grid g-2" style="margin-top:14px">' +
+    tile(
+      "Advised, not converted",
+      left,
+      octaPctText(pctOf(left, advised)) + " of advised · view patients →",
+      "openModal('oppleak')",
     ) +
-    step(
-      "f-converted",
-      "Converted",
-      k.converted,
-      rate(k.converted, k.advised) + " of advised",
+    tile(
+      "Not converted a week after advice",
+      aged,
+      "advised more than 7 days ago · view patients →",
+      "openOppAged()",
     ) +
-    step("f-pipeline", "OP → OPP %", null, rate(k.converted, k.billed)) +
-    step("f-lost", "Lost", k.lost, rate(k.lost, k.advised) + " of advised") +
-    "</div></div></div>" +
-    '<div class="grid g-kpi" style="margin-top:14px">' +
-    ["Advised, not converted", "Marked lost"]
-      .map(
-        (label) =>
-          '<div class="ucard neutral clickable" onclick="openModal(\'oppleak\')"><div class="u-lbl">' +
-          label +
-          '</div><div class="u-val">' +
-          fmtIN(label === "Marked lost" ? k.lost : k.notConverted) +
-          "</div></div>",
-      )
-      .join("") +
-    "</div>" +
-    '<div class="sec-title"><h2>Top 5 Opportunities</h2><div class="rule"></div><span class="note">advised vs converted, by procedure</span></div>' +
-    '<div class="tbl-actionbar"><button class="mx-action lg" onclick="downloadOppReport()">⬇ Download report</button></div>' +
-    '<div class="tbl-wrap"><table id="tbl-opp-top5"><thead><tr><th style="text-align:left">Opportunity</th><th>Advised</th><th>Converted</th><th>Conversion</th></tr></thead><tbody id="opp-top5-body"></tbody></table></div>';
-  fillOppTable();
+    "</div>"
+  );
+}
+function openOppAged() {
+  return window.octaList?.("opp", {
+    listStatus: "Not converted",
+    leadAge: "over7",
+    title: "OPP not converted a week after advice",
+    sub: "Advised more than 7 days ago, not marked converted by the unit",
+  });
+}
+function oppTopFive() {
+  return (
+    '<div class="sec-title"><h2>Top 5 Opportunities — Advised vs Converted</h2><div class="rule"></div><span class="note">by procedure · tap a row for its patients</span></div>' +
+    '<div class="tbl-actionbar"><button class="mx-action lg" onclick="downloadOppReport()">⬇ Download report</button>' +
+    '<span class="note" style="margin-left:6px">The procedure is the OCTA service ID on the prescription: no catalogue names it in the source yet.</span></div>' +
+    '<div class="tbl-wrap"><table id="tbl-opp-top5"><thead><tr><th style="text-align:left">Opportunity</th><th>Advised</th><th>Converted</th><th>Conversion %</th></tr></thead><tbody id="opp-top5-body"></tbody></table></div>'
+  );
 }
 function openOppProcedure(procedure) {
-  return window.OCTA.drill("opp", { procedure });
+  return window.OCTA.drill("opp", {
+    procedure,
+    title: "OPP — " + procedure,
+  });
 }
 function fillOppTable() {
   const tb = document.getElementById("opp-top5-body");
   if (!tb) return;
-  const rows = Array.isArray(OPP_DATA?.procedures) ? OPP_DATA.procedures : [];
-  tb.innerHTML = rows.length
-    ? rows
-        .slice()
-        .sort((a, b) => (b[1] ?? 0) - (b[2] ?? 0) - ((a[1] ?? 0) - (a[2] ?? 0)))
-        .slice(0, 5)
-        .map(
-          ([name, advised, converted]) =>
-            '<tr class="matrix-row" onclick="openOppProcedure(\'' +
-            octaText(octaArg(name)) +
-            '\')"><td style="text-align:left">' +
-            octaText(name) +
-            "</td><td>" +
-            fmtIN(advised) +
-            "</td><td>" +
-            fmtIN(converted) +
-            "</td><td>" +
-            (advised > 0 && Number.isFinite(converted)
-              ? octaFixed((converted / advised) * 100, 2) + "%"
-              : "Not available") +
-            "</td></tr>",
-        )
-        .join("")
-    : '<tr><td colspan="4" class="note">Not available — OPP service IDs not loaded for this unit.</td></tr>';
+  const rows = Array.isArray(ADVISED_DETAIL?.opp?.procedures)
+    ? ADVISED_DETAIL.opp.procedures
+    : null;
+  tb.innerHTML = !rows
+    ? '<tr><td colspan="4" class="note">Not available: the procedures couldn’t be read. Try again shortly.</td></tr>'
+    : !rows.length
+      ? '<tr><td colspan="4" class="note">Nothing here: no OPP advice in these dates.</td></tr>'
+      : rows
+          .slice(0, 5)
+          .map(
+            ([name, advised, converted]) =>
+              '<tr class="matrix-row" style="cursor:pointer" onclick="openOppProcedure(\'' +
+              octaText(octaArg(name)) +
+              '\')"><td style="text-align:left">' +
+              octaText(name) +
+              "</td><td>" +
+              fmtIN(advised) +
+              "</td><td>" +
+              fmtIN(converted) +
+              "</td><td>" +
+              octaPctText(pctOf(converted, advised)) +
+              "</td></tr>",
+          )
+          .join("");
 }
 function downloadOppReport() {
-  return window.OCTA.exportView("opportunity");
+  return window.OCTA.exportView("opp");
 }
 
 /* ==========================================================================
@@ -11116,8 +11247,9 @@ function cardTargetFromSettings(key, units) {
   return Number.isFinite(value) ? value * 100 : null;
 }
 const CARD_DONE = {
-  opp: "Procedures scheduled",
-  linac: "LINAC / radiotherapy starts",
+  opp: "OPP procedures the unit marked converted after advice",
+  linac:
+    "Radiotherapy billed within the LINAC window after a Radiation Oncology prescription (consultation bills don't count)",
   pet: "PET-CT done",
   ct: "CT done",
   mri: "MRI done",
@@ -11165,7 +11297,10 @@ function activeKpis(
     );
   return cards
     .filter((k) =>
-      k.key === "linac" ? !linacOff() : k.key !== "pet" || runs(k.key),
+      // Spec E: LINAC is hidden where the unit has no Radiation Oncology department.
+      k.key === "linac"
+        ? !linacOff() && k.reason !== "Unit has no LINAC"
+        : k.key !== "pet" || runs(k.key),
     )
     .map((k) => {
       const merged =
@@ -11485,7 +11620,6 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   METRIC_OWNERS = P.metricOwners;
 
   DEPT_ECON = P.deptEcon;
-  LINAC_DATA = P.linac;
   DP_TODAY = P.meta.today;
   UNIT_SPOC = Object.fromEntries(P.scope.units.map((u) => [u.name, u.spoc]));
 
@@ -11501,7 +11635,6 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   ADVISED_DX_CONSTANT = P.advised.dxConstant;
   ADV_DEPT_BEST_UNIT = P.advised.deptBestUnit;
   ADV_DOCTOR_DIRECTORY = P.advised.doctorDirectory;
-  OPP_DATA = P.opp;
   DIAG_CFG = P.config.diagCfg;
   DIAG_DATA = P.diag;
   CMD_KPIS = P.cmdKpis;
@@ -11590,7 +11723,6 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
     delete charts[key];
   }
   GROUP_CACHE = RECON_ROWS = LOSTLEAD_ROWS = null;
-  OPP_RENDERED = LINAC_RENDERED = false;
   Object.keys(rendered).forEach((k) => (rendered[k] = false));
   state.dept = "";
   state.slm = "";
@@ -11995,7 +12127,14 @@ Object.assign(window, {
   toggleConvDoctor,
   convPatients,
   openOppProcedure,
+  openOppAged,
   renderSvcOther,
+  renderOpp,
+  renderLinac,
+  renderServiceTab,
+  svcPatients,
+  toggleSvcDept,
+  toggleSvcDoctor,
   saveClusters,
   saveAutomaticEmails,
   saveSlmAccess,

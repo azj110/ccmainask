@@ -45,6 +45,7 @@ function fixture() {
     CREATE TABLE care.doc(unit,op_doc,octa_doc,bi_doc,octa_dep,op_dep,department_bi);
     CREATE TABLE care.arpd(unit,odep,arpd);
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab);
+    CREATE VIEW care.octa_list_leads AS SELECT *,NULL usg,NULL opp,NULL "opp converted",NULL servicename FROM care.opd_captured_ultimate;
     CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname);
     CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality);
     CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name");`);
@@ -291,8 +292,8 @@ it.each([
       expect(groupedCalls * 17).toBe(priorCalls);
       if (filter === base) {
         expect({ priorCalls, groupedCalls }).toEqual({
-          priorCalls: 85,
-          groupedCalls: 5,
+          priorCalls: 102,
+          groupedCalls: 6,
         });
         // Duplicate source leads remain counts; advice conversions are unique pairs. One of the 8
         // leads has a doctor outside care.doc, which PBI's bi_Doc filter and captured both drop.
@@ -318,6 +319,20 @@ function comparable(units: MetricsUnit[]) {
           "headlineConflicts",
           "unknownPayorLeads",
           "unknownPayorAdvised",
+          // OPP, LINAC and USG facts are new since build/formulas, which had no source for them.
+          "oppAdvised",
+          "oppConverted",
+          "linacDept",
+          "linacAdvised",
+          "linacConverted",
+          "linacPct",
+          "linacNumerator",
+          "linacDenominator",
+          "usgAdvised",
+          "usgConverted",
+          "usgPct",
+          "usgNumerator",
+          "usgDenominator",
         ].includes(key)
       )
         return undefined;
@@ -325,6 +340,8 @@ function comparable(units: MetricsUnit[]) {
       return value;
     }),
   ).map((unit: MetricsUnit) => {
+    // G2 (OPP) had no source in build/formulas; its own tests cover it.
+    delete unit.metrics.G2;
     for (const metric of Object.values(unit.metrics))
       if (Array.isArray(metric.value))
         metric.value = [...metric.value].sort((a, b) =>

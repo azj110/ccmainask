@@ -785,6 +785,17 @@ describe("modal drills (item 6)", () => {
     expect(lastDrill(ui.calls)).toContain("/drill/" + kind + "?");
     expect(ui.page.children[0]!.textContent).not.toMatch(/Selected list/);
   });
+  it("oppleak opens the OPP patients the unit has not marked converted", async () => {
+    const ui = await start();
+    await (ui.context.openModal as (k: string) => Promise<void>)("oppleak");
+    expect(
+      ui.calls.some(
+        (c) =>
+          c.includes("/list/opp?") && c.includes("listStatus=Not+converted"),
+      ),
+    ).toBe(true);
+    expect(allText(ui.body)).toContain("OPP advised, not converted");
+  });
   it("narrows the two subset drills instead of broadening them", async () => {
     const ui = await start();
     const open = ui.context.openModal as (k: string) => Promise<void>;
@@ -795,7 +806,7 @@ describe("modal drills (item 6)", () => {
     await open("stalehot");
     expect(lastDrill(ui.calls)).toContain("ageSubset=stale");
   });
-  it.each(["oppleak", "not-a-modal"])(
+  it.each(["not-a-modal"])(
     "%s says Not available yet without any request",
     async (key) => {
       const ui = await start();
@@ -870,7 +881,6 @@ describe("modal drills (item 6)", () => {
       ["neverCalled", "SLM call records"],
       ["calls", "SLM call records"],
       ["converted", "converted lead"],
-      ["opp", "OPP services"],
       ["billed", "billed visits have no patient details"],
     ])("%s names its reason to a hospital user", async (kind, words) => {
       for (const role of ["unit-head", "slm", "cxo"]) {

@@ -28,7 +28,17 @@ export function lateRequests(
   ];
 }
 
-const SERVICE_CARDS = ["pet", "ct", "mri", "pharm", "lab"];
+// usg has no card: only its monthly series (kpiSeries.usg) rides with the services' history read.
+const SERVICE_CARDS = [
+  "pet",
+  "ct",
+  "mri",
+  "pharm",
+  "lab",
+  "opp",
+  "linac",
+  "usg",
+];
 const CURRENT_FIELDS = [
   "note",
   "currentValue",
@@ -125,7 +135,7 @@ function momRowPart(service: string, index: number): LatePart | null {
   if (index === 0) return "leads";
   if (service === "Admission")
     return index === 1 ? "leads" : index === 3 ? "headline" : null;
-  return index === 1 && service !== "USG" ? "service" : null;
+  return index === 1 ? "service" : null;
 }
 function momCells(card: Scorecard, part: LatePart): MomCells {
   const cells: MomCells = {};
@@ -142,6 +152,8 @@ const MATRIX_KEY: Record<string, string> = {
   mri: "opmri",
   pharm: "oppharm",
   lab: "oplab",
+  opp: "opopp",
+  linac: "oplinac",
 };
 
 /** Only the figures this read owns, taken from a payload built on nothing else. */

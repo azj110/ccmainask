@@ -141,8 +141,8 @@ describe("OPP stays unavailable at launch", () => {
       expect(opp.cards[key as keyof typeof opp.cards]).toBeNull();
     expect(meta.unavailable).toHaveProperty("opp");
   });
-  it("answers the opp drill as unavailable without reading the source", async () => {
-    const source = vi.fn(async () => []);
+  it("answers the opp drill from the captured rows, narrowed to the procedure", async () => {
+    const source = vi.fn(async (_sql: string, _params: unknown[]) => []);
     const r = await createDrillLoader(source)(
       { ...filter, procedure: "Synthetic" } as never,
       "opp",
@@ -150,9 +150,10 @@ describe("OPP stays unavailable at launch", () => {
       10,
       true,
     );
-    expect(r.status).toBe("unavailable");
-    expect(r.reason).toMatch(/OPP service IDs/);
-    expect(source).not.toHaveBeenCalled();
+    expect(r.status).toBe("available");
+    const read = source.mock.calls.find(([sql]) => sql.includes('c."opp"=1'));
+    expect(read?.[0]).toContain("servicename");
+    expect(read?.[1]).toContain("Synthetic");
   });
   it("refuses a procedure on any other list", async () => {
     await expect(

@@ -2,6 +2,8 @@ import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
 import {
   capturedImport,
+  CONVERSION_BILLS,
+  CONVERSION_SERVICES,
   LEAD_ARPD_SELECT,
   LEAD_DOC_SELECT,
   LEAD_LABEL_SELECT,
@@ -83,6 +85,11 @@ export const LIST_EXTRA_COLUMNS: Record<
   neverCalled: [],
   calls: [{ key: "callStatus", label: "Follow-up status" }],
   converted: [{ key: "conversionType", label: "Conversion type" }],
+  // The procedure is the captured row's OCTA service ID: no catalogue names it in the source.
+  opp: [
+    { key: "procedure", label: "Procedure (service ID)" },
+    { key: "oppStatus", label: "OPP status" },
+  ],
 };
 /**
  * What a source mapping supplies. relation is a FROM clause aliased c that exposes the captured
@@ -286,6 +293,10 @@ const admissionRecon = (filter: DrillFilter, bind: (v: unknown) => string) => {
       LEFT JOIN (${admissions(from, `${to}+${ADVICE_DAYS}`)}) a ON a.uhid=l.uhid AND LOWER(a.location)=l.loc AND a.admissiondate BETWEEN l.d AND l.d+${ADVICE_DAYS}
       WHERE l.admission=1 AND l.conv=1 AND a.uhid IS NULL) c`;
 };
+/** An OPP lead's state: the unit's own conversion mark, nothing else (D-06). */
+const OPP_STATUS = `CASE WHEN c."opp converted"=1 THEN 'Converted' ELSE 'Not converted' END`;
+/** The Top 5 Opportunities row a lead counts under (sections.oppProcedureSql). */
+const OPP_PROCEDURE = `COALESCE(NULLIF(TRIM(c.servicename),''),'(procedure not named)')`;
 /** What a Recon row's Status says; these rows have no lost reason or challenge. */
 const RECON_STATUS: Record<string, string> = {
   recon: RECON_REMARK,
@@ -332,6 +343,13 @@ export const LIST_SOURCES: Record<string, ListSource | null> = {
     population: 'c.admission=1 AND c."admission converted"=1',
     extra: { conversionType: CONVERSION_TYPE },
     status: CONVERSION_TYPE,
+  },
+  // Spec D.9 / D-06: advised for an outpatient procedure; converted when the unit marks it so.
+  opp: {
+    relation: "care.opd_captured_ultimate c",
+    population: 'c."opp"=1',
+    extra: { procedure: OPP_PROCEDURE, oppStatus: OPP_STATUS },
+    status: OPP_STATUS,
   },
 };
 
@@ -380,28 +398,15 @@ export const UNVERIFIED: Record<string, string> = {
   calls: "SLM call-status source mapping and activity joins are not validated",
   converted:
     "SLM organic/inorganic converted-lead source semantics are not validated",
-  opp: "OPP service IDs are not loaded; OPP stays unavailable for launch",
   billed:
     "OPD billed visits carry no patient-list fields here; only captured prescriptions list by patient",
 };
-// Whitelisted columns, the same as the Advised page's section read.
-const ADVICE_COLUMNS: Record<string, string> = {
-  ct: "ctscan",
-  mri: "mri",
-  pet: "petct",
-  pharm: "pharmacy",
-  lab: "lab",
-};
+// Whitelisted advice, the same as the Conversion tabs' section read (cohort.CONVERSION_SERVICES).
+const ADVICE = Object.fromEntries(
+  CONVERSION_SERVICES.map((service) => [service.id, service]),
+);
 /** Funnel lists: the captured table, with the same cohort as the cards they drill from. */
 const FUNNEL_LISTS: readonly string[] = ["captured", "advised", "admitted"];
-/** A bill matches advice by service name; these are the advice filter's names for the same services. */
-const COVERAGE_SERVICE: Record<string, string> = {
-  ct: "ct",
-  mri: "mri",
-  pet: "pet",
-  pharm: "pharmacy",
-  lab: "lab",
-};
 
 function validate(
   filter: DrillFilter,
@@ -720,25 +725,39 @@ function listStatement(
       ? ""
       : ` AND ${leadChallenge("c.")}=${bind(filter.challenge)}::varchar`;
   const recon = RECON_STATUS[kind];
+  // A service's own list (a Conversion tab's advice, or OPP) has no admission lost reason or status.
+  const serviceList =
+    kind === "opp" || (kind === "advised" && !!filter.adviceFlag);
   const bucket =
-    open || recon
+    open || recon || serviceList
       ? "NULL::varchar"
       : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Hospital lost' END`;
   // Masked reads still expose the aged-out/hospital bucket; open leads carry their challenge.
-  const reason = recon
-    ? "NULL::varchar"
-    : !patientDetail
-      ? bucket
-      : open
-        ? "c.challenge"
-        : "c.lead_lost_reason";
+  const reason =
+    recon || serviceList
+      ? "NULL::varchar"
+      : !patientDetail
+        ? bucket
+        : open
+          ? "c.challenge"
+          : "c.lead_lost_reason";
+  const serviceStatus =
+    kind === "opp" || filter.adviceFlag === "opp"
+      ? OPP_STATUS
+      : filter.converted === "1"
+        ? "'Billed in window'"
+        : filter.converted === "0"
+          ? "'Not billed in window'"
+          : "'Advised'";
   const status = recon
     ? recon
-    : open
-      ? "'Open'"
-      : funnel
-        ? `CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted' WHEN c.admission=1 AND c."admission lost"=1 THEN 'Lost' WHEN c.admission=1 THEN 'Open' ELSE 'Captured' END`
-        : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
+    : serviceList
+      ? serviceStatus
+      : open
+        ? "'Open'"
+        : funnel
+          ? `CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted' WHEN c.admission=1 AND c."admission lost"=1 THEN 'Lost' WHEN c.admission=1 THEN 'Open' ELSE 'Captured' END`
+          : `CASE WHEN ${AGED} THEN 'Aged out' ELSE 'Lost' END`;
   const identified = (expression: string, cast = "varchar") =>
     patientDetail ? expression : `NULL::${cast}`;
   const population = mapped
@@ -750,7 +769,11 @@ function listStatement(
           "EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(c.doctor)))"
         : kind === "advised"
           ? filter.adviceFlag
-            ? `c."${ADVICE_COLUMNS[filter.adviceFlag]}"=1`
+            ? ADVICE[filter.adviceFlag]!.advice("c.") +
+              // OPP converts on the unit's own mark, not on a bill.
+              (filter.converted && !ADVICE[filter.adviceFlag]!.bill
+                ? ` AND ${filter.converted === "1" ? "" : "NOT "}COALESCE(${ADVICE[filter.adviceFlag]!.marked!("c.")},false)`
+                : "")
             : "c.admission=1"
           : kind === "admitted"
             ? 'c.admission=1 AND c."admission converted"=1'
@@ -775,9 +798,12 @@ function listStatement(
       ? ""
       : ` AND LOWER(TRIM(c.assigned))=LOWER(TRIM(${bind(filter.slmScope)}::varchar))`);
   const service =
-    filter.service === undefined
+    (filter.service === undefined
       ? ""
-      : ` AND TRIM(c.servicename)=${bind(filter.service)}::varchar`;
+      : ` AND TRIM(c.servicename)=${bind(filter.service)}::varchar`) +
+    (filter.procedure === undefined
+      ? ""
+      : ` AND ${OPP_PROCEDURE}=${bind(filter.procedure)}::varchar`);
   const reasonFilter = filter.reasonGroup
     ? ` AND ${lostReasonGroup("c.")}=${bind(filter.reasonGroup)}::varchar`
     : "";
@@ -818,14 +844,22 @@ function listStatement(
   // Lost's tile needs its share of advised, from one scan: the WHERE widens to advised, and in_list
   // marks the rows the list holds. A lost reason narrows the list, never the advised it is a share of.
   const ofAdvised = forSummary && kind === "lost" && !mapped;
-  const where = `${dates}${age}${department}${challenge}${payor}${labels}${slm}${service}${listed}${ofAdvised ? "" : reasonFilter} AND ${ofAdvised ? "c.admission=1" : population}`;
+  const notBilled =
+    filter.converted === "0" &&
+    filter.adviceFlag &&
+    ADVICE[filter.adviceFlag]!.bill
+      ? " AND cv.r IS NULL"
+      : "";
+  const where = `${dates}${age}${department}${challenge}${payor}${labels}${slm}${service}${listed}${ofAdvised ? "" : reasonFilter} AND ${ofAdvised ? "c.admission=1" : population}${notBilled}`;
   const inList = ofAdvised ? `${population}${reasonFilter}` : "1=1";
   // A service funnel's last stage: the same bills and saved windows as the service figures.
+  // Not converted: advised, with no such bill in the window, as the funnel's remainder counts it.
+  const bill = filter.adviceFlag ? ADVICE[filter.adviceFlag]!.bill : null;
   const coverage =
-    filter.converted === undefined
+    filter.converted === undefined || !bill
       ? ""
       : `
-      JOIN (${serviceCoverage(
+      ${filter.converted === "1" ? "" : "LEFT "}JOIN (${serviceCoverage(
         filter.unitKeys.flatMap((key) => {
           const master = UNIT_BY_KEY.get(key)!.master;
           return master ? [{ unitKey: unitKey(key), master }] : [];
@@ -833,7 +867,8 @@ function listStatement(
         inputs,
         filter,
         bind,
-      )}) cv ON cv.unit_key=pu.unit_key AND cv.r=TRIM(c.uhid::varchar) AND cv.dt=c.cons_date::date AND cv.${COVERAGE_SERVICE[filter.adviceFlag!]}=1`;
+        CONVERSION_BILLS,
+      )}) cv ON cv.unit_key=pu.unit_key AND cv.r=TRIM(c.uhid::varchar) AND cv.dt=c.cons_date::date AND cv.${bill}=1`;
   // estimate is the numeric column PBI reads for 'Estimate Status'; estimate_payors
   // is PBI's Pipeline_payors with blanks shown as Not Marked (opd_captured.tmdl:767,1112).
   const relation =
@@ -1054,6 +1089,7 @@ const LIST_FACETS: Record<string, readonly string[]> = {
   neverCalled: ["unit", "payor"],
   calls: ["unit", "department", "doctor", "slm", "status"],
   converted: ["unit", "department", "doctor", "slm", "status"],
+  opp: ["unit", "department", "doctor", "payor", "status"],
 };
 const PATIENT_FACETS: readonly string[] = ["reason", "challenge"];
 // A guard on memory only: groups can't outnumber the population, and a list this varied is unusable.

@@ -11,7 +11,10 @@ import {
 import { UNIT_BY_KEY, UNITS } from "../units.js";
 import {
   capturedImport,
+  CONVERSION_BILLS,
+  CONVERSION_SERVICES,
   LEAD_DOC_SELECT,
+  LINAC_DEPARTMENT_SELECT,
   MAPPED_DOCTORS,
   mappedLeadJoin,
   mappedVisitJoin,
@@ -397,6 +400,17 @@ function callCoverageSql(filter: DataFilter) {
   };
 }
 
+/** How a Conversion tab names its service in a note. */
+const SERVICE_NAMES: Record<string, string> = {
+  pet: "PET-CT",
+  ct: "CT",
+  mri: "MRI",
+  usg: "USG",
+  lab: "Lab",
+  pharm: "Pharmacy",
+  linac: "LINAC (Radiation Oncology)",
+  opp: "OPP",
+};
 // Advice flags only: PS item 5 keeps billing-window conversion in the engine,
 // so per-doctor conversion here is left null rather than read from CRM flags.
 const SERVICE_FLAGS = [
@@ -457,6 +471,75 @@ function serviceFulfilledSql(filter: DataFilter, inputs?: SavedInputs) {
   return {
     values,
     sql: `${ctes} SELECT ${SERVICE_FLAGS.map(([id, flag, name]) => `SUM(CASE WHEN l."${flag}"=1 AND v.${name}=1 THEN 1 ELSE 0 END) ${id},SUM(CASE WHEN l."${flag}"=1 AND u.billed=1 THEN 1 ELSE 0 END) ${id}_base`).join(",")} FROM leads l JOIN (${units}) u ON u.loc=LOWER(TRIM(l.location)) LEFT JOIN (${covered}) v ON v.unit_key=u.unit_key AND v.r=TRIM(l.uhid::varchar) AND v.dt=l.cons_date::date WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date`,
+  };
+}
+
+/**
+ * Every Conversion tab's figures by department and doctor (Admission keeps its own reads): captured,
+ * and per service advised, converted and the advised a billing feed can answer for. A billed service
+ * converts on its own bill inside the saved window (serviceCoverage, with ultrasound and radiotherapy
+ * added); OPP converts when the unit marks the procedure converted (D-06). Lead rows, as the funnel and
+ * its patient lists count them. The usg and opp columns are not on the cards' summary table, so this
+ * reads the lists' copy by name, as leadSourceSql does: the lists behind each figure read it too.
+ */
+function conversionServicesSql(filter: DataFilter, inputs?: SavedInputs) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const family = (key: string) => UNIT_BY_KEY.get(key)!.conversionInto ?? key;
+  const billing = filter.unitKeys.flatMap((key) => {
+    const master = UNIT_BY_KEY.get(key)!.master;
+    return master ? [{ unitKey: family(key), master }] : [];
+  });
+  const covered = billing.length
+    ? serviceCoverage(billing, inputs, filter, bind, CONVERSION_BILLS)
+    : null;
+  const units = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      return `SELECT LOWER(${bind(unit.captured)}::varchar) loc,${bind(family(key))}::varchar unit_key,${unit.master ? 1 : 0} billed`;
+    })
+    .join(" UNION ALL ");
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  const columns = CONVERSION_SERVICES.map(({ id, advice, bill, marked }) => {
+    const advised = advice("l.");
+    const converted = bill
+      ? covered
+        ? `SUM(CASE WHEN ${advised} AND v.${bill}=1 THEN 1 ELSE 0 END)`
+        : "NULL::int"
+      : `SUM(CASE WHEN ${advised} AND ${marked!("l.")} THEN 1 ELSE 0 END)`;
+    const base = bill
+      ? `SUM(CASE WHEN ${advised} AND u.billed=1 THEN 1 ELSE 0 END)`
+      : `SUM(CASE WHEN ${advised} THEN 1 ELSE 0 END)`;
+    // OPP's second leakage tile: still not marked converted a week after advice.
+    const aged = marked
+      ? `,SUM(CASE WHEN ${advised} AND NOT COALESCE(${marked("l.")},false) AND current_date-l.cons_date::date>7 THEN 1 ELSE 0 END) ${id}_aged`
+      : "";
+    return `SUM(CASE WHEN ${advised} THEN 1 ELSE 0 END) ${id},${converted} ${id}_conv,${base} ${id}_base${aged}`;
+  }).join(",");
+  return {
+    values,
+    sql: `${ctes} SELECT u.unit_key,${DEPARTMENT} department,${DOCTOR} doctor,MAX(COALESCE(lu.linac_dept,0)) linac_dept,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,${columns} FROM leads l JOIN (${units}) u ON u.loc=LOWER(TRIM(l.location)) ${LEAD_JOIN} LEFT JOIN (${LINAC_DEPARTMENT_SELECT}) lu ON lu.doc_unit=LOWER(TRIM(l.doc_unit))${covered ? ` LEFT JOIN (${covered}) v ON v.unit_key=u.unit_key AND v.r=TRIM(l.uhid::varchar) AND v.dt=l.cons_date::date` : ""} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`.replaceAll(
+      LIVE_LEADS,
+      LIST_LEADS,
+    ),
+  };
+}
+/**
+ * OPP's Top 5 Opportunities (spec D.9, OPEN-2 keyed on procedure): advised and marked-converted OPP
+ * leads by the captured row's procedure (servicename), most advised first. A blank one is its own row.
+ */
+function oppProcedureSql(filter: DataFilter) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  return {
+    values,
+    sql: `${ctes} SELECT COALESCE(NULLIF(TRIM(l.servicename),''),'(procedure not named)') proc_name,COUNT(*) advised,SUM(CASE WHEN l."opp converted"=1 THEN 1 ELSE 0 END) converted FROM leads l WHERE l."opp"=1 AND l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 50`.replaceAll(
+      LIVE_LEADS,
+      LIST_LEADS,
+    ),
   };
 }
 
@@ -949,14 +1032,34 @@ export function createSectionLoader(source: AggregateSource) {
     if (section === "advised") {
       const rows = await read(serviceSql(filter));
       const procedures = await read(procedureSql(filter));
+      // Every Conversion tab's own read. Should it fail, the five billed services keep the older
+      // reads below (advice from the summary, bills as a total), and USG, LINAC and OPP say so.
+      const serviceRows = rows
+        ? await read(conversionServicesSql(filter, inputs))
+        : null;
       // No billing feed in the selection is no source, not a failed read: no statement to run.
-      const fulfilledRead = rows ? serviceFulfilledSql(filter, inputs) : null;
+      const fulfilledRead =
+        rows && !serviceRows ? serviceFulfilledSql(filter, inputs) : null;
       const fulfilled = fulfilledRead
         ? ((await read(fulfilledRead))?.[0] ?? null)
+        : null;
+      const oppProcedures = serviceRows
+        ? await read(oppProcedureSql(filter))
         : null;
       const detail: Record<string, unknown> = {};
       if (rows) {
         const captured = sum(rows, "captured");
+        const breakup = (share: number | null) => ({
+          title: "Advised share of captured",
+          centerLbl: "Advised",
+          aLbl: "Advised",
+          aVal: share === null ? null : Number(share.toFixed(1)),
+          bLbl: "Not advised",
+          bVal: share === null ? null : Number((100 - share).toFixed(1)),
+          bestLbl: "BIC",
+          bestVal: null,
+          bestName: FAILED,
+        });
         const row = (
           id: string,
           label: string,
@@ -982,31 +1085,123 @@ export function createSectionLoader(source: AggregateSource) {
               null,
               done ? num(r, done) : null,
             ]),
-            breakup: {
-              title: "Advised share of captured",
-              centerLbl: "Advised",
-              aLbl: "Advised",
-              aVal: share === null ? null : Number(share.toFixed(1)),
-              bLbl: "Not advised",
-              bVal: share === null ? null : Number((100 - share).toFixed(1)),
-              bestLbl: "BIC",
-              bestVal: null,
-              bestName: FAILED,
-            },
+            breakup: breakup(share),
             status: "available",
           };
         };
         row("opip", "Admitted", "admitted", {
           fulfilled: sum(rows, "admitted"),
         });
-        for (const [id] of SERVICE_FLAGS)
-          row(id, "Billed", null, {
-            fulfilled: fulfilled ? num(fulfilled, id) : null,
-            fulfilledBase: fulfilled ? num(fulfilled, `${id}_base`) : null,
-            ...(rows && !fulfilledRead
-              ? { fulfilledReason: "No billing source for this unit" }
-              : {}),
-          });
+        if (serviceRows) {
+          // Department and doctor rows pooled across units; each unit keeps its own note below.
+          const pooled = new Map<string, Row>();
+          for (const r of serviceRows) {
+            const key = JSON.stringify([
+              text(r, "department"),
+              text(r, "doctor"),
+            ]);
+            const prior = pooled.get(key);
+            if (!prior) pooled.set(key, { ...r });
+            else
+              for (const [k, v] of Object.entries(r))
+                if (!["unit_key", "department", "doctor"].includes(k))
+                  prior[k] =
+                    num(prior, k) === null || num(r, k) === null
+                      ? null
+                      : num(prior, k)! + num(r, k)!;
+          }
+          const docRows = [...pooled.values()];
+          const servicesCaptured = sum(serviceRows, "captured");
+          const unitRows = by(serviceRows, "unit_key");
+          for (const { id, bill } of CONVERSION_SERVICES) {
+            const advised = sum(serviceRows, id);
+            const converted = sum(serviceRows, `${id}_conv`);
+            const base = sum(serviceRows, `${id}_base`);
+            // Per unit: no LINAC department, no advice at all, or (OPP) never marked converted.
+            const notes: string[] = [];
+            const label = (key: string) => UNIT_BY_KEY.get(key)?.label ?? key;
+            const owners = [
+              ...new Set(
+                filter.unitKeys.map(
+                  (key) => UNIT_BY_KEY.get(key)!.conversionInto ?? key,
+                ),
+              ),
+            ].filter((key) => filter.unitKeys.includes(key));
+            const silent: string[] = [];
+            const noLinac: string[] = [];
+            const unmarked: string[] = [];
+            for (const key of owners) {
+              const own = unitRows.get(key) ?? [];
+              const unitAdvised = own.length ? sum(own, id) : 0;
+              if (id === "linac" && !own.some((r) => num(r, "linac_dept")))
+                noLinac.push(label(key));
+              else if (!unitAdvised) silent.push(label(key));
+              else if (id === "opp" && !sum(own, `${id}_conv`))
+                unmarked.push(label(key));
+            }
+            if (noLinac.length)
+              notes.push(`Unit has no LINAC: ${noLinac.join(", ")}.`);
+            if (silent.length)
+              notes.push(
+                `No ${SERVICE_NAMES[id]} advice captured in these dates at ${silent.join(", ")}.`,
+              );
+            if (unmarked.length)
+              notes.push(
+                `No OPP conversion marked by ${unmarked.join(", ")}: OPP counts only when the unit marks the procedure converted after advice.`,
+              );
+            const share = pct(advised, servicesCaptured);
+            detail[id] = {
+              fulfilledLabel: bill ? "Billed" : "Converted",
+              funnel: {
+                captured: servicesCaptured,
+                advised,
+                fulfilled: converted,
+                fulfilledBase: base,
+                ...(id === "opp"
+                  ? { agedOver7: sum(serviceRows, "opp_aged") }
+                  : {}),
+                ...(bill &&
+                !filter.unitKeys.some((k) => UNIT_BY_KEY.get(k)!.master)
+                  ? { fulfilledReason: "No billing source for this unit" }
+                  : {}),
+              },
+              // [dept, doctor, captured, advised, advised %, converted % of base, BIC, converted, base].
+              // Every doctor, as for Admission: a page filter's captured needs the ones not advised too.
+              deptDoc: docRows.map((r) => [
+                text(r, "department"),
+                text(r, "doctor"),
+                num(r, "captured"),
+                num(r, id),
+                pct(num(r, id), num(r, "captured")),
+                pct(num(r, `${id}_conv`), num(r, `${id}_base`)),
+                null,
+                num(r, `${id}_conv`),
+                num(r, `${id}_base`),
+              ]),
+              breakup: breakup(share),
+              unitNotes: notes,
+              status: "available",
+            };
+          }
+          if (oppProcedures)
+            (detail.opp as Record<string, unknown>).procedures =
+              oppProcedures.map((r) => [
+                text(r, "proc_name"),
+                num(r, "advised"),
+                num(r, "converted"),
+              ]);
+          available.push("conversionServices");
+        } else {
+          for (const [id] of SERVICE_FLAGS)
+            row(id, "Billed", null, {
+              fulfilled: fulfilled ? num(fulfilled, id) : null,
+              fulfilledBase: fulfilled ? num(fulfilled, `${id}_base`) : null,
+              ...(rows && !fulfilledRead
+                ? { fulfilledReason: "No billing source for this unit" }
+                : {}),
+            });
+          unavailable.conversionServices = FAILED;
+        }
         available.push("advisedDetail");
       } else unavailable.advisedDetail = FAILED;
       if (procedures && rows) {

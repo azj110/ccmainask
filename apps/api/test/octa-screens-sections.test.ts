@@ -38,6 +38,28 @@ const matrix: Rows = [
   },
 ];
 const route = (sql: string): Rows => {
+  // The Conversion tabs' own read: one unit, one doctor, every service.
+  if (sql.includes(" linac_dept,"))
+    return [
+      {
+        unit_key: "hitech",
+        department: "Cardiology",
+        doctor: "Synthetic A",
+        linac_dept: 1,
+        captured: 100,
+        ...Object.fromEntries(
+          ["pet", "ct", "mri", "usg", "lab", "pharm", "linac", "opp"].flatMap(
+            (id) => [
+              [id, { ct: 20, usg: 6, opp: 4 }[id] ?? 0],
+              [`${id}_conv`, { ct: 5, usg: 3 }[id] ?? 0],
+              [`${id}_base`, { ct: 20, usg: 6, opp: 4 }[id] ?? 0],
+            ],
+          ),
+        ),
+      },
+    ];
+  if (sql.includes(" proc_name,"))
+    return [{ proc_name: "Synthetic procedure", advised: 4, converted: 0 }];
   if (sql.includes(" coordinator,"))
     return [
       {
@@ -387,8 +409,62 @@ describe("SLM, Reports and Advised", () => {
     expect(windows.some((p) => p.includes("2026-02-10"))).toBe(true);
     expect(windows.some((p) => p.includes("2026-02-28"))).toBe(true);
   });
-  it("gives each advised service its own funnel and leaves billing conversion to the engine", async () => {
+  it("gives every Conversion tab its own funnel, report rows and per-unit notes", async () => {
     const { load } = loader();
+    const r = await load("advised", filter);
+    const detail = (
+      r.patch.advised as { detail: Record<string, Record<string, unknown>> }
+    ).detail;
+    expect(Object.keys(detail).sort()).toEqual(
+      [
+        "ct",
+        "lab",
+        "linac",
+        "mri",
+        "opip",
+        "opp",
+        "pet",
+        "pharm",
+        "usg",
+      ].sort(),
+    );
+    expect(detail.ct!.funnel).toEqual({
+      captured: 100,
+      advised: 20,
+      fulfilled: 5,
+      fulfilledBase: 20,
+    });
+    // [dept, doctor, captured, advised, advised %, converted % of base, BIC, converted, base]
+    expect((detail.ct!.deptDoc as unknown[][])[0]).toEqual([
+      "Cardiology",
+      "Synthetic A",
+      100,
+      20,
+      20,
+      25,
+      null,
+      5,
+      20,
+    ]);
+    expect(detail.usg!.funnel).toMatchObject({ advised: 6, fulfilled: 3 });
+    expect(detail.usg!.fulfilledLabel).toBe("Billed");
+    // OPP converts on the unit's mark: a unit that never marks one says so.
+    expect(detail.opp!.fulfilledLabel).toBe("Converted");
+    expect(detail.opp!.funnel).toMatchObject({ advised: 4, fulfilled: 0 });
+    expect(detail.opp!.unitNotes).toEqual([
+      "No OPP advice captured in these dates at Nampally.",
+      expect.stringContaining("No OPP conversion marked by Hitech City"),
+    ]);
+    expect(detail.opp!.procedures).toEqual([["Synthetic procedure", 4, 0]]);
+    // A unit with no Radiation Oncology department has no LINAC; one with it but no advice says so.
+    expect(detail.linac!.unitNotes).toEqual([
+      "Unit has no LINAC: Nampally.",
+      "No LINAC (Radiation Oncology) advice captured in these dates at Hitech City.",
+    ]);
+    expect(detail.opip!.topProc).toEqual([["Synthetic", "Advised leads", 3]]);
+  });
+  it("keeps the five billed services on the older reads when the tabs' read fails", async () => {
+    const { load } = loader((sql) => sql.includes(" linac_dept,"));
     const r = await load("advised", filter);
     const detail = (
       r.patch.advised as { detail: Record<string, Record<string, unknown>> }
@@ -396,23 +472,7 @@ describe("SLM, Reports and Advised", () => {
     expect(Object.keys(detail).sort()).toEqual(
       ["ct", "lab", "mri", "opip", "pet", "pharm"].sort(),
     );
-    expect(detail.ct!.funnel).toEqual({
-      captured: 100,
-      advised: 20,
-      fulfilled: null,
-      fulfilledBase: null,
-    });
-    expect((detail.ct!.deptDoc as unknown[][])[0]).toEqual([
-      "Cardiology",
-      "Synthetic A",
-      100,
-      20,
-      20,
-      null,
-      null,
-      null,
-    ]);
-    expect(detail.opip!.topProc).toEqual([["Synthetic", "Advised leads", 3]]);
+    expect(r.unavailable).toHaveProperty("conversionServices");
   });
 });
 

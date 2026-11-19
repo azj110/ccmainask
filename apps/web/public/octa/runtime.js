@@ -425,9 +425,12 @@
     merge(target, result.patch || {});
   }
   // One page's tables, on demand. A failure marks only that page's section.
+  // The Conversion page's service tabs read the Advised section's service rows (data-routes.ts).
+  const sectionPermitted = (view) =>
+    permitted(view) || (view === "advised" && permitted("conversion"));
   async function loadViewSection(view) {
     const p = payload;
-    if (!p || !SECTION_VIEWS.includes(view) || !permitted(view)) return;
+    if (!p || !SECTION_VIEWS.includes(view) || !sectionPermitted(view)) return;
     if (
       p.meta.detail === "shell" ||
       p.meta.sourceStatus === "source_unavailable"
@@ -488,7 +491,7 @@
   async function loadOtherSection(view) {
     const p = payload,
       viewing = activeView();
-    if (!p || !SECTION_VIEWS.includes(view) || !permitted(view)) return;
+    if (!p || !SECTION_VIEWS.includes(view) || !sectionPermitted(view)) return;
     const loaded = sections.get(p) || new Map();
     sections.set(p, loaded);
     if (loaded.has(view)) return;
@@ -989,7 +992,7 @@
       "Not available yet because the SLM call records aren't mapped to leads yet.",
     converted:
       "Not available yet because the source list doesn't yet show how each converted lead came in.",
-    opp: "Not available yet because the OPP services aren't loaded yet.",
+    opp: "Not available right now because the OPP patients couldn't be read. Please try again shortly.",
     billed:
       "Not available because billed visits have no patient details here. Only captured prescriptions can be listed by patient.",
   };
@@ -1017,6 +1020,7 @@
     "31-60": "31–60 days",
     "61-89": "61–89 days",
     over30: "More than 1 month",
+    over7: "More than 7 days",
   };
   // The narrowing that came from the tile or bar the user tapped, in their words.
   const presetLabel = (scope) =>
@@ -1032,6 +1036,7 @@
     ["0-7", "0–7 days"],
     ["8-30", "8–30 days"],
     ["over30", "More than 1 month"],
+    ["over7", "More than 7 days"],
   ];
   // Each list's filters and order, from v21. facet names the server's option list for it.
   const FILTER = {
@@ -1097,11 +1102,13 @@
     neverCalled: ["payorName", "leadAge"],
     calls: ["listDepartment", "doctor", "slm", "listStatus"],
     converted: ["listDepartment", "doctor", "slm", "listStatus"],
+    opp: ["listStatus", "leadAge", "listDepartment", "doctor", "payorName"],
   };
   const STATUS_LABEL = {
     recon: "Reconcile Audit",
     calls: "Status",
     converted: "Conversion Type",
+    opp: "OPP status",
   };
   // The server's own figures for the whole filtered list. A tile with no figure says so.
   const money = (value) =>
@@ -1177,6 +1184,12 @@
     converted: [
       ["Inorganic", byStatus("Inorganic")],
       ["Organic", byStatus("Organic")],
+    ],
+    // D-06: converted is the unit's own mark after advice.
+    opp: [
+      ["OPP advised", (s) => s.total],
+      ["Converted", byStatus("Converted")],
+      ["Not converted", byStatus("Not converted"), true],
     ],
   };
   // v21's wording where it names a real action; every other list simply offers Email.
@@ -3124,12 +3137,7 @@
         sub: "Open 14 days or more",
       },
     };
-    const MODAL_SOURCE_GAPS = {
-      oppleak: [
-        "OPP leakage",
-        "Not available yet because the OPP services aren't loaded yet.",
-      ],
-    };
+    const MODAL_SOURCE_GAPS = {};
     window.openModal = (key) => {
       const kind = {
         reconcile: "recon",
@@ -3168,21 +3176,16 @@
         rows.forEach(([name, n]) => {
           const tr = element("tr", null, body);
           // A source opens its advised patients, under the page's filters.
-          element(
-            "button",
-            String(name),
-            element("td", null, tr),
-            {
-              type: "button",
-              className: "q-link",
-              onclick: () =>
-                drill("advised", {
-                  leadSource: String(name),
-                  title: "Advised leads — " + name,
-                  sub: "Lead source: " + name,
-                }).catch(fail),
-            },
-          );
+          element("button", String(name), element("td", null, tr), {
+            type: "button",
+            className: "q-link",
+            onclick: () =>
+              drill("advised", {
+                leadSource: String(name),
+                title: "Advised leads — " + name,
+                sub: "Lead source: " + name,
+              }).catch(fail),
+          });
           element("td", Number(n).toLocaleString("en-IN"), tr);
           element(
             "td",
@@ -3194,6 +3197,13 @@
         });
         return Promise.resolve();
       }
+      // OPP's leakage tile: advised for a procedure, not marked converted by the unit (D-06).
+      if (key === "oppleak")
+        return drill("opp", {
+          listStatus: "Not converted",
+          title: "OPP advised, not converted",
+          sub: "Advised for an outpatient procedure, not marked converted by the unit",
+        }).catch(fail);
       if (key === "stalehot")
         return drill("pipeline", {
           ageSubset: "stale",
@@ -3281,7 +3291,7 @@
       downloadCustomReport: "custom",
       exportReportXLS: "flash",
       exportMomXLS: "mom",
-      downloadOppReport: "opportunity",
+      downloadOppReport: "opp",
     }).forEach(
       ([fn, kind]) => (window[fn] = () => exportView(kind).catch(fail)),
     );

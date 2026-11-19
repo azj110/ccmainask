@@ -412,7 +412,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               : mode === "section"
                 ? section === "command"
                   ? "command-center"
-                  : section
+                  : // The Conversion page's service tabs read the Advised section's service rows.
+                    section === "advised" && !pages.includes("advised")
+                    ? "conversion"
+                    : section
                 : undefined;
         if (!pages.length || (requiredPage && !pages.includes(requiredPage))) {
           res.status(403).json({ error: "page_scope_denied" });

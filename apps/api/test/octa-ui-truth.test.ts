@@ -157,7 +157,8 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     expect(built.join()).not.toContain("95");
     expect(html).not.toContain("moved to another hospital");
     expect(html).toContain("where advised leads originate · Not available");
-    expect(html).toContain("Not available. This service");
+    // Service tabs fill from their own read when opened; no placeholder figures are drawn.
+    expect(html).toContain('<div id="svc-other" style="display:none;margin-top:16px"></div>');
     expect(html).toContain("Pipeline · as on today");
     // The card's title says "as on today"; its footer shows the value only when there is one.
     expect(html).not.toContain("Pipeline value · as on today");

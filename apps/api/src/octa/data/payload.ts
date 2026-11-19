@@ -252,6 +252,12 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
     labBacked && facts.labDenominator
       ? pct(facts.labNumerator!, facts.labDenominator)
       : null;
+  // LINAC and USG pool their counts too; facts above summed them, a percentage needs recomputing.
+  for (const name of ["linac", "usg"]) {
+    const n = facts[`${name}Numerator`] ?? null;
+    const d = facts[`${name}Denominator`] ?? null;
+    facts[`${name}Pct`] = n !== null && d ? pct(n, d) : null;
+  }
   return {
     key: "scope",
     label: "Scope",
@@ -280,6 +286,8 @@ const matrixPlan = (): Record<
 
 export const ALL_UNITS = "All units";
 const NOT_AVAILABLE = "Not available";
+/** Spec E: LINAC is hidden where the unit has no Radiation Oncology department. */
+export const NO_LINAC = "Unit has no LINAC";
 type Card = {
   key: string;
   label: (op: boolean) => string;
@@ -291,8 +299,8 @@ type Card = {
 };
 const opOr = (name: string) => (op: boolean) =>
   `${op ? "OP" : "Advised"} to ${name} %`;
-// PRD ten cards. LINAC and OPP stay explicit unavailable states until their
-// owners supply the Radiation Oncology marker and the OPP service IDs.
+// PRD ten cards. OPP counts the unit's own conversion mark after advice (D-06); LINAC counts a
+// radiotherapy bill after a Radiation Oncology prescription (engine conversionFlagsSql).
 const SCORECARDS: Card[] = [
   {
     key: "compliance",
@@ -307,16 +315,13 @@ const SCORECARDS: Card[] = [
     label: opOr("OPP"),
     id: "G2",
     matrix: "opopp",
-    blocked:
-      "OPP service IDs are incomplete; a validated service catalogue is required",
   },
   {
     key: "linac",
     label: opOr("LINAC"),
+    fact: "linacPct",
     matrix: "oplinac",
     capability: "linac",
-    blocked:
-      "Radiation Oncology capture/source marker has not been supplied by the unit",
   },
   {
     key: "pet",
@@ -482,14 +487,55 @@ export function buildPayload(
     );
   const homeConfig = configFor(filter.unitKeys[0]!);
   // Governed configuration only: absent means not offered, never inferred from activity.
-  const capable = (key: string, capability: "pet" | "linac") =>
-    configuration.some(
-      (c) =>
-        c.unitKey === key &&
-        (c.capabilities as Record<string, { value?: unknown } | undefined>)[
-          capability
-        ]?.value === true,
+  const capable = (key: string, capability: "pet" | "linac") => {
+    const saved = configuration
+      .filter((c) => c.unitKey === key)
+      .map(
+        (c) =>
+          (c.capabilities as Record<string, { value?: unknown } | undefined>)[
+            capability
+          ]?.value,
+      );
+    if (saved.includes(true)) return true;
+    // LINAC follows the unit's own Radiation Oncology department (spec E: named at onboarding) until
+    // Settings says otherwise. PET stays configured-only.
+    return (
+      capability === "linac" &&
+      !saved.includes(false) &&
+      (result.units.find((u) => u.key === key)?.facts?.linacDept ?? 0) > 0
     );
+  };
+  // First paint has not read the units' departments yet: LINAC waits for the services read.
+  // A unit Settings is silent on, whose Radiation Oncology department the flags read didn't answer.
+  const linacUnknown = (keys: string[]) =>
+    keys.filter(
+      (key) =>
+        !configuration.some(
+          (c) =>
+            c.unitKey === key &&
+            typeof (
+              c.capabilities as Record<string, { value?: unknown } | undefined>
+            ).linac?.value === "boolean",
+        ) &&
+        typeof result.units.find((u) => u.key === key)?.facts?.linacDept !==
+          "number",
+    );
+  // First paint has not read the departments yet: LINAC waits for the services read.
+  const linacPending = (keys: string[]) =>
+    !keys.some((key) => capable(key, "linac")) &&
+    linacUnknown(keys).some(
+      (key) =>
+        result.units.find((u) => u.key === key)?.metrics?.G2?.status ===
+        "pending",
+    );
+  // The read ran and failed: say that, never "no LINAC".
+  const linacUnread = (keys: string[]) => {
+    const key = linacUnknown(keys)[0];
+    return key
+      ? (result.units.find((u) => u.key === key)?.metrics?.G2?.reason ??
+          NOT_AVAILABLE)
+      : null;
+  };
   const empty = () => ({ metrics: {}, facts: {} }) as Result["units"][number];
   const scorecard = (keys: string[]) => {
     const aggregate = (rows: Result["units"], eligible = keys) => {
@@ -543,6 +589,9 @@ export function buildPayload(
         pct(u.facts.lost ?? null, u.facts.advised ?? null),
       ),
     };
+    // USG has no Command Center card; its monthly rate pools the same way the cards' do.
+    const usgSeries = factSeries((u) => u.facts.usgPct ?? null);
+    kpiSeries.usg = usgSeries;
     const baseWord = filter.base === "op" ? "OP" : "Advised";
     const otherBase = filter.base === "op" ? "Advised" : "OP";
     const momRows: Record<
@@ -579,10 +628,11 @@ export function buildPayload(
       ),
       USG: [
         ["Prescription Capture Compliance", kpiSeries.compliance!, "pct"],
+        [`${baseWord} To USG Conversion`, usgSeries, "pct"],
         [
-          `${baseWord} To USG Conversion`,
+          `${otherBase} To USG Conversion`,
           null,
-          "Not available: no USG billing source is mapped",
+          `Not available on ${baseWord} base: switch Base to ${otherBase}`,
         ],
       ],
     };
@@ -614,17 +664,25 @@ export function buildPayload(
         nav: `goService('${card.key}')`,
         status:
           metric?.status ??
-          (value !== null ? "available" : "source_unavailable"),
+          (value !== null
+            ? "available"
+            : card.key === "linac" && linacPending(keys)
+              ? "pending"
+              : "source_unavailable"),
         reason:
           value === null
-            ? (card.blocked ?? metric?.reason ?? NOT_AVAILABLE)
+            ? card.key === "linac" && linacPending(keys)
+              ? LATE_LOADING
+              : card.key === "linac" && !eligible(card).length
+                ? (linacUnread(keys) ?? NO_LINAC)
+                : (card.blocked ?? metric?.reason ?? NOT_AVAILABLE)
             : null,
         numerator:
           metric?.numerator ??
-          (card.key === "lab" ? (now.facts?.labNumerator ?? null) : null),
+          (card.fact ? (now.facts?.[`${card.key}Numerator`] ?? null) : null),
         denominator:
           metric?.denominator ??
-          (card.key === "lab" ? (now.facts?.labDenominator ?? null) : null),
+          (card.fact ? (now.facts?.[`${card.key}Denominator`] ?? null) : null),
       };
     });
     const matrix = Object.fromEntries(

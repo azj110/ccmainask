@@ -845,7 +845,9 @@ describe("the key", () => {
   const keysOf = async (filter: Record<string, unknown>) => {
     const seen: string[] = [];
     await createMetricsLoader(async (sql, values) => {
-      seen.push(statementKey("stamp", sql, values));
+      // The billed services' statement (OPP, LINAC and USG's read follows it and ignores the base).
+      if (sql.includes("master_source_rows"))
+        seen.push(statementKey("stamp", sql, values));
       return statementRows(sql, values);
     })({ ...base, ...filter } as never, false, "service");
     return seen;

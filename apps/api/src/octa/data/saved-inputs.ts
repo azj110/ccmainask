@@ -1,4 +1,4 @@
-import { SERVICES } from "./cohort.js";
+import { masterUhid, SERVICES } from "./cohort.js";
 import { normalizeConfiguration } from "../platform/configuration.js";
 import { deps, type Item } from "../platform/store.js";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
@@ -12,7 +12,15 @@ import { UNITS, UNIT_BY_KEY } from "../units.js";
  * without an actor and hands the numbers nothing but what the statements need. COPC's conversion is
  * Banjara's and care.arpd has no COPC rows, so COPC follows Banjara's saved values.
  */
-export const SERVICE_FLAGS = ["pet", "ct", "mri", "pharmacy", "lab"] as const;
+export const SERVICE_FLAGS = [
+  "pet",
+  "ct",
+  "mri",
+  "pharmacy",
+  "lab",
+  "usg",
+  "linac",
+] as const;
 export type ServiceFlag = (typeof SERVICE_FLAGS)[number];
 export const DEFAULT_SERVICE_DAYS = 7;
 
@@ -188,6 +196,10 @@ export function serviceCoverage(
   inputs: SavedInputs | undefined,
   window: { from: string; to: string },
   bind: (value: unknown) => string,
+  // The engine's services by default; the Conversion tabs add ultrasound and radiotherapy.
+  services: readonly (readonly [string, string])[] = SERVICES.map(
+    ([name, , predicate]) => [name, predicate] as const,
+  ),
 ): string {
   const keys = [...new Set(billingUnits.map((u) => u.unitKey))];
   const saved = serviceDays(inputs, keys);
@@ -206,8 +218,8 @@ export function serviceCoverage(
         `SELECT ${bind(u.unitKey)}::varchar unit_key,LOWER(${bind(u.master)}::varchar) mst`,
     )
     .join(" UNION ALL ");
-  const bills = `SELECT bu.unit_key,TRIM(m."registration no"::varchar) r,m."invoice date"::date dt,${SERVICES.map(([name, , predicate]) => `MAX(CASE WHEN ${predicate} THEN 1 ELSE 0 END) ${name}`).join(",")} FROM care.master m JOIN (${facilities}) bu ON LOWER(TRIM(m."facility name"))=bu.mst WHERE m."invoice date">=${bind(window.from)}::date AND m."invoice date"<${bind(window.to)}::date+${longest + 1} AND (${SERVICES.map(([, , predicate]) => predicate).join(" OR ")}) GROUP BY bu.unit_key,TRIM(m."registration no"::varchar),m."invoice date"::date`;
-  return `SELECT b.unit_key,b.r,b.dt-n.d dt,${SERVICES.map(([name]) => `MAX(CASE WHEN b.${name}=1 AND n.d<=${limit(name as ServiceFlag)} THEN 1 ELSE 0 END) ${name}`).join(",")} FROM (${bills}) b JOIN (${days}) n ON 1=1 GROUP BY b.unit_key,b.r,b.dt-n.d`;
+  const bills = `SELECT bu.unit_key,${masterUhid()} r,m."invoice date"::date dt,${services.map(([name, predicate]) => `MAX(CASE WHEN ${predicate} THEN 1 ELSE 0 END) ${name}`).join(",")} FROM care.master m JOIN (${facilities}) bu ON LOWER(TRIM(m."facility name"))=bu.mst WHERE m."invoice date">=${bind(window.from)}::date AND m."invoice date"<${bind(window.to)}::date+${longest + 1} AND (${services.map(([, predicate]) => predicate).join(" OR ")}) GROUP BY bu.unit_key,${masterUhid()},m."invoice date"::date`;
+  return `SELECT b.unit_key,b.r,b.dt-n.d dt,${services.map(([name]) => `MAX(CASE WHEN b.${name}=1 AND n.d<=${limit(name as ServiceFlag)} THEN 1 ELSE 0 END) ${name}`).join(",")} FROM (${bills}) b JOIN (${days}) n ON 1=1 GROUP BY b.unit_key,b.r,b.dt-n.d`;
 }
 
 /** One spelling of a unit list in the SQL, so the same units read the same cache entry in any order. */

@@ -217,7 +217,8 @@ it.each([
   ["exportReportXLS", "flash"],
   ["exportMomXLS", "mom"],
   ["downloadConvReport", "conversion"],
-  ["downloadOppReport", "opportunity"],
+  // OPP's report is its patient list: advised, procedure and the unit's conversion mark.
+  ["downloadOppReport", "opp"],
   ["downloadCustomReport", "custom"],
 ])("%s requests the %s export", async (fn, kind) => {
   const ui = harness();
