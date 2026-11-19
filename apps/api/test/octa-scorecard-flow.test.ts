@@ -140,7 +140,10 @@ it("takes injected authoritative aggregates through pooled payload and the actua
   const { document } = render(payload);
   const html = document.getElementById("view-group").innerHTML;
   expect(html).toContain('class="k-val">40.00%');
-  expect(html).toContain("20.0 pts vs 2025-11-01");
+  // QoQ: the delta in words (owner), %, 2 dp; the exact dates stay on hover.
+  expect(html).toContain("▲ 20.00% vs last quarter");
+  expect(html).toContain('title="Compared with 2025-11-01 – 2025-12-15"');
+  expect(html).not.toContain(" pts");
   expect(html).toContain("<td>40.00%</td>");
   expect(html).toContain("No target");
   expect(html).not.toContain("NaN");

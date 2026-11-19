@@ -88,6 +88,11 @@ const octaPctText = (v) =>
     : v == null || !Number.isFinite(Number(v))
       ? "Not available"
       : pct2(Number(v)) + "%";
+/* A difference of two rates. Owner: "% everywhere, never pts", so it reads "6.00%", not "6 pts". */
+const octaPpText = (d) =>
+  d == null || !Number.isFinite(Number(d))
+    ? "Not available"
+    : pct2(Number(d)) + "%";
 const fmtIN = (n, suffix = "", prefix = "") =>
   n == null || (typeof n === "number" && !Number.isFinite(n))
     ? "Not available"
@@ -203,6 +208,22 @@ function periodLabel() {
       ? "Year over Year"
       : "Month over Month";
 }
+/* The previous period a KPI delta is measured against, in words (owner: not dates). The server
+   picks it by the Period filter: MoM the previous month, QoQ the previous quarter, YoY last year,
+   always the same days. */
+function octaCompareWord() {
+  const p =
+    (typeof P !== "undefined" && P && P.meta && P.meta.period) ||
+    (typeof gstate !== "undefined" && gstate.period) ||
+    "MoM";
+  return p === "QoQ"
+    ? "last quarter"
+    : p === "YoY"
+      ? "last year"
+      : p === "off"
+        ? "previous period"
+        : "last month";
+}
 
 /* Trend series are held monthly. MoM (default) plots them as-is; QoQ/YoY roll them up. */
 function trendAgg(labels, series) {
@@ -277,6 +298,13 @@ function navTo(v) {
     }
   }
   go(v);
+  // The Conversion tab always opens on Admission, whatever service tab was left open.
+  if (v === "conversion" && state.view === v) {
+    const t = [...document.querySelectorAll("#svc-tabs button")].find((b) =>
+      /Admission/.test(b.textContent),
+    );
+    if (t && CONV_TAB !== "Admission") svcTab(t, "Admission");
+  }
   if (state.view === v) CRUMB_BASE = NAV_STACK.length;
   syncBackBtn();
 }
@@ -574,8 +602,7 @@ function octaGoCore(v, opts = {}) {
     root.prepend(note);
   }
   const gf = document.getElementById("gfilters");
-  if (gf)
-    gf.style.display = ["reports", "settings"].includes(v) ? "none" : "flex";
+  if (gf) gf.style.display = v === "settings" ? "none" : "flex";
   // Case Mix is never applied to pages that do not expose it.
   const cm = document.getElementById("gf-casemix");
   if (cm)
@@ -583,6 +610,13 @@ function octaGoCore(v, opts = {}) {
       ? ""
       : "none";
   if (typeof syncPersonaFilters === "function") syncPersonaFilters();
+  // Reports shows Payor, Period and Base, which its exports apply; its Unit and Range are its own.
+  if (gf) {
+    const dp = gf.querySelector(".dp-wrap");
+    if (dp) dp.style.display = v === "reports" ? "none" : "";
+    const gu = document.getElementById("gf-unit");
+    if (gu && v === "reports") gu.style.display = "none";
+  }
   if (["compliance", "conversion", "pipeline", "slm"].includes(v))
     mountFiltersFor(v);
   else clearPageFilters();
@@ -1412,13 +1446,13 @@ function oppTip(x) {
       " L  ·  compliance " +
       x.pct +
       "% (−" +
-      x.gap +
+      octaPpText(x.gap) +
       " vs " +
       oppBenchmark() +
       "%)",
     "Closing the " +
-      x.gap +
-      "-pt gap to " +
+      octaPpText(x.gap) +
+      " gap to " +
       oppBenchmark() +
       "% on 90-day OPD (" +
       fmtIN(x.opd3mo) +
@@ -1978,8 +2012,17 @@ function ruleActionLinks(rule) {
             "</span>"
         : "";
     })
+    .concat(staleWorkNowLink(rule))
     .filter(Boolean)
     .join(" &nbsp; ");
+}
+/* Spec v2 Pipeline "Work now ×2" (v21): the stale-pockets item carries its own send to SLMs,
+   beside the "Stale & valuable" header button, for users who may email. */
+function staleWorkNowLink(rule) {
+  const p = window.OCTA_PROFILE;
+  if (p?.exportAndEmail === false || p?.role === "doctor") return "";
+  if (!(rule.actions || []).some((a) => a.target === "stalehot")) return "";
+  return '<span class="q-link" onclick="event.stopPropagation();octaWorkNow()">⚡ Send pockets to SLMs</span>';
 }
 const RULE_ROW_SEV = { RED: "bad", AMBER: "warn", GOOD: "good", OK: "good" };
 function ruleInsightRows(res) {
@@ -2294,6 +2337,37 @@ function openSourceSplit(event) {
     ...(doc ? { doctorLabel: doc } : {}),
   });
 }
+/* Compliance Rate tile: the change against the previous period's compliance over the same days
+   (the Command Center card's comparison; last month under MoM). A department, doctor or
+   coordinator filter has no such figure, so it says so rather than compare unlike things. */
+function complianceVsLast(r) {
+  const card = (CMD_KPIS || []).find((k) => k.key === "compliance");
+  const word = "vs " + octaCompareWord();
+  if (card?.previousValue === PENDING)
+    return '<span class="note">' + word + " " + PENDING + "</span>";
+  const prev = card?.previousValue;
+  // The card's unrounded figure for the same window; the tile's own (1 dp) otherwise.
+  const curr = Number.isFinite(card?.currentValue) ? card.currentValue : r.rate;
+  if (r.filtered || !Number.isFinite(prev) || !Number.isFinite(curr))
+    return '<span class="note">' + word + ": Not available</span>";
+  const d = curr - prev;
+  const flat = Math.abs(d) < 0.005;
+  return (
+    '<span class="' +
+    (flat ? "delta-flat" : d > 0 ? "delta-good" : "delta-bad") +
+    '"' +
+    (card.comparisonLabel
+      ? ' title="Compared with ' + octaText(card.comparisonLabel) + '"'
+      : "") +
+    ">" +
+    (flat ? "→" : d > 0 ? "▲" : "▼") +
+    " " +
+    octaPpText(Math.abs(d)) +
+    " " +
+    word +
+    "</span>"
+  );
+}
 function renderCompliance() {
   const r = complianceView();
   const octaPct = ratioPct(r.emrOctaSplit.octa, r.captured);
@@ -2305,7 +2379,7 @@ function renderCompliance() {
   <div class="grid g-kpi" style="margin-top:16px">
     <div class="ucard"><div class="u-lbl">OPD Billed <span class="info" tabindex="0" data-tip="OPD consults billed in HIS during the window.">i</span></div><div class="u-val">${fmtIN(r.billed)}</div><div class="u-sub">HIS · ${octaText(octaWindowText(P.meta.window.label))}</div></div>
     <div class="ucard teal"><div class="u-lbl">OPD Captured <span class="info" tabindex="0" data-tip="Prescriptions digitised through OCTA.">i</span></div><div class="u-val">${fmtIN(r.captured)}</div><div class="u-sub">via OCTA Vision AI</div></div>
-    <div class="ucard amber"><div class="u-lbl">Compliance Rate</div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")}</div><div class="u-sub"><span class="delta-bad"></span></div></div>
+    <div class="ucard amber"><div class="u-lbl">Compliance Rate</div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")}</div><div class="u-sub">${complianceVsLast(r)}</div></div>
     <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">EMR vs OCTA Captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: OCTA Vision AI vs direct EMR entry.">i</span></div>
       ${octaPct == null || emrPct == null ? '<div class="note">Not available</div>' : `<div class="split-kpi"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%">${octaPctText(octaPct)}</div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%">${octaPctText(emrPct)}</div></div>`}
       <div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i><span>OCTA · ${fmtIN(r.emrOctaSplit.octa)}</span></span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i><span>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></span></div><div class="note" id="split-note" role="status"></div></div>
@@ -2489,7 +2563,8 @@ function openMissedPrescriptions(doctor) {
   });
 }
 const compPct = (captured, billed) =>
-  billed ? Math.round((captured / billed) * 100) : null;
+  // Unrounded: every display goes through octaPctText (2 dp), so 49.6% never reads 50%.
+  billed ? (captured / billed) * 100 : null;
 /* ✉ on a row: the composer holds the row's own figures, for the sender to read before sending. */
 function rowEmailButton(label, recipient, department, line, unit) {
   if (window.OCTA_PROFILE?.exportAndEmail === false) return "";
@@ -2745,7 +2820,7 @@ function fstepFoot(o) {
     const flat = Math.abs(d) < 0.05;
     const good = o.goodDir === "down" ? d < 0 : d > 0;
     rows.push(
-      `<div class="fs-fl"><span class="ffk">vs last mo</span><span class="ffv delta-${flat ? "flat" : good ? "good" : "bad"}">${flat ? "→" : d > 0 ? "▲" : "▼"} ${octaFixed(Math.abs(d), 2)} pts</span></div>`,
+      `<div class="fs-fl"><span class="ffk">vs last mo</span><span class="ffv delta-${flat ? "flat" : good ? "good" : "bad"}">${flat ? "→" : d > 0 ? "▲" : "▼"} ${octaPpText(Math.abs(d))}</span></div>`,
     );
   }
   return rows.length ? '<div class="fs-foot">' + rows.join("") + "</div>" : "";
@@ -3045,7 +3120,7 @@ function renderConversion() {
       <div class="conv-col-panel" id="conv-col-panel" style="display:none">
         <div class="ccp-hd">Choose columns to display</div>
         <div class="ccp-grid" id="ccp-grid"></div>
-        <div class="ccp-foot"><input id="conv-tpl-name" placeholder="Name this view…"><button class="mx-action" onclick="saveConvTemplate()">Save view</button><button class="mx-action" id="conv-tpl-share" onclick="shareConvTemplate()">Share view with unit</button><button class="mx-action" onclick="applyConvTemplate('')">Reset (all columns)</button></div>
+        <div class="ccp-foot"><input id="conv-tpl-name" placeholder="Name this view…"><button class="mx-action" onclick="saveConvTemplate()">Save view</button><button class="mx-action" id="conv-tpl-share" onclick="shareConvTemplate()">Share view with unit</button><span id="conv-tpl-note" class="note" role="status" aria-live="polite"></span><button class="mx-action" onclick="applyConvTemplate('')">Reset (all columns)</button></div>
       </div>
     </div>
     <div class="tbl-wrap"><table id="tbl-conv" class="sortable-tbl"><thead><tr>${convHead()}</tr></thead><tbody></tbody></table></div>
@@ -4087,18 +4162,20 @@ function admissionVolumeCard(scorecard, slot) {
 function admissionVolumeHtml(id, a) {
   const vsTarget = ADM_VOL_COMPARE === "target";
   const curr = Number.isFinite(a.currentValue) ? a.currentValue : null;
-  const delta = (base, against) => {
+  const delta = (base, against, title) => {
     const d = curr - base;
     const cls = d === 0 ? "" : d > 0 ? "up-good" : "down-bad";
     const arrow = d === 0 ? "→" : d > 0 ? "▲" : "▼";
     return (
       '<span class="k-delta ' +
       cls +
-      '">' +
+      '"' +
+      (title ? ' title="' + octaText(title) + '"' : "") +
+      ">" +
       arrow +
       " " +
       fmtIN(Math.abs(d)) +
-      (base ? " (" + octaFixed((Math.abs(d) / base) * 100, 1) + "%)" : "") +
+      (base ? " (" + octaFixed((Math.abs(d) / base) * 100, 2) + "%)" : "") +
       " " +
       octaText(against) +
       "</span>"
@@ -4114,7 +4191,11 @@ function admissionVolumeHtml(id, a) {
           ? delta(target.window, "vs target for these dates")
           : plain(a.targetReason || "Target not set")
         : Number.isFinite(a.previousValue)
-          ? delta(a.previousValue, "vs " + (a.comparisonLabel || "last period"))
+          ? delta(
+              a.previousValue,
+              "vs " + octaCompareWord(),
+              a.comparisonLabel ? "Compared with " + a.comparisonLabel : "",
+            )
           : plain("Previous period: Not available");
   const t = kpiTrend(a.series || []);
   const toggle = (mode, text) =>
@@ -5912,7 +5993,6 @@ function kpiCard(cfg) {
     cfg = { ...cfg, target: null };
   const t = kpiTrend(cfg.series || []);
   const s = t.points;
-  const span = { unit: t.unit };
   const explicit = cfg.currentValue !== undefined;
   const prev = explicit
     ? cfg.previousValue
@@ -5940,15 +6020,20 @@ function kpiCard(cfg) {
     deltaHTML =
       '<span class="k-delta ' +
       cls +
-      '">' +
+      '"' +
+      // The exact dates stay on hover; the card says it in words (owner).
+      (cfg.comparisonLabel
+        ? ' title="Compared with ' + octaText(cfg.comparisonLabel) + '"'
+        : "") +
+      ">" +
       arrow +
       " " +
-      octaFixed(Math.abs(d), 1) +
-      u.replace("%", "") +
-      " pts vs " +
-      (cfg.comparisonLabel
-        ? octaText(cfg.comparisonLabel)
-        : "last " + span.unit) +
+      // A change in a rate reads as % (owner: never "pts"); other units keep their own suffix.
+      (u === "%" ? octaPpText(Math.abs(d)) : octaFixed(Math.abs(d), 2) + u) +
+      " vs " +
+      // Without the server's same-days comparison, the card compares its monthly series' last
+      // two points, so the previous one is last month whatever the Period.
+      (cfg.comparisonLabel ? octaCompareWord() : "last month") +
       "</span>";
   }
   // status now comes from the configurable bands whenever a target exists
@@ -6282,19 +6367,60 @@ function dpPretty(from, to) {
     return a.getDate() + " " + MON3[a.getMonth()] + " – " + one(b);
   return one(a) + " – " + one(b);
 }
+/* Earliest selectable date: the first of the first month with data in the 13-month series the
+   payload carries (Command Center cards, aligned to P.meta.monthLabels), else that series' first
+   month. Kept once found, so picking an older window doesn't move it. */
+let DP_MIN = null;
+function dpEarliest() {
+  if (DP_MIN) return DP_MIN;
+  const labels = (typeof P !== "undefined" && P.meta?.monthLabels) || [];
+  const iso = (label) => {
+    const m = /^([A-Z][a-z]{2}) (\d{2})$/.exec(String(label || ""));
+    const i = m ? MON3.indexOf(m[1]) : -1;
+    return i < 0
+      ? ""
+      : 2000 + Number(m[2]) + "-" + String(i + 1).padStart(2, "0") + "-01";
+  };
+  const series = (typeof CMD_KPIS !== "undefined" && CMD_KPIS ? CMD_KPIS : [])
+    .map((k) => k?.series)
+    .filter(
+      (s) => Array.isArray(s) && s.some((v) => Number.isFinite(v) && v !== 0),
+    );
+  if (series.length && labels.length) {
+    const first = Math.min(
+      ...series.map(
+        (s) =>
+          labels.length -
+          s.length +
+          s.findIndex((v) => Number.isFinite(v) && v !== 0),
+      ),
+    );
+    const found = iso(labels[Math.max(0, first)]);
+    if (found) DP_MIN = found;
+    return found;
+  }
+  return iso(labels[0]);
+}
 function renderDatePresets() {
   const box = document.getElementById("dp-presets");
   if (!box) return;
-  box.innerHTML = DATE_PRESETS.map(
-    (p) =>
+  const min = dpEarliest();
+  box.innerHTML = DATE_PRESETS.map((p) => {
+    // A preset that ends before the first month with data has nothing to show.
+    const r = dpRangeFor(p);
+    const off = !!(min && r && r[1] < min);
+    return (
       '<button class="' +
       (gstate.datePreset === p ? "on" : "") +
-      '" onclick="pickDatePreset(\'' +
+      '"' +
+      (off ? ' disabled title="Before the first month with data"' : "") +
+      " onclick=\"pickDatePreset('" +
       p +
       "')\">" +
       p +
-      "</button>",
-  ).join("");
+      "</button>"
+    );
+  }).join("");
 }
 function syncDateLabel() {
   const l = document.getElementById("dp-label");
@@ -6325,7 +6451,11 @@ function syncDateBounds() {
   if (!f || !t) return;
   f.max = DP_TODAY;
   t.max = DP_TODAY;
-  t.min = f.value || gstate.dateFrom;
+  // Dates before the first month with data are greyed out (the inputs' own min).
+  const earliest = dpEarliest();
+  if (earliest) f.min = earliest;
+  const from = f.value || gstate.dateFrom;
+  t.min = earliest && (!from || from < earliest) ? earliest : from;
   if (t.value && t.value < t.min) t.value = "";
   f.onchange = syncDateBounds;
   t.onchange = () => {
@@ -6333,8 +6463,10 @@ function syncDateBounds() {
   };
 }
 function pickDatePreset(preset) {
-  gstate.datePreset = preset;
   const r = dpRangeFor(preset);
+  const earliest = dpEarliest();
+  if (r && earliest && r[1] < earliest) return;
+  gstate.datePreset = preset;
   if (r) {
     gstate.period = "";
     gstate.dateFrom = r[0];
@@ -6360,6 +6492,8 @@ function applyCustomDate() {
     to = t.value;
   if (!from || !to) return;
   if (from > to || to > DP_TODAY) return;
+  const earliest = dpEarliest();
+  if (earliest && from < earliest) return;
   gstate.period = "";
   gstate.dateFrom = from;
   gstate.dateTo = to;
@@ -6726,7 +6860,7 @@ function renderReports() {
     <label>Unit</label><select id="rep-unit" onchange="onUnitFilterChange(this.value)">${(GROUP_UNIT_DEFS.length > 1 ? [{ name: "All units" }, ...GROUP_UNIT_DEFS] : GROUP_UNIT_DEFS).map((u) => `<option${u.name === (renderPayload.selectedUnit ?? ACTIVE_UNIT) ? " selected" : ""}>${octaText(u.name)}</option>`).join("")}</select>
     <label>Department</label><select id="rep-dept" onchange="fillReport()"><option value="">All departments</option></select>
     <label>Doctor</label><select id="rep-doctor" onchange="fillReport()"><option value="">All doctors</option></select>
-    <label>Range</label><input type="date" id="rep-from" class="pf-date" max="${octaText(DP_TODAY)}" value="${octaText(gstate.dateFrom)}" onchange="applyReportDates()"><span style="color:var(--slate2)">–</span><input type="date" id="rep-to" class="pf-date" max="${octaText(DP_TODAY)}" value="${octaText(gstate.dateTo)}" onchange="applyReportDates()"><span id="rep-date-note" class="note" role="status"></span>
+    <label>Range</label><input type="date" id="rep-from" class="pf-date" min="${octaText(dpEarliest())}" max="${octaText(DP_TODAY)}" value="${octaText(gstate.dateFrom)}" onchange="applyReportDates()"><span style="color:var(--slate2)">–</span><input type="date" id="rep-to" class="pf-date" min="${octaText(dpEarliest())}" max="${octaText(DP_TODAY)}" value="${octaText(gstate.dateTo)}" onchange="applyReportDates()"><span id="rep-date-note" class="note" role="status"></span>
     <button class="btn" style="margin-left:auto" onclick="exportReportXLS()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Download Excel</button>
   </div>
 
@@ -6799,6 +6933,14 @@ function applyReportDates() {
     );
     return;
   }
+  const earliest = dpEarliest();
+  if (earliest && from < earliest) {
+    settingNote(
+      "rep-date-note",
+      "Data starts " + dpPretty(earliest, earliest) + ": choose a later start.",
+    );
+    return;
+  }
   gstate.period = "";
   gstate.dateFrom = from;
   gstate.dateTo = to;
@@ -6821,8 +6963,8 @@ function lastMonthWindow() {
 }
 const FLASH_LISTS = {
   8: "advised",
-  10: "billed",
-  2: "billed",
+  10: "billedVisits",
+  2: "billedVisits",
   3: "advised",
   4: "admitted",
   5: "pipeline",
@@ -7735,6 +7877,35 @@ function settingsTargetUnit(key) {
   if (/^COACH_|^WONPCT/.test(key)) return "×";
   return "%";
 }
+/* A threshold box checks itself as it is typed: its own min/max (a % is 0 to 100, stored as a
+   fraction; hours, days, counts, ₹L and multiples are 0 or more), blank meaning not set. */
+function octaCheckThreshold(inp) {
+  if (!inp) return true;
+  const text = String(inp.value ?? "").trim();
+  const n = Number(text);
+  const bound = (attr, fallback) =>
+    attr === undefined || attr === null || attr === ""
+      ? fallback
+      : Number(attr);
+  // Every threshold is 0 or more; a % one (data-pct) is at most 100.
+  const min = bound(inp.min, 0);
+  const max = bound(inp.max, inp.dataset?.pct === "1" ? 100 : Infinity);
+  const bad =
+    (text !== "" && (!Number.isFinite(n) || n < min || n > max)) ||
+    inp.validity?.badInput === true;
+  const msg = bad
+    ? Number.isFinite(max)
+      ? "Enter a number from " + min + " to " + max + "."
+      : "Enter a number of " + min + " or more."
+    : "";
+  inp.setCustomValidity?.(msg);
+  inp.setAttribute?.("aria-invalid", bad ? "true" : "false");
+  if (inp.style) inp.style.borderColor = bad ? "var(--red)" : "";
+  inp.title = msg;
+  const note = inp.closest?.("tr")?.querySelector(".thr-msg");
+  if (note) note.textContent = msg;
+  return !bad;
+}
 function settingsThresholdRows(cfg) {
   const engine =
     (typeof OCTARules !== "undefined" && OCTARules.APPROVED_TARGET_KEYS) || [];
@@ -8506,18 +8677,18 @@ function renderSettings() {
   <button id="service-window-save" class="btn" type="button" onclick="saveServiceWindows()" disabled>Save service windows</button>
   <p id="service-window-status" role="status"></p>
 
-  <div class="sec-title"><h2>KPI status bands</h2><div class="rule"></div><span class="note">what makes a KPI card read Off track / Watch / On track · shown on hover over the status chip</span></div>
+  <div class="sec-title"><h2>KPI status bands</h2><div class="rule"></div><span class="note">what makes a KPI card read Off track / Watch / On track · shown when you tap the status chip</span></div>
   <div class="tbl-wrap"><table><thead><tr><th style="width:46%">Rule</th><th>Threshold</th><th>Applies to</th></tr></thead><tbody>
-    <tr><td><b>On track</b> when the KPI reaches at least this share of its target</td><td><input id="sb-on" value="${octaText(STATUS_BANDS.on == null ? "" : STATUS_BANDS.on * 100)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% of target</span></td><td style="font-size:11.5px;color:var(--slate2)">every KPI card, all personas</td></tr>
-    <tr><td><b>Watch</b> when it reaches at least this share of its target</td><td><input id="sb-watch" value="${octaText(STATUS_BANDS.watch == null ? "" : STATUS_BANDS.watch * 100)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% of target</span></td><td style="font-size:11.5px;color:var(--slate2)">below this, the card reads Off track</td></tr>
+    <tr><td><b>On track</b> when the KPI reaches at least this share of its target</td><td><input type="number" min="0" step="any" oninput="octaCheckThreshold(this)" id="sb-on" value="${octaText(STATUS_BANDS.on == null ? "" : STATUS_BANDS.on * 100)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% of target</span></td><td style="font-size:11.5px;color:var(--slate2)">every KPI card, all personas</td></tr>
+    <tr><td><b>Watch</b> when it reaches at least this share of its target</td><td><input type="number" min="0" step="any" oninput="octaCheckThreshold(this)" id="sb-watch" value="${octaText(STATUS_BANDS.watch == null ? "" : STATUS_BANDS.watch * 100)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% of target</span></td><td style="font-size:11.5px;color:var(--slate2)">below this, the card reads Off track</td></tr>
   </tbody></table></div>
 
   <div class="sec-title"><h2>Insight diagnostics</h2><div class="rule"></div><span class="note">thresholds behind the four monitored logics that explain a KPI move on each service page</span></div>
   <div class="tbl-wrap"><table><thead><tr><th style="width:46%">Logic</th><th>Threshold</th><th>Fires when</th></tr></thead><tbody>
-    <tr><td><b>1 · Specialty volume</b> — minimum share of monthly volume for a specialty to count as material</td><td><input id="dg-share" value="${octaText(DIAG_CFG.share)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% share</span></td><td style="font-size:11.5px;color:var(--slate2)">specialty is above this share <i>and</i> its own volume fell more than the drop below</td></tr>
-    <tr><td><b>1 · Specialty volume</b> — month-on-month drop that triggers the flag</td><td><input id="dg-drop" value="${octaText(DIAG_CFG.drop)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% fall</span></td><td style="font-size:11.5px;color:var(--slate2)">applied to that specialty's own volume</td></tr>
-    <tr><td><b>4 · Stale pipeline</b> — follow-up-not-attempted level that breaks the normal band</td><td><input id="dg-fuAlert" value="${octaText(DIAG_CFG.fuAlert)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">%</span></td><td style="font-size:11.5px;color:var(--slate2)">crossing this routes to SLM performance</td></tr>
-    <tr><td><b>4 · Stale pipeline</b> — rise in stale share of open leads that counts as disproportionate</td><td><input id="dg-staleJump" value="${octaText(DIAG_CFG.staleJump)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">pts</span></td><td style="font-size:11.5px;color:var(--slate2)">month-on-month change in stale share</td></tr>
+    <tr><td><b>1 · Specialty volume</b> — minimum share of monthly volume for a specialty to count as material</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-share" value="${octaText(DIAG_CFG.share)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% share</span></td><td style="font-size:11.5px;color:var(--slate2)">specialty is above this share <i>and</i> its own volume fell more than the drop below</td></tr>
+    <tr><td><b>1 · Specialty volume</b> — month-on-month drop that triggers the flag</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-drop" value="${octaText(DIAG_CFG.drop)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% fall</span></td><td style="font-size:11.5px;color:var(--slate2)">applied to that specialty's own volume</td></tr>
+    <tr><td><b>4 · Stale pipeline</b> — follow-up-not-attempted level that breaks the normal band</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-fuAlert" value="${octaText(DIAG_CFG.fuAlert)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">%</span></td><td style="font-size:11.5px;color:var(--slate2)">crossing this routes to SLM performance</td></tr>
+    <tr><td><b>4 · Stale pipeline</b> — rise in stale share of open leads that counts as disproportionate</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-staleJump" value="${octaText(DIAG_CFG.staleJump)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% change</span></td><td style="font-size:11.5px;color:var(--slate2)">month-on-month change in stale share</td></tr>
   </tbody></table></div>
   <button class="btn" style="margin-top:10px" onclick="saveStatusBands()">Save status bands &amp; diagnostics</button>
   <span id="sb-applied" style="margin-left:12px;font-size:12px;color:var(--green);font-weight:600;display:none">✓ Saved — status chips and service-page insights recomputed.</span>
@@ -8570,7 +8741,7 @@ function renderSettings() {
     .map((t) => {
       const isPct = t[2] === "%";
       const shown = t[3] == null ? "" : isPct ? t[3] * 100 : t[3];
-      return `<tr><td class="mono" style="font-size:11px">${t[0]}</td><td>${t[1]}</td><td>${octaText(targetConfig[t[0]]?.scope || "group")}</td><td><input id="thr-${t[0]}" data-scope="${octaText(targetConfig[t[0]]?.scope || "group")}" data-pct="${isPct ? 1 : 0}" value="${octaText(shown)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">${t[2]}</span></td><td></td></tr>`;
+      return `<tr><td class="mono" style="font-size:11px">${t[0]}</td><td>${t[1]}</td><td>${octaText(targetConfig[t[0]]?.scope || "group")}</td><td><input type="number" min="0"${isPct ? ' max="100"' : ""} step="any" oninput="octaCheckThreshold(this)" id="thr-${t[0]}" data-scope="${octaText(targetConfig[t[0]]?.scope || "group")}" data-pct="${isPct ? 1 : 0}" value="${octaText(shown)}" style="width:80px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">${t[2]}</span></td><td><span class="note thr-msg" role="status"></span></td></tr>`;
     })
     .join("");
   renderExceptionRows();
@@ -8578,6 +8749,13 @@ function renderSettings() {
   settingsLayout(v);
 }
 async function saveStatusBands() {
+  const boxes = ["on", "watch", "share", "drop", "fuAlert", "staleJump"]
+    .map((k) =>
+      document.getElementById((/^(on|watch)$/.test(k) ? "sb-" : "dg-") + k),
+    )
+    .filter(Boolean);
+  if (!boxes.map(octaCheckThreshold).every(Boolean))
+    throw new Error("Invalid threshold");
   const on = parseFloat((document.getElementById("sb-on") || {}).value);
   const watch = parseFloat((document.getElementById("sb-watch") || {}).value);
   if (
@@ -8621,6 +8799,7 @@ async function applyThresholds() {
   );
   document.querySelectorAll('[id^="thr-"]').forEach((inp) => {
     if (inp.tagName !== "INPUT") return;
+    if (!octaCheckThreshold(inp)) throw new Error("Invalid threshold");
     const key = inp.id.slice(4),
       scope = inp.dataset.scope || "group";
     const scoped =
@@ -8751,8 +8930,8 @@ function shortfallCell(actual, budget, goodDir) {
     '">' +
     (gap >= 0 ? "▲" : "▼") +
     " " +
-    octaFixed(Math.abs(gap * 100), 1) +
-    " pts</span>"
+    octaPpText(Math.abs(gap * 100)) +
+    "</span>"
   );
 }
 /* Opened rows survive a re-render with the new numbers (D-43). */
@@ -9180,7 +9359,11 @@ function leagueBody(unitList) {
       label: adv ? "Advised to IP" : "OP to IP",
       val: (r) => r.basisVal,
     },
-    { key: "bicGap", label: "BIC Adv to IP", val: (r) => r.bicGap },
+    {
+      key: "bicGap",
+      label: adv ? "BIC Advised to IP" : "BIC OP to IP",
+      val: (r) => r.bicGap,
+    },
     {
       key: "staleVal",
       label: "Stale Pipeline (as on today)",
@@ -9265,13 +9448,13 @@ function leagueBody(unitList) {
       "<td>" +
       (isBestOpip
         ? '<span class="pill green">▲ best ' +
-          (adv ? "Adv to IP" : "OP to IP") +
+          (adv ? "Advised to IP" : "OP to IP") +
           "</span>"
         : r.bicGap == null
           ? '<span class="sub-pct">Not available</span>'
           : '<span class="sub-pct">' +
-            octaFixed(r.bicGap * 100, 1) +
-            " pts behind " +
+            octaPpText(r.bicGap * 100) +
+            " behind " +
             pctStr(bestBasis) +
             "</span>") +
       "</td>" +
@@ -10262,20 +10445,20 @@ function diagFindings(key) {
           " consults and captures " +
           lead.cap +
           "% \u2014 " +
-          lead.gapBm +
-          " points short of the " +
+          octaPpText(lead.gapBm) +
+          " short of the " +
           H.bm +
           "% benchmark.</b> That single department is holding " +
           fmtIN(lead.add) +
           " capturable prescriptions. Close it to benchmark and unit compliance moves " +
           d.now +
           "% \u2192 " +
-          octaFixed(d.now + lead.pts, 1) +
-          "%, +" +
-          octaFixed(lead.pts, 1) +
-          " pts of the " +
-          (H.bm - d.now) +
-          "-point gap, from one department.",
+          octaPctText(d.now + lead.pts) +
+          ", +" +
+          octaPpText(lead.pts) +
+          " of the " +
+          octaPpText(H.bm - d.now) +
+          " gap, from one department.",
         ev:
           lead.dept +
           " billed " +
@@ -10285,10 +10468,10 @@ function diagFindings(key) {
           " (" +
           lead.cap +
           "%, " +
-          lead.gapBm +
-          " pts from benchmark, +" +
-          octaFixed(lead.pts, 1) +
-          " pts on the unit)" +
+          octaPpText(lead.gapBm) +
+          " from benchmark, +" +
+          octaPpText(lead.pts) +
+          " on the unit)" +
           (others.length
             ? " \u00B7 next: " +
               others
@@ -10300,14 +10483,15 @@ function diagFindings(key) {
                     "% (" +
                     octaFixed(x.share, 1) +
                     "% of billed, " +
-                    x.gapBm +
-                    " pts short, +" +
-                    octaFixed(x.pts, 1) +
-                    " pts)",
+                    octaPpText(x.gapBm) +
+                    " short, +" +
+                    octaPpText(x.pts) +
+                    ")",
                 )
                 .join(", ")
             : ""),
         cta: "Capture gap by doctor \u2014 " + lead.dept,
+        dept: lead.dept,
         short:
           lead.dept +
           " \u2014 " +
@@ -10315,10 +10499,10 @@ function diagFindings(key) {
           "% of OPD Billed at " +
           lead.cap +
           "%, " +
-          lead.gapBm +
-          " pts short of benchmark; worth +" +
-          octaFixed(lead.pts, 1) +
-          " pts on the unit.",
+          octaPpText(lead.gapBm) +
+          " short of benchmark; worth +" +
+          octaPpText(lead.pts) +
+          " on the unit.",
         action: { label: "Department view", fn: "go('compliance')" },
       });
     }
@@ -10385,6 +10569,7 @@ function diagFindings(key) {
               held.map((x) => x[0] + " " + pctSigned(x[2])).join(", ")
             : "No other specialty above the share line"),
         cta: "Doctor-level split \u2014 " + lead[0],
+        dept: lead[0],
         short:
           lead[0] +
           " \u2014 " +
@@ -10559,6 +10744,7 @@ function diagFindings(key) {
           a.bestDoc +
           ")",
         cta: "Advise % by doctor \u2014 " + a.dept,
+        dept: a.dept,
         short:
           a.doctor +
           " (" +
@@ -10694,8 +10880,8 @@ function complianceVisual(d) {
       "<title>" +
       r.dept +
       ": +" +
-      octaFixed(r.pts, 1) +
-      " pts at " +
+      octaPpText(r.pts) +
+      " at " +
       bm +
       "% capture</title></rect>";
     if (w > 26)
@@ -10705,8 +10891,8 @@ function complianceVisual(d) {
         '" y="' +
         (barY + barH / 2 + 3.5) +
         '" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">+' +
-        octaFixed(r.pts, 1) +
-        "</text>";
+        octaFixed(r.pts, w > 44 ? 2 : 1) +
+        "%</text>";
     cursor += r.pts;
   });
   const tailSeg =
@@ -10720,8 +10906,8 @@ function complianceVisual(d) {
         '" height="' +
         barH +
         '" fill="#E8EAEF"><title>Long tail: +' +
-        octaFixed(tail, 1) +
-        " pts across every other department</title></rect>"
+        octaPpText(tail) +
+        " across every other department</title></rect>"
       : "";
   const rule = (v, col, dash) =>
     '<line x1="' +
@@ -10781,9 +10967,8 @@ function complianceVisual(d) {
     '" y="' +
     (barY + barH + 20) +
     '" font-size="10" fill="var(--slate2)">Named departments +' +
-    octaFixed(named, 1) +
-    " pts" +
-    (tail > 0.05 ? "  \u00b7  long tail +" + octaFixed(tail, 1) + " pts" : "") +
+    octaPpText(named) +
+    (tail > 0.05 ? "  \u00b7  long tail +" + octaPpText(tail) : "") +
     "</text>" +
     "</svg>";
 
@@ -10798,7 +10983,7 @@ function complianceVisual(d) {
           '"></i>' +
           r.dept +
           " <b>+" +
-          octaFixed(r.pts, 1) +
+          octaPpText(r.pts) +
           "</b></span>",
       )
       .join("") +
@@ -10912,8 +11097,8 @@ function complianceVisual(d) {
       '" y="' +
       (y + 8) +
       '" text-anchor="end" font-size="12" font-weight="700" fill="var(--navy3)">+' +
-      octaFixed(r.pts, 1) +
-      " pts</text>" +
+      octaPpText(r.pts) +
+      "</text>" +
       '<text x="' +
       W +
       '" y="' +
@@ -10946,15 +11131,15 @@ function complianceVisual(d) {
   return (
     '<div class="cvz">' +
     '<div class="cvz-cap">' +
-    gap +
-    " points to benchmark<span>\u00b7 " +
+    octaPpText(gap) +
+    " to benchmark<span>\u00b7 " +
     fmtIN(d.billedTotal - d.capturedTotal) +
     " of " +
     fmtIN(d.billedTotal) +
     " billed prescriptions not captured</span></div>" +
     c1 +
     legend +
-    '<div class="cvz-cap" style="margin-top:18px">Where the gap sits<span>\u00b7 ranked by unit points on offer, not by size \u00b7 hover any bar</span></div>' +
+    '<div class="cvz-cap" style="margin-top:18px">Where the gap sits<span>\u00b7 ranked by unit compliance on offer, not by size \u00b7 hover any bar</span></div>' +
     c2 +
     '<div class="cvz-foot"><div class="cvz-foot-t"><b>' +
     lead.dept +
@@ -11244,6 +11429,12 @@ function cmdMomBody() {
 }
 
 /* --- one insight per KPI card above, click through to that service page --- */
+/* The page whose department table a finding's department opens on (octaOpenDepartment). */
+const DIAG_DEPT_VIEW = {
+  compliance: "compliance",
+  opip: "conversion",
+  advrate: "advised",
+};
 function cmdInsightRows() {
   return activeKpis()
     .map(function (k) {
@@ -11269,11 +11460,16 @@ function cmdInsightRows() {
         f.length > 1
           ? '<span class="cmd-ins-more">+' + (f.length - 1) + " more</span>"
           : "";
+      // A finding about one department opens its page with that department expanded.
+      const deptView = top && top.dept ? DIAG_DEPT_VIEW[k.diag || k.key] : null;
+      const click = deptView
+        ? "octaOpenDepartment('" + deptView + "','" + octaArg(top.dept) + "')"
+        : octaAction(k.nav);
       return (
         '<div class="cmd-ins-row ' +
         sev +
         '" onclick="' +
-        octaAction(k.nav) +
+        click +
         '">' +
         '<div class="cmd-ins-k">' +
         k.label.replace(/\s*%$/, "") +
@@ -11572,10 +11768,14 @@ function populateUnitFilter(selected) {
       scope.clusters.find((c) => c.name === ACTIVE_CLUSTER)?.units ||
       clusterUnits(ACTIVE_CLUSTER).map((u) => u.name)
     ).slice();
-  else if (gstate.persona === "group") units = scope.units.map((u) => u.name);
+  else if (gstate.persona === "group" || octaLeaderHome())
+    // A leader drilled into a unit still picks among every unit they may see.
+    units = scope.units.map((u) => u.name);
   else units = [ACTIVE_UNIT];
   const withAll =
-    gstate.persona === "unit" ? units : ["All units"].concat(units);
+    gstate.persona === "unit" && !octaLeaderHome()
+      ? units
+      : ["All units"].concat(units);
   const keep =
     renderPayload.selectedUnit ||
     selected ||
@@ -11593,7 +11793,23 @@ function populateUnitFilter(selected) {
 }
 async function onUnitFilterChange(v) {
   renderPayload.selectedUnit = v;
+  // A leader inside one unit: another unit stays at unit level; All units returns them home.
+  const home = octaLeaderHome();
+  if (home && gstate.persona === "unit") {
+    if (["All", "All units"].includes(v)) {
+      gstate.persona = home;
+      if (state.view === "command") state.view = home;
+    } else ACTIVE_UNIT = v;
+  }
   return refreshForFilters();
+}
+/* The leader level of the signed-in role (cluster head → cluster, CEO → group), else null.
+   It is the role's, not the view's: drilling into a unit does not change it. */
+function octaLeaderHome() {
+  return (
+    { "cluster-head": "cluster", cxo: "group" }[window.OCTA_PROFILE?.role] ||
+    null
+  );
 }
 /* clicking a metric inside the drill opens that unit, on that metric's own page */
 async function drillUnitMetric(unit, kpiKey, ev) {
@@ -11696,14 +11912,14 @@ function focusBody() {
         r.val +
         F.unit +
         "</b><em>" +
-        octaFixed(gap, 1) +
+        octaFixed(gap, 2) +
         F.unit +
         " below the " +
         F.bench +
         F.unit +
         " benchmark</em></div>" +
         '<div class="fpts"><small class="fpts-h">Unit impact</small>+' +
-        octaFixed(r.pts, 1) +
+        octaFixed(r.pts, 2) +
         F.unit +
         "<small>short by " +
         fmtIN(r.gapN) +
@@ -11758,8 +11974,13 @@ function focusSection() {
 function syncPersonaFilters() {
   const gu = document.getElementById("gf-unit");
   if (gu)
+    // Visibility follows the signed-in role: leaders keep it after drilling into a unit.
     gu.style.display =
-      typeof gstate !== "undefined" && gstate.persona === "unit" ? "none" : "";
+      typeof gstate !== "undefined" &&
+      gstate.persona === "unit" &&
+      !octaLeaderHome()
+        ? "none"
+        : "";
   populateUnitFilter();
 }
 
@@ -12311,6 +12532,7 @@ Object.assign(window, {
   clearPipePreset,
   workNowStale,
   octaWorkNow,
+  octaCheckThreshold,
   workNowFilter,
   workNowToggle,
   workNowSelectAll,

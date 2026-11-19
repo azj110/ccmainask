@@ -89,7 +89,9 @@ describe("Performance Matrix", () => {
     expect(line).toContain("95.00%");
     expect(line).toContain("90.00%");
     expect(line).toContain("82.00%");
-    expect(line).toContain("10.0 pts");
+    // Owner: a difference of rates reads as %, at 2 dp, never "pts".
+    expect(line).toMatch(/[▲▼] 10.00%/);
+    expect(line).not.toContain("pts");
   });
   it("ranks clusters on a Group tile, worst first, each opening its units", () => {
     const { run } = bootApp(three);

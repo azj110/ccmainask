@@ -198,6 +198,7 @@ export const LIST_FILTER_KINDS: readonly string[] = [
   ...CAPTURED_LIST_KINDS,
   "recon",
   "billedNotCap",
+  "billedVisits",
   "capNotBilled",
   "neverCalled",
   "calls",

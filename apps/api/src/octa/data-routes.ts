@@ -140,6 +140,7 @@ const drillQuery = common
 const kinds = new Set([
   "recon",
   "billedNotCap",
+  "billedVisits",
   "capNotBilled",
   "lost",
   "neverCalled",
@@ -382,6 +383,8 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           // Admission recon is on Conversion – Admission; the two capture recons on Compliance.
           recon: "conversion",
           billedNotCap: "compliance",
+          // The Flash report's Billed cells.
+          billedVisits: "reports",
           capNotBilled: "compliance",
           lost: "conversion",
           pipeline: "pipeline",

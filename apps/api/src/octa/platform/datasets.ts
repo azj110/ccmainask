@@ -22,6 +22,11 @@ export const DATASETS = {
     page: "compliance",
     shape: "patient",
   },
+  billedVisits: {
+    label: "OPD billed visits",
+    page: "reports",
+    shape: "patient",
+  },
   capNotBilled: {
     label: "Captured, not billed",
     page: "compliance",

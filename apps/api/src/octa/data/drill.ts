@@ -83,6 +83,7 @@ export const LIST_EXTRA_COLUMNS: Record<
     { key: "reconcileRemarks", label: "Reconcile remarks" },
   ],
   billedNotCap: [],
+  billedVisits: [],
   capNotBilled: [],
   neverCalled: [],
   calls: [{ key: "callStatus", label: "Follow-up status" }],
@@ -187,20 +188,35 @@ const DOCTOR_KEY = (column: string) =>
  */
 const billKeys = (from: string, to: string, filter: DrillFilter) =>
   `SELECT DISTINCT LOWER(${unitCase("o.unitname", "opvisit")}) loc,TRIM(o.registrationno::varchar) uhid,o.date d,${DOCTOR_KEY("dm.octa")} doc,dm.odep dep FROM care.opvisit o LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf(unitCase("o.unitname", "opvisit"))} AND dm.k=${DOCTOR_KEY("o.doctorname")} WHERE o.date BETWEEN ${from} AND ${to} AND LOWER(TRIM(o.unitname)) IN (${namesIn(filter, "opvisit")})`;
-/** OPD visits billed in HIS with no OCTA capture on the same key. */
-const billedNotCaptured = (
+/**
+ * OPD visits billed in HIS (care.opvisit) for the selected units and dates, one row per visit, with
+ * the bill's doctor and department in OCTA's spelling through care.doc, as every other list maps
+ * them. notCaptured keeps only the visits with no OCTA capture on the same key (K05/K07).
+ */
+const billedVisitRows = (
   filter: DrillFilter,
   bind: (v: unknown) => string,
+  notCaptured: boolean,
 ) => {
   const from = `${bind(filter.from)}::date`,
     to = `${bind(filter.to)}::date`;
   return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,o.comptype AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS}
       FROM (SELECT DISTINCT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})) o
-      LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=${DOCTOR_KEY("o.doctorname")}
+      LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=${DOCTOR_KEY("o.doctorname")}${
+        notCaptured
+          ? `
       LEFT JOIN (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,${DOCTOR_KEY("x.doctor")} doc,LOWER(TRIM(x.department)) dep FROM care.opd_captured_ultimate x WHERE ${capturedImport("x.")} AND x.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(x.location)) IN (${namesIn(filter, "captured")})) cap
         ON cap.loc=LOWER(o.location) AND cap.uhid=o.uhid AND cap.d=o.date AND cap.doc=${DOCTOR_KEY("dm.octa")} AND cap.dep=dm.odep
-      WHERE cap.uhid IS NULL) c`;
+      WHERE cap.uhid IS NULL`
+          : ""
+      }) c`;
 };
+/** OPD visits billed in HIS with no OCTA capture on the same key. */
+const billedNotCaptured = (filter: DrillFilter, bind: (v: unknown) => string) =>
+  billedVisitRows(filter, bind, true);
+/** Every OPD visit billed in HIS: the Flash report's Billed cells, by doctor. */
+const billedVisits = (filter: DrillFilter, bind: (v: unknown) => string) =>
+  billedVisitRows(filter, bind, false);
 /** OCTA captures with no OPD bill in HIS on the same key. */
 /**
  * Median billed first-consultation charge per OCTA doctor and captured location (K06 fallback). Too
@@ -209,14 +225,19 @@ const billedNotCaptured = (
  * read that table. This text is the procedure's source: regenerate the SQL file when it changes.
  */
 export const CONSULT_FEE_TABLE = "care.octa_consult_fee";
-export const BILLED_CONSULT_FEE = `SELECT dm.loc,dm.k,MEDIAN(bm.fee) fee FROM (SELECT LOWER(TRIM("facility name")) fac,${DOCTOR_KEY('"rendering doctor"')} hk,"gross amount" fee FROM care.master WHERE opip='OPD' AND "invoice date">=current_date-180 AND "gross amount">100 AND UPPER("service name") LIKE '%CONSULTATION%' AND UPPER("service name") NOT LIKE '%FOLLOW%' AND UPPER("service name") NOT LIKE '%PRE-ANAESTHESIA%' AND UPPER("service name") NOT LIKE '%DIETICIAN%') bm JOIN (SELECT DISTINCT u.loc,u.fac,${DOCTOR_KEY("d.octa_doc")} k,${DOCTOR_KEY("d.op_doc")} hk FROM care.doc d JOIN (${UNITS.filter((u) => u.master)
+export const BILLED_CONSULT_FEE = `SELECT dm.loc,dm.k,MEDIAN(bm.fee) fee FROM (SELECT LOWER(TRIM("facility name")) fac,${DOCTOR_KEY('"rendering doctor"')} hk,"gross amount" fee FROM care.master WHERE opip='OPD' AND "invoice date">=current_date-180 AND "gross amount">100 AND UPPER("service name") LIKE '%CONSULTATION%' AND UPPER("service name") NOT LIKE '%FOLLOW%' AND UPPER("service name") NOT LIKE '%PRE-ANAESTHESIA%' AND UPPER("service name") NOT LIKE '%DIETICIAN%') bm JOIN (SELECT DISTINCT u.loc,u.fac,${DOCTOR_KEY("d.octa_doc")} k,${DOCTOR_KEY("d.op_doc")} hk FROM care.doc d JOIN (${UNITS.filter(
+  (u) => u.master,
+)
   .map(
     (u) =>
       `SELECT LOWER(${sqlText(u.doc)}) du,LOWER(${sqlText(u.captured)}) loc,LOWER(${sqlText(u.master!)}) fac`,
   )
-  .join(" UNION ALL ")}) u ON u.du=LOWER(TRIM(d.unit)) WHERE d.octa_doc IS NOT NULL AND d.op_doc IS NOT NULL) dm ON dm.fac=bm.fac AND dm.hk=bm.hk GROUP BY 1,2`;
+  .join(
+    " UNION ALL ",
+  )}) u ON u.du=LOWER(TRIM(d.unit)) WHERE d.octa_doc IS NOT NULL AND d.op_doc IS NOT NULL) dm ON dm.fac=bm.fac AND dm.hk=bm.hk GROUP BY 1,2`;
 /** The SQL file that creates care.refresh_octa_consult_fee() (docs/sql/octa-consult-fee.sql). */
-export const consultFeeProcedureSql = () => `-- OCTA K06 (revenue leakage): each doctor's billed consultation charge, stored.
+export const consultFeeProcedureSql =
+  () => `-- OCTA K06 (revenue leakage): each doctor's billed consultation charge, stored.
 --
 -- Why: where care.doc has no consultation tariff (Nampally and Indore carry none), leakage prices a
 -- captured-not-billed visit at the doctor's median billed first-consultation charge over the last
@@ -301,6 +322,7 @@ const OPP_PROCEDURE = `COALESCE(NULLIF(TRIM(c.servicename),''),'(procedure not n
 const RECON_STATUS: Record<string, string> = {
   recon: RECON_REMARK,
   billedNotCap: "'Billed, not captured'",
+  billedVisits: "'Billed'",
   capNotBilled: "'Captured, not billed'",
 };
 export const LIST_SOURCES: Record<string, ListSource | null> = {
@@ -316,6 +338,12 @@ export const LIST_SOURCES: Record<string, ListSource | null> = {
   },
   billedNotCap: {
     relation: billedNotCaptured,
+    population: "1=1",
+    extra: {},
+  },
+  // Flash report Billed cells: the doctor's billed OPD visits, with the same patient-detail rule.
+  billedVisits: {
+    relation: billedVisits,
     population: "1=1",
     extra: {},
   },
@@ -538,6 +566,7 @@ function validate(
     ![
       "recon",
       "billedNotCap",
+      "billedVisits",
       "capNotBilled",
       "lost",
       "neverCalled",
@@ -1085,6 +1114,7 @@ const LIST_FACETS: Record<string, readonly string[]> = {
   ],
   recon: ["unit", "department", "doctor", "status", "source"],
   billedNotCap: ["unit", "department", "doctor", "payor"],
+  billedVisits: ["unit", "department", "doctor", "payor"],
   capNotBilled: ["unit", "department", "doctor", "payor"],
   neverCalled: ["unit", "payor"],
   calls: ["unit", "department", "doctor", "slm", "status"],

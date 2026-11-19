@@ -86,8 +86,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
       "Open 90 days or more",
     );
   expect(output.join("\n")).not.toContain("openOlderOpen");
-  // Re-pinned 2026-11-19: the only rendered change from the previous pin is the removed 90+ day card.
+  // Re-pinned 2026-11-19: KPI deltas read "▲ 22.00% vs last month" (owner: % at 2 dp, never pts; the
+  // comparison in words) and the League BIC column follows Base. Nothing else rendered changed.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("5eed8db195325b30f09a23e8b88195d21db6d90c269b3ec503ac83c1663554d7");
+  ).toBe("0db48994f7bd1b22423378cd0c702670b41e6e4e4bf4e17d88e7fe716cc9a040");
 });
