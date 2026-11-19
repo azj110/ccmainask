@@ -744,9 +744,20 @@
         const check = await request(
           api + "/settings/" + encodeURIComponent(key),
         );
+        // Key order is the store's, not the sender's: compare the values, not their text.
+        const stable = (v) =>
+          JSON.stringify(v, (_k, x) =>
+            x && typeof x === "object" && !Array.isArray(x)
+              ? Object.fromEntries(
+                  Object.keys(x)
+                    .sort()
+                    .map((k) => [k, x[k]]),
+                )
+              : x,
+          );
         if (
           check.version !== prior.version + 1 ||
-          JSON.stringify(check.value) !== JSON.stringify(parsed) ||
+          stable(check.value) !== stable(parsed) ||
           result.version !== check.version
         )
           throw new Error("Save could not be verified; reload settings");
