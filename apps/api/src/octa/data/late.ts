@@ -130,13 +130,17 @@ function historyCards(part: LatePart, base: "op" | "advised"): string[] {
 }
 /**
  * Row order is payload.ts momRows: first the capture row, read with the leads; then Admission's
- * advised-to-IP (leads), OP-to-IP with ER (no monthly source) and OP-to-IP without ER (headline), or a
+ * advised-to-IP (leads), OP-to-IP with ER and OP-to-IP without ER (both headline), or a
  * service's own conversion.
  */
 function momRowPart(service: string, index: number): LatePart | null {
   if (index === 0) return "leads";
   if (service === "Admission")
-    return index === 1 ? "leads" : index === 3 ? "headline" : null;
+    return index === 1
+      ? "leads"
+      : index === 2 || index === 3
+        ? "headline"
+        : null;
   return index === 1 ? "service" : null;
 }
 function momCells(card: Scorecard, part: LatePart): MomCells {
@@ -263,8 +267,19 @@ export function latePatch(
     } else if (part === "headline") {
       Object.assign(patch, {
         db: {
-          conversion: { trend: { opipER: db.conversion.trend.opipER } },
-          slm: { monthly: { opipNoER: db.slm.monthly.opipNoER } },
+          // Both pages draw K20 (with ER) and K21 (without ER) by month from this one read.
+          conversion: {
+            trend: {
+              opipER: db.conversion.trend.opipER,
+              opipNoER: db.conversion.trend.opipNoER,
+            },
+          },
+          slm: {
+            monthly: {
+              opipER: db.slm.monthly.opipER,
+              opipNoER: db.slm.monthly.opipNoER,
+            },
+          },
         },
       });
     }

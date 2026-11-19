@@ -69,7 +69,10 @@ const bill = (
 const unitOf = (result: { units: MetricsUnit[] }, key: string) =>
   result.units.find((u) => u.key === key)!;
 /** Every unit now has a billing feed, so a test that needs one without takes it away for its run. */
-const withoutBillingFeed = async <T>(key: string, run: () => T | Promise<T>) => {
+const withoutBillingFeed = async <T>(
+  key: string,
+  run: () => T | Promise<T>,
+) => {
   const def = UNIT_BY_KEY.get(key)!;
   const master = def.master;
   def.master = null;
@@ -103,7 +106,10 @@ describe("revenue is never a zero the billing feed cannot support", () => {
       ]);
       const u = (await createMetricsLoader(f.source)(march)).units[0]!;
       for (const id of ["C8", "U9"]) {
-        expect(u.metrics[id], id).toMatchObject({ value: 0, status: "available" });
+        expect(u.metrics[id], id).toMatchObject({
+          value: 0,
+          status: "available",
+        });
         expect(u.metrics[id]!.note, id).toContain("2026-03-20");
       }
       expect(u.facts.revenueL).toBe(0);
@@ -366,7 +372,10 @@ describe("all-units totals state their coverage", () => {
         C8: { value: null, status: "no-source", reason: "No billing source" },
       }),
     ]);
-    expect(pooled.metrics.C8).toMatchObject({ value: null, status: "no-source" });
+    expect(pooled.metrics.C8).toMatchObject({
+      value: null,
+      status: "no-source",
+    });
   });
   it("still sums when every unit has data", () => {
     const pooled = poolMetrics([
@@ -485,7 +494,11 @@ describe("the later reads", () => {
               Admission: [
                 ["Capture", series("capture"), "pct"],
                 ["Advised to IP", series("conv"), "pct"],
-                ["With ER", null, "Not available"],
+                [
+                  "With ER",
+                  base === "op" ? series("opipER") : null,
+                  "Not available on Advised base",
+                ],
                 [
                   "OP to IP",
                   base === "op" ? series("opip") : null,
@@ -525,12 +538,14 @@ describe("the later reads", () => {
               lostPct: series("lostPct"),
               advIP: series("advIP"),
               opipER: series("opipER"),
+              opipNoER: series("opip"),
             },
           },
           slm: {
             monthly: {
               rxCapture: series("capture"),
               advIP: series("advIP"),
+              opipER: series("opipER"),
               opipNoER: series("opip"),
             },
           },
@@ -610,9 +625,29 @@ describe("the later reads", () => {
         LAB: { 0: ["capture"] },
         USG: { 0: ["capture"] },
       });
-      expect(mom("headline")).toEqual({ Admission: { 3: ["opip"] } });
+      expect(mom("headline")).toEqual({
+        Admission: { 2: ["opipER"], 3: ["opip"] },
+      });
       expect(mom("service")).toEqual({ LAB: { 1: ["lab"] } });
       expect(mom("mom")).toEqual({});
+    });
+    it("the headline read gives both pages OP to IP with and without ER by month", () => {
+      const db = latePatch(
+        fake("op"),
+        { detail: "history", part: "headline" },
+        "op",
+      ).patch.db as {
+        conversion: { trend: Record<string, string[]> };
+        slm: { monthly: Record<string, string[]> };
+      };
+      expect(db.conversion.trend).toEqual({
+        opipER: ["opipER"],
+        opipNoER: ["opip"],
+      });
+      expect(db.slm.monthly).toEqual({
+        opipER: ["opipER"],
+        opipNoER: ["opip"],
+      });
     });
     it("a current-window read carries no Month-on-month row", () => {
       const patch = latePatch(fake("op"), { detail: "service" }, "op");
@@ -640,12 +675,7 @@ describe("the later reads", () => {
   it("asks for the headline part on both bases, as a trend reads it on each", () => {
     const parts = (base: "op" | "advised") =>
       lateRequests(base, "admin").map((r) => r.part ?? r.detail);
-    expect(parts("op")).toEqual([
-      "service",
-      "leads",
-      "headline",
-      "service",
-    ]);
+    expect(parts("op")).toEqual(["service", "leads", "headline", "service"]);
     // OP to IP is a trend on the Advised base too (owner: fill it when the cache makes it affordable).
     expect(parts("advised")).toEqual(parts("op"));
     expect(lateRequests("op", "doctor")).toEqual([]);
