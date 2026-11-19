@@ -976,6 +976,10 @@
       "Recon — billed but not captured",
       "OPDs billed in HIS with no OCTA capture within a day",
     ],
+    billedVisits: [
+      "OPD billed — patient detail",
+      "OPD visits billed in HIS in this window",
+    ],
     capNotBilled: [
       "Recon — captured but not billed",
       "OCTA captures with no OPD bill in HIS within a day",
@@ -995,6 +999,8 @@
       "Not available right now because hospital admissions couldn't be matched to OCTA leads.",
     billedNotCap:
       "Not available right now because OPD bills couldn't be matched to OCTA captures.",
+    billedVisits:
+      "Not available right now because the OPD bills couldn't be read. Please try again shortly.",
     capNotBilled:
       "Not available right now because OCTA captures couldn't be matched to OPD bills.",
     neverCalled:
@@ -1109,6 +1115,7 @@
     admitted: FUNNEL_FILTERS,
     recon: ["listSource", "listDepartment", "doctor", "listStatus"],
     billedNotCap: ["listDepartment", "doctor", "payorName"],
+    billedVisits: ["listDepartment", "doctor", "payorName"],
     capNotBilled: ["listDepartment", "doctor", "payorName"],
     neverCalled: ["payorName", "leadAge"],
     calls: ["listDepartment", "doctor", "slm", "listStatus"],
@@ -1166,6 +1173,7 @@
       ],
     ],
     billedNotCap: [["Billed, not captured", (s) => s.total, true]],
+    billedVisits: [["OPD billed", (s) => s.total, true]],
     capNotBilled: [
       ["Captured, not billed", (s) => s.total, true],
       // KPI sheet K06, in rupees.
@@ -1243,6 +1251,7 @@
         "lost",
         "recon",
         "billedNotCap",
+        "billedVisits",
         "capNotBilled",
         "neverCalled",
         "calls",
@@ -2177,7 +2186,11 @@
         });
         const paintCompliance = (figures) => {
           complianceCard.figure.textContent = figures?.billed
-            ? Math.round((figures.captured / figures.billed) * 100) + "%"
+            ? // 2 dp, as every percentage in the app (octaPctText).
+              ((figures.captured / figures.billed) * 100).toLocaleString(
+                "en-IN",
+                { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+              ) + "%"
             : NA;
           complianceCard.figure.className = figures?.billed
             ? "dt-v"
@@ -2421,6 +2434,7 @@
     "lost",
     "recon",
     "billedNotCap",
+    "billedVisits",
     "capNotBilled",
     "neverCalled",
     "calls",
@@ -3034,7 +3048,10 @@
       if (!me.profile.patientDetail)
         return drill("pipeline", { unit, ageSubset: "stale", emailAs: "hco" });
       const filters = actionFilters("pipeline", { unit, ageSubset: "stale" });
-      const d = modal("Stale leads by SLM", "Open 14 days or more, as on today");
+      const d = modal(
+        "Stale leads by SLM",
+        "Open 14 days or more, as on today",
+      );
       const status = element("p", "Loading…", d, { role: "status" });
       const rows = [];
       for (let page = 1; page <= 20; page++) {
@@ -3045,7 +3062,8 @@
         q.set("pageSize", "500");
         const r = await request(api + "/drill/pipeline?" + q);
         if (!Array.isArray(r?.rows)) {
-          status.textContent = "Not available right now. Try again in a moment.";
+          status.textContent =
+            "Not available right now. Try again in a moment.";
           return;
         }
         rows.push(...r.rows);
@@ -3494,7 +3512,10 @@
       const res = await request(api + "/section/" + view + "?" + q);
       // The Conversion page's Lead Source chart narrows with the same page filters as the tiles.
       return res.cards
-        ? { ...res.cards, leadSource: res.patch?.db?.conversion?.leadSource ?? null }
+        ? {
+            ...res.cards,
+            leadSource: res.patch?.db?.conversion?.leadSource ?? null,
+          }
         : null;
     },
   };
@@ -3770,10 +3791,14 @@
       !root.querySelector("[data-saved-reports]") &&
       permitted("reports")
     ) {
-      const b = element("button", "Saved / shared reports", root, {
+      // In the Reports toolbar, beside Download Excel; under the page only if that is missing.
+      const download = root.querySelector('[onclick^="exportReportXLS"]');
+      const b = element("button", "Saved / shared reports", null, {
         onclick: () => reports().catch(fail),
       });
       b.dataset.savedReports = "true";
+      if (download) download.after(b);
+      else root.append(b);
     }
   });
   // Capture phase: a tap on the card's ⓘ, status chip or mini graph must never

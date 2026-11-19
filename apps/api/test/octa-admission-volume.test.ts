@@ -247,7 +247,9 @@ describe("Admission Volume card", () => {
     const { context, html, node } = boot(card);
     const first = html("command");
     expect(first).toContain('class="k-val">1,234<');
-    expect(first).toContain("▲ 234 (23.4%) vs 2026-10-01 – 2026-10-15");
+    // Owner: the comparison in words, its dates kept on hover; percentages at 2 dp.
+    expect(first).toContain("▲ 234 (23.40%) vs last month");
+    expect(first).toContain('title="Compared with 2026-10-01 – 2026-10-15"');
     expect(first).toContain("goAdmissionService()");
     expect(first).not.toContain('class="k-k">Target');
     node("admvol-command").outerHTML = first;
@@ -264,7 +266,7 @@ describe("Admission Volume card", () => {
     });
     runInContext("setAdmVolCompare('target')", context);
     const out = html("group");
-    expect(out).toContain("▲ 34 (2.8%) vs target for these dates");
+    expect(out).toContain("▲ 34 (2.83%) vs target for these dates");
     expect(out).toContain(
       'class="k-k">Target</span><span class="k-v">2,400 / month',
     );
