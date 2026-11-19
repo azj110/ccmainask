@@ -498,6 +498,8 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           base: q.base,
           ...(typeof doctor === "string" ? { doctor } : {}),
           ...(slmScope ? { slmScope } : {}),
+          // How you compare: peers only from units this viewer may see.
+          ...(mode === "doctor" ? { peerUnitKeys: [...new Set(allowed)] } : {}),
           ...("department" in q && q.department !== undefined
             ? { department: departmentSchema.parse(q.department) }
             : {}),

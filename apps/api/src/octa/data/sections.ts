@@ -246,7 +246,10 @@ export function groupMatrixSql(filter: DataFilter) {
     {
       from: filter.from,
       to: filter.to,
-      unitKeys: UNITS.map((u) => u.key),
+      // The viewer's authorized units (data route), else the units read: never every unit.
+      unitKeys: filter.peerUnitKeys?.length
+        ? filter.peerUnitKeys
+        : filter.unitKeys,
       payor: filter.payor,
       casemix: "All",
       base: filter.base,

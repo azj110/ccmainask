@@ -3732,7 +3732,7 @@ export const flows = {
     check(
       "DP-compare",
       "How You Compare gives the pooled specialty rate or says why not, names no colleague",
-      /Same specialty, whole group|specialty peers group-wide/.test(cmp) &&
+      /Same specialty, across your units|specialty peers in your units/.test(cmp) &&
         !/Dr Bala|Dr Chitra|Dr Dev/.test(cmp),
       cmp,
       DOCTOR,
@@ -3799,8 +3799,8 @@ export const flows = {
     await closeList(uh);
     check(
       "DP-compare",
-      "Marked: a peer figure shows as a group average, no name, no rank",
-      /Same specialty, whole group: 25\.0%/.test(
+      "Marked: a peer figure shows as an average across your units, no name, no rank",
+      /Same specialty, across your units: 25\.0%/.test(
         await uh.locator("#view-doctor .doc-cmp").innerText(),
       ),
       "",

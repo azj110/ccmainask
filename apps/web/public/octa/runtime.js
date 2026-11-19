@@ -2011,7 +2011,7 @@
         D4: "Not available because this doctor's open leads couldn't be read.",
         D5: "Not available because advised procedures are recorded as unnamed service codes, which can't be matched to billing.",
         D6: records("lead records"),
-        D7: "Not available because this doctor's specialty peers group-wide couldn't be compared for these dates.",
+        D7: "Not available because this doctor's specialty peers in your units couldn't be compared for these dates (fewer than 2 doctors, or the read failed).",
         D8: records("Pharmacy billing records"),
         D9: records("PET billing records"),
         D10: records("CT billing records"),
@@ -2061,7 +2061,7 @@
               opLabel("IP") +
                 ": " +
                 percent(m.D2) +
-                ". Same specialty, whole group: " +
+                ". Same specialty, across your units: " +
                 percent(m.D7) +
                 ".",
               compare,

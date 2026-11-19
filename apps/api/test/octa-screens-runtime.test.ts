@@ -1042,7 +1042,7 @@ describe("Doctor page (item 6)", () => {
   it("gives every missing figure a plain reason, with no source names", async () => {
     const text = await open();
     expect(text).toContain(
-      "Not available because this doctor's specialty peers group-wide",
+      "Not available because this doctor's specialty peers in your units",
     );
     expect(text).toContain(
       "Not available because advised procedures are recorded as unnamed service codes",

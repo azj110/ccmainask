@@ -70,6 +70,11 @@ export type DataFilter = {
    * signed-in SLM's profile, never from the query string. Visits and admissions have no SLM.
    */
   slmScope?: string;
+  /**
+   * Doctor page "How you compare" (owner decision 2026-11-19): peers are the same specialty in the
+   * units the viewer is authorized for, never beyond. Set only by the data route from the profile.
+   */
+  peerUnitKeys?: string[];
 };
 export type AggregateSource = (
   sql: string,
@@ -2364,7 +2369,8 @@ export function metricsRead(
       part,
       inputs,
     );
-    // D7, How You Compare: the doctor's specialty across every unit, pooled without him.
+    // D7, How You Compare: the doctor's specialty across the viewer's authorized units, pooled
+    // without him (owner decision 2026-11-19).
     if (part === "doctor" && named?.matched) {
       const read = groupMatrixSql(filter);
       const peers = await leads.query(read.sql, read.values).catch(() => null);

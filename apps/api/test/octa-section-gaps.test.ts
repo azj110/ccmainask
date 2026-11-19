@@ -8,6 +8,7 @@ import {
   specialtyPeerRate,
 } from "../src/octa/data/sections.js";
 import type { DataFilter } from "../src/octa/data/engine.js";
+import { groupMatrixSql } from "../src/octa/data/sections.js";
 
 // Synthetic rows only: what each section read is given, never a real figure.
 const filter: DataFilter = {
@@ -236,7 +237,7 @@ describe("Doctor page: How You Compare", () => {
     }),
     row({ department: "Neuro", doctor: "Dr Alone" }),
   ];
-  it("pools the specialty group-wide without him, on the base's rate", () => {
+  it("pools the specialty across the units read without him, on the base's rate", () => {
     expect(specialtyPeerRate(rows, "dr self", "advised")).toEqual({
       value: 50,
       status: "available",
@@ -254,5 +255,25 @@ describe("Doctor page: How You Compare", () => {
     const split = [...rows, row({ department: "Neuro", doctor: "Dr Self" })];
     expect(specialtyPeerRate(split, "Dr Self", "advised").value).toBeNull();
     expect(specialtyPeerRate(rows, "Dr Nobody", "advised").value).toBeNull();
+  });
+});
+
+describe("How you compare: the viewer's units only (owner decision 2026-11-19)", () => {
+  const base: DataFilter = {
+    from: "2026-11-01",
+    to: "2026-11-15",
+    unitKeys: ["hitech"],
+    payor: "All",
+    casemix: "All",
+    base: "advised",
+  };
+  it("reads peers from the viewer's authorized units, never every unit", () => {
+    const viewer = groupMatrixSql({ ...base, peerUnitKeys: ["hitech", "nampally"] });
+    const units = (v: unknown[]) => JSON.stringify(v);
+    expect(units(viewer.values)).toContain("NAMPALLY");
+    expect(units(viewer.values)).not.toMatch(/Bhubaneswar|Indore|Raipur/i);
+    // Without a viewer scope, only the units read: still never the whole group.
+    const own = groupMatrixSql(base);
+    expect(units(own.values)).not.toContain("NAMPALLY");
   });
 });
