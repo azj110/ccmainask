@@ -72,6 +72,11 @@ export type FollowUp = {
   /** Departments and lead count for the nudge wording. Never rows or identifiers. */
   departments?: string[];
   count?: number;
+  /** The list it was sent from (filters only) and one-way keys of its leads (actions.ts leadKey). */
+  selection?: { kind: string; filters: Record<string, unknown> };
+  leadKeys?: string[];
+  /** Closed without a nudge because none of its leads was still open. */
+  closedReason?: "leads_closed";
   createdAt: string;
   nudgedAt?: string;
   escalatedAt?: string;
@@ -441,6 +446,35 @@ export async function runScheduledWork(
       continue;
     }
     const at = now.toISOString();
+    // Spec: no nudge for a follow-up whose leads have all converted or been lost since. A failed
+    // read nudges as before; an old follow-up without keys cannot be checked, so it nudges too.
+    if (f.selection && f.leadKeys?.length) {
+      // Through platform-routes first, as the API loads them: actions.ts sits in an import cycle
+      // with report-render.ts that only resolves in that order.
+      await import("../platform-routes.js");
+      const { stillOpen } = await import("./actions.js");
+      const open = await stillOpen({
+        unitKey: f.unitKey,
+        selection: f.selection,
+        recipient: f.to[0] ?? "",
+        leadKeys: f.leadKeys,
+      });
+      if (open === 0) {
+        await deps.db.transact([
+          {
+            table: deps.tables.config,
+            item: {
+              ...item,
+              followup: { ...f, closedAt: at, closedReason: "leads_closed" },
+              version: (item.version as number) + 1,
+            },
+            ifVersion: item.version as number,
+          },
+        ]);
+        result.skipped++;
+        continue;
+      }
+    }
     count(
       await deliver(
         item,

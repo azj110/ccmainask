@@ -19,10 +19,14 @@ import {
   readFeeds,
   type FeedRow,
   readFromStamp,
+  readHotLists,
+  type HotList,
   readThrough,
   type Tally,
 } from "./figure-cache.js";
 import { lateRequests } from "./late.js";
+import { listSummaryRead, replayHotList } from "./list-summary.js";
+import type { DrillFilter } from "./drill-filter.js";
 import {
   LIST_LEADS_EXISTS_SQL,
   lastListLeadsSlot,
@@ -45,6 +49,8 @@ export type WarmTask = {
   /** Absent: a section. */
   metrics?: { periods: PeriodRead; part: MetricsPart };
   section?: SectionPage;
+  /** A list summary someone opened lately, replayed with their filter (filter is its DrillFilter). */
+  list?: { kind: string; patientDetail: boolean };
 };
 
 const ALL_BASES = ["advised", "op"] as const;
@@ -211,6 +217,7 @@ export function warmPlan(
   now: Date,
   userUnits: string[][] = [],
   slms: SlmHolder[] = [],
+  hotLists: HotList[] = [],
 ): WarmTask[] {
   const today = istToday(now);
   const lists = selections();
@@ -242,8 +249,19 @@ export function warmPlan(
     if (shared[i]) later.push(...tasksFor(shared[i]!, current));
     if (lastLists[i]) later.push(...tasksFor(lastLists[i]!, last));
   }
+  // List summaries people opened this week, most recent first, replayed with today's window: after
+  // the pages' own reads, as a list opens from a page.
+  const listTasks: WarmTask[] = hotLists.map((entry) => {
+    const { kind, filter, patientDetail } = replayHotList(entry, now.getTime());
+    return {
+      name: `list ${kind} ${filter.unitKeys.length > 2 ? "all" : filter.unitKeys.join("+")} ${filter.from}`,
+      filter,
+      list: { kind, patientDetail },
+    };
+  });
   return [
     ...lists.flatMap((list) => tasksFor(list, current)),
+    ...listTasks,
     // SLMs open their own pages daily; each read is small next to a whole unit's.
     ...slms.slice(0, WARM_MAX_SLMS).flatMap((slm) => slmTasksFor(slm, current)),
     banjaraOnly(current),
@@ -543,7 +561,12 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   // stamp whole, so nobody sees a half-warmed mix.
   await publishStamp(store, stamp, Date.now());
   await logFeedAges(now);
-  const plan = warmPlan(now, await heldUnitSets(), await heldSlms());
+  const plan = warmPlan(
+    now,
+    await heldUnitSets(),
+    await heldSlms(),
+    await readHotLists(store).catch(() => []),
+  );
   result.tasks = plan.length;
   let failedInARow = 0;
   let index = 0;
@@ -562,7 +585,13 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
     }
     const task = plan[index]!;
     const inputs = await savedInputs(task.filter.unitKeys);
-    const run: (query: AggregateSource) => Promise<unknown> = task.section
+    const run: (query: AggregateSource) => Promise<unknown> = task.list
+      ? listSummaryRead(
+          task.list.kind,
+          task.filter as DrillFilter,
+          task.list.patientDetail,
+        )
+      : task.section
       ? sectionRead(task.section, task.filter, {
           inputs,
           targets: ANY_TARGETS,

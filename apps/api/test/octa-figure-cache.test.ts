@@ -16,6 +16,7 @@ import {
   publishStamp,
   readDataStamp,
   readFigures,
+  readHotLists,
   readThrough,
   newTally,
   STALE_LIMIT_MS,
@@ -24,6 +25,12 @@ import {
   type FigureStore,
   type StoreItem,
 } from "../src/octa/data/figure-cache.js";
+import {
+  hotListOf,
+  loadListSummary,
+  replayHotList,
+} from "../src/octa/data/list-summary.js";
+import { listRequest } from "../src/octa/data/drill-filter.js";
 import {
   refreshListLeads,
   runWarm,
@@ -1825,5 +1832,93 @@ describe("saved Settings drive the figures", () => {
     const section = await get(`section/pipeline?${q}`);
     expect(section.body.status).toBe("source_unavailable");
     expect(warehouse.statements).toEqual([]);
+  });
+});
+
+describe("list summaries through the figure cache", () => {
+  const summaryFilter = {
+    from: "2026-11-01",
+    to: "2026-11-07",
+    unitKeys: ["nampally"],
+    payor: "All",
+    casemix: "All",
+    base: "advised",
+  } as const;
+  const summary = (unitKeys: string[] = ["nampally"]) =>
+    listRequest.run({ narrowing: {}, view: "summary" }, () =>
+      loadListSummary(
+        "capNotBilled",
+        { ...summaryFilter, unitKeys } as never,
+        false,
+      ),
+    );
+
+  it("answers a second open of the same list from the cache, without the source", async () => {
+    cacheOn();
+    const first = await summary();
+    expect(first.status).not.toBe("unavailable");
+    const read = warehouse.statements.length;
+    expect(read).toBeGreaterThan(0);
+    // Warm entries answer without the source.
+    warehouse.statements = [];
+    const second = await summary();
+    expect(warehouse.statements.filter((s) => !/pg_class|MAX\(refreshed_at\)|FEED|doc/i.test(s.sql)).length).toBe(0);
+    expect((second as { summary?: unknown }).summary).toEqual(
+      (first as { summary?: unknown }).summary,
+    );
+  });
+
+  it("remembers what was opened so the warm job replays it with today's window", async () => {
+    cacheOn();
+    const now = Date.parse("2026-11-07T06:00:00Z");
+    const entry = hotListOf(
+      "capNotBilled",
+      { ...summaryFilter } as never,
+      false,
+      now,
+    );
+    // Month to date stays month to date.
+    const tomorrow = replayHotList(entry, now + 86_400_000);
+    expect([tomorrow.filter.from, tomorrow.filter.to]).toEqual([
+      "2026-11-01",
+      "2026-11-08",
+    ]);
+    // Next month: the new month's first day.
+    expect(replayHotList(entry, Date.parse("2026-12-03T06:00:00Z")).filter.from).toBe("2026-12-01");
+    // A window of the last 7 days keeps its length.
+    const week = hotListOf(
+      "lost",
+      { ...summaryFilter, from: "2026-10-31" } as never,
+      false,
+      now,
+    );
+    expect(replayHotList(week, now + 2 * 86_400_000).filter).toMatchObject({
+      from: "2026-11-02",
+      to: "2026-11-09",
+    });
+    // A past window is replayed as asked.
+    const october = hotListOf(
+      "lost",
+      { ...summaryFilter, from: "2026-10-01", to: "2026-10-31" } as never,
+      false,
+      now,
+    );
+    expect(replayHotList(october, now + 86_400_000).filter).toMatchObject({
+      from: "2026-10-01",
+      to: "2026-10-31",
+    });
+    // An open is remembered (once per instance every few minutes), and the plan reads it after the
+    // pages' own reads.
+    await summary(["indore"]);
+    const hot = await readHotLists(memoryStore);
+    expect(hot.map((h) => (h.request as { kind: string }).kind)).toEqual([
+      "capNotBilled",
+    ]);
+    expect(JSON.stringify(hot)).not.toMatch(/uhid|patient_?name|registration|mobile/i);
+    const plan = warmPlan(new Date("2026-11-07T12:00:00Z"), [], [], hot);
+    const at = plan.findIndex((t) => t.list);
+    expect(at).toBeGreaterThan(0);
+    expect(plan[at]!.list).toEqual({ kind: "capNotBilled", patientDetail: false });
+    expect(plan.slice(0, at).every((t) => t.filter.from === "2026-11-01")).toBe(true);
   });
 });

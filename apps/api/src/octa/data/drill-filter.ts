@@ -75,6 +75,8 @@ export const listFilterFields = {
   /** A mapped list's own status or conversion type, and its admission source. */
   listStatus: labelSchema.optional(),
   listSource: labelSchema.optional(),
+  /** KPI sheet K25: the lead's own source, "Not marked" for a blank one, as the Lead Source chart. */
+  leadSource: labelSchema.optional(),
   capturedSource: capturedSourceSchema.optional(),
   converted: convertedSchema.optional(),
   pageCohort: pageCohortSchema.optional(),
@@ -87,6 +89,7 @@ export type ListFilters = {
   listDepartment?: string | undefined;
   listStatus?: string | undefined;
   listSource?: string | undefined;
+  leadSource?: string | undefined;
   capturedSource?: z.infer<typeof capturedSourceSchema> | undefined;
   converted?: z.infer<typeof convertedSchema> | undefined;
   pageCohort?: z.infer<typeof pageCohortSchema> | undefined;
@@ -195,6 +198,7 @@ export const narrowingFits = (kind: string, n: Narrowing): boolean =>
   ((n.listStatus === undefined && n.listSource === undefined) ||
     ["recon", "calls", "converted"].includes(kind)) &&
   (n.capturedSource === undefined || kind === "captured") &&
+  (n.leadSource === undefined || CAPTURED_LIST_KINDS.includes(kind)) &&
   // Billed-within-the-window only means something for one service.
   (n.converted === undefined || (kind === "advised" && !!n.adviceFlag)) &&
   (n.pageCohort === undefined || ["captured", "advised"].includes(kind)) &&
@@ -223,6 +227,7 @@ export const narrowingOf = (n: Narrowing) => ({
     : {}),
   ...(n.listStatus !== undefined ? { listStatus: n.listStatus } : {}),
   ...(n.listSource !== undefined ? { listSource: n.listSource } : {}),
+  ...(n.leadSource !== undefined ? { leadSource: n.leadSource } : {}),
   ...(n.capturedSource !== undefined
     ? { capturedSource: n.capturedSource }
     : {}),

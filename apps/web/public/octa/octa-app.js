@@ -364,13 +364,7 @@ async function goBack() {
     document
       .getElementById("persona-" + persona)
       ?.classList.toggle("on", p === persona);
-  document.querySelectorAll(".nav-btn").forEach((b) => {
-    b.style.display =
-      (p === "group" || p === "cluster") &&
-      ["pipeline", "slm", "settings"].includes(b.dataset.view)
-        ? "none"
-        : "";
-  });
+  // Tab visibility is the signed-in role's (runtime.js), never the view Back returns to.
   go(v, { noPush: true });
   if (prev?.pageFilters?.length) {
     for (const [id, value] of prev.pageFilters) {
@@ -684,16 +678,40 @@ function syncChartUnavailable(el, unavailable, reason) {
       : "Not available";
   box.appendChild(note);
 }
+/* The services a list can narrow its advice to (drill-filter adviceFlagSchema). */
+const ADVICE_FLAGS = ["ct", "mri", "pet", "pharm", "lab"];
 const CHART_DRILLS = {
   "ch-lost": (label) => window.openLostModal?.({ reasonGroup: label }),
   "ch-age": (label) => openPipeDetail({ age: label, label }),
   "ch-challenge": (label) => openPipeDetail({ challenge: label, label }),
-  "ch-source": () => openModal("leadsource"),
-  "capgap-chart": (label) => toggleOppDept(label),
+  // A segment opens that source's advised patients, under the page's own filters.
+  "ch-source": (label) =>
+    label
+      ? window.octaList?.("advised", {
+          leadSource: label,
+          title: "Advised leads — " + label,
+          sub: "Lead source: " + label,
+        })
+      : openModal("leadsource"),
+  // A department's bar opens its missed captures: OPD visits billed with no prescription captured.
+  "capgap-chart": (label) =>
+    label
+      ? window.octaList?.("billedNotCap", {
+          deptLabel: label,
+          title: "Missed captures — " + label,
+          sub: "OPD visits billed in HIS with no prescription captured",
+        })
+      : undefined,
   "adv-split": (label) =>
     /^not /i.test(label)
       ? goAdvisedDeptTable()
-      : window.octaList?.("advised", { title: label }),
+      : window.octaList?.("advised", {
+          title: label,
+          // The service on screen, not every advice.
+          ...(ADVICE_FLAGS.includes(ADVISED_STATE.service)
+            ? { adviceFlag: ADVISED_STATE.service, pageCohort: "all" }
+            : {}),
+        }),
   "ins-advgap": (label) => (label ? openDoctor(label) : goAdvisedDeptTable()),
 };
 /* PRD: a bar or segment drills; a trend point shows that month without navigating. */
@@ -1068,6 +1086,8 @@ const OWNER_KPIS = [
   { key: "mri", label: "MRI" },
   { key: "pharm", label: "Pharmacy" },
   { key: "lab", label: "Lab" },
+  { key: "opp", label: "OPP (procedures)" },
+  { key: "linac", label: "LINAC" },
   { key: "pipeline", label: "Pipeline health" },
 ];
 const OWNER_OF_CARD = {
@@ -1079,6 +1099,8 @@ const OWNER_OF_CARD = {
   mri: "mri",
   pharm: "pharm",
   lab: "lab",
+  opp: "opp",
+  linac: "linac",
 };
 const activeUnitId = () =>
   P.scope.units.find((u) => u.name === ACTIVE_UNIT)?.unitId;
@@ -2377,12 +2399,13 @@ function toggleCoord(name) {
   coordExpanded[name] = !coordExpanded[name];
   fillComplianceTables();
 }
-/* Doctor row: that doctor's missed prescriptions. Awaits the reconciliation mapping, so the list says so. */
+/* Doctor row: that doctor's missed prescriptions, the compliance gap itself: OPD visits billed in HIS
+   with no prescription captured (KPI sheet K07), not the admission reconciliation. */
 function openMissedPrescriptions(doctor) {
-  return window.octaList?.("recon", {
+  return window.octaList?.("billedNotCap", {
     doctorLabel: doctor,
     title: "Missed prescriptions — " + doctor,
-    sub: "This doctor's patients admitted with no prescription captured",
+    sub: "This doctor's OPD visits billed with no prescription captured",
   });
 }
 const compPct = (captured, billed) =>
@@ -2916,7 +2939,7 @@ function renderConversion() {
           <div class="ha-metrics">
             <div class="ha-m"><span class="ha-k">Actual Admissions</span><span class="ha-v">${fmtIN(k.hisAdm)}</span></div>
             <div class="ha-m"><span class="ha-k">OP → IP %</span><span class="ha-v">${octaPctText(k.opip)}${octaCaveat(P.meta.opipNote)}</span></div>
-            <div class="ha-m"><span class="ha-k">${cv.revenueFromLeads === true ? "Lead revenue" : "Revenue"}</span><span class="ha-v">${fmtIN(k.revenue, " L", "₹")}</span></div>
+            <div class="ha-m"><span class="ha-k">${cv.revenueFromLeads === true ? "Lead revenue" : "Revenue"}</span><span class="ha-v">${fmtIN(k.revenue, " L", "₹")}${Number.isFinite(k.revenue) && cv.revenueNote ? octaCaveat(cv.revenueNote) : ""}</span></div>
           </div>
           ${P.meta.unavailable?.reconciliation ? "" : `<button class="ha-recon" onclick="openModal('reconcile')">⇄ Reconcile admission data</button>`}
         </div>
@@ -3792,12 +3815,10 @@ function fillConversionTable() {
   applyConvColClasses();
   applyConvColVisibility();
 }
-function olderOpenCard(count) {
-  return (
-    '<div class="ucard neutral"><div class="u-lbl">Open 90 days or more</div><div class="u-val">' +
-    fmtIN(count) +
-    '</div><div class="u-sub">Excluded from under-90 pipeline; not Lost</div><button type="button" class="mx-action" onclick="openOlderOpen()">View older open leads →</button></div>'
-  );
+/* Owner decision 2026-11-19: no separate card for leads open 90 days or more. Kept as a function so
+   every page that placed it renders nothing in its place. */
+function olderOpenCard() {
+  return "";
 }
 /* ---------------- PIPELINE ---------------- */
 /* KPI sheet K28: up to 7 days, 8-30 days, more than a month. */
@@ -5084,10 +5105,15 @@ function sendLeads(kind) {
 }
 /* Composer addressed to that patient's own SLM: the server routes the department
    through the Settings mapping, names anything unmapped and sends nothing. */
-function askFollowUp(department, doctor) {
+function askFollowUp(department, doctor, slm) {
   return window.OCTA.composeAction("followup", {
     kind: "pipeline",
-    scope: { department, ...(doctor ? { doctor } : {}) },
+    scope: {
+      department,
+      ...(doctor ? { doctor } : {}),
+      // From the Work now panel: that SLM's stale leads for this doctor only.
+      ...(slm ? { slm, ageSubset: "stale" } : {}),
+    },
   });
 }
 let WORK_NOW = { selected: new Set(), filter: "" };
@@ -5144,6 +5170,8 @@ function renderWorkNow() {
                     octaText(octaArg(r.dept)) +
                     "','" +
                     octaText(octaArg(r.doctor)) +
+                    "','" +
+                    octaText(octaArg(g.slm)) +
                     "')\">Ask for follow-up</span>",
                 )
                 .join("<br>") +
@@ -5180,21 +5208,16 @@ function workNowSelectAll() {
 /* One personalised email per SLM comes from the composer action, which holds each
    SLM's own rows, the Excel attachment and the missing-recipient check. */
 function workNowPrepare() {
-  const departments = [
-    ...new Set(
-      workNowGroups()
-        .filter((g) => WORK_NOW.selected.has(g.slm))
-        .flatMap((g) => g.rows.map((r) => r.dept)),
-    ),
-  ];
-  if (!departments.length) return;
+  // The ticked SLMs themselves: each gets their own stale leads, never another SLM's in a shared
+  // department.
+  const slms = workNowGroups()
+    .filter((g) => WORK_NOW.selected.has(g.slm))
+    .map((g) => g.slm);
+  if (!slms.length) return;
   return window.OCTA.composeAction("workNow", {
     kind: "pipeline",
-    scope: {
-      ageSubset: "stale",
-      ...(departments.length === 1 ? { department: departments[0] } : {}),
-    },
-    departments,
+    scope: { ageSubset: "stale" },
+    slms,
   });
 }
 document.addEventListener("keydown", (e) => {
@@ -5517,6 +5540,8 @@ const CARD_OWNERS = [
   [/to mri/i, "mri"],
   [/to pharm/i, "pharm"],
   [/to lab/i, "lab"],
+  [/opp|procedure/i, "opp"],
+  [/linac|radiotherapy/i, "linac"],
 ];
 function octaShowDefinition(part) {
   const card =
@@ -5805,6 +5830,34 @@ function syncPayorAvailability() {
     b.classList.toggle("on", all);
   });
 }
+/* Every filter back to its default: Advised base, MoM (this month), all payors, all case mix, and
+   none of the page's own filters. One refetch at the end, as a single filter change makes. */
+async function resetFilters() {
+  PAGE_FILTER_STATE[state.view] = {};
+  document
+    .querySelectorAll("#page-filters-slot select")
+    .forEach((el) => (el.value = ""));
+  if (typeof clearConvDepts === "function") clearConvDepts();
+  const click = (sel) => document.querySelector(sel);
+  for (const [group, val] of [
+    ["casemix", "All"],
+    ["payor", "All"],
+  ]) {
+    const btn = click(`[onclick="setSeg('${group}','${val}',this)"]`);
+    if (btn) {
+      gstate[group] = val;
+      btn.parentElement
+        .querySelectorAll("button")
+        .forEach((b) => b.classList.toggle("on", b === btn));
+    }
+  }
+  const adv = click(`[onclick="setBasis('adv',this)"]`);
+  if (adv && BASIS !== "adv") await setBasis("adv", adv);
+  // Period last: it sets this month's dates and refetches with everything above.
+  const mom = click(`[onclick="setSeg('period','MoM',this)"]`);
+  if (mom) setSeg("period", "MoM", mom);
+  else refreshForFilters();
+}
 function setSeg(group, val, btn) {
   if (group === "payor" && val !== "All" && !PAYOR_GROUPS_READY) return;
   gstate[group] = val;
@@ -6084,35 +6137,12 @@ function emailNeverCalled() {
   return window.OCTA.compose("", "OCTA action", "");
 }
 
-/* --- Missed-capture UHID drill modal (view + action) --- */
+/* --- Missed captures: the server's billed-not-captured list (every row, filters, Download, Email) --- */
 function openMissedDrill() {
-  const T = document.getElementById("m-title"),
-    S = document.getElementById("m-sub"),
-    B = document.getElementById("m-body");
-  const rows = DB.compliance.recon.billedNotCap.rows,
-    total = DB.compliance.recon.billedNotCap.vol,
-    compPct = DB.conversion.cards.capPct;
-  T.textContent = "Missed OPD captures — " + currentUnit();
-  S.textContent =
-    "Billed in HIS · never digitised on OCTA · compliance " +
-    octaPctText(compPct);
-  B.innerHTML =
-    '<div class="m-kpis"><div class="mk hot"><div class="v">' +
-    fmtIN(total) +
-    '</div><div class="l">Missed captures</div></div><div class="mk hot"><div class="v">' +
-    octaPctText(compPct) +
-    '</div><div class="l">Compliance</div></div></div>' +
-    '<div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button class="btn-primary" onclick="emailMissedCaptures()">✉ Take action — email list to Ops Head</button></div>' +
-    tableHTML(
-      ["Date", "UHID", "Patient", "Doctor", "Department"],
-      rows.map((x) => [x[0], mono(x[1]), x[2], x[3] || "—", x[4] || "—"]),
-    ) +
-    '<div class="ch-sub" style="margin-top:10px">' +
-    (total == null
-      ? "Missed captures: not available."
-      : "Showing first " + rows.length + " of " + total + ".") +
-    "</div>";
-  document.getElementById("modal-veil").classList.add("on");
+  return window.octaList?.("billedNotCap", {
+    title: "Missed OPD captures — " + currentUnit(),
+    sub: "Billed in HIS · no prescription captured on OCTA",
+  });
 }
 
 /* --- Never-called UHID drill modal (view + action) --- */
@@ -6134,16 +6164,13 @@ function ncAgeBucket(age) {
 }
 const NC_AGE_BUCKETS = PIPE_AGE_BUCKETS;
 let NC_DRILL = { filters: { payor: "", age: "" } };
+/* The server's never-called list: open pipeline leads with no call attempted, every row, with its
+   own payor and lead-age filters, Download and Email. */
 function openNeverCalledDrill() {
-  NC_DRILL = { filters: { payor: "", age: "" } };
-  document.getElementById("m-title").textContent =
-    "Never-called leads — " + currentUnit();
-  document.getElementById("m-sub").textContent =
-    DB.slm.notAttempted.vol == null
-      ? "Not available yet because the SLM call records aren't mapped to leads yet."
-      : "Advised leads in pipeline with no first-touch · filter by payor & lead age";
-  renderNeverCalledModal();
-  document.getElementById("modal-veil").classList.add("on");
+  return window.octaList?.("neverCalled", {
+    title: "Never-called leads — " + currentUnit(),
+    sub: "Advised leads in the pipeline with no call attempted",
+  });
 }
 function renderNeverCalledModal() {
   const B = document.getElementById("m-body");
@@ -12018,6 +12045,7 @@ Object.assign(window, {
   testException,
   saveMetricOwners,
   saveStatusBands,
+  resetFilters,
   applyThresholds,
   setLeagueService,
   setLeagueSort,

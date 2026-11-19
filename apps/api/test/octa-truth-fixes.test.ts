@@ -16,6 +16,7 @@ import {
 } from "../src/octa/data/lead-source.js";
 import { buildPayload, poolMetrics } from "../src/octa/data/payload.js";
 import { buildPagePayload } from "../src/octa/data/projection.js";
+import { UNIT_BY_KEY } from "../src/octa/units.js";
 import { leadRow, metricFixture } from "./fixtures/metric-sqlite.js";
 
 const HITECH = "CARE Hospital Hi-Tech City";
@@ -67,6 +68,17 @@ const bill = (
 ) => [facility, date, "OP A", uhid, sub, dept, "CASH", "CASH PATIENT"];
 const unitOf = (result: { units: MetricsUnit[] }, key: string) =>
   result.units.find((u) => u.key === key)!;
+/** Every unit now has a billing feed, so a test that needs one without takes it away for its run. */
+const withoutBillingFeed = async <T>(key: string, run: () => T | Promise<T>) => {
+  const def = UNIT_BY_KEY.get(key)!;
+  const master = def.master;
+  def.master = null;
+  try {
+    return await run();
+  } finally {
+    def.master = master;
+  }
+};
 
 describe("revenue is never a zero the billing feed cannot support", () => {
   it("is no-source when the unit has no billing rows at all", async () => {
@@ -80,7 +92,9 @@ describe("revenue is never a zero the billing feed cannot support", () => {
       f.close();
     }
   });
-  it("is no-source past the last billing date, and names that date", async () => {
+  // Owner decision 2026-11-19: a feed that reaches part of the window keeps the revenue billed so
+  // far, with the gap named as its note, rather than going blank.
+  it("keeps revenue billed so far past the last billing date, and names that date", async () => {
     const f = seed();
     try {
       f.insert("master", [
@@ -88,8 +102,25 @@ describe("revenue is never a zero the billing feed cannot support", () => {
         bill(HITECH, "2026-03-20 09:00:00", "CT SCAN", "IMAGING"),
       ]);
       const u = (await createMetricsLoader(f.source)(march)).units[0]!;
-      expect(u.metrics.C8!.value).toBeNull();
-      expect(u.metrics.C8!.reason).toContain("2026-03-20");
+      for (const id of ["C8", "U9"]) {
+        expect(u.metrics[id], id).toMatchObject({ value: 0, status: "available" });
+        expect(u.metrics[id]!.note, id).toContain("2026-03-20");
+      }
+      expect(u.facts.revenueL).toBe(0);
+    } finally {
+      f.close();
+    }
+  });
+  it("keeps revenue billed so far when the feed starts inside the window, and names that date", async () => {
+    const f = seed();
+    try {
+      f.insert("master", [
+        bill(HITECH, "2026-03-15 09:00:00", "CT SCAN", "IMAGING"),
+        bill(HITECH, "2026-04-30 09:00:00", "CT SCAN", "IMAGING"),
+      ]);
+      const u = (await createMetricsLoader(f.source)(march)).units[0]!;
+      expect(u.metrics.C8).toMatchObject({ value: 0, status: "available" });
+      expect(u.metrics.C8!.note).toContain("2026-03-15");
     } finally {
       f.close();
     }
@@ -123,10 +154,9 @@ describe("revenue is never a zero the billing feed cannot support", () => {
   it("is no-source for a unit with no billing feed", async () => {
     const f = seed();
     try {
-      const raipur = await createMetricsLoader(f.source)({
-        ...march,
-        unitKeys: ["raipur"],
-      });
+      const raipur = await withoutBillingFeed("raipur", () =>
+        createMetricsLoader(f.source)({ ...march, unitKeys: ["raipur"] }),
+      );
       expect(raipur.units[0]!.metrics.C8).toMatchObject({
         value: null,
         status: "no-source",
@@ -261,17 +291,53 @@ describe("all-units totals state their coverage", () => {
   });
   it("gives no total when a unit lacks data, and says how many have it", () => {
     const pooled = poolMetrics([
-      unit("hitech", { C8: { value: 2, status: "available" } }),
-      unit("nampally", { C8: { value: 3, status: "available" } }),
+      unit("hitech", { C7: { value: 2, status: "available" } }),
+      unit("nampally", { C7: { value: 3, status: "available" } }),
       unit("raipur", {
-        C8: { value: null, status: "no-source", reason: "No billing source" },
+        C7: { value: null, status: "no-source", reason: "No source" },
       }),
     ]);
-    expect(pooled.metrics.C8).toMatchObject({
+    expect(pooled.metrics.C7).toMatchObject({
       value: null,
       status: "no-source",
       reason: "Data from 2 of 3 units, so no total is shown",
     });
+  });
+  // Owner request 2026-11-19: revenue sums the units that have it and names the rest, never
+  // counting a unit without revenue as zero.
+  it("sums revenue over the units that have it, and names the units left out", () => {
+    const pooled = poolMetrics([
+      unit("hitech", {
+        C8: { value: 2, status: "available" },
+        U9: { value: 2, status: "available" },
+      }),
+      unit("nampally", {
+        C8: { value: 3, status: "available" },
+        U9: { value: 3, status: "available" },
+      }),
+      unit("raipur", {
+        C8: { value: null, status: "no-source", reason: "No billing source" },
+        U9: { value: null, status: "no-source", reason: "No billing source" },
+      }),
+    ]);
+    for (const id of ["C8", "U9"])
+      expect(pooled.metrics[id], id).toMatchObject({
+        value: 5,
+        status: "available",
+        excludes: ["raipur"],
+        note: "Excludes raipur: no IP revenue billed on their conversions yet",
+      });
+  });
+  it("gives no revenue total when no unit has revenue", () => {
+    const pooled = poolMetrics([
+      unit("hitech", {
+        C8: { value: null, status: "no-source", reason: "No billing source" },
+      }),
+      unit("raipur", {
+        C8: { value: null, status: "no-source", reason: "No billing source" },
+      }),
+    ]);
+    expect(pooled.metrics.C8).toMatchObject({ value: null, status: "no-source" });
   });
   it("still sums when every unit has data", () => {
     const pooled = poolMetrics([
@@ -497,9 +563,12 @@ describe("the later reads", () => {
           "2026-11-07",
         ).db.conversion as { revenueFromLeads: boolean }
       ).revenueFromLeads;
-    expect(flag(["raipur"])).toBe(true);
-    expect(flag(["hitech"])).toBe(false);
-    expect(flag(["hitech", "raipur"])).toBe(true);
+    expect(flag(["raipur"])).toBe(false);
+    return withoutBillingFeed("raipur", () => {
+      expect(flag(["raipur"])).toBe(true);
+      expect(flag(["hitech"])).toBe(false);
+      expect(flag(["hitech", "raipur"])).toBe(true);
+    });
   });
   it("asks for the headline part on both bases, as a trend reads it on each", () => {
     const parts = (base: "op" | "advised") =>

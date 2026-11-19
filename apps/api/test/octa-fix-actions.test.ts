@@ -1612,14 +1612,14 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
     expect(rows).toContain("openMissedPrescriptions('Dr A')");
     expect(rows).toContain("openDoctor('Dr A')");
     ui.run("openMissedPrescriptions('Dr A')");
+    // The compliance gap itself: billed in HIS, no prescription captured (KPI sheet K07).
     expect(ui.calls[0]).toEqual([
       "list",
-      "recon",
+      "billedNotCap",
       {
         doctorLabel: "Dr A",
         title: "Missed prescriptions — Dr A",
-        // Its own subtitle: the recon list's default talks about HIS admissions.
-        sub: "This doctor's patients admitted with no prescription captured",
+        sub: "This doctor's OPD visits billed with no prescription captured",
       },
     ]);
   });

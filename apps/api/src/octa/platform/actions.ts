@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { DrillFilter } from "../data/drill-filter.js";
 import {
@@ -191,7 +191,12 @@ export async function authorizeSelection(input: {
   if (selection.filters.ownItems) {
     const to = input.recipients[0]?.toLowerCase();
     const routing = await loadSlmRouting(input.unitKey);
-    if (!to || ![...routing.values()].includes(to))
+    const contacts = await slmContacts(input.unitKey, input.cache);
+    if (
+      !to ||
+      (![...routing.values()].includes(to) &&
+        ![...contacts.values()].includes(to))
+    )
       throw new SelectionRefused("selection_recipient_mismatch");
   }
   return selection;
@@ -233,15 +238,48 @@ const departmentsOf = (rows: Record<string, unknown>[]) => [
   ...new Set(rows.map((row) => String(row.department ?? "")).filter(Boolean)),
 ];
 
-/** Rows for one mapped SLM. Any unmapped department in the selection blocks the send. */
+const slmKey = (name: unknown) =>
+  typeof name === "string" ? name.trim().toLowerCase() : "";
+/** Staff SLMs of a unit by their SLM name, for addressing a lead to the SLM on its record. */
+async function slmContacts(
+  unitKey: string,
+  cache: ActionCache,
+): Promise<Map<string, string>> {
+  const contacts = new Map<string, string>();
+  for (const user of await allUsers(cache))
+    if (
+      !user.disabled &&
+      user.role === "slm" &&
+      user.email &&
+      slmKey(user.slmName) &&
+      (await userUnits(user)).includes(unitKey)
+    )
+      contacts.set(slmKey(user.slmName), user.email.toLowerCase());
+  return contacts;
+}
+/**
+ * Who a lead's follow-up goes to: the SLM assigned on the lead, when a staff SLM of that name has an
+ * address; otherwise the Settings department mapping. Undefined: nobody, which blocks the send.
+ */
+const leadOwner = (
+  row: Record<string, unknown>,
+  contacts: Map<string, string>,
+  routing: Map<string, string>,
+): string | undefined =>
+  contacts.get(slmKey(row.slm)) ??
+  (typeof row.department === "string"
+    ? routing.get(row.department)
+    : undefined);
+/** Rows for one SLM, by leadOwner. A lead nobody can be addressed for blocks the send. */
 const ownRows = (
   read: PatientRead,
   routing: Map<string, string>,
+  contacts: Map<string, string>,
   to: string,
 ): PatientRead => {
   const missing: MissingRecipient[] = [];
   for (const row of read.rows)
-    if (typeof row.department !== "string" || !routing.has(row.department)) {
+    if (!leadOwner(row, contacts, routing)) {
       const name = slmLabel(row.department);
       if (!missing.some((m) => m.name === name))
         missing.push({ name, reason: "slm_not_mapped" });
@@ -250,7 +288,7 @@ const ownRows = (
   return {
     ...read,
     rows: read.rows.filter(
-      (row) => routing.get(row.department as string) === to.toLowerCase(),
+      (row) => leadOwner(row, contacts, routing) === to.toLowerCase(),
     ),
   };
 };
@@ -276,7 +314,12 @@ export async function selectionTable(
     };
   let read = narrow(await readCached(unitKey, selection, cache), selection);
   if (selection.filters.ownItems && ownFor)
-    read = ownRows(read, await loadSlmRouting(unitKey), ownFor);
+    read = ownRows(
+      read,
+      await loadSlmRouting(unitKey),
+      await slmContacts(unitKey, cache),
+      ownFor,
+    );
   return {
     read,
     table: selectColumns(patientTable(read, true), selection.filters.columns),
@@ -297,6 +340,47 @@ export const selectionMeta = (
   });
 
 /** The default actionData.resolve: re-query under both scopes; rows come only from the source. */
+/**
+ * One-way keys for the leads a follow-up covered, so its nudge can tell whether any is still open
+ * without the follow-up record ever holding a patient identifier.
+ */
+export const leadKey = (unitKey: string, uhid: unknown) =>
+  createHash("sha256")
+    .update(`${unitKey}|${String(uhid)}`)
+    .digest("hex")
+    .slice(0, 32);
+/**
+ * How many of a follow-up's leads are still in its list (open, for the pipeline), read again under
+ * the same selection and the same recipient's own rows. Null: not read, so the caller decides.
+ */
+export async function stillOpen(input: {
+  unitKey: string;
+  selection: SelectionInput;
+  recipient: string;
+  leadKeys: string[];
+}): Promise<number | null> {
+  try {
+    const cache = newActionCache();
+    const selection = parseSelection(input.selection);
+    let read = narrow(
+      await readCached(input.unitKey, selection, cache),
+      selection,
+    );
+    if (selection.filters.ownItems)
+      read = ownRows(
+        read,
+        await loadSlmRouting(input.unitKey),
+        await slmContacts(input.unitKey, cache),
+        input.recipient,
+      );
+    const keys = new Set(input.leadKeys);
+    return read.rows.filter((row) => keys.has(leadKey(input.unitKey, row.uhid)))
+      .length;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveSelection(input: {
   actor: string;
   unitKey: string;
@@ -310,6 +394,7 @@ export async function resolveSelection(input: {
   header: string[];
   columns: string[];
   departments?: string[];
+  leadKeys?: string[];
 }> {
   if (!input.profile) throw new SelectionRefused("selection_scope_denied");
   const cache = input.cache ?? newActionCache();
@@ -329,7 +414,12 @@ export async function resolveSelection(input: {
   );
   if (!table.rows.length) throw new SelectionRefused("selection_empty");
   return {
-    ...(read ? { departments: departmentsOf(read.rows) } : {}),
+    ...(read
+      ? {
+          departments: departmentsOf(read.rows),
+          leadKeys: read.rows.map((row) => leadKey(input.unitKey, row.uhid)),
+        }
+      : {}),
     columns: table.columns,
     header: selectionMeta(input.unitKey, selection, table),
     rows: table.rows.map((row) =>
@@ -371,6 +461,8 @@ export const composeSchema = z
       .optional(),
     /** Ticked departments for alertDepartment, routed through the Settings mapping. */
     departments: z.array(z.string().max(200)).min(1).max(200).optional(),
+    /** Work now: the ticked SLMs. Only their own leads are drafted, one message each. */
+    slms: z.array(z.string().trim().min(1).max(128)).min(1).max(200).optional(),
     /**
      * Ticked rows or the row the ✉ sits on. Names and on-screen aggregates only: the line goes in
      * the draft for the sender to read, and no patient value is accepted here.
@@ -519,7 +611,18 @@ export async function composeDraft(
       cache,
     );
     read = loaded.read;
-    rowCount = loaded.table.rows.length;
+    // Work now: the ticked SLMs' own leads only, never others' in the same departments.
+    if (input.action === "workNow" && input.slms && read) {
+      const ticked = new Set(input.slms.map(slmKey));
+      read = {
+        ...read,
+        rows: read.rows.filter((row) => ticked.has(slmKey(row.slm))),
+      };
+    }
+    rowCount =
+      input.action === "workNow" && input.slms && read
+        ? read.rows.length
+        : loaded.table.rows.length;
   }
 
   const missing: MissingRecipient[] = [];
@@ -546,10 +649,12 @@ export async function composeDraft(
       ...(to && !offered && domains.size ? { note: TYPED_DOMAIN_REFUSED } : {}),
     });
   };
-  /** One target per message. departments marks rows routed through the Settings mapping. */
+  /** One target per message. departments marks rows routed through the Settings mapping; uhids, a
+   *  follow-up's own leads, fixed here so the send carries exactly the rows this draft showed. */
   const targets: {
     user: StaffUser;
     departments?: string[];
+    uhids?: string[];
     count: number | null;
   }[] = [];
   const routedTo = new Map<StaffUser, Set<string>>();
@@ -569,14 +674,20 @@ export async function composeDraft(
     return user;
   };
   if (ROUTED_BY_DEPARTMENT.includes(input.action) && read) {
+    // A lead goes to the SLM it is assigned to (the SLM on the record, a staff SLM of that name).
+    // Only a lead with no such SLM falls back to the Settings department mapping.
     const routing = await loadSlmRouting(input.unitKey);
-    const counts = new Map<StaffUser, number>();
+    const contacts = await slmContacts(input.unitKey, cache);
+    const owned = new Map<StaffUser, string[]>();
     for (const row of read.rows) {
-      const user = routeDepartment(routing, row.department);
-      if (user) counts.set(user, (counts.get(user) ?? 0) + 1);
+      const email = contacts.get(slmKey(row.slm));
+      const user = email
+        ? staff.find((u) => u.email?.toLowerCase() === email)
+        : routeDepartment(routing, row.department);
+      if (user) owned.set(user, [...(owned.get(user) ?? []), String(row.uhid)]);
     }
-    for (const [user, count] of counts)
-      targets.push({ user, departments: [...routedTo.get(user)!], count });
+    for (const [user, uhids] of owned)
+      targets.push({ user, uhids, count: uhids.length });
   } else if (
     ["alertDepartment", "alertCoordinator"].includes(input.action) &&
     (input.departments || input.items)
@@ -701,11 +812,13 @@ export async function composeDraft(
   const followup = FOLLOWUP_ACTIONS.includes(input.action);
   const filename = `octa-${selection?.kind ?? input.action}-${input.unitKey}`;
   const messages = targets.map((target) => {
-    const own = target.departments
-      ? narrowedRows.filter((row) =>
-          target.departments!.includes(row.department as string),
-        )
-      : narrowedRows;
+    const own = target.uhids
+      ? narrowedRows.filter((row) => target.uhids!.includes(String(row.uhid)))
+      : target.departments
+        ? narrowedRows.filter((row) =>
+            target.departments!.includes(row.department as string),
+          )
+        : narrowedRows;
     return {
       recipient: {
         userId: target.user.userId,
@@ -732,7 +845,10 @@ export async function composeDraft(
                 kind: selection.kind,
                 filters: {
                   ...input.selection!.filters,
-                  ...(target.departments ? { ownItems: true } : {}),
+                  // The send re-reads its own rows by the same rule (ownRows): no patient id leaves.
+                  ...(target.uhids || target.departments
+                    ? { ownItems: true }
+                    : {}),
                 },
               },
             }

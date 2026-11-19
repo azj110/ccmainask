@@ -903,6 +903,7 @@
       "listDepartment",
       "listStatus",
       "listSource",
+      "leadSource",
       "capturedSource",
       "converted",
       "pageCohort",
@@ -1206,6 +1207,7 @@
     "listDepartment",
     "listStatus",
     "listSource",
+    "leadSource",
   ];
   async function drill(kind, scope = {}) {
     if (!me.profile.patientDetail)
@@ -1731,6 +1733,7 @@
                         row.department,
                         row.doctor,
                         row.unitKey,
+                        row.uhid,
                       ),
                     ).catch(fail),
                 })
@@ -1881,7 +1884,6 @@
   // The lists a Doctor page opens, each the server's own list narrowed to this doctor.
   const DOCTOR_LISTS = [
     ["pipeline", "Open cases, as on today"],
-    ["olderOpen", "Open 90 days or more"],
     ["captured", "Captured prescriptions"],
     ["advised", "Advised patients"],
     ["admitted", "Converted patients"],
@@ -2120,16 +2122,6 @@
           m.D4?.value?.volume == null ? NA : String(m.D4.value.volume),
           why("D4", m.D4),
         );
-        element(
-          "div",
-          "Open 90 days or more: " +
-            (m.D4?.value?.olderOpen == null
-              ? NA
-              : String(m.D4.value.olderOpen)) +
-            ". Counted outside the pipeline, not as Lost.",
-          pipelineCard,
-          { className: "dt-s" },
-        );
         const open = (kind, label, title, sub) =>
           element("button", label, pipelineCard, {
             type: "button",
@@ -2145,23 +2137,17 @@
           "Open cases — " + shownName,
           "As on today, under 90 days",
         );
-        open(
-          "olderOpen",
-          "View older open leads →",
-          "Older open leads — " + shownName,
-          "Open 90 days or more · outside the pipeline, not Lost",
-        );
         const complianceCard = card(lower, "Prescription compliance", "…", "");
         element("button", "View missed prescriptions →", complianceCard, {
           type: "button",
           onclick: () =>
             drill(
-              "recon",
+              "billedNotCap",
               doctorListScope(
                 unit.key,
                 shownName,
                 "Missed prescriptions — " + shownName,
-                "This doctor's patients admitted with no prescription captured",
+                "This doctor's OPD visits billed with no prescription captured",
               ),
             ).catch(fail),
         });
@@ -2400,6 +2386,7 @@
         "listDepartment",
         "listStatus",
         "listSource",
+        "leadSource",
       ]
         .filter((key) => filters[key])
         .map((key) => [key, filters[key]]),
@@ -2588,6 +2575,7 @@
           ? { recipientUserIds: options.recipients }
           : {}),
         ...(options.metric ? { metric: options.metric } : {}),
+        ...(options.slms?.length ? { slms: options.slms } : {}),
         ...(options.departments?.length
           ? { departments: options.departments }
           : {}),
@@ -3015,16 +3003,104 @@
           ).catch(fail)),
     );
     window.octaList = (kind, scope = {}) => drill(kind, scope).catch(fail);
-    window.openStaleDrill = (unit) =>
-      drill("pipeline", { unit, ageSubset: "stale", emailAs: "hco" }).catch(
-        fail,
+    // Cluster stale drill (spec v2 D.8): the unit's stale leads grouped by SLM, ticked SLMs each
+    // emailed their own leads (the Work now action), and any SLM's leads one tap away.
+    window.openStaleDrill = (unit) => staleBySlm(unit).catch(fail);
+    async function staleBySlm(unit) {
+      if (!me.profile.patientDetail)
+        return drill("pipeline", { unit, ageSubset: "stale", emailAs: "hco" });
+      const filters = actionFilters("pipeline", { unit, ageSubset: "stale" });
+      const d = modal("Stale leads by SLM", "Open 14 days or more, as on today");
+      const status = element("p", "Loading…", d, { role: "status" });
+      const rows = [];
+      for (let page = 1; page <= 20; page++) {
+        // filterQuery carries the global filters only: the stale subset is set here, as drill() does.
+        const q = filterQuery(filters);
+        q.set("ageSubset", "stale");
+        q.set("page", String(page));
+        q.set("pageSize", "500");
+        const r = await request(api + "/drill/pipeline?" + q);
+        if (!Array.isArray(r?.rows)) {
+          status.textContent = "Not available right now. Try again in a moment.";
+          return;
+        }
+        rows.push(...r.rows);
+        if (!r.hasMore) break;
+      }
+      const groups = new Map();
+      for (const row of rows) {
+        const slm = row.slm || "(unassigned)";
+        const g = groups.get(slm) ?? { slm, leads: 0, doctors: new Set() };
+        g.leads++;
+        if (row.doctor) g.doctors.add(row.doctor);
+        groups.set(slm, g);
+      }
+      const list = [...groups.values()].sort(
+        (a, b) => b.leads - a.leads || a.slm.localeCompare(b.slm),
       );
+      status.textContent = list.length
+        ? `${rows.length.toLocaleString("en-IN")} stale leads across ${list.length} SLMs`
+        : "No stale leads";
+      if (!list.length) return;
+      const ticked = new Set();
+      const table = element("table", null, d, { className: "metric-tbl" });
+      const head = element("tr", null, element("thead", null, table));
+      ["", "SLM", "Stale leads", "Doctors", ""].forEach((h) =>
+        element("th", h, head),
+      );
+      const body = element("tbody", null, table);
+      const canEmail =
+        me.profile.exportAndEmail && me.profile.role !== "doctor";
+      let send;
+      for (const g of list) {
+        const tr = element("tr", null, body);
+        const box = element("input", null, element("td", null, tr), {
+          type: "checkbox",
+          disabled: !canEmail || g.slm === "(unassigned)",
+          onchange: (e) => {
+            if (e.target.checked) ticked.add(g.slm);
+            else ticked.delete(g.slm);
+            if (send) send.disabled = !ticked.size;
+          },
+        });
+        box.setAttribute("aria-label", "Select " + g.slm);
+        element("td", g.slm, tr);
+        element("td", g.leads.toLocaleString("en-IN"), tr);
+        element("td", String(g.doctors.size), tr);
+        element("button", "View leads", element("td", null, tr), {
+          type: "button",
+          className: "q-link",
+          onclick: () =>
+            drill("pipeline", {
+              unit,
+              ageSubset: "stale",
+              ...(g.slm === "(unassigned)" ? {} : { slm: g.slm }),
+              title: "Stale leads — " + g.slm,
+            }).catch(fail),
+        });
+      }
+      if (canEmail)
+        send = element("button", "✉ Email ticked SLMs their stale leads", d, {
+          type: "button",
+          className: "mx-action",
+          disabled: true,
+          onclick: () =>
+            composeAction("workNow", {
+              kind: "pipeline",
+              unit,
+              scope: { ageSubset: "stale" },
+              slms: [...ticked],
+            }).catch(fail),
+        });
+    }
     // A list's row names its own unit, which under All units is the only one the draft can use.
-    window.askFollowUp = (department, doctor, unit) =>
+    // This patient only, where the list shows the UHID; the server sends it to the lead's own SLM.
+    window.askFollowUp = (department, doctor, unit, uhid) =>
       composeAction("followup", {
         kind: "pipeline",
         ...(unit ? { unit } : {}),
         scope: { department, ...(doctor ? { doctor } : {}) },
+        ...(typeof uhid === "string" && uhid ? { uhids: [uhid] } : {}),
       });
     // Every modal key resolves: a patient list where the server has one, and a
     // plain unavailable message where the source is not validated. A key never
@@ -3091,7 +3167,22 @@
         const body = element("tbody", null, table);
         rows.forEach(([name, n]) => {
           const tr = element("tr", null, body);
-          element("td", String(name), tr);
+          // A source opens its advised patients, under the page's filters.
+          element(
+            "button",
+            String(name),
+            element("td", null, tr),
+            {
+              type: "button",
+              className: "q-link",
+              onclick: () =>
+                drill("advised", {
+                  leadSource: String(name),
+                  title: "Advised leads — " + name,
+                  sub: "Lead source: " + name,
+                }).catch(fail),
+            },
+          );
           element("td", Number(n).toLocaleString("en-IN"), tr);
           element(
             "td",

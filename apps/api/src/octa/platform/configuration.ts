@@ -87,6 +87,8 @@ const OWNER_PAGES = {
   mri: "conversion",
   pharm: "conversion",
   lab: "conversion",
+  opp: "conversion",
+  linac: "conversion",
   pipeline: "pipeline",
 };
 export const ownerSchema = z.object({

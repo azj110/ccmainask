@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { UNITS } from "../src/octa/units.js";
+import { UNIT_BY_KEY, UNITS } from "../src/octa/units.js";
 import {
   createMetricsLoader as billedLoader,
   METRIC_IDS,
@@ -58,10 +58,17 @@ describe("OCTA metric engine", () => {
     const ids = [...csv.matchAll(/^([FGCUDX]\d+),/gm)].map((m) => m[1]);
     expect(METRIC_IDS).toEqual(ids);
     const queries: { sql: string; params: unknown[] }[] = [];
+    // Every unit now has a billing feed; Raipur stands in for one that does not, so the no-feed
+    // shell stays covered.
+    const raipurDef = UNIT_BY_KEY.get("raipur")!;
+    const raipurMaster = raipurDef.master;
+    raipurDef.master = null;
     const result = await createMetricsLoader(async (sql, params) => {
       queries.push({ sql, params });
       return [{ ...aggregate, conversion_billed: 200 }];
-    })({ ...filter, unitKeys: UNITS.map((u) => u.key) });
+    })({ ...filter, unitKeys: UNITS.map((u) => u.key) }).finally(() => {
+      raipurDef.master = raipurMaster;
+    });
     expect(result.units.map((u) => u.key)).toEqual(UNITS.map((u) => u.key));
     expect(
       result.units.every((u) => Object.keys(u.metrics).length === 56),

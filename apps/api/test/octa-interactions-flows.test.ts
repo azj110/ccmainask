@@ -231,7 +231,7 @@ describe("Work now, follow-up, Send leads, Select All", () => {
     expect(req).not.toHaveBeenCalled();
   });
 
-  it("asks the composer action, by department, for one email per SLM", async () => {
+  it("asks the composer action for the ticked SLMs themselves, one email each", async () => {
     const composeAction = vi.fn(async () => {});
     const req = vi.fn();
     const { run } = bootApp(stale, { composeAction, request: req });
@@ -241,20 +241,20 @@ describe("Work now, follow-up, Send leads, Select All", () => {
     expect(composeAction).toHaveBeenCalledTimes(1);
     const [action, options] = composeAction.mock.calls[0] as unknown as [
       string,
-      { kind: string; scope: unknown; departments: string[] },
+      { kind: string; scope: unknown; slms: string[]; departments?: unknown },
     ];
     expect(action).toBe("workNow");
     expect(options.kind).toBe("pipeline");
     expect(options.scope).toEqual({ ageSubset: "stale" });
-    expect(options.departments).toEqual([
-      "Cardiology",
-      "Neurology",
-      "Orthopaedics",
-    ]);
+    // SLMs, not their departments: another SLM's leads in a shared department stay out.
+    expect([...options.slms].sort()).toEqual(
+      [...new Set(run("workNowGroups().map((g) => g.slm)") as string[])].sort(),
+    );
+    expect(options.departments).toBeUndefined();
     expect(req).not.toHaveBeenCalled();
   });
 
-  it("narrows to one department when only one is ticked", async () => {
+  it("sends only the one SLM ticked", async () => {
     const composeAction = vi.fn(async () => {});
     const { run } = bootApp(stale, { composeAction });
     await run(
@@ -262,7 +262,8 @@ describe("Work now, follow-up, Send leads, Select All", () => {
     );
     const options = (composeAction.mock.calls[0] as unknown as unknown[])[1];
     expect(options).toMatchObject({
-      scope: { ageSubset: "stale", department: "Orthopaedics" },
+      scope: { ageSubset: "stale" },
+      slms: ["Ravi"],
     });
   });
 

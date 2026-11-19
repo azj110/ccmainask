@@ -9,6 +9,10 @@ import {
   type Report,
 } from "../src/octa/platform/scheduler.js";
 import { createScheduledEntry } from "../src/octa/platform/scheduled-entry.js";
+import { createHash } from "node:crypto";
+// actions.ts leadKey: imported there it would pull drill.ts past this file's mock of it.
+const leadKey = (unitKey: string, uhid: string) =>
+  createHash("sha256").update(`${unitKey}|${uhid}`).digest("hex").slice(0, 32);
 import { MailUnavailableError, type Mail } from "../src/octa/platform/smtp.js";
 import { deps, type Db, type Item } from "../src/octa/platform/store.js";
 import { readSheet } from "./xlsx-reader.js";
@@ -342,6 +346,35 @@ describe("Lambda entry", () => {
     expect(logged).toContain("octa_scheduled_work");
     for (const secret of ["synthetic.test", "SYN-0001"])
       expect(logged).not.toContain(secret);
+  });
+
+  it("closes a follow-up whose leads have all converted or been lost, instead of nudging", async () => {
+    const tracked = {
+      selection: { kind: "pipeline", filters: {} },
+      leadKeys: [leadKey("hitech", "SYN-0001")],
+    };
+    // Still open: nudged as usual.
+    putFollowUp(followup(2, tracked));
+    expect(await entry()(event, context)).toMatchObject({ nudges: 1 });
+    // No longer in the open pipeline: closed, not nudged, and the record still holds no UHID.
+    sent = [];
+    putFollowUp(followup(2, { ...tracked, id: "owner-request-2" }));
+    source.mockImplementation(async () => ({
+      rows: [{ ...row, uhid: "SYN-0002" }],
+      status: "available",
+    }));
+    expect(await entry()(event, context)).toMatchObject({ nudges: 0 });
+    expect(sent).toHaveLength(0);
+    const stored = [...items.values()].find(
+      (i) => (i.followup as FollowUp | undefined)?.id === "owner-request-2",
+    )!.followup as FollowUp;
+    expect(stored.closedReason).toBe("leads_closed");
+    expect(stored.closedAt).toBeDefined();
+    // What this check stores is filters and one-way keys, never the UHID (the subject is the
+    // sender's own free text, which the fixture puts a UHID in on purpose).
+    expect(JSON.stringify([stored.selection, stored.leadKeys])).not.toContain(
+      "SYN-0001",
+    );
   });
 
   it("uses the nudge template from Settings", async () => {

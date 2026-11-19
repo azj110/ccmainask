@@ -161,7 +161,8 @@ export const UNITS: UnitDef[] = [
     opvisit: "RAIPUR",
     admission: "Ramkrishna CARE Hospital-Raipur",
     captured: "ramkrishna care hospital-raipur",
-    master: null,
+    // Raipur's billing reached care.master on 2026-10-01 (owner request 2026-11-19 to map it).
+    master: "Ramkrishna CARE Hospital-Raipur",
     doc: "Raipur",
     arpd: "Raipur",
     slmop: "Raipur",

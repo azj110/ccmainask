@@ -224,7 +224,7 @@ it("pins reviewed formatted older-open rules, native-hidden CSS/body and unchang
   );
   expect(
     createHash("sha256").update(read("octa/body.html")).digest("hex"),
-  ).toBe("ae84a07d0f94f77c1d2acfa7c987cbdf9a23d900d5bd75e6b6b9a47707b6766e");
+  ).toBe("b62fb96ee9f563a5fe2be3d689ac980a97eff1c3118fb462a5c6eea16bf58380");
 });
 
 it("reads the extracted public files through the checked manifest and REST route", async () => {

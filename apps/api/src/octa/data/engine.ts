@@ -1268,8 +1268,22 @@ export function createMetricsLoader(source: AggregateSource) {
           filter.to < leadStart);
       // Revenue is captured-lead, so a unit outside care.master may hold a real figure. Its zero is
       // not one, and a unit in care.master is only supported as far as that feed reaches.
+      // Owner decision 2026-11-19: a feed that reaches part of the window (a day behind, or starting
+      // inside it) still shows the revenue billed so far, with the gap as its note. Only a feed that
+      // misses the window, or cannot be read, blanks it.
+      const revenuePartial =
+        billingWhy &&
+        billing?.state !== "none" &&
+        billing?.state !== "failed" &&
+        !!billing?.first &&
+        !!billing?.last &&
+        filter.to >= billing.first &&
+        filter.from <= billing.last
+          ? billingWhy
+          : null;
       const revenueWhy =
-        billing?.state === "none" && (number(row, "revenue_l") ?? 0) > 0
+        (billing?.state === "none" && (number(row, "revenue_l") ?? 0) > 0) ||
+        revenuePartial
           ? null
           : billingWhy;
       if (opFeedAbsent)
@@ -1419,6 +1433,10 @@ export function createMetricsLoader(source: AggregateSource) {
             ? fact("revenueL")
             : unavailable("Billing dates were not read", "no-source"),
       );
+      if (revenuePartial)
+        for (const id of ["C8", "U9"])
+          if (metrics[id].status === "available")
+            metrics[id] = { ...metrics[id], note: revenuePartial };
       set(
         ["C9", "U10"],
         facts.medical === null || facts.surgical === null

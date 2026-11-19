@@ -1,4 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import {
   createDrillLoader,
   createListSummaryLoader,
@@ -781,7 +790,25 @@ describe("a doctor's patient lists use the same keys as his figures", () => {
   });
 });
 
+/**
+ * Every unit now has a billing feed (Raipur's reached care.master on 2026-10-01), so the no-feed
+ * cases take Raipur's away for their run: the behaviour stays covered for any unit without one.
+ */
+const withoutRaipurFeed = () => {
+  const raipur = UNIT_BY_KEY.get("raipur")!;
+  const master = raipur.master;
+  raipur.master = null;
+  return () => {
+    raipur.master = master;
+  };
+};
+
 describe("owner decision: pooled PET, CT, MRI and Lab leave out a unit with no billing feed", () => {
+  let restore = () => {};
+  beforeAll(() => {
+    restore = withoutRaipurFeed();
+  });
+  afterAll(() => restore());
   const unit = (key: string, over: Partial<Record<string, unknown>> = {}) => ({
     key,
     label: UNIT_BY_KEY.get(key)!.label,
@@ -881,7 +908,9 @@ describe("owner decision: pooled PET, CT, MRI and Lab leave out a unit with no b
 });
 
 describe("review findings on the section reads", () => {
-  it("Raipur alone: the funnel's last stage is no source, with no statement and no failed read", async () => {
+  it("a unit with no billing feed alone: the funnel's last stage is no source, with no statement and no failed read", async () => {
+    const restore = withoutRaipurFeed();
+    onTestFinished(restore);
     const f = metricFixture("2026-04-30");
     const raipur = UNIT_BY_KEY.get("raipur")!;
     f.insert("doc", [[raipur.doc, "A", "dr.a", "C", "DR A", "c", "c"]]);
@@ -923,7 +952,9 @@ describe("review findings on the section reads", () => {
     });
     f.close();
   });
-  it("Hitech and Raipur: the base counts only the units that can show a bill", async () => {
+  it("Hitech and a unit with no billing feed: the base counts only the units that can show a bill", async () => {
+    const restore = withoutRaipurFeed();
+    onTestFinished(restore);
     const f = metricFixture("2026-04-30");
     const raipur = UNIT_BY_KEY.get("raipur")!;
     f.insert("doc", [

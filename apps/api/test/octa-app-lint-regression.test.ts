@@ -80,14 +80,14 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
       );
     } else expect(typeof context[match[1]], match[1]).toBe("function");
   }
-  // Cluster Head feedback: older open leads live on Pipeline, not the cluster view.
-  expect(document.getElementById("view-cluster").innerHTML).not.toContain(
-    "Open 90 days or more",
-  );
-  expect(document.getElementById("view-pipeline").innerHTML).toContain(
-    "Open 90 days or more",
-  );
+  // Owner decision 2026-11-19: no separate 90+ day card on any page.
+  for (const view of ["command", "group", "cluster", "pipeline"])
+    expect(document.getElementById("view-" + view).innerHTML).not.toContain(
+      "Open 90 days or more",
+    );
+  expect(output.join("\n")).not.toContain("openOlderOpen");
+  // Re-pinned 2026-11-19: the only rendered change from the previous pin is the removed 90+ day card.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("2d7844382c84e90f35d006ac684715258a16f4bbc6f5195e527f553f6271ee5e");
+  ).toBe("5eed8db195325b30f09a23e8b88195d21db6d90c269b3ec503ac83c1663554d7");
 });

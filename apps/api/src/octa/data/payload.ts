@@ -55,6 +55,8 @@ const excludedByFeed = (children: Result["units"]) =>
   children.some((u) => !noBillingFeed(u)) ? children.filter(noBillingFeed) : [];
 export const excludesNote = (labels: string[]) =>
   `Excludes ${labels.join(", ")}: no billing feed`;
+export const revenueExcludesNote = (labels: string[]) =>
+  `Excludes ${labels.join(", ")}: no IP revenue billed on their conversions yet`;
 
 export function poolMetrics(units: Result["units"]): Result["units"][number] {
   const conversion = units.filter(
@@ -88,8 +90,39 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
           note: `Not comparable across all units: see ${flagged.join(", ")}. Open the unit for the reason.`,
         }
       : {};
+    // Owner request 2026-11-19: revenue is the sum of the units that have it, naming the rest. IP
+    // revenue lands only after discharge billing, and Raipur's never reaches its leads, so an
+    // all-or-nothing total was blank nearly every month.
+    const revenueFrom = ["C8", "U9"].includes(id)
+      ? children.filter((u) => typeof u.metrics[id]?.value === "number")
+      : [];
     if (rows.some((m) => m?.status === "pending")) {
       metrics[id] = { value: null, status: "pending", reason: LATE_LOADING };
+    } else if (
+      revenueFrom.length &&
+      revenueFrom.length < children.length &&
+      // A failed read is not "no revenue yet": it leaves no total, as for every other metric.
+      !rows.some((m) => m?.status === "source_unavailable")
+    ) {
+      const out = children.filter((u) => !revenueFrom.includes(u));
+      // A unit in the total whose billing stops short of the dates keeps saying so.
+      const partial = revenueFrom.filter((u) => u.metrics[id]?.note);
+      metrics[id] = {
+        value: revenueFrom.reduce(
+          (n, u) => n + (u.metrics[id]!.value as number),
+          0,
+        ),
+        status: "available",
+        excludes: out.map((u) => u.label),
+        note: [
+          revenueExcludesNote(out.map((u) => u.label)),
+          ...(partial.length
+            ? [
+                `Partial billing for ${partial.map((u) => u.label).join(", ")}: open the unit for the dates`,
+              ]
+            : []),
+        ].join(". "),
+      };
     } else if (!rows.length || backed < rows.length) {
       metrics[id] = {
         value: null,
@@ -182,6 +215,10 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
         ? rows.reduce((n, u) => n + u.facts[key]!, 0)
         : null;
   }
+  // Revenue as its metric above (U9 is revenueL in lakhs): the units that have it, and none at all
+  // when a unit's read failed.
+  if (facts.revenueL === null && typeof metrics.U9?.value === "number")
+    facts.revenueL = metrics.U9.value;
   // Distinct SLM identities and pipeline ages cannot be summed across units.
   facts.slms = null;
   facts.pipelineAvgAge =
@@ -1083,6 +1120,9 @@ export function buildPayload(
               : pct(get("hisAdm"), get("conversionBilled")),
           revenue: get("revenueL"),
         },
+        // Units left out of the revenue total, or a billing feed that stops short of the dates.
+        revenueNote:
+          typeof home.metrics.U9?.note === "string" ? home.metrics.U9.note : null,
         opdRevenueL: null,
         // A unit with no billing feed has only its leads' revenue, so the page says so.
         revenueFromLeads: filter.unitKeys.some(

@@ -372,7 +372,7 @@ const BAD_LOST =
 const AGED =
   "c.lead_lost_reason IN ('Expiration of 60 days','Expiration of 90 days')";
 
-const UNVERIFIED: Record<string, string> = {
+export const UNVERIFIED: Record<string, string> = {
   recon:
     "Reconciliation episode matching and source attribution are not validated",
   neverCalled:
@@ -446,6 +446,7 @@ function validate(
           "listDepartment",
           "listStatus",
           "listSource",
+          "leadSource",
           "capturedSource",
           "converted",
           "pageCohort",
@@ -472,6 +473,8 @@ function validate(
       !labelSchema.safeParse(filter.listStatus).success) ||
     (filter.listSource !== undefined &&
       !labelSchema.safeParse(filter.listSource).success) ||
+    (filter.leadSource !== undefined &&
+      !labelSchema.safeParse(filter.leadSource).success) ||
     (filter.capturedSource !== undefined &&
       !capturedSourceSchema.safeParse(filter.capturedSource).success) ||
     ((filter.uhids !== undefined || filter.exceptUhids !== undefined) &&
@@ -800,6 +803,9 @@ function listStatement(
     (filter.listSource === undefined || !mapped?.source
       ? ""
       : ` AND ${mapped.source}=${bind(filter.listSource)}::varchar`) +
+    (filter.leadSource === undefined
+      ? ""
+      : ` AND COALESCE(NULLIF(TRIM(c.source),''),'Not marked')=${bind(filter.leadSource)}::varchar`) +
     (filter.capturedSource === undefined
       ? ""
       : ` AND c."captured by" IS ${filter.capturedSource === "EMR" ? "NULL" : "NOT NULL"}`) +

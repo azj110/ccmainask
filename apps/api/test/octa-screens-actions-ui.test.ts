@@ -314,7 +314,8 @@ it("offers Ask for follow-up on open patient rows only", async () => {
   await drill("pipeline");
   expect(buttons()).toHaveLength(1);
   await buttons()[0]!.onclick!();
-  expect(ask).toHaveBeenCalledWith("Dept", "Doc", undefined);
+  // This patient only: the row's UHID goes with it.
+  expect(ask).toHaveBeenCalledWith("Dept", "Doc", undefined, "SYNTHETIC-1");
   await drill("lost");
   expect(buttons()).toHaveLength(0);
 });

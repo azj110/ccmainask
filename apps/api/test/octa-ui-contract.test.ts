@@ -1055,9 +1055,12 @@ it("exports the full bounded result rather than just the displayed drill page", 
     [...records.values()].find((r) => r.action === "octa.export.release")!
       .detail,
   ).toMatchObject({ rowCount: 101 });
-  // The page of rows (read again through the list route once it opens), then the export.
+  // The list's summary (aggregates only, read through the figure cache), the page of rows (read
+  // again through the list route once it opens), then the export.
   const calls = source.drill.mock.calls as unknown as [string, unknown[]][];
-  const [drillSql, drillParams] = calls[0]!;
+  const pages = calls.filter(([sql]) => /\bOFFSET\b/.test(sql));
+  expect(pages).toHaveLength(1);
+  const [drillSql, drillParams] = pages[0]!;
   const [exportSql, exportParams] = calls.find(([, v]) => v.at(-1) === 10001)!;
   expect(calls.filter(([, v]) => v.at(-1) === 10001)).toHaveLength(1);
   expect(drillSql).toMatch(/OFFSET \$\d+$/);
@@ -1325,14 +1328,36 @@ it("fails closed on absent consistency metadata and displays a supplied partial 
   expect(ui.blobs).toHaveLength(1);
 });
 
-it("requests only the clicked stale unit subset", async () => {
+// Cluster stale drill groups the clicked unit's stale leads by SLM (spec v2 D.8).
+it("requests only the clicked stale unit subset and groups it by SLM", async () => {
   const ui = await boot("cxo", undefined, ["hitech", "banjara"]);
+  source.drill.mockResolvedValue([
+    { unit: "banjaraip", slm: "Synthetic SLM A", doctor: "Dr One" },
+    { unit: "banjaraip", slm: "Synthetic SLM A", doctor: "Dr Two" },
+    { unit: "banjaraip", slm: "Synthetic SLM B", doctor: "Dr One" },
+  ]);
   const before = ui.calls.length;
   await ui.context.openStaleDrill("Banjara Hills");
   expect(ui.calls).toHaveLength(before + 1);
-  expect(ui.calls.at(-1)!.url.searchParams.get("unit")).toBe("banjara");
-  expect(ui.calls.at(-1)!.url.searchParams.get("ageSubset")).toBe("stale");
-  expect(ui.calls.at(-1)!.status).toBe(200);
+  const call = ui.calls.at(-1)!;
+  expect(call.url.pathname).toBe("/uat/api/octa/drill/pipeline");
+  expect(call.url.searchParams.get("unit")).toBe("banjara");
+  expect(call.url.searchParams.get("ageSubset")).toBe("stale");
+  expect(call.url.searchParams.get("page")).toBe("1");
+  expect(call.url.searchParams.get("pageSize")).toBe("500");
+  expect(call.status).toBe(200);
+  const d = ui.document.getElementById("octa-dialog")!;
+  expect(d.textContent).toContain("Stale leads by SLM");
+  const rows = d
+    .querySelectorAll("tbody")
+    .flatMap((b) => b.querySelectorAll("tr"))
+    .map((tr) =>
+      tr.querySelectorAll("td").map((td) => td.textContent.trim()),
+    );
+  expect(rows.map((r) => r.slice(1, 4))).toEqual([
+    ["Synthetic SLM A", "2", "2"],
+    ["Synthetic SLM B", "1", "1"],
+  ]);
 });
 
 it("preserves clicked unit through list and its CSV instead of the global unit", async () => {
@@ -1602,25 +1627,23 @@ it("prints the unit's real stale count in the League row, with no made-up value"
   expect(html).not.toContain("₹Not availableL");
 });
 
-it("prints Not available, not null, in the Missed captures popup", async () => {
-  const { context, document } = await boot("admin");
-  runInContext(
-    "DB.compliance.recon.billedNotCap = { vol: null, rows: [] }; DB.conversion.cards.capPct = null; openMissedDrill();",
-    context,
-  );
-  const body = document.getElementById("m-body")!.innerHTML;
-  expect(body).not.toContain("null");
-  expect(body).toContain("Not available");
-  expect(document.getElementById("m-sub")!.textContent).not.toContain("null");
+it("opens Missed captures as the server's billed-not-captured list, not a preview", async () => {
+  const { context } = await boot("admin");
+  const calls: unknown[][] = [];
+  context.octaList = (...args: unknown[]) => void calls.push(args);
+  runInContext("openMissedDrill();", context);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]![0]).toBe("billedNotCap");
+  expect(JSON.stringify(calls[0])).not.toContain("null");
 });
 
-it("prints Not available, not null or a zero, in the Never called popup", async () => {
-  const { context, document } = await boot("admin");
+it("opens Never called as the server's never-called list, not a preview", async () => {
+  const { context } = await boot("admin");
+  const calls: unknown[][] = [];
+  context.octaList = (...args: unknown[]) => void calls.push(args);
   runInContext("openNeverCalledDrill();", context);
-  const body = document.getElementById("m-body")!.innerHTML;
-  expect(body).not.toContain("null");
-  expect(body).not.toContain("₹0.0L");
-  expect(body).toContain("Not available");
+  expect(calls).toHaveLength(1);
+  expect(calls[0]![0]).toBe("neverCalled");
 });
 
 // Owner confirmed 2026-11-07: Advised to IP is won ÷ advised, the same value as Won %.

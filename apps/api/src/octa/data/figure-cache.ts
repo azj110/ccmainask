@@ -40,6 +40,8 @@ export type StoreItem = {
   readAt?: number;
   parts?: number;
   stamps?: string;
+  /** HOT_LISTS only: the list summaries people asked for lately, as JSON. */
+  lists?: string;
 };
 export type FigureStore = {
   get(pk: string): Promise<StoreItem | undefined>;
@@ -461,4 +463,40 @@ export async function readFigures<T>(
     value: live as T,
     figures: figuresFrom(tally.oldest, "source", false),
   };
+}
+
+/**
+ * List summaries people actually opened, so the warm job can read the same ones before they are
+ * opened again. Filters only, never patient data: units, dates, page filters and the list kind.
+ * One item, newest first, as the stamp pointer: two writers can race and lose an entry, which costs
+ * one cold read later. Entries older than HOT_LIST_MS drop off.
+ */
+const HOT_LISTS = `HOTLISTS#${SCHEMA}`;
+export const HOT_LIST_MS = 7 * 86_400_000;
+export const HOT_LISTS_KEPT = 120;
+export type HotList = {
+  /** Stable identity: the request as it would be replayed. */
+  key: string;
+  request: unknown;
+  at: number;
+};
+export async function readHotLists(store: FigureStore): Promise<HotList[]> {
+  const item = await store.get(HOT_LISTS);
+  if (!item?.lists) return [];
+  const list = JSON.parse(item.lists) as HotList[];
+  return Array.isArray(list) ? list : [];
+}
+export async function rememberHotList(
+  store: FigureStore,
+  entry: HotList,
+): Promise<void> {
+  const known = await readHotLists(store);
+  const lists = [entry, ...known.filter((k) => k.key !== entry.key)]
+    .filter((k) => entry.at - k.at <= HOT_LIST_MS)
+    .slice(0, HOT_LISTS_KEPT);
+  await store.put({
+    pk: HOT_LISTS,
+    ttl: Math.floor(entry.at / 1000) + HOT_LIST_MS / 1000,
+    lists: JSON.stringify(lists),
+  });
 }

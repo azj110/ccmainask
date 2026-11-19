@@ -33,6 +33,7 @@ import {
   type DrillFilter,
 } from "./data/drill-filter.js";
 import { loadDrill } from "./data/drill.js";
+import { loadListSummary } from "./data/list-summary.js";
 import {
   buildPagePayload,
   payloadPages,
@@ -650,18 +651,21 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         }
         if (mode === "drill") {
           // Older-open and pipeline lists follow the same Banjara cohort as their cards.
+          const drillFilter = {
+            ...filter,
+            unitKeys: filter.department === undefined ? patientUnits : selected,
+          };
+          // A list's summary is aggregates only, so it reads through the figure cache; its rows never do.
           const result = await requestWait(() =>
-            loadDrill(
-              {
-                ...filter,
-                unitKeys:
-                  filter.department === undefined ? patientUnits : selected,
-              },
-              kind,
-              page,
-              pageSize,
-              profile.patientDetail,
-            ),
+            listRequest.getStore()?.view === "summary"
+              ? loadListSummary(kind, drillFilter, profile.patientDetail)
+              : loadDrill(
+                  drillFilter,
+                  kind,
+                  page,
+                  pageSize,
+                  profile.patientDetail,
+                ),
           );
           await requestWait(() =>
             audit({

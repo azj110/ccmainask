@@ -256,27 +256,17 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
   });
   return { context, document, calls, p };
 }
+// Owner decision 2026-11-19: no separate 90+ day card. The pipeline still counts only 0–89 days.
 it.each([17, 0, null])(
-  "shows older source-open %s separately and drills using existing transport",
+  "shows no separate older-open card (%s) on the pipeline, which stays under 90 days",
   async (count) => {
-    const { context, document, calls } = await boot(count);
+    const { document } = await boot(count);
     const html = document.getElementById("view-pipeline")!.innerHTML;
-    expect(html).toContain("Open 90 days or more");
-    expect(html).toContain(
-      `<div class="u-val">${count ?? "Not available"}</div>`,
-    );
-    expect(html).toContain("Excluded from under-90 pipeline; not Lost");
-    const action = html.match(
-      /onclick="([^"]+)"[^>]*>View older open leads/,
-    )![1]!;
-    runInContext("ACTIVE_UNIT=P.scope.homeUnit; BASIS='op'", context);
-    await runInContext(action, context);
-    const call = calls.at(-1)!;
-    expect(call.pathname).toBe("/uat/api/octa/drill/olderOpen");
-    expect(call.searchParams.get("unit")).toBeTruthy();
-    expect(call.searchParams.get("base")).toBe("op");
-    expect(call.searchParams.get("page")).toBe("1");
-    expect(document.getElementById("octa-dialog")!.textContent).toContain("90");
+    expect(html).not.toContain("Open 90 days or more");
+    expect(html).not.toContain("Excluded from under-90 pipeline; not Lost");
+    expect(html).not.toContain("View older open leads");
+    expect(html).not.toContain("openOlderOpen");
+    expect(html).toContain("Source-open advised leads aged 0–89 days");
   },
 );
 
@@ -318,41 +308,43 @@ it("carries older-open through home/unit/group rules without changing pipeline o
   expect(rules.evaluateGroup([]).aggregates.olderOpenN).toBeNull();
 });
 it.each([17, 0, null])(
-  "renders separate unit and group older-open %s without approved targets",
+  "renders no separate unit or group older-open card (%s) without approved targets",
   async (count) => {
     const { context, document } = await boot(count);
     runInContext("renderCommand(); renderGroup();", context);
     for (const view of ["command", "group"]) {
       const html = document.getElementById("view-" + view)!.innerHTML;
-      expect(html).toContain("Open 90 days or more");
-      const total =
-        view === "group" && count != null
-          ? runInContext("buildGroup().length", context) * count
-          : count;
-      expect(html).toContain(
-        `<div class="u-val">${total ?? "Not available"}</div>`,
-      );
+      expect(html.length).toBeGreaterThan(0);
+      expect(html).not.toContain("Open 90 days or more");
+      expect(html).not.toContain("openOlderOpen");
     }
   },
 );
 it.each([17, 0, null])(
-  "renders doctor older-open %s and drills authorized doctor scope",
+  "renders no doctor older-open line (%s) and drills authorized doctor scope",
   async (count) => {
     const { context, document, calls } = await boot(count, "doctor");
     await context.go("doctor");
     const view = document.getElementById("view-doctor")!;
-    expect(view.textContent).toContain("Open 90 days or more");
+    expect(view.textContent).not.toContain("Open 90 days or more");
     expect(view.textContent).not.toContain("[object Object]");
     expect(view.textContent).toContain("Open pipeline, as on today");
     expect(view.textContent).not.toMatch(/\bD\d+\b/);
+    expect(
+      view.querySelectorAll("button").some((b) =>
+        /older open/i.test(b.textContent),
+      ),
+    ).toBe(false);
+    expect(
+      view.querySelectorAll("option").map((o) => o.value),
+    ).not.toContain("olderOpen");
     const card = view
       .querySelectorAll(".doc-tile")
-      .find((c) => c.textContent.includes("Open 90 days or more"))!;
-    expect(card.textContent).toContain(String(count ?? "Not available"));
+      .find((c) => c.textContent.includes("Open pipeline, as on today"))!;
     await card
       .querySelectorAll("button")
-      .find((b) => b.textContent.includes("older open"))!.onclick!();
-    expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/olderOpen");
+      .find((b) => b.textContent.includes("View open cases"))!.onclick!();
+    expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/pipeline");
     expect(calls.at(-1)!.searchParams.get("unit")).toBeTruthy();
     // His own sign-in names nobody: the server binds him.
     expect(calls.at(-1)!.searchParams.has("doctor")).toBe(false);
@@ -399,7 +391,7 @@ it("never broadens a selected-doctor card into an unfiltered admin drill", async
   const { context, document, calls } = await boot();
   await context.go("doctor", { name: "Synthetic Doctor" });
   const view = document.getElementById("view-doctor")!;
-  expect(view.textContent).toContain("Open 90 days or more");
+  expect(view.textContent).not.toContain("Open 90 days or more");
   const drills = view
     .querySelectorAll("button")
     .filter((b) => b.textContent.startsWith("View "));

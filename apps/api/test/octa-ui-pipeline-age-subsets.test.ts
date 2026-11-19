@@ -272,7 +272,26 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
             "X-Export-Consistency": "single-query-bounded",
           }),
         };
-      } else if (url.pathname.includes("/drill/"))
+      } else if (
+        url.pathname.includes("/drill/") &&
+        url.searchParams.get("pageSize") === "500"
+      )
+        // The cluster stale drill reads whole pages to group them by SLM.
+        body = {
+          status: "available",
+          columns: ["slm", "doctor"],
+          rows:
+            url.searchParams.get("page") === "1"
+              ? [
+                  { slm: "Synthetic SLM A", doctor: "Dr One" },
+                  { slm: "Synthetic SLM B", doctor: "Dr One" },
+                ]
+              : [{ slm: "Synthetic SLM A", doctor: "Dr Two" }],
+          page: Number(url.searchParams.get("page")),
+          pageSize: 500,
+          hasMore: url.searchParams.get("page") === "1",
+        };
+      else if (url.pathname.includes("/drill/"))
         body = {
           status: "partial",
           reason: "Unmapped patient fields <synthetic>",
@@ -300,18 +319,68 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
   return { context, document, calls, p, exports, chartConfigs };
 }
 
-it("transports league stale scope and keeps its CSV identical", async () => {
+it("transports league stale scope by SLM and keeps each SLM's CSV identical", async () => {
   const { context, document, calls, p, exports } = await boot();
   const clicked = p.scope.units[0];
+  const unitKey = clicked.unitId || clicked.name;
   runInContext(
     "renderPayload.selectedUnit='Other synthetic unit'; BASIS='op'; gstate.dateFrom='2026-11-01';gstate.dateTo='2026-11-02'",
     context,
   );
+  const before = calls.length;
   await context.openStaleDrill(clicked.name);
+  // Every page read is the clicked unit's stale subset only, never the global unit.
+  const reads = calls.slice(before);
+  expect(reads.map((u) => u.searchParams.get("page"))).toEqual(["1", "2"]);
+  for (const u of reads) {
+    expect(u.pathname).toBe("/uat/api/octa/drill/pipeline");
+    expect(Object.fromEntries(u.searchParams)).toMatchObject({
+      ageSubset: "stale",
+      unit: unitKey,
+      base: "op",
+      from: "2026-11-01",
+      to: "2026-11-02",
+      pageSize: "500",
+    });
+  }
+  const dialog = document.getElementById("octa-dialog")!;
+  expect(dialog.textContent).toContain("Stale leads by SLM");
+  const rows = dialog
+    .querySelectorAll("tbody")
+    .flatMap((b) => b.querySelectorAll("tr"));
+  expect(
+    rows.map((tr) =>
+      tr
+        .querySelectorAll("td")
+        .slice(1, 4)
+        .map((td) => td.textContent.trim()),
+    ),
+  ).toEqual([
+    ["Synthetic SLM A", "2", "2"],
+    ["Synthetic SLM B", "1", "1"],
+  ]);
+  // Ticking an SLM enables the email; nothing is sent here.
+  const send = dialog
+    .querySelectorAll("button")
+    .find((b) => b.textContent.startsWith("✉ Email ticked SLMs"))!;
+  expect(send.disabled).toBe(true);
+  (
+    rows[0]!.querySelectorAll("input")[0] as unknown as {
+      onchange: (e: object) => void;
+    }
+  ).onchange({ target: { checked: true } });
+  expect(send.disabled).toBe(false);
+  // One SLM's leads: the same stale unit subset narrowed to that SLM, list and CSV alike.
+  await rows[0]!
+    .querySelectorAll("button")
+    .find((b) => b.textContent === "View leads")!.onclick!();
   const q = calls.at(-1)!.searchParams;
   expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/pipeline");
-  expect(q.get("ageSubset")).toBe("stale");
-  expect(q.get("unit")).toBe(clicked.unitId || clicked.name);
+  expect(Object.fromEntries(q)).toMatchObject({
+    ageSubset: "stale",
+    unit: unitKey,
+    slm: "Synthetic SLM A",
+  });
   const button = document
     .getElementById("octa-dialog")!
     .querySelectorAll("button")
@@ -320,6 +389,7 @@ it("transports league stale scope and keeps its CSV identical", async () => {
   expect(exports.at(-1)).toMatchObject({
     kind: "pipeline",
     ageSubset: "stale",
+    slm: "Synthetic SLM A",
     unitKey: q.get("unit"),
     base: "op",
     from: "2026-11-01",

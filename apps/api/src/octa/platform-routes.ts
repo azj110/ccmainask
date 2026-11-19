@@ -409,6 +409,7 @@ export const actionData: {
     header: string[];
     columns?: string[];
     departments?: string[];
+    leadKeys?: string[];
   }>;
 } = {
   resolve: (input) => resolveSelection(input),
@@ -431,6 +432,7 @@ async function toMail(
   mail: Mail;
   attachment?: AttachmentAudit;
   departments?: string[];
+  leadKeys?: string[];
 }> {
   const data = m.selection
     ? await actionData.resolve({
@@ -484,6 +486,7 @@ async function toMail(
             patientDetail: true as const,
           },
           ...(data.departments ? { departments: data.departments } : {}),
+          ...(data.leadKeys ? { leadKeys: data.leadKeys } : {}),
         }
       : {}),
   };
@@ -1642,6 +1645,20 @@ export function mountOctaPlatform(
         page: input.page,
         ...(prepared.departments ? { departments: prepared.departments } : {}),
         ...(prepared.attachment ? { count: prepared.attachment.rowCount } : {}),
+        // For the nudge's check that a lead is still open: filters and one-way keys, no identifiers.
+        ...(input.selection && prepared.leadKeys?.length
+          ? {
+              selection: {
+                kind: input.selection.kind,
+                filters: Object.fromEntries(
+                  Object.entries(input.selection.filters).filter(
+                    ([k]) => k !== "uhids" && k !== "exceptUhids",
+                  ),
+                ),
+              },
+              leadKeys: prepared.leadKeys,
+            }
+          : {}),
         createdAt: deps.now().toISOString(),
         deliveryStatus: "pending",
       };

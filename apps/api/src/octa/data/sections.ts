@@ -18,7 +18,7 @@ import {
   payorIs,
 } from "./cohort.js";
 import { serviceCoverage } from "./saved-inputs.js";
-import { withLeadSource } from "./lead-source.js";
+import { LIST_LEADS, LIVE_LEADS, withLeadSource } from "./lead-source.js";
 import type { AggregateSource, DataFilter } from "./engine.js";
 
 /**
@@ -242,7 +242,12 @@ function leadSourceSql(filter: DataFilter) {
     t = bind(filter.to);
   return {
     values,
-    sql: `${ctes} SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.source),''),'Not marked') source,COUNT(*) advised FROM leads l ${LEAD_JOIN} WHERE l.admission=1 AND l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`,
+    // The lead's source is on the live view and the lists' table, not on the summary table section
+    // reads are swapped to, so this one statement reads the lists' table (rebuilt five times a day).
+    sql: `${ctes} SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.source),''),'Not marked') source,COUNT(*) advised FROM leads l ${LEAD_JOIN} WHERE l.admission=1 AND l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3 ORDER BY 1,2,3`.replaceAll(
+      LIVE_LEADS,
+      LIST_LEADS,
+    ),
   };
 }
 

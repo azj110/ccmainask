@@ -59,7 +59,8 @@ const row = (
   reason: null,
   bucket: null,
 });
-// Source SLM names are deliberately misleading: routing must never read them.
+// Source SLM names are deliberately misleading: free text never routes. Only an SLM name an admin has
+// set on a staff SLM's login (the same match that scopes what that SLM sees) addresses a lead.
 const rows = [
   row("SYN-A1", "Synthetic SLM B"),
   row("SYN-A2", "Synthetic SLM B", "Other Dept"),
@@ -232,6 +233,42 @@ describe("POST /actions/compose", () => {
     expect(JSON.stringify(r.body)).not.toContain("Synthetic Patient");
     expect(events().map((e) => e.action)).toEqual(["email.compose"]);
     expect(JSON.stringify(events())).not.toContain("SYN-A1");
+  });
+
+  it("addresses a lead to the SLM on its record when that SLM is on staff, not by department", async () => {
+    // SLM B's login carries the name on SYN-A1 and SYN-A2; the department map would send them to A.
+    seed("slmb", {
+      ...staff("synthetic slm b", "slm", "b@synthetic.test"),
+      slmName: "Synthetic SLM B",
+    });
+    const r = await compose({ action: "workNow", selection: stale }).expect(
+      200,
+    );
+    expect(
+      r.body.messages.map((m: { recipient: { email: string }; rowCount: number }) => [
+        m.recipient.email,
+        m.rowCount,
+      ]),
+    ).toEqual([["b@synthetic.test", 3]]);
+    // SYN-B1's SLM A has no slmName on staff: its department (B Dept) maps to B too.
+    expect(r.body.messages[0].send.selection.filters.ownItems).toBe(true);
+    expect(JSON.stringify(r.body)).not.toContain("SYN-A1");
+  });
+
+  it("Work now drafts only the ticked SLMs' own leads", async () => {
+    seed("slmb", {
+      ...staff("synthetic slm b", "slm", "b@synthetic.test"),
+      slmName: "Synthetic SLM B",
+    });
+    const r = await compose({
+      action: "workNow",
+      selection: stale,
+      slms: ["Synthetic SLM A"],
+    }).expect(200);
+    // Only SYN-B1 is SLM A's; it routes by its department to B, with one record.
+    expect(
+      r.body.messages.map((m: { rowCount: number }) => m.rowCount),
+    ).toEqual([1]);
   });
 
   it("names every unmapped department and blocks the whole draft", async () => {
