@@ -732,6 +732,37 @@ describe("load order and degraded boot (items 8, 9)", () => {
     ).toBeGreaterThanOrEqual(2);
     expect(ui.page.children[0]!.textContent).toBe("");
   });
+  it("retries a section once when a statement ran out of time, and keeps the fuller answer", async () => {
+    let reads = 0;
+    const ui = await boot({
+      ...leader,
+      fetch: (path) => {
+        if (!path.includes("/section/")) return undefined;
+        reads++;
+        return reads === 1
+          ? {
+              body: {
+                status: "partial",
+                patch: {},
+                available: [],
+                unavailable: { complianceDepartments: "Not available" },
+              },
+            }
+          : undefined;
+      },
+    });
+    (ui.context.go as (v: string) => void)("compliance");
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({
+        depts: [["Synthetic", 1, 1]],
+      }),
+    );
+    expect(
+      ui.calls.filter((c) => c.includes("/section/compliance?")),
+    ).toHaveLength(2);
+    // The second answer was complete, so no Retry is left on the page.
+    expect(ui.page.children[0]!.children).toHaveLength(0);
+  });
   it("does not offer Retry for a table nobody can load yet", async () => {
     const ui = await boot({
       ...leader,

@@ -451,19 +451,52 @@
           ? selected.casemix
           : "All",
       });
-      result = await requestOnceMore(api + "/section/" + view + "?" + q);
+      const url = api + "/section/" + view + "?" + q;
+      result = await requestOnceMore(url);
       validate({ ...p, sectionCheck: result });
+      // On a range nobody has read yet, the busy cluster can run a section's later statements out
+      // of the request's time, and those tables come back Not available. The statements that
+      // finished are cached, so one quiet retry a few seconds later usually completes the rest.
+      const failedParts = (r) =>
+        Object.values(r.unavailable || {}).filter((v) => v === "Not available")
+          .length;
+      if (failedParts(result)) {
+        const wait =
+          typeof window.OCTA_RETRY_MS === "number"
+            ? window.OCTA_RETRY_MS
+            : 3000;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        if (id === generation) {
+          try {
+            const again = await request(url);
+            validate({ ...p, sectionCheck: again });
+            if (failedParts(again) < failedParts(result)) result = again;
+          } catch (e) {
+            if (e.status === 401) {
+              loaded.delete(view);
+              return;
+            }
+          }
+        }
+      }
     } catch (e) {
-      if (e.status === 401) return;
+      // Not applied, so not loaded: the page asks again once the session is back.
+      if (e.status === 401) {
+        loaded.delete(view);
+        return;
+      }
       result = {
         patch: {},
         available: [],
         unavailable: { ["section:" + view]: "Not available" },
       };
     }
-    // The fuller payload may have replaced p while this read was in flight; it
-    // shares this table map, so apply to whichever payload is current.
-    if (id !== generation || sections.get(payload) !== loaded) return;
+    // A newer load replaced p while this read was in flight: drop the answer, and the
+    // in-flight mark with it, so a later render of this payload asks again.
+    if (id !== generation || sections.get(payload) !== loaded) {
+      if (loaded.get(view) === null) loaded.delete(view);
+      return;
+    }
     loaded.set(view, result);
     applySection(payload, result);
     if (result.figures?.stale)
