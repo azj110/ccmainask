@@ -315,8 +315,8 @@ describe("pages are no longer blocked (item 4)", () => {
       pipe: 110,
     });
     expect(p.db.slm.cards.wonPct).toBeCloseTo((81 / 110) * 100, 6);
-    // A snapshot over a dated cohort would mix windows.
-    expect(p.db.slm.cards.pipePct).toBeNull();
+    // Owner decision 2026-11-07: open leads as on today over the window's advised, as v21.
+    expect(p.db.slm.cards.pipePct).toBeCloseTo((110 / 110) * 100, 6);
     // Call coverage has no validated source: stated, not zero.
     expect(p.meta.unavailable).toHaveProperty("slmCallCoverage");
     expect(p.db.slm.callCoverage.done.every((v) => v === null)).toBe(true);

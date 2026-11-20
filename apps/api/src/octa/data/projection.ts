@@ -88,6 +88,8 @@ const PAGE_NUMBERS: Record<string, string[]> = {
       "lost",
       "lostPct",
       "pipe",
+      // Owner decision 2026-11-07: open leads as on today over the window's advised.
+      "pipePct",
       "pipeVal",
       "slmRatio",
     ].map((k) => `db.slm.cards.${k}`),
