@@ -2935,6 +2935,20 @@
           element("option", p.displayName, staffPick, { value: p.email }),
         );
     })().catch(() => {});
+    // The schedule's hour, weekday and recipients show only once a schedule is chosen;
+    // the weekday only for a weekly one.
+    const hideField = (input, hidden) => {
+      (input.parentElement || input).hidden = hidden;
+    };
+    const syncSchedule = () => {
+      const on = cadence.value !== "None";
+      hideField(hour, !on);
+      hideField(weekday, cadence.value !== "weekly");
+      hideField(recipients, !on);
+      staffPick.hidden = !on;
+    };
+    cadence.onchange = syncSchedule;
+    syncSchedule();
     const save = element("button", "Save current report configuration", f, {
         type: "submit",
       }),
@@ -2989,7 +3003,30 @@
             }
           },
         });
+        element("button", "Delete", row, {
+          type: "button",
+          onclick: async () => {
+            if (
+              !window.confirm('Delete the saved report "' + report.name + '"?')
+            )
+              return;
+            try {
+              await request(api + "/reports/" + encodeURIComponent(report.id), {
+                method: "DELETE",
+              });
+              await refresh();
+              message.textContent = 'Deleted "' + report.name + '" ✓';
+            } catch (e) {
+              message.textContent =
+                e.status === 403
+                  ? "Only the person who saved this report, or an admin, can delete it."
+                  : e.message;
+            }
+          },
+        });
       });
+      if (!r.reports.length)
+        element("p", "No saved reports yet.", list).className = "note";
       return r;
     };
     f.onsubmit = async (e) => {
@@ -3027,7 +3064,14 @@
         const check = await refresh();
         if (!check.reports.some((r) => r.id === result.report?.id))
           throw new Error("Saved report could not be verified");
-        message.textContent = "Saved and verified";
+        message.textContent =
+          'Saved "' + name.value.trim() + '" ✓ It is listed above.';
+        // Ready for the next one: the form starts empty again.
+        name.value = "";
+        shared.checked = false;
+        cadence.value = "None";
+        recipients.value = me.email || "";
+        syncSchedule();
       } catch (e) {
         message.textContent = e.message;
       } finally {

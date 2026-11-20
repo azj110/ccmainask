@@ -528,7 +528,10 @@ it("#8 saves a schedule with the dataset the server needs, month to date", async
   const filters = (save.body.definition as { filters: object }).filters;
   expect(filters).not.toHaveProperty("from");
   expect(filters).not.toHaveProperty("unit");
-  expect(ui.texts()).toContain("Saved and verified");
+  // Verified against the list, named, and the form is empty for the next one.
+  expect(ui.texts()).toContain('Saved "Weekly" ✓');
+  expect(inputs[0]!.value).toBe("");
+  expect(selects[1]!.value).toBe("None");
 });
 it("#12 sends the builder's columns with a custom download", async () => {
   const ui = harness();

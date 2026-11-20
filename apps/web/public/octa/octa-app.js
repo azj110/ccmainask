@@ -7249,8 +7249,14 @@ function toggleCustomCol(i, on) {
   populateCustomMetric();
 }
 function customNumericCols() {
+  // Chartable columns hold numbers; the month "Adv-Adm" cells are text ("27-17").
   return [...CUSTOM_COLS]
-    .filter((i) => i >= 2 && i <= 26)
+    .filter(
+      (i) =>
+        i >= 2 &&
+        i <= 26 &&
+        MOM_DATA.some((r) => typeof r[i] === "number" && Number.isFinite(r[i])),
+    )
     .sort((a, b) => a - b);
 }
 function customVisibleIdx() {
@@ -8081,10 +8087,10 @@ function addUserForm() {
   return (
     '<div class="tbl-wrap"><table><tbody>' +
     [
-      ["au-id", "User ID (lowercase, used to sign in)", "text"],
-      ["au-name", "Display name", "text"],
+      ["au-id", "User ID * (lowercase, used to sign in)", "text"],
+      ["au-name", "Display name *", "text"],
       ["au-mail", "Email", "email"],
-      ["au-pass", "Temporary password (12+ characters)", "password"],
+      ["au-pass", "Temporary password * (12+ characters)", "password"],
     ]
       .map(
         ([id, label, type]) =>
@@ -8094,18 +8100,25 @@ function addUserForm() {
           id +
           '" type="' +
           type +
-          '" autocomplete="off"></td></tr>',
+          '" autocomplete="' +
+          (type === "password" ? "new-password" : "off") +
+          '"></td></tr>',
       )
       .join("") +
-    '<tr><td>Role</td><td><select id="au-role">' +
+    '<tr><td>Role</td><td><select id="au-role" onchange="addUserRoleChanged()">' +
     OCTA_ROLES.map((r) => '<option value="' + r + '">' + r + "</option>").join(
       "",
     ) +
-    '</select></td></tr><tr><td>Cluster (Cluster Head)</td><td><select id="au-cluster"><option value="">None</option>' +
+    '</select></td></tr><tr id="au-row-cluster" style="display:none"><td>Cluster *</td><td><select id="au-cluster"><option value="">Choose a cluster</option>' +
     OCTA_CLUSTER_KEYS.map(
       ([key, label]) => '<option value="' + key + '">' + label + "</option>",
     ).join("") +
-    '</select></td></tr><tr><td>Doctor name (Doctor)</td><td><input id="au-doctor" type="text" autocomplete="off"></td></tr><tr><td>SLM name, as on leads (SLM)</td><td><input id="au-slm" type="text" autocomplete="off"></td></tr><tr><td>Unit</td><td><select id="au-unit">' +
+    '</select></td></tr><tr id="au-row-doctor" style="display:none"><td>Doctor name *</td><td><input id="au-doctor" type="text" autocomplete="off"></td></tr><tr id="au-row-slm" style="display:none"><td>SLM name, as on leads *</td><td><input id="au-slm" type="text" autocomplete="off"></td></tr><tr id="au-row-unit"' +
+    // The first role is Admin, which is not tied to a unit.
+    (["admin", "cxo", "cluster-head"].includes(OCTA_ROLES[0])
+      ? ' style="display:none"'
+      : "") +
+    '><td>Unit *</td><td><select id="au-unit">' +
     P.scope.units
       .map(
         (u) =>
@@ -8467,12 +8480,30 @@ function requireLoaded(key) {
   if (!SETTINGS_LOADED.has(key))
     throw new Error("Current settings not loaded; reload before saving");
 }
+/* A Settings save: the button waits while it runs, then the note says how it went, in colour.
+   The action may return its own confirmation. */
 async function reportSettingSave(id, action) {
+  const note = document.getElementById(id);
+  const active = document.activeElement;
+  const button =
+    active?.tagName === "BUTTON"
+      ? active
+      : note?.previousElementSibling?.tagName === "BUTTON"
+        ? note.previousElementSibling
+        : null;
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  note?.classList.remove("set-ok", "set-err");
+  settingNote(id, "Saving…");
   try {
-    await action();
-    settingNote(id, "Saved");
+    const done = await action();
+    settingNote(id, typeof done === "string" ? done : "Saved ✓");
+    note?.classList.add("set-ok");
   } catch (e) {
     settingNote(id, e.message);
+    note?.classList.add("set-err");
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 function saveArpdFromForm() {
@@ -8509,6 +8540,7 @@ async function submitAddUser(input) {
     );
   if (!input.password || input.password.length < 12)
     throw new Error("Password needs at least 12 characters");
+  if (!input.displayName) throw new Error("Display name is required");
   if (input.role === "cluster-head" && !input.clusterKey)
     throw new Error("A Cluster Head needs a cluster");
   if (input.role === "doctor" && !input.doctorName)
@@ -8556,9 +8588,43 @@ function addUserFromForm() {
         (el) => el.value,
       ),
     });
-    document.getElementById("au-pass").value = "";
+    const added = value("au-id");
+    resetAddUserForm();
     await window.OCTA.staffDirectory?.();
+    return (
+      "User " + added + " added ✓ They sign in with the temporary password."
+    );
   });
+}
+/* After a user is added the form starts empty again, ready for the next one. */
+function resetAddUserForm() {
+  ["au-id", "au-name", "au-mail", "au-pass", "au-doctor", "au-slm"].forEach(
+    (id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    },
+  );
+  ["au-role", "au-cluster", "au-unit"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.selectedIndex = 0;
+  });
+  document
+    .querySelectorAll("#au-pages input")
+    .forEach((el) => (el.checked = false));
+  addUserRoleChanged();
+}
+/* Only the fields the chosen role uses are shown: a cluster for a Cluster Head, the doctor's
+   name for a Doctor, the SLM name for an SLM, and a unit for every role tied to one. */
+function addUserRoleChanged() {
+  const role = document.getElementById("au-role")?.value || "";
+  const show = (id, on) => {
+    const row = document.getElementById(id);
+    if (row) row.style.display = on ? "" : "none";
+  };
+  show("au-row-cluster", role === "cluster-head");
+  show("au-row-doctor", role === "doctor");
+  show("au-row-slm", role === "slm");
+  show("au-row-unit", !["admin", "cxo", "cluster-head"].includes(role));
 }
 async function loadChangeLog() {
   const host = document.getElementById("change-log");

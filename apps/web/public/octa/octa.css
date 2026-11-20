@@ -6333,3 +6333,12 @@ thead th {
   max-width: 150px;
   vertical-align: bottom;
 }
+/* A Settings save says how it went at a glance. */
+.set-ok {
+  color: var(--green);
+  font-weight: 600;
+}
+.set-err {
+  color: var(--red);
+  font-weight: 600;
+}
