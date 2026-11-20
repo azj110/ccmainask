@@ -151,8 +151,9 @@ export const leadPayorName = (prefix = "") =>
 export const leadEstimateGiven = (prefix = "") =>
   `CASE WHEN ${prefix}estimate IS NOT NULL THEN 'Yes' ELSE 'No' END`;
 /** A challenge as the pipeline tables label it. */
+/** The lead's challenge. The source writes both "Not Marked" (its default) and "Not marked": one tag. */
 export const leadChallenge = (prefix = "") =>
-  `COALESCE(NULLIF(TRIM(${prefix}challenge),''),'(blank)')`;
+  `CASE WHEN LOWER(TRIM(${prefix}challenge))='not marked' THEN 'Not marked' ELSE COALESCE(NULLIF(TRIM(${prefix}challenge),''),'(blank)') END`;
 /** The card's ARPD price per lead (engine price_doc and ar). One row per key, so a join never fans out. */
 export const LEAD_PRICE_DOC_SELECT =
   "SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)";

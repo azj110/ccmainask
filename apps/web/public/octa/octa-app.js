@@ -93,14 +93,29 @@ const octaPpText = (d) =>
   d == null || !Number.isFinite(Number(d))
     ? "Not available"
     : pct2(Number(d)) + "%";
+/* A call-coverage month: a count with its share; a month with no open leads to call says so. */
+const covCell = (v, share) =>
+  v === 0 && (share == null || !Number.isFinite(Number(share)))
+    ? '<td title="No open advised leads to call this month">—</td>'
+    : `<td>${fmtIN(v)} (${octaPctText(share)})</td>`;
+/* A lead age or average age: days at 1 dp. */
+const octaDays = (n, suffix = "") =>
+  n == null || !Number.isFinite(Number(n))
+    ? "Not available"
+    : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 1 }) + suffix;
+const fmtUnit = (suffix) => suffix.replace(/<[^>]*>/g, "").trim();
 const fmtIN = (n, suffix = "", prefix = "") =>
   n == null || (typeof n === "number" && !Number.isFinite(n))
     ? "Not available"
     : prefix +
-      // KPI sheet: percentages and ₹ lakhs (" L") at 2 dp.
-      (typeof n === "number" && (suffix.includes("%") || suffix.trim() === "L")
+      // KPI sheet: percentages and ₹ lakhs (" L") at 2 dp, also when the unit is set in <small>.
+      // Any other figure keeps at most 2 dp, so an average never shows a run of decimals.
+      (typeof n === "number" &&
+      (fmtUnit(suffix).includes("%") || fmtUnit(suffix) === "L")
         ? pct2(n)
-        : n.toLocaleString("en-IN")) +
+        : typeof n === "number"
+          ? n.toLocaleString("en-IN", { maximumFractionDigits: 2 })
+          : n.toLocaleString("en-IN")) +
       suffix;
 const ratioPct = (a, b) =>
   a == null || b == null || !b ? null : (a / b) * 100;
@@ -527,7 +542,6 @@ const UNAVAILABLE_SECTIONS = {
   focus: ["Top specialties to focus on", ["command"]],
   diag: ["Metric diagnostics", ["command"]],
   deptEcon: ["Capacity gap", ["command"]],
-  metricInsights: ["Metric insights", ["command"]],
   reportsMom: ["Month-on-month report", ["reports"]],
   reportsFlash: ["Flash report", ["reports"]],
 };
@@ -820,9 +834,41 @@ function makeChart(id, cfg) {
   }
 }
 if (typeof Chart !== "undefined") {
-  Chart.defaults.font.family = "'IBM Plex Sans',sans-serif";
+  // CarePro's type, as the rest of the page.
+  Chart.defaults.font.family = "'Outfit','Segoe UI',Arial,sans-serif";
   Chart.defaults.font.size = 11;
   Chart.defaults.color = "#354869";
+  // Hover values: whole numbers in Indian grouping, anything else at 2 dp. A chart with its
+  // own label callback keeps it.
+  const tooltipDefaults = Chart.defaults.plugins?.tooltip?.callbacks;
+  if (tooltipDefaults)
+    tooltipDefaults.label = (ctx) => {
+      const p = ctx.parsed;
+      const v =
+        typeof p === "number"
+          ? p
+          : p && (ctx.chart.options.indexAxis === "y" ? p.x : p.y);
+      // A percentage axis (its ticks end in "%") gives its hover value the sign too.
+      const axis =
+        ctx.chart.scales[ctx.chart.options.indexAxis === "y" ? "x" : "y"];
+      const percent = (() => {
+        try {
+          const tick = axis?.options?.ticks?.callback;
+          return !!tick && /%$/.test(String(tick.call(axis, 1, 0, [])));
+        } catch {
+          return false;
+        }
+      })();
+      const text =
+        typeof v === "number" && Number.isFinite(v)
+          ? percent
+            ? pct2(v) + "%"
+            : Number.isInteger(v)
+              ? v.toLocaleString("en-IN")
+              : pct2(v)
+          : ctx.formattedValue;
+      return (ctx.dataset.label ? ctx.dataset.label + ": " : "") + text;
+    };
 }
 
 /* Reference-only: exact stored units, not approved targets, eligibility or query windows. */
@@ -1842,7 +1888,9 @@ function buildInsightCharts() {
       indexAxis: "y",
       plugins: {
         legend: { display: false },
-        tooltip: { callbacks: { label: (c) => c.raw + "% advised" } },
+        tooltip: {
+          callbacks: { label: (c) => octaPctText(c.raw) + " advised" },
+        },
       },
       scales: {
         x: { ticks: { font: { size: 9 }, callback: (v) => v + "%" } },
@@ -4414,8 +4462,8 @@ function renderPipeline() {
   <div class="grid g-kpi" style="margin-top:16px">
     ${olderOpenCard(p.olderOpen)}
     <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Source-open advised leads aged 0–89 days. Snapshot as of today. On day 91 a lead counts as Lost, reason Aged out.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
-    <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub">${p.valueNote && !p.filtered ? octaText(p.valueNote) + " · " : ""} view UHID detail →</div></div>
-    <div class="ucard amber"><div class="u-lbl">Average Lead Age</div><div class="u-val">${fmtIN(p.avgAge, "<small> days</small>")}</div><div class="u-sub">volume-weighted</div></div>
+    <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value${p.valueNote && !p.filtered ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '" onclick="event.stopPropagation()">i</span>' : ""}</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub">${p.valueNote && !p.filtered ? "Priced leads only · " : ""}view UHID detail →</div></div>
+    <div class="ucard amber"><div class="u-lbl">Average Lead Age</div><div class="u-val">${octaDays(p.avgAge, "<small> days</small>")}</div><div class="u-sub">volume-weighted</div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Stale leads (≥14 days)',title:'Stale leads — UHID detail',sub:'Lead age 14 days or more',ageSubset:'stale',total:${Number.isFinite(p.stale.count) ? p.stale.count : "null"}})"><div class="u-lbl">Stale share (≥14 d)</div><div class="u-val">${fmtIN(p.stale.pct, "<small>%</small>")}</div><div class="u-sub"><span>${fmtIN(p.stale.count)} leads</span> · view UHID detail →</div></div>
     <div class="ucard red clickable" onclick="openPipeDetail({label:'Estimate coverage',title:'Estimate coverage — UHID detail',sub:'Every open lead, with and without an estimate; see Estimate amount',total:${Number.isFinite(p.vol) ? p.vol : "null"}})"><div class="u-lbl">Estimate coverage</div><div class="u-val">${pct(p.estimate.yes, p.vol, "<small>%</small>")}</div><div class="u-sub">${fmtIN(p.estimate.yes)} of ${fmtIN(p.vol)} with estimates · view detail →</div></div>
     <div class="ucard amber clickable" onclick="openPipeDetail({label:'Not marked',title:'Not-marked leads — UHID detail',sub:'Challenge = Not marked',challenge:'${octaText(octaArg(notMarked ? notMarked[0] : "Not marked"))}',total:${Number.isFinite(notMarkedN) ? notMarkedN : "null"}})"><div class="u-lbl">Not marked <span class="info" tabindex="0" data-tip="Leads with recorded challenge = 'Not marked'.">i</span></div><div class="u-val">${fmtIN(notMarkedN)}</div><div class="u-sub">${notMarkedPct} · view UHID detail →</div></div>
@@ -4424,7 +4472,7 @@ function renderPipeline() {
   <div class="card" style="margin-top:14px;border-left:4px solid var(--red)">
     <div class="sec-title" style="margin:0 0 8px"><h2 style="color:var(--red)">Stale & valuable</h2><div class="rule"></div><button class="btn-primary" onclick="octaWorkNow()">⚡ Work now — send to SLMs</button></div>
     <div class="tbl-wrap" style="border:none;box-shadow:none"><table style="min-width:0"><thead><tr><th>SLM</th><th>Doctor</th><th>Department</th><th>Leads</th><th>Value ₹L</th><th>Avg Age</th></tr></thead><tbody>
-    ${p.staleHot.map((r) => `<tr><td>${r[0]}</td><td>${octaDoctorLink(r[1])}</td><td>${r[2]}</td><td>${fmtIN(r[3])}</td><td>${octaFixed(r[4], 2)}</td><td><span class="pill neutral">${fmtIN(r[5], " days")}</span></td></tr>`).join("")}
+    ${p.staleHot.map((r) => `<tr><td><span class="slm-name">${r[0]}</span></td><td>${octaDoctorLink(r[1])}</td><td class="wrap">${r[2]}</td><td>${fmtIN(r[3])}</td><td>${octaFixed(r[4], 2)}</td><td><span class="pill neutral">${octaDays(r[5], " days")}</span></td></tr>`).join("")}
     </tbody></table></div>
   </div>
 
@@ -4501,14 +4549,14 @@ function fillPipelineSlm() {
       .map((r) => {
         const age = r[7];
         const agePill = octaMarkup(
-          `<span class="pill neutral">${octaText(fmtIN(age, " d"))}</span>`,
+          `<span class="pill neutral">${octaText(octaDays(age, " d"))}</span>`,
         );
-        return `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${octaDoctorLink(r[2])}</td><td>${fmtIN(r[3])}</td><td>${fmtIN(r[4], "%")}</td><td>${r[5] == null && r[3] > 0 ? "No ARPD" : octaFixed(r[5], 2)}</td><td>${r[5] == null && r[3] > 0 ? "No ARPD" : r[6] == null ? "Not available" : octaFixed(r[6], 2) + "%"}</td><td>${agePill}</td></tr>`;
+        return `<tr><td><span class="slm-name">${r[0]}</span></td><td class="wrap">${r[1]}</td><td>${octaDoctorLink(r[2])}</td><td>${fmtIN(r[3])}</td><td>${fmtIN(r[4], "%")}</td><td>${r[5] == null && r[3] > 0 ? "No ARPD" : octaFixed(r[5], 2)}</td><td>${r[5] == null && r[3] > 0 ? "No ARPD" : r[6] == null ? "Not available" : octaFixed(r[6], 2) + "%"}</td><td>${agePill}</td></tr>`;
       })
       .join("") +
     (state.slm || p.filtered
       ? ""
-      : `<tr class="total-row"><td colspan="3">Total (all rows)</td><td>${fmtIN(p.slmTotal.vol)}</td><td>${pct(p.slmTotal.vol, p.slmTotal.vol, "%")}</td><td>${fmtIN(p.slmTotal.valLacs)}${p.valueNote ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '">i</span>' : ""}</td><td>${pct(p.slmTotal.valLacs, p.slmTotal.valLacs, "%")}</td><td>${fmtIN(p.slmTotal.avgAge, " d")}</td></tr>`);
+      : `<tr class="total-row"><td colspan="3">Total (all rows)</td><td>${fmtIN(p.slmTotal.vol)}</td><td>${pct(p.slmTotal.vol, p.slmTotal.vol, "%")}</td><td>${octaFixed(p.slmTotal.valLacs, 2)}${p.valueNote ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '">i</span>' : ""}</td><td>${pct(p.slmTotal.valLacs, p.slmTotal.valLacs, "%")}</td><td>${octaDays(p.slmTotal.avgAge, " d")}</td></tr>`);
 }
 
 /* ---------------- SLM CONVERSION ANALYSIS (mirrors source layout) ---------------- */
@@ -4621,8 +4669,8 @@ function renderSlm() {
     <div class="ocard">${icon(ic.won)}<div class="oc-l">Won</div><div class="oc-v">${fmtIN(k.won)}</div><div class="oc-p">(${octaPctText(k.wonPct)})</div></div>
     <div class="ocard">${icon(ic.lost)}<div class="oc-l">Lost</div><div class="oc-v">${fmtIN(k.lost)}</div><div class="oc-p">(${octaPctText(k.lostPct)})</div></div>
     <div class="ocard">${icon(ic.pipe)}<div class="oc-l">Pipeline · as on today</div><div class="oc-v">${fmtIN(k.pipe)}</div><div class="oc-p">(${octaPctText(k.pipePct)})</div></div>
-    <div class="ocard">${icon(ic.val)}<div class="oc-l">Pipeline Value · as on today</div><div class="oc-v">${fmtIN(k.pipeVal)}</div><div class="oc-p">₹ lacs</div></div>
-    <div class="ocard">${icon(ic.pipe)}<div class="oc-l">SLM to Pipeline Ratio · as on today</div><div class="oc-v">${fmtIN(k.slmRatio)}</div><div class="oc-p">open leads per SLM</div></div>
+    <div class="ocard">${icon(ic.val)}<div class="oc-l">Pipeline Value · as on today</div><div class="oc-v">${octaFixed(k.pipeVal, 2)}</div><div class="oc-p">₹ lacs</div></div>
+    <div class="ocard">${icon(ic.pipe)}<div class="oc-l">SLM to Pipeline Ratio · as on today</div><div class="oc-v">${octaDays(k.slmRatio)}</div><div class="oc-p">open leads per SLM</div></div>
     <div class="ocard">${icon(ic.inc)}<div class="oc-l">SLM Incentive <span class="info" tabindex="0" data-tip="Binds to the SLM payout model once incentive rules are configured in CarePro.">i</span></div><div class="oc-v">--</div><div class="oc-p">&nbsp;</div></div>
   </div>
 
@@ -4644,18 +4692,12 @@ function renderSlm() {
     <tr><td>Follow-up Completed <span class="info" tabindex="0" data-tip="Advised leads where the SLM completed at least one follow-up call.">i</span></td>${rev(
       s.callCoverage.done,
     )
-      .map(
-        (v, i) =>
-          `<td>${fmtIN(v)} (${octaPctText(rev(s.callCoverage.donePct)[i])})</td>`,
-      )
+      .map((v, i) => covCell(v, rev(s.callCoverage.donePct)[i]))
       .join("")}</tr>
     <tr><td>Leads on Which Call not Attempted <span class="info" tabindex="0" data-tip="Advised leads with zero call attempts.">i</span></td>${rev(
       s.callCoverage.notAttempted,
     )
-      .map(
-        (v, i) =>
-          `<td>${fmtIN(v)} (${octaPctText(rev(s.callCoverage.naPct)[i])})</td>`,
-      )
+      .map((v, i) => covCell(v, rev(s.callCoverage.naPct)[i]))
       .join("")}</tr>
     <tr><td>Follow-up Attempted but not Completed <span class="info" tabindex="0" data-tip="Calls attempted but the conversation did not complete (DNP, disconnects).">i</span></td>${rev(
       s.callCoverage.attemptedNC,
@@ -4664,7 +4706,7 @@ function renderSlm() {
         v == null
           ? "<td>Not available</td>"
           : s.callCoverage.ancPct
-            ? `<td>${fmtIN(v)} (${octaPctText(rev(s.callCoverage.ancPct)[i])})</td>`
+            ? covCell(v, rev(s.callCoverage.ancPct)[i])
             : `<td>${v}</td>`,
       )
       .join("")}</tr>
@@ -4718,17 +4760,17 @@ function slmDrillRows(s, name) {
       "</td><td>" +
       fmtIN(sum(5)) +
       "</td><td>" +
-      octaPctText(round1(pctOf(sum(5), sum(4)))) +
+      octaPctText(pctOf(sum(5), sum(4))) +
       "</td><td>" +
       fmtIN(sum(6)) +
       "</td><td>" +
-      octaPctText(round1(pctOf(sum(6), sum(4)))) +
+      octaPctText(pctOf(sum(6), sum(4))) +
       "</td><td>" +
       fmtIN(sum(7)) +
       "</td><td>Not available</td><td>" +
       fmtIN(sum(8)) +
       "</td><td>Not available</td><td>" +
-      octaPctText(round1(pctOf(sum(5), sum(4)))) +
+      octaPctText(pctOf(sum(5), sum(4))) +
       "</td>"
     );
   };
@@ -5821,7 +5863,10 @@ function sparkline(series, opts) {
   const hov = pts
     .map(function (p, i) {
       const lab = labels[i] != null ? labels[i] + " · " : "";
-      const val = Math.round(series[i] * 10) / 10;
+      // As the card prints it: percentages at 2 dp, counts in Indian grouping.
+      const val = sfx.includes("%")
+        ? pct2(series[i])
+        : series[i].toLocaleString("en-IN", { maximumFractionDigits: 2 });
       return (
         '<g class="k-hp"><title>' +
         lab +
@@ -5870,7 +5915,7 @@ function sparkline(series, opts) {
             '" style="left:' +
             lx +
             '%">' +
-            octaFixed(series[i], dec) +
+            (sfxL.includes("%") ? pct2(series[i]) : octaFixed(series[i], dec)) +
             sfxL +
             "</span>"
           );
@@ -6117,14 +6162,14 @@ function kpiCard(cfg) {
       '<div class="k-line"><span class="k-k">' +
       (cfg.targetLabel || "Target") +
       '</span><span class="k-v">' +
-      cfg.target +
+      (u === "%" ? pct2(Number(cfg.target)) : cfg.target) +
       u +
       "</span></div>";
   else if (cfg.illustrative != null)
     // D-31: shown for discussion until an Admin saves it; never drives colour. Worded as v21.
     foot +=
       '<div class="k-line"><span class="k-k">Benchmark</span><span class="k-v">' +
-      cfg.illustrative +
+      (u === "%" ? pct2(Number(cfg.illustrative)) : cfg.illustrative) +
       u +
       "</span></div>";
   if (cfg.bestName != null)
@@ -7234,7 +7279,7 @@ function populateCustomMetric() {
 }
 function pctScaleForChart(v, col) {
   const pctCols = new Set([14, 16, 19, 21, 24]);
-  return pctCols.has(col) ? +octaFixed(v * 100, 1) : v;
+  return pctCols.has(col) ? +octaFixed(v * 100, 2) : v;
 }
 function generateCustomReport() {
   const idx = customVisibleIdx();
@@ -7295,6 +7340,35 @@ function generateCustomReport() {
             data.push(pctScaleForChart(r[metric], metric));
           }
         });
+        // The Reports grid sends doctor rows only: a department is the sum of its doctors,
+        // and a rate is worked out again from those sums (part ÷ whole), not averaged.
+        if (!labels.length) {
+          const RATE_PARTS = { 14: [13, 12], 16: [15, 13], 19: [18, 12] };
+          const byDept = new Map();
+          MOM_DATA.forEach((r) => {
+            if (!r[0] || r[0] === "Total" || r[1] === "Total") return;
+            const t = byDept.get(r[0]) || {};
+            [12, 13, 15, 18, 20, 23].forEach((i) => {
+              if (typeof r[i] === "number") t[i] = (t[i] || 0) + r[i];
+            });
+            byDept.set(r[0], t);
+          });
+          [...byDept.entries()]
+            .map(([dept, t]) => {
+              const parts = RATE_PARTS[metric];
+              const v = parts
+                ? t[parts[1]]
+                  ? t[parts[0]] / t[parts[1]]
+                  : null
+                : (t[metric] ?? null);
+              return [dept, v];
+            })
+            .filter(([, v]) => v != null)
+            .forEach(([dept, v]) => {
+              labels.push(dept);
+              data.push(pctScaleForChart(v, metric));
+            });
+        }
       } else {
         const docs = MOM_DATA.filter(
           (r) =>
@@ -7399,9 +7473,9 @@ function momFmt(v, col) {
     return octaFixed(v * 100, 2) + "%";
   if (col === 26 && typeof v === "number")
     return "₹" + v.toLocaleString("en-IN"); // Revenue
-  if (col === 22 && typeof v === "number") return "₹" + v + "L"; // Pipeline Value (Lacs)
+  if (col === 22 && typeof v === "number") return "₹" + pct2(v) + " L"; // Pipeline Value (Lacs)
   if (typeof v === "number" && !Number.isInteger(v))
-    return v >= 1 ? v.toLocaleString("en-IN") : v;
+    return v.toLocaleString("en-IN", { maximumFractionDigits: 2 });
   if (typeof v === "number") return v.toLocaleString("en-IN");
   return octaText(v);
 }
@@ -8653,6 +8727,14 @@ function settingsLayout(v) {
       b.textContent = c.dataset.title;
       b.dataset.target = c.id;
       b.addEventListener("click", () => {
+        // The tab clicked stays lit while the page scrolls: a short section near the end
+        // cannot reach the top, so scroll position alone would light a neighbour.
+        nav.dataset.pinned = c.id;
+        clearTimeout(nav._unpin);
+        nav._unpin = setTimeout(() => delete nav.dataset.pinned, 1500);
+        nav
+          .querySelectorAll("button")
+          .forEach((x) => x.classList.toggle("on", x === b));
         c.scrollIntoView({ behavior: "smooth", block: "start" });
         c.classList.add("set-flash");
         setTimeout(() => c.classList.remove("set-flash"), 1200);
@@ -8678,6 +8760,7 @@ function settingsLayout(v) {
     const io = new IntersectionObserver(
       (entries) => {
         entries.forEach((e) => seen.set(e.target.id, e.isIntersecting));
+        if (nav.dataset.pinned) return;
         const first = cards.find((c) => seen.get(c.id));
         if (first) mark(first.id);
       },
@@ -9806,7 +9889,7 @@ function advTopList(rows, accent, unitLbl, clickable, emptyReason) {
 function advBicText(value, unit) {
   return value == null || unit === "—"
     ? "Not available"
-    : octaPercent(value, 1) + " · " + octaText(unit);
+    : octaPctText(value) + " · " + octaText(unit);
 }
 let advDeptExpanded = {};
 let advDoctorExpanded = {};
@@ -9855,12 +9938,24 @@ function fillAdvDeptTable(id) {
           ) / adv
         : null;
     const bestValues = docs.map((r) => r[6]).filter(Number.isFinite);
-    const best = bestValues.length ? Math.max(...bestValues) : null;
+    // A service's rows carry no BIC column: the best doctor is worked out by the stated rule,
+    // the highest advised share of their own captured among doctors with 20 or more captured.
+    const eligible = docs.filter((r) => (r[2] ?? 0) >= 20 && r[3] != null);
+    const top = eligible.length
+      ? eligible.reduce((a, r) => (r[3] / r[2] > a[3] / a[2] ? r : a))
+      : null;
+    const best = bestValues.length
+      ? Math.max(...bestValues)
+      : top
+        ? (top[3] / top[2]) * 100
+        : null;
     const showPct = (n, d = 2) =>
       n == null ? "Not available" : octaFixed(n, d) + "%";
     // Column 8: the department's best doctor, from the page read; otherwise a best unit if one is sent.
     const bestUnit =
-      docs.find((r) => r[6] === best && r[8])?.[8] ||
+      (bestValues.length
+        ? docs.find((r) => r[6] === best && typeof r[8] === "string")?.[8]
+        : top?.[1]) ||
       ADV_DEPT_BEST_UNIT[dept] ||
       "—";
     const open = !!advDeptExpanded[dept];
@@ -9889,7 +9984,7 @@ function fillAdvDeptTable(id) {
       showPct(advPct) +
       "</td>" +
       "<td>" +
-      showPct(admPct, 0) +
+      showPct(admPct) +
       "</td>" +
       '<td><span class="adv-bic">' +
       advBicText(best, bestUnit) +
@@ -9971,7 +10066,7 @@ function renderAdvisedDetail(id) {
   const d = ADVISED_DETAIL[id];
   const b = d.breakup;
   const accent = ADV_ACCENT[id];
-  const shown = (v) => (v == null ? "Not available" : v + "%");
+  const shown = (v) => octaPctText(v);
   // A service's trend is its KPI series; the opip detail carries its own.
   const trendSeries = d.trend ?? s.series ?? [];
   const trendLabels = d.trendLabels ?? P.meta.monthLabels;
@@ -10930,8 +11025,8 @@ function complianceVisual(d) {
       ": +" +
       octaPpText(r.pts) +
       " at " +
-      bm +
-      "% capture</title></rect>";
+      octaPctText(bm) +
+      " capture</title></rect>";
     if (w > 26)
       seg +=
         '<text x="' +
@@ -10975,7 +11070,7 @@ function complianceVisual(d) {
   const c1 =
     '<svg viewBox="0 0 ' +
     W +
-    ' 92" xmlns="http://www.w3.org/2000/svg" font-family="Aptos, Segoe UI, Arial, sans-serif">' +
+    ' 92" xmlns="http://www.w3.org/2000/svg" font-family="Outfit, Segoe UI, Arial, sans-serif">' +
     '<rect x="' +
     x(0) +
     '" y="' +
@@ -11109,8 +11204,8 @@ function complianceVisual(d) {
       " of " +
       fmtIN(r.billed) +
       " (" +
-      r.cap +
-      "%)</title></rect>" +
+      octaPctText(r.cap) +
+      ")</title></rect>" +
       '<rect x="' +
       px(r.cap) +
       '" y="' +
@@ -11122,8 +11217,8 @@ function complianceVisual(d) {
       '" fill="url(#cvzHatch)"><title>' +
       fmtIN(r.add) +
       " capturable prescriptions to reach " +
-      bm +
-      "%</title></rect>" +
+      octaPctText(bm) +
+      "</title></rect>" +
       '<text x="' +
       (px(r.cap) - 5) +
       '" y="' +
@@ -11161,7 +11256,7 @@ function complianceVisual(d) {
     W +
     " " +
     H2 +
-    '" xmlns="http://www.w3.org/2000/svg" font-family="Aptos, Segoe UI, Arial, sans-serif">' +
+    '" xmlns="http://www.w3.org/2000/svg" font-family="Outfit, Segoe UI, Arial, sans-serif">' +
     '<defs><pattern id="cvzHatch" width="5" height="5" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">' +
     '<rect width="5" height="5" fill="#f6f7f9"/><line x1="0" y1="0" x2="0" y2="5" stroke="#D8DCE4" stroke-width="2"/></pattern></defs>' +
     '<text x="' +
@@ -11179,8 +11274,10 @@ function complianceVisual(d) {
   return (
     '<div class="cvz">' +
     '<div class="cvz-cap">' +
-    octaPpText(gap) +
-    " to benchmark<span>\u00b7 " +
+    (gap > 0
+      ? octaPpText(gap) + " to benchmark"
+      : octaPpText(-gap) + " above benchmark") +
+    "<span>\u00b7 " +
     fmtIN(d.billedTotal - d.capturedTotal) +
     " of " +
     fmtIN(d.billedTotal) +
@@ -11212,8 +11309,8 @@ function drillComplianceDept(dept) {
 
 /* The panel opens with the answer, then the causes that back it. */
 function diagPanel(key) {
-  if (!DIAG_DATA[key])
-    return '<div class="note">Diagnosis: not available yet.</div>';
+  // Only Compliance has a server diagnosis so far; the others show nothing rather than a placeholder.
+  if (!DIAG_DATA[key]) return "";
   const d = DIAG_DATA[key];
   if (!d) return "";
   const f = diagFindings(key);
@@ -11419,12 +11516,7 @@ function cmdMomRows(sv) {
   const rows = series
     ? [[sv + " conversion", key ? series[key] || [] : []]]
     : P.cmdMom[sv] || [];
-  return rows.map((r) => [
-    r[0],
-    r[1],
-    (v) => (v == null ? "Not available" : v + "%"),
-    true,
-  ]);
+  return rows.map((r) => [r[0], r[1], (v) => octaPctText(v), true]);
 }
 function cmdMomBody() {
   const rev = (a) => a.slice().reverse();

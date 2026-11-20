@@ -6305,3 +6305,31 @@ dialog.octa-modal fieldset {
   gap: 6px;
   align-items: flex-start;
 }
+
+/* Page filters: a long doctor or department name no longer stretches its dropdown across the row. */
+.gf-sel {
+  max-width: 240px;
+  text-overflow: ellipsis;
+}
+/* Long names wrap inside their cell instead of pushing the figures off the table. */
+tbody td.wrap,
+tbody td:has(> .q-link) {
+  white-space: normal;
+  min-width: 110px;
+  max-width: 260px;
+}
+/* SLM names arrive lower case from the source; shown as names. */
+.slm-name {
+  text-transform: capitalize;
+}
+/* KPI card point values: legible at card size. */
+.k-vlbl {
+  font-size: 10px;
+}
+/* Long column headings wrap to two lines instead of widening the table past the screen. */
+thead th {
+  white-space: normal;
+  min-width: 64px;
+  max-width: 150px;
+  vertical-align: bottom;
+}

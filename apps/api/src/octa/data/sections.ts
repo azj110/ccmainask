@@ -17,6 +17,7 @@ import {
   HIS_DOCTOR,
   LEAD_LIFE_DAYS,
   LEAD_DOC_SELECT,
+  leadChallenge,
   LINAC_DEPARTMENT_SELECT,
   lostLead,
   MAPPED_DOCTORS,
@@ -498,7 +499,7 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COALESCE(NULLIF(TRIM(l.challenge),''),'(blank)') challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 AND ar.price IS NULL THEN 1 ELSE 0 END) page_unpriced,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,${leadChallenge("l.")} challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 AND ar.price IS NULL THEN 1 ELSE 0 END) page_unpriced,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
   };
 }
 
@@ -1351,7 +1352,7 @@ export function createSectionLoader(source: AggregateSource) {
         !maskOpdVolume
       ) {
         diag.compliance = complianceDiag(current, prior, targets.compliance);
-        available.push("diagCompliance");
+        available.push("diagCompliance", "diag");
       } else unavailable.diagCompliance = current && prior ? NO_TARGET : FAILED;
       const pipeline = gap ? {} : await caseMixPatch();
       // The capture-gap opportunity: the window's compliance by department, priced on 90 days of
@@ -1535,7 +1536,7 @@ export function createSectionLoader(source: AggregateSource) {
         );
         if (prior) {
           diag.compliance = complianceDiag(matrix, prior, targets.compliance);
-          available.push("diagCompliance");
+          available.push("diagCompliance", "diag");
         } else unavailable.diagCompliance = FAILED;
       } else unavailable.diagCompliance = matrix ? NO_TARGET : FAILED;
       return finish({ db: { compliance }, diag });

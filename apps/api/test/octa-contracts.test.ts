@@ -181,7 +181,10 @@ describe("challenge drill filter", () => {
       true,
     );
     const [sql, params] = source.mock.calls[0]!;
-    expect(sql).toContain("COALESCE(NULLIF(TRIM(c.challenge),''),'(blank)')=$");
+    // "Not Marked" and "Not marked" are one tag (cohort.ts leadChallenge).
+    expect(sql).toContain(
+      "CASE WHEN LOWER(TRIM(c.challenge))='not marked' THEN 'Not marked' ELSE COALESCE(NULLIF(TRIM(c.challenge),''),'(blank)') END=$",
+    );
     expect(sql).not.toContain("DROP TABLE");
     expect(params).toContain("x'; DROP TABLE care.doc; --");
   });

@@ -90,5 +90,5 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // counts as Lost (Aged out) on day 91 (D-53). No other rendered change.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("9a7f8bf2dbd4bfb9807adb7595d6a729265628640b5c29982366f2a82fc398f6");
+  ).toBe("34d3ec187c8e10b51ec700a4547062b530908b195afc83579305286625ee91f0");
 });

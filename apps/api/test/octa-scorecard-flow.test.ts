@@ -350,7 +350,7 @@ it("renders unequal doctor denominators and zero safely using admitted counts, n
   const { document, context } = render(payload);
   runInContext("renderAdvised();toggleAdvDept('Cardiology')", context);
   const html = document.getElementById("#tbl-adv-dept tbody").innerHTML;
-  expect(html).toContain("<td>25%</td>");
+  expect(html).toContain("<td>25.00%</td>");
   expect(html).toContain("Not available");
   expect(html).not.toContain("<img");
   expect(html).toContain("&lt;img");

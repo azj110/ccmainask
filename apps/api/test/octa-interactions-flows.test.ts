@@ -86,9 +86,10 @@ describe("U13 Top 5 Problem Doctors (owner decision 2026-11-06)", () => {
 
 describe("Illustrative targets (D-31)", () => {
   it.each([
-    ["compliance", "adv", "95%"],
-    ["advrate", "adv", "9%"],
-    ["opip", "adv", "80%"],
+    // KPI sheet: every percentage at 2 dp, the benchmark included.
+    ["compliance", "adv", "95.00%"],
+    ["advrate", "adv", "9.00%"],
+    ["opip", "adv", "80.00%"],
   ])("shows %s illustrative %s %s with a grey badge", (key, basis, text) => {
     const { run } = bootApp();
     const html = run(`BASIS='${basis}';
