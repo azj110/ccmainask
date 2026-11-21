@@ -724,3 +724,56 @@ it("routes the page actions to their composer actions", async () => {
     selection: { filters: { casemix: "Surgical" } },
   });
 });
+it("QA RJ-1/RJ-2: Edit keeps the report's own unit and filters, and a blank hour does not save", async () => {
+  const ui = harness();
+  const saved = {
+    id: "r1",
+    name: "Weekly CTI",
+    unitKey: "nampally",
+    shared: false,
+    definition: {
+      dataset: "mom",
+      filters: { payor: "CTI", casemix: "Surgical", base: "op" },
+    },
+    schedule: {
+      cadence: "weekly",
+      hour: 9,
+      weekday: 2,
+      recipients: ["uh@synthetic.test"],
+    },
+  };
+  ui.replies.set("/reports", {
+    body: { report: { id: "r1" }, reports: [saved] },
+  });
+  ui.replies.set("/recipients", { body: { recipients: [] } });
+  await (ui.octa as unknown as { reports: () => Promise<void> }).reports();
+  const nodes = ui.dialogNodes();
+  const edit = nodes.find(
+    (n) => n.tag === "button" && n.textContent === "Edit",
+  )!;
+  const form = nodes.find((n) => n.tag === "form")!;
+  // The text-only DOM has no select.options: the Report select's options are its children.
+  const dataset = ui.walk(form).find((n) => n.tag === "select")!;
+  (dataset as unknown as { options: El[] }).options = dataset.children;
+  edit.onclick!();
+  const inputs = ui.walk(form).filter((n) => n.tag === "input");
+  const hour = inputs[2]!;
+  expect(hour.value).toBe("9");
+  // A cleared hour is refused in the form, not saved as midnight.
+  hour.value = "";
+  await ui.submit(form);
+  expect(ui.posts.filter((p) => p.path.endsWith("/reports"))).toHaveLength(0);
+  expect(ui.texts()).toContain("Hour must be 0–23");
+  hour.value = "10";
+  await ui.submit(form);
+  const save = ui.posts.find((p) => p.path.endsWith("/reports"))!;
+  expect(save.body).toMatchObject({
+    id: "r1",
+    unitKey: "nampally",
+    definition: {
+      dataset: "mom",
+      filters: { payor: "CTI", casemix: "Surgical", base: "op" },
+    },
+    schedule: { cadence: "weekly", hour: 10, weekday: 2 },
+  });
+});

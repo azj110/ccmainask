@@ -119,6 +119,8 @@ const fmtIN = (n, suffix = "", prefix = "") =>
       suffix;
 const ratioPct = (a, b) =>
   a == null || b == null || !b ? null : (a / b) * 100;
+// Funnel share: "x% of advised", or just "Not available" when there is no share to state.
+const ofAdvised = (t) => (t === "Not available" ? t : t + " of advised");
 const pct = (a, b, suffix = "") =>
   ratioPct(a, b) == null
     ? "Not available"
@@ -2652,14 +2654,15 @@ function fillReconCounts() {
   ]) {
     const el = document.getElementById(id);
     if (!el || typeof window.OCTA?.listTotal !== "function") continue;
+    // A missing count reads in the calm octa-na style, as it does on the other cards.
+    const put = (t) => {
+      if (!el.isConnected) return;
+      el.textContent = t;
+      el.classList?.toggle?.("octa-na", t === "Not available");
+    };
     window.OCTA.listTotal(kind).then(
-      (n) => {
-        if (el.isConnected)
-          el.textContent = n == null ? "Not available" : fmtIN(n);
-      },
-      () => {
-        if (el.isConnected) el.textContent = "Not available";
-      },
+      (n) => put(n == null ? "Not available" : fmtIN(n)),
+      () => put("Not available"),
     );
   }
 }
@@ -3264,11 +3267,11 @@ function renderConversion() {
           ${fstepFoot({ target: funnelTarget("COMPLIANCE_TARGET"), curr: k.capPct, prev: cv.filtered ? null : lastMonthOf(cv.trend?.capPct), goodDir: "up" })}</div>
         <div class="fstep f-advised" style="cursor:pointer" onclick="funnelStage('advised','Advised')"><div class="fs-lbl">Advised</div><div class="fs-val">${fmtIN(k.advised)}</div><div class="fs-pct">${octaPctText(k.advPct)} of ${cv.filtered || BASIS !== "op" ? "captured" : "billed"}</div>
           ${fstepFoot({ target: cv.filtered || BASIS !== "op" ? funnelTarget("ADVISED_TARGET") : null, curr: k.advPct, prev: cv.filtered ? null : lastMonthOf(cv.trend?.advPct), goodDir: "up" })}</div>
-        <div class="fstep f-converted" style="cursor:pointer" onclick="funnelStage('admitted','Converted')"><div class="fs-lbl">Converted</div><div class="fs-val">${fmtIN(k.admitted)}</div><div class="fs-pct">${octaPctText(k.convPct)} of advised</div>
+        <div class="fstep f-converted" style="cursor:pointer" onclick="funnelStage('admitted','Converted')"><div class="fs-lbl">Converted</div><div class="fs-val">${fmtIN(k.admitted)}</div><div class="fs-pct">${ofAdvised(octaPctText(k.convPct))}</div>
           ${fstepFoot({ target: funnelTarget("ADVISED_TO_IP_TARGET"), curr: k.convPct, prev: cv.filtered ? null : lastMonthOf(cv.trend?.advIP), goodDir: "up" })}</div>
-        <div class="fstep f-pipeline" style="cursor:pointer" onclick="funnelStage('pipeline','Pipeline, as on today')"><div class="fs-lbl">Pipeline · as on today</div><div class="fs-val">${fmtIN(k.pipeline)}</div><div class="fs-pct">${pct(k.pipeline, k.advised, "%")} of advised</div>
+        <div class="fstep f-pipeline" style="cursor:pointer" onclick="funnelStage('pipeline','Pipeline, as on today')"><div class="fs-lbl">Pipeline · as on today</div><div class="fs-val">${fmtIN(k.pipeline)}</div><div class="fs-pct">${ofAdvised(octaPctText(ratioPct(k.pipeline, k.advised)))}</div>
           ${fstepFoot({ metaLabel: "Value", metaVal: fmtIN(cv.pipelineValueL, " L", "₹") })}</div>
-        <div class="fstep f-lost" style="cursor:pointer" onclick="funnelStage('lost','Lost')"><div class="fs-lbl">Lost</div><div class="fs-val">${fmtIN(cv.leadLost.vol)}</div><div class="fs-pct">${octaPctText(cv.leadLost.pct)} of advised</div>
+        <div class="fstep f-lost" style="cursor:pointer" onclick="funnelStage('lost','Lost')"><div class="fs-lbl">Lost</div><div class="fs-val">${fmtIN(cv.leadLost.vol)}</div><div class="fs-pct">${ofAdvised(octaPctText(cv.leadLost.pct))}</div>
           ${fstepFoot({ curr: cv.leadLost.pct, prev: cv.filtered ? null : lastMonthOf(cv.trend?.lostPct), goodDir: "down" })}</div>
       </div>
       ${
@@ -3313,7 +3316,7 @@ function renderConversion() {
     <div class="tbl-wrap"><table id="tbl-conv" class="sortable-tbl"><thead><tr>${convHead()}</tr></thead><tbody></tbody></table></div>
 
     <div class="grid g-2 pit-panel" style="margin-top:16px">
-      <div class="card chart-card"><div class="cc-head"><h3>Lead Lost Details</h3><button class="mx-action" onclick="openModal('leadlost')">Details</button></div><div class="ch-sub"><b style="color:var(--red)">${fmtIN(cv.leadLost.vol)} lost · ${octaPctText(cv.leadLost.pct)} · ${fmtIN(cv.leadLost.valueLacs, " L", "₹")}</b>${cv.moveHospital.vol == null ? "" : ` · ${fmtIN(cv.moveHospital.vol)} moved to another hospital`}</div><div class="chart-box tall"><canvas id="ch-lost"></canvas></div>${cv.moveHospital.vol == null ? "" : `<div class="lost-highlight">⚠ <b>${fmtIN(cv.moveHospital.vol)} patients moved to another hospital.</b> <span class="q-link" onclick="openModal('movehosp')">view patients →</span></div>`}</div>
+      <div class="card chart-card"><div class="cc-head"><h3>Lead Lost Details</h3><button class="mx-action" onclick="openModal('leadlost')">Details</button></div><div class="ch-sub"><b style="color:var(--red)">${fmtIN(cv.leadLost.vol)} lost · ${octaPctText(cv.leadLost.pct)} · ${fmtIN(cv.leadLost.valueLacs, " L", "₹")}</b>${cv.moveHospital.vol == null ? "" : ` · ${fmtIN(cv.moveHospital.vol)} moved to another hospital`}</div><div class="chart-box tall"><canvas id="ch-lost"></canvas></div>${!(cv.moveHospital.vol > 0) ? "" : `<div class="lost-highlight">⚠ <b>${fmtIN(cv.moveHospital.vol)} patients moved to another hospital.</b> <span class="q-link" onclick="openModal('movehosp')">view patients →</span></div>`}</div>
       <div class="card chart-card"><div class="cc-head"><h3>Lead Source</h3><button class="mx-action" onclick="openModal('leadsource')">Details</button></div><div class="ch-sub">${leadSourceSub(cv.leadSource)}</div><div class="chart-box tall"><canvas id="ch-source"></canvas></div></div>
     </div>
 
@@ -4334,6 +4337,9 @@ function fillConversionTable() {
   // ₹ lakhs at 2 dp (KPI sheet).
   const tl = (v) =>
     `<td>${v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>`;
+  // One missing-value mark in this table's cells, the Total row included.
+  const totPct = (v) =>
+    octaPctText(v) === "Not available" ? "—" : octaPctText(v);
   const tb = document.querySelector("#tbl-conv tbody");
   tb.innerHTML =
     rows
@@ -4365,7 +4371,7 @@ function fillConversionTable() {
       .join("") +
     (cv.filtered
       ? ""
-      : `<tr class="total-row"><td>Total</td><td>${fmtIN(cv.cards.billed)}</td><td>${fmtIN(cv.cards.hisAdm)}</td><td>${octaPctText(cv.cards.opip)}</td><td>${fmtIN(cv.cards.revenue)}</td><td>${fmtIN(cv.cards.captured)}</td><td>${octaPctText(cv.cards.capPct)}</td><td>${fmtIN(cv.cards.advised)}</td><td>${octaPctText(cv.cards.advPct)}</td><td>${fmtIN(cv.cards.admitted)}</td><td>${octaPctText(cv.cards.convPct)}</td><td>${fmtIN(cv.leadLost.vol)}</td><td>${octaPctText(cv.leadLost.pct)}</td><td>${fmtIN(cv.cards.pipeline)}</td><td>—</td>${convValueTotal(cv.pipelineValue)}<td>${fmtIN(cv.spillover)}</td></tr>`);
+      : `<tr class="total-row"><td>Total</td><td>${fmtIN(cv.cards.billed)}</td><td>${fmtIN(cv.cards.hisAdm)}</td><td>${totPct(cv.cards.opip)}</td><td>${fmtIN(cv.cards.revenue)}</td><td>${fmtIN(cv.cards.captured)}</td><td>${totPct(cv.cards.capPct)}</td><td>${fmtIN(cv.cards.advised)}</td><td>${totPct(cv.cards.advPct)}</td><td>${fmtIN(cv.cards.admitted)}</td><td>${totPct(cv.cards.convPct)}</td><td>${fmtIN(cv.leadLost.vol)}</td><td>${totPct(cv.leadLost.pct)}</td><td>${fmtIN(cv.cards.pipeline)}</td><td>—</td>${convValueTotal(cv.pipelineValue)}<td>${fmtIN(cv.spillover)}</td></tr>`);
   applyConvColClasses();
   applyConvColVisibility();
 }
@@ -4634,9 +4640,9 @@ function renderPipeline() {
   </div>
 
   <div class="card" style="margin-top:14px;border-left:4px solid var(--red)">
-    <div class="sec-title" style="margin:0 0 8px"><h2 style="color:var(--red)">Stale & valuable</h2><div class="rule"></div><button class="btn-primary" onclick="octaWorkNow()">⚡ Work now — send to SLMs</button></div>
+    <div class="sec-title" style="margin:0 0 8px"><h2 style="color:var(--red)">Stale & valuable</h2><div class="rule"></div><button class="btn-primary" onclick="octaWorkNow()"${p.staleHot.length ? "" : ' disabled title="No stale leads to send"'}>⚡ Work now — send to SLMs</button></div>
     <div class="tbl-wrap" style="border:none;box-shadow:none"><table style="min-width:0"><thead><tr><th>SLM</th><th>Doctor</th><th>Department</th><th>Leads</th><th>Value ₹L</th><th>Avg Age</th></tr></thead><tbody>
-    ${p.staleHot.map((r) => `<tr><td><span class="slm-name">${r[0]}</span></td><td>${octaDoctorLink(r[1])}</td><td class="wrap">${r[2]}</td><td>${fmtIN(r[3])}</td><td>${octaFixed(r[4], 2)}</td><td><span class="pill neutral">${octaDays(r[5], " days")}</span></td></tr>`).join("")}
+    ${p.staleHot.length ? p.staleHot.map((r) => `<tr><td><span class="slm-name">${r[0]}</span></td><td>${octaDoctorLink(r[1])}</td><td class="wrap">${r[2]}</td><td>${fmtIN(r[3])}</td><td>${octaFixed(r[4], 2)}</td><td><span class="pill neutral">${octaDays(r[5], " days")}</span></td></tr>`).join("") : '<tr><td colspan="6">No records for this selection</td></tr>'}
     </tbody></table></div>
   </div>
 
@@ -4817,6 +4823,16 @@ function renderSlm() {
     const r = rev(arr); /* newest first */
     return `<tr><td>${label}</td>${mCols.map((c, i) => (i < r.length ? `<td>${r[i] == null ? "Not available" : fmt(r[i])}${arrow(r[i], r[i + 1], higherBetter)}</td>` : "<td>--</td>")).join("")}</tr>`;
   };
+  // Input tables: with no months loaded, one Not available column, so every row has a value cell.
+  const covN = (s.callCoverage.labels || []).length;
+  const convN = (s.converted.labels || []).length;
+  const heads = (labels) =>
+    (labels || []).length
+      ? rev(labels)
+          .map((x) => `<th>${x}</th>`)
+          .join("")
+      : "<th>Not available</th>";
+  const cells = (n, build) => (n ? build() : "<td>Not available</td>");
   const icon = (p) =>
     `<span class="oc-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${p}</svg></span>`;
   const ic = {
@@ -4838,7 +4854,7 @@ function renderSlm() {
     <div class="ocard">${icon(ic.pipe)}<div class="oc-l">Pipeline · as on today</div><div class="oc-v">${fmtIN(k.pipe)}</div><div class="oc-p">(${octaPctText(k.pipePct)})</div></div>
     <div class="ocard">${icon(ic.val)}<div class="oc-l">Pipeline Value · as on today</div><div class="oc-v">${k.pipeVal == null || !Number.isFinite(Number(k.pipeVal)) ? "Not available" : Number(k.pipeVal).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div><div class="oc-p">₹ lacs</div></div>
     <div class="ocard">${icon(ic.pipe)}<div class="oc-l">SLM to Pipeline Ratio · as on today</div><div class="oc-v">${octaDays(k.slmRatio)}</div><div class="oc-p">open leads per SLM</div></div>
-    <div class="ocard">${icon(ic.inc)}<div class="oc-l">SLM Incentive <span class="info" tabindex="0" data-tip="Binds to the SLM payout model once incentive rules are configured in CarePro.">i</span></div><div class="oc-v">--</div><div class="oc-p">&nbsp;</div></div>
+    <div class="ocard">${icon(ic.inc)}<div class="oc-l">SLM Incentive <span class="info" tabindex="0" data-tip="Binds to the SLM payout model once incentive rules are configured in CarePro.">i</span></div><div class="oc-v octa-na">Not available</div><div class="oc-p">&nbsp;</div></div>
   </div>
 
   <div class="tbl-wrap" style="margin-top:14px"><table class="metric-tbl"><thead><tr><th>Metrics</th>${mCols.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>
@@ -4851,56 +4867,58 @@ function renderSlm() {
 
   ${s.filtered ? '<div class="note" style="margin-top:8px">The monthly tables are unit-wide; they do not narrow by the page filters.</div>' : ""}
   <div class="eyebrow"><h2>Input Metrics</h2></div>
-  <div class="tbl-wrap"><table class="metric-tbl"><thead><tr><th>Call Coverage <button class="fd-btn" onclick="openModal('slmcalls')" style="margin-left:8px">Full Detail View</button></th>${rev(
-    s.callCoverage.labels,
-  )
-    .map((x) => `<th>${x}</th>`)
-    .join("")}</tr></thead><tbody>
-    <tr><td>Follow-up Completed <span class="info" tabindex="0" data-tip="Advised leads where the SLM completed at least one follow-up call.">i</span></td>${rev(
-      s.callCoverage.done,
-    )
-      .map((v, i) => covCell(v, rev(s.callCoverage.donePct)[i]))
-      .join("")}</tr>
-    <tr><td>Leads on Which Call not Attempted <span class="info" tabindex="0" data-tip="Advised leads with zero call attempts.">i</span></td>${rev(
-      s.callCoverage.notAttempted,
-    )
-      .map((v, i) => covCell(v, rev(s.callCoverage.naPct)[i]))
-      .join("")}</tr>
-    <tr><td>Follow-up Attempted but not Completed <span class="info" tabindex="0" data-tip="Calls attempted but the conversation did not complete (DNP, disconnects).">i</span></td>${rev(
-      s.callCoverage.attemptedNC,
-    )
-      .map((v, i) =>
-        v == null
-          ? "<td>Not available</td>"
-          : s.callCoverage.ancPct
-            ? covCell(v, rev(s.callCoverage.ancPct)[i])
-            : `<td>${v}</td>`,
-      )
-      .join("")}</tr>
+  <div class="tbl-wrap"><table class="metric-tbl"><thead><tr><th>Call Coverage <button class="fd-btn" onclick="openModal('slmcalls')" style="margin-left:8px">Full Detail View</button></th>${heads(s.callCoverage.labels)}</tr></thead><tbody>
+    <tr><td>Follow-up Completed <span class="info" tabindex="0" data-tip="Advised leads where the SLM completed at least one follow-up call.">i</span></td>${cells(
+      covN,
+      () =>
+        rev(s.callCoverage.done)
+          .map((v, i) => covCell(v, rev(s.callCoverage.donePct)[i]))
+          .join(""),
+    )}</tr>
+    <tr><td>Leads on Which Call not Attempted <span class="info" tabindex="0" data-tip="Advised leads with zero call attempts.">i</span></td>${cells(
+      covN,
+      () =>
+        rev(s.callCoverage.notAttempted)
+          .map((v, i) => covCell(v, rev(s.callCoverage.naPct)[i]))
+          .join(""),
+    )}</tr>
+    <tr><td>Follow-up Attempted but not Completed <span class="info" tabindex="0" data-tip="Calls attempted but the conversation did not complete (DNP, disconnects).">i</span></td>${cells(
+      covN,
+      () =>
+        rev(s.callCoverage.attemptedNC)
+          .map((v, i) =>
+            v == null
+              ? "<td>Not available</td>"
+              : s.callCoverage.ancPct
+                ? covCell(v, rev(s.callCoverage.ancPct)[i])
+                : `<td>${v}</td>`,
+          )
+          .join(""),
+    )}</tr>
   </tbody></table></div>
 
-  <div class="tbl-wrap" style="margin-top:12px"><table class="metric-tbl"><thead><tr><th>Total Leads Converted <button class="fd-btn" onclick="openModal('slmconv')" style="margin-left:8px">Full Detail View</button></th>${rev(
-    s.converted.labels,
-  )
-    .map((x) => `<th>${x}</th>`)
-    .join("")}</tr></thead><tbody>
-    <tr><td>Inorganic (Leads Converted after SLM follow up) <span class="info" tabindex="0" data-tip="Conversions preceded by at least one SLM follow-up.">i</span></td>${rev(
-      s.converted.inorganic,
-    )
-      .map(
-        (v, i) =>
-          `<td>${fmtIN(v)} (${pct(v, v + rev(s.converted.organic)[i], "%")})</td>`,
-      )
-      .join("")}</tr>
-    <tr><td>Organic (Leads Converted without any SLM follow up) <span class="info" tabindex="0" data-tip="Conversions with no SLM touch.">i</span></td>${rev(
-      s.converted.organic,
-    )
-      .map(
-        (v, i) =>
-          `<td>${fmtIN(v)} (${pct(v, v + rev(s.converted.inorganic)[i], "%")})</td>`,
-      )
-      .join("")}</tr>
-    <tr class="total-row"><td>Follow-up done per Conversion (Avg)</td><td>${s.converted.fuPerConv ?? "Not available"}</td>${(s.converted.labels || []).length > 1 ? `<td colspan="${s.converted.labels.length - 1}"></td>` : ""}</tr>
+  <div class="tbl-wrap" style="margin-top:12px"><table class="metric-tbl"><thead><tr><th>Total Leads Converted <button class="fd-btn" onclick="openModal('slmconv')" style="margin-left:8px">Full Detail View</button></th>${heads(s.converted.labels)}</tr></thead><tbody>
+    <tr><td>Inorganic (Leads Converted after SLM follow up) <span class="info" tabindex="0" data-tip="Conversions preceded by at least one SLM follow-up.">i</span></td>${cells(
+      convN,
+      () =>
+        rev(s.converted.inorganic)
+          .map(
+            (v, i) =>
+              `<td>${fmtIN(v)} (${pct(v, v + rev(s.converted.organic)[i], "%")})</td>`,
+          )
+          .join(""),
+    )}</tr>
+    <tr><td>Organic (Leads Converted without any SLM follow up) <span class="info" tabindex="0" data-tip="Conversions with no SLM touch.">i</span></td>${cells(
+      convN,
+      () =>
+        rev(s.converted.organic)
+          .map(
+            (v, i) =>
+              `<td>${fmtIN(v)} (${pct(v, v + rev(s.converted.inorganic)[i], "%")})</td>`,
+          )
+          .join(""),
+    )}</tr>
+    <tr class="total-row"><td>Follow-up done per Conversion (Avg)</td><td>${s.converted.fuPerConv ?? "Not available"}</td>${convN > 1 ? `<td colspan="${convN - 1}"></td>` : ""}</tr>
   </tbody></table></div>
 
   <div class="eyebrow"><h2>Detailed SLM Conversion Report</h2></div>
@@ -7168,11 +7186,11 @@ function renderReports() {
   const v = document.getElementById("view-reports");
   v.innerHTML = `
   <div class="pagefilters" id="pf-reports" style="display:flex">
-    <label>Unit</label><select id="rep-unit" onchange="onUnitFilterChange(this.value)">${(GROUP_UNIT_DEFS.length > 1 ? [{ name: "All units" }, ...GROUP_UNIT_DEFS] : GROUP_UNIT_DEFS).map((u) => `<option${u.name === (renderPayload.selectedUnit ?? ACTIVE_UNIT) ? " selected" : ""}>${octaText(u.name)}</option>`).join("")}</select>
-    <label>Department</label><select id="rep-dept" onchange="fillReport()"><option value="">All departments</option></select>
-    <label>Doctor</label><select id="rep-doctor" onchange="fillReport()"><option value="">All doctors</option></select>
-    <label>Range</label><input type="date" id="rep-from" class="pf-date" min="${octaText(dpEarliest())}" max="${octaText(DP_TODAY)}" value="${octaText(gstate.dateFrom)}" onchange="applyReportDates()"><span style="color:var(--slate2)">–</span><input type="date" id="rep-to" class="pf-date" min="${octaText(dpEarliest())}" max="${octaText(DP_TODAY)}" value="${octaText(gstate.dateTo)}" onchange="applyReportDates()"><span id="rep-date-note" class="note" role="status"></span>
-    <button class="btn" style="margin-left:auto" onclick="exportReportXLS()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Download Excel</button>
+    <span class="lbl-pair"><label>Unit</label><select id="rep-unit" onchange="onUnitFilterChange(this.value)">${(GROUP_UNIT_DEFS.length > 1 ? [{ name: "All units" }, ...GROUP_UNIT_DEFS] : GROUP_UNIT_DEFS).map((u) => `<option${u.name === (renderPayload.selectedUnit ?? ACTIVE_UNIT) ? " selected" : ""}>${octaText(u.name)}</option>`).join("")}</select></span>
+    <span class="lbl-pair"><label>Department</label><select id="rep-dept" onchange="fillReport()"><option value="">All departments</option></select></span>
+    <span class="lbl-pair"><label>Doctor</label><select id="rep-doctor" onchange="fillReport()"><option value="">All doctors</option></select></span>
+    <span class="lbl-pair"><label>Range</label><input type="date" id="rep-from" class="pf-date" min="${octaText(dpEarliest())}" max="${octaText(DP_TODAY)}" value="${octaText(gstate.dateFrom)}" onchange="applyReportDates()"></span><span class="lbl-pair"><span style="color:var(--slate2)">–</span><input type="date" id="rep-to" class="pf-date" min="${octaText(dpEarliest())}" max="${octaText(DP_TODAY)}" value="${octaText(gstate.dateTo)}" onchange="applyReportDates()"></span><span id="rep-date-note" class="note" role="status"></span>
+    <button class="mx-action lg" style="margin-left:auto" onclick="exportReportXLS()">⬇ Download Excel</button>
   </div>
 
   <div class="report-toolbar">
@@ -7198,7 +7216,7 @@ function renderReports() {
     </div>
   </div>
   <div id="custom-report" style="display:none">
-    <div class="sec-title" style="margin-top:20px"><h2>Custom Report</h2><div class="rule"></div><button class="mx-action lg" onclick="downloadCustomReport()">Download Excel</button><button class="mx-action lg" onclick="downloadCustomPDF()">Download PDF</button><button class="mx-action" onclick="closeCustomReport()">✕ Close</button></div>
+    <div class="sec-title" style="margin-top:20px"><h2>Custom Report</h2><div class="rule"></div><button class="mx-action lg" onclick="downloadCustomReport()">⬇ Download Excel</button><button class="mx-action lg" onclick="downloadCustomPDF()">⬇ Download PDF</button><button class="mx-action" onclick="closeCustomReport()">✕ Close</button></div>
     <div id="custom-chart-wrap" style="display:none;margin-bottom:14px"><div class="chart-box tall" style="max-width:860px"><canvas id="custom-chart"></canvas></div></div>
     <div class="tbl-wrap" style="overflow:auto;max-height:560px"><table id="tbl-custom" class="mom-tbl"><thead><tr id="custom-head"></tr></thead><tbody id="custom-body"></tbody></table></div>
   </div>
@@ -7352,7 +7370,11 @@ function fillReport() {
       html += `<tr><td></td><td>${octaDoctorLink(r[1])}</td>${cell(2, fmtIN(r[2]), r[1])}${cell(3, fmtIN(r[3]), r[1])}${cell(4, fmtIN(r[4]), r[1])}${cell(5, fmtIN(r[5]), r[1])}${cell(6, r[6] == null && r[5] > 0 ? "No ARPD" : octaFixed(r[6], 2), r[1])}${cell(7, octaPercent(r[7], 1), r[1])}${cell(8, octaPercent(r[8], 1), r[1])}${cell(9, octaPercent(r[9], 1), r[1])}${cell(10, octaPercent(r[10], 1), r[1])}${cell(11, mom(r[11]), r[1])}${cell(12, fmtIN(r[12]), r[1])}${cell(13, octaPercent(r[13], 1), r[1])}</tr>`;
     });
   });
-  tb.innerHTML = html;
+  // One missing-value mark in this table: a muted dash, the words in its tooltip.
+  tb.innerHTML = html.replace(
+    />Not available<\/td>/g,
+    ' title="Not available">—</td>',
+  );
   applyFlashColClasses();
   applyFlashColVisibility();
 }
@@ -8311,7 +8333,7 @@ const EMAIL_TEMPLATE_ACTIONS = [
 ];
 function addUserForm() {
   return (
-    '<div class="tbl-wrap"><table><tbody>' +
+    '<div class="tbl-wrap"><table class="form-tbl"><tbody>' +
     [
       ["au-id", "User ID * (lowercase, used to sign in)", "text"],
       ["au-name", "Display name *", "text"],
@@ -8453,28 +8475,30 @@ const settingNote = (id, text) => {
   const el = document.getElementById(id);
   if (el) el.textContent = text;
 };
-async function saveAutomaticEmails() {
+/* These Settings saves run like ARPD's: the button waits, "Saving…" shows, and the row's
+   own status line says how it went (a 409 included), never a page-level notice. */
+async function writeAutomaticEmails() {
   requireLoaded("automaticEmails");
   const enabled = document.getElementById("auto-mail-on")?.checked === true;
   await window.OCTA.store.setItem("automaticEmails", { enabled });
-  settingNote(
-    "auto-mail-status",
-    enabled ? "Saved: on" : "Saved: off. Nothing sends on its own.",
-  );
+  return enabled ? "Saved: on" : "Saved: off. Nothing sends on its own.";
 }
-async function saveSlmAccess() {
+function saveAutomaticEmails() {
+  return reportSettingSave("auto-mail-status", writeAutomaticEmails);
+}
+async function writeSlmAccess() {
   requireLoaded("slmAccess");
   const unitTotals =
     document.getElementById("slm-unit-totals")?.checked === true;
   await window.OCTA.store.setItem("slmAccess", { unitTotals });
-  settingNote(
-    "slm-access-status",
-    unitTotals
-      ? "Saved: SLMs see unit totals too. They take effect at their next page load."
-      : "Saved: SLMs see their own leads only.",
-  );
+  return unitTotals
+    ? "Saved: SLMs see unit totals too. They take effect at their next page load."
+    : "Saved: SLMs see their own leads only.";
 }
-async function saveTypedDomains() {
+function saveSlmAccess() {
+  return reportSettingSave("slm-access-status", writeSlmAccess);
+}
+async function writeTypedDomains() {
   requireLoaded("typedEmailDomains");
   const domains = (document.getElementById("typed-domains")?.value || "")
     .split(/[\s,;]+/)
@@ -8482,22 +8506,22 @@ async function saveTypedDomains() {
     .filter(Boolean);
   try {
     await window.OCTA.store.setItem("typedEmailDomains", { domains });
-    settingNote(
-      "typed-domains-status",
-      domains.length
-        ? "Saved. Addresses on these domains can be typed."
-        : "Saved: empty. Nobody can type an address.",
-    );
   } catch (e) {
-    settingNote(
-      "typed-domains-status",
-      e.status === 400
-        ? "Not saved: enter domains like example.org, separated by commas."
-        : e.message,
-    );
+    if (e.status === 400)
+      throw new Error(
+        "Not saved: enter domains like example.org, separated by commas.",
+        { cause: e },
+      );
+    throw e;
   }
+  return domains.length
+    ? "Saved. Addresses on these domains can be typed."
+    : "Saved: empty. Nobody can type an address.";
 }
-async function saveClusters() {
+function saveTypedDomains() {
+  return reportSettingSave("typed-domains-status", writeTypedDomains);
+}
+async function writeClusters() {
   requireLoaded("clusters");
   const value = {};
   P.scope.units.forEach((u) => {
@@ -8508,9 +8532,12 @@ async function saveClusters() {
   await window.OCTA.store.setItem("clusters", value);
   // Cluster pages read the assignment from the payload, so read it again now.
   await refreshForFilters();
-  settingNote("clusters-status", "Saved");
+  return "Saved";
 }
-async function saveCapabilities() {
+function saveClusters() {
+  return reportSettingSave("clusters-status", writeClusters);
+}
+async function writeCapabilities() {
   requireLoaded("capabilities");
   const value = {};
   P.scope.units.forEach((u) => {
@@ -8526,7 +8553,10 @@ async function saveCapabilities() {
     };
   });
   await window.OCTA.store.setItem("capabilities", value);
-  settingNote("capabilities-status", "Saved");
+  return "Saved";
+}
+function saveCapabilities() {
+  return reportSettingSave("capabilities-status", writeCapabilities);
 }
 async function saveArpdLines(unitId, text) {
   const rows = {};
@@ -9094,7 +9124,7 @@ function renderSettings() {
   <div id="add-user-host">${addUserForm()}</div>
 
   <div class="sec-title"><h2>Rule Engine</h2><div class="rule"></div><span class="note">thresholds that drive the OCTA insight & priority engine</span></div>
-  <div class="tbl-wrap"><table><thead><tr><th>Config key</th><th>Description</th><th>Unit</th><th>Value</th><th></th></tr></thead><tbody id="thr-body"></tbody></table></div>
+  <div class="tbl-wrap"><table class="form-tbl form-tbl-cards"><thead><tr><th>Config key</th><th>Description</th><th>Unit</th><th>Value</th><th></th></tr></thead><tbody id="thr-body"></tbody></table></div>
   <button class="btn" style="margin-top:10px" onclick="applyThresholds()">Save & approve targets</button>
   <span id="thr-applied" style="margin-left:12px;font-size:12px;color:var(--green);font-weight:600;display:none">✓ Applied — priorities recomputed across all views.</span>
   <div class="sec-title"><h2>Target version history</h2><div class="rule"></div></div>
@@ -12699,6 +12729,7 @@ const sortableTable = (table) =>
   table.tHead &&
   table.tBodies[0] &&
   !table.classList.contains("metric-tbl") &&
+  !table.classList.contains("no-sort") &&
   table.tHead.rows.length < 2 &&
   !table.querySelector("th[onclick]") &&
   !table.tBodies[0].querySelector("input,select,textarea");

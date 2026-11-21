@@ -541,8 +541,10 @@ describe("Settings", () => {
       store,
       canAccessSettings: () => true,
     });
-    await expect(run("saveClusters()")).rejects.toThrow(/not loaded/);
-    await expect(run("saveCapabilities()")).rejects.toThrow(/not loaded/);
+    await expect(run("writeClusters()")).rejects.toThrow(/not loaded/);
+    await expect(run("writeCapabilities()")).rejects.toThrow(/not loaded/);
+    // The Save buttons report it on their own status line instead of throwing to the page.
+    await expect(run("saveClusters()")).resolves.toBeUndefined();
     expect(store.setItem).not.toHaveBeenCalled();
   });
 

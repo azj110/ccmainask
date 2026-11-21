@@ -98,7 +98,7 @@
     show(
       e.status === 401
         ? "Session expired. Sign in again."
-        : e.message || "Data unavailable. Retry.",
+        : e.message || "The figures couldn't be loaded.",
     );
   // What a refused file means, for every role. Codes and source names never reach the screen.
   function downloadWords(code) {
@@ -137,7 +137,8 @@
             ? "Not authorized for this action"
             : r.status === 409
               ? "Settings changed. Reload before saving."
-              : "Data unavailable (" + r.status + "). Retry.",
+              : // The status stays on the error; the Retry button carries the action.
+                "The figures couldn't be loaded.",
         ),
         { status: r.status },
       );
@@ -252,14 +253,14 @@
     return d;
   }
   // A stacked v21 dialog, so the patient list stays open behind it. Esc means no.
-  function confirmDownload(lines) {
+  function confirmDownload(lines, title = "Download this list?") {
     return new Promise((resolve) => {
       const d = element("dialog", null, document.body, {
         id: "octa-confirm",
         className: "modal octa-modal octa-confirm",
       });
       const head = element("div", null, d, { className: "m-hd" });
-      element("h3", "Download this list?", element("div", null, head));
+      element("h3", title, element("div", null, head));
       lines.forEach((line) => element("p", line, d));
       const actions = element("div", null, d, { className: "m-actions" });
       element("button", "Download", actions, {
@@ -1419,6 +1420,11 @@
     let allTicked = false;
     let summary = null;
     const kpis = element("div", null, d, { className: "m-kpis" });
+    // Every tile write goes through here, so a missing figure always reads calm (octa-na).
+    const setTile = (el, t) => {
+      el.textContent = t;
+      el.classList?.toggle?.("octa-na", t === "Not available");
+    };
     const tile = (label, hot) => {
       const k = element("div", null, kpis, {
         className: hot ? "mk hot" : "mk",
@@ -1783,12 +1789,14 @@
         tiles.forEach(({ value, read }) => {
           const v = read(summary);
           // A field the server left out is Not available, never "undefined"; counts group en-IN.
-          value.textContent =
+          setTile(
+            value,
             v === null || v === undefined || Number.isNaN(v)
               ? "Not available"
               : typeof v === "number"
                 ? v.toLocaleString("en-IN")
-                : String(v);
+                : String(v),
+          );
         });
       unpricedNote.textContent =
         summary?.unpriced > 0
@@ -1833,13 +1841,13 @@
           showTiles();
         } else if (r?.status === "source_unavailable") {
           tiles.forEach(({ value }) => {
-            value.textContent = "Not available";
+            setTile(value, "Not available");
           });
         }
       } catch {
         if (mine === generation)
           tiles.forEach(({ value }) => {
-            if (value.textContent === "…") value.textContent = "Not available";
+            if (value.textContent === "…") setTile(value, "Not available");
           });
       }
     };
@@ -1881,7 +1889,7 @@
               className: "m-sub",
             });
           tiles.forEach(({ value }) => {
-            value.textContent = "Not available";
+            setTile(value, "Not available");
           });
           next.hidden = true;
           setActionsReady(false);
@@ -1928,7 +1936,7 @@
           const more = r.hasMore ? "+" : "";
           tiles.forEach(({ value, read }, i) => {
             if (i === 0 && !["Value"].includes(read.name))
-              value.textContent = seenRows.length + more;
+              setTile(value, String(seenRows.length) + more);
           });
         }
         showCount();
@@ -1947,7 +1955,7 @@
         if (mine === generation) {
           // A failed read leaves no loading marks, no Load more and no actions on an empty list.
           tiles.forEach(({ value }) => {
-            if (value.textContent === "…") value.textContent = "Not available";
+            if (value.textContent === "…") setTile(value, "Not available");
           });
           next.hidden = true;
           if (!seenRows.length) setActionsReady(false);
@@ -2714,7 +2722,12 @@
           : []),
       "This download is recorded in the audit log.",
     ];
-    if (!(await confirmDownload(notes))) return;
+    // A custom report or a PDF is a report, not a patient list.
+    const confirmTitle =
+      kind === "custom" || format === "pdf"
+        ? "Download this report?"
+        : "Download this list?";
+    if (!(await confirmDownload(notes, confirmTitle))) return;
     show("Preparing download…");
     const r = await request(
       api + "/actions/export",
@@ -3025,6 +3038,8 @@
           } else if (e.status === 502) {
             status.textContent =
               "Delivery could not be confirmed. Do not resend.";
+            // An uncertain follow-up answers 502 with its id: offer the status read-back.
+            if (draft.requestId) offerCheck(e.body);
           } else if (e.status === 503) {
             // Nothing left: a fresh request id, so pressing Send again is a new attempt, not a replay.
             if (draft.requestId) draft.requestId = crypto.randomUUID();
@@ -3209,11 +3224,6 @@
     const d = modal("Saved and shared reports"),
       list = element("div", null, d),
       f = element("form", null, d);
-    const field = (label, type = "text") => {
-      const l = element("label", label, f);
-      const e = element("input", null, l, { type });
-      return e;
-    };
     const nameLabel = element("label", "Report name", f);
     const name = element("input", null, nameLabel, { type: "text" });
     // A checkbox reads input first, then its words, on one line.
@@ -3253,10 +3263,18 @@
       ["weekly", "Weekly"],
       ["monthly", "Monthly"],
     ].forEach(([value, label]) => element("option", label, cadence, { value }));
-    const hour = field("Hour (IST)", "number");
+    const hourLabel = element("label", "Hour (IST)", f);
+    const hour = element("input", null, hourLabel, { type: "number" });
     hour.min = "0";
     hour.max = "23";
+    hour.step = "1";
     hour.value = "8";
+    const hourError = element("span", "", hourLabel, {
+      id: "rep-hour-error",
+      className: "field-error",
+    });
+    hourError.setAttribute("role", "alert");
+    hour.setAttribute("aria-describedby", "rep-hour-error");
     const weekday = element("select", null, element("label", "Weekday", f));
     WEEKDAYS.forEach((label, value) =>
       element("option", label, weekday, { value: String(value) }),
@@ -3270,7 +3288,20 @@
     );
     for (let n = 1; n <= 28; n++)
       element("option", String(n), dayOfMonth, { value: String(n) });
-    const recipients = field("Scheduled recipients (comma separated)");
+    const recipientsLabel = element(
+      "label",
+      "Scheduled recipients (comma separated)",
+      f,
+    );
+    const recipients = element("input", null, recipientsLabel, {
+      type: "text",
+    });
+    const recipientsError = element("span", "", recipientsLabel, {
+      id: "rep-recipients-error",
+      className: "field-error",
+    });
+    recipientsError.setAttribute("role", "alert");
+    recipients.setAttribute("aria-describedby", "rep-recipients-error");
     // Goes to the user by default; others come from the staff list (spec D.10).
     recipients.value = me.email || "";
     const staffPick = element("select", null, f);
@@ -3312,7 +3343,10 @@
     cadence.onchange = syncSchedule;
     syncSchedule();
     // Edit fills this form from a saved row; Save then updates that report by its id.
+    // The report keeps its own unit and filters: the page on screen never rewrites them.
     let editingId = null;
+    let editingReport = null;
+    let editingChoice = null;
     const cancelEdit = element("button", "Cancel edit", null, {
       type: "button",
       className: "btn-secondary",
@@ -3329,12 +3363,21 @@
     save.after?.(cancelEdit);
     const resetForm = () => {
       editingId = null;
+      editingReport = null;
+      editingChoice = null;
       save.textContent = "Save current report configuration";
       cancelEdit.hidden = true;
       name.value = "";
       shared.checked = false;
+      dataset.selectedIndex = 0;
       cadence.value = "None";
+      hour.value = "8";
+      weekday.value = "1";
+      dayOfMonth.value = "1";
       recipients.value = me.email || "";
+      nameError.textContent = "";
+      hourError.textContent = "";
+      recipientsError.textContent = "";
       syncSchedule();
     };
     cancelEdit.onclick = () => {
@@ -3343,6 +3386,7 @@
     };
     const startEdit = (report) => {
       editingId = report.id;
+      editingReport = report;
       name.value = report.name;
       shared.checked = !!report.shared;
       const wanted =
@@ -3352,6 +3396,7 @@
           : report.definition?.dataset;
       if ([...dataset.options].some((o) => o.value === wanted))
         dataset.value = wanted;
+      editingChoice = dataset.value;
       const s = report.schedule;
       cadence.value = s?.cadence ?? "None";
       if (s) {
@@ -3365,7 +3410,7 @@
       cancelEdit.hidden = false;
       message.textContent =
         'Editing "' + report.name + '". Save changes updates it.';
-      name.focus();
+      name.focus?.();
     };
     const refresh = async () => {
       const r = await request(api + "/reports");
@@ -3471,6 +3516,28 @@
         return;
       }
       nameError.textContent = "";
+      hourError.textContent = "";
+      recipientsError.textContent = "";
+      if (cadence.value !== "None") {
+        // A blank or partial hour must not save as midnight.
+        const h = hour.value.trim();
+        if (!/^\d{1,2}$/.test(h) || Number(h) > 23) {
+          hourError.textContent = "Hour must be 0–23";
+          hour.focus?.();
+          return;
+        }
+        const bad = recipients.value
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean)
+          .filter((x) => !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(x));
+        if (bad.length) {
+          recipientsError.textContent =
+            "Not an email address: " + bad.join(", ");
+          recipients.focus?.();
+          return;
+        }
+      }
       save.disabled = true;
       try {
         const schedule =
@@ -3490,14 +3557,41 @@
                   .map((x) => x.trim())
                   .filter(Boolean),
               };
+        let definition = reportDefinition(dataset.value, !!schedule);
+        if (editingReport?.definition) {
+          // Editing: the saved filters stay. Only a changed Report choice swaps the dataset
+          // and columns; a schedule has no fixed dates.
+          const saved = editingReport.definition;
+          const filters = { ...(saved.filters || {}) };
+          if (schedule) {
+            delete filters.from;
+            delete filters.to;
+          }
+          const { columns: savedColumns, ...rest } = saved;
+          definition =
+            dataset.value === editingChoice
+              ? {
+                  ...rest,
+                  filters,
+                  ...(savedColumns ? { columns: savedColumns } : {}),
+                }
+              : {
+                  ...rest,
+                  dataset: definition.dataset,
+                  filters,
+                  ...(definition.columns
+                    ? { columns: definition.columns }
+                    : {}),
+                };
+        }
         const result = await request(api + "/reports", {
           method: "POST",
           body: JSON.stringify({
             ...(editingId ? { id: editingId } : {}),
             name: name.value,
-            unitKey: unitKey(),
+            unitKey: editingReport?.unitKey ?? unitKey(),
             shared: shared.checked,
-            definition: reportDefinition(dataset.value, !!schedule),
+            definition,
             schedule,
           }),
         });
@@ -3511,7 +3605,12 @@
         // Ready for the next one: the form starts empty again.
         resetForm();
       } catch (e) {
-        message.textContent = e.message;
+        message.textContent =
+          e.status === 400
+            ? "Not saved: check the report name and the recipients."
+            : e.status === 403
+              ? "Not saved: one or more recipients are not staff of this unit."
+              : e.message;
       } finally {
         save.disabled = false;
       }
@@ -4382,7 +4481,10 @@
         element("p", "No follow-ups yet.", body, { className: "note" });
         return;
       }
-      const t = element("table", null, body, { className: "data-table" });
+      // A short worklist: no sort arrows; on a phone each follow-up stacks as a card.
+      const t = element("table", null, body, {
+        className: "data-table octa-followups no-sort",
+      });
       const head = element("tr", null, element("thead", null, t));
       ["Subject", "Unit", "Sent", "Status", ""].forEach((h) =>
         element("th", h, head),

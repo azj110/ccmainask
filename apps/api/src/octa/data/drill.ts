@@ -26,6 +26,7 @@ import {
   visitPayorSelect,
   HIS_DOCTOR,
   countedLeadDoctor,
+  countedVisitDoctor,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { resolveDoctor, type AggregateSource } from "./engine.js";
@@ -196,9 +197,18 @@ const DOCTOR_KEY = (column: string) =>
 const billKeys = (from: string, to: string, filter: DrillFilter) =>
   `SELECT DISTINCT LOWER(${unitCase("o.unitname", "opvisit")}) loc,TRIM(o.registrationno::varchar) uhid,o.date d,${DOCTOR_KEY("dm.octa")} doc,dm.odep dep FROM care.opvisit o LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf(unitCase("o.unitname", "opvisit"))} AND dm.k=${DOCTOR_KEY("o.doctorname")} WHERE o.date BETWEEN ${from} AND ${to} AND LOWER(TRIM(o.unitname)) IN (${namesIn(filter, "opvisit")})`;
 /**
- * OPD visits billed in HIS (care.opvisit) for the selected units and dates, one row per visit, with
- * the bill's doctor and department in OCTA's spelling through care.doc, as every other list maps
- * them. notCaptured keeps only the visits with no OCTA capture on the same key (K05/K07).
+ * The page tables' label for a billed visit (sections.ts visit_map): keyed by the HIS doctor's op_doc,
+ * one single mapped value or nothing, so a list narrowed by a label holds the rows that cell counted.
+ */
+const VISIT_LABEL_SELECT = `SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doctor FROM care.doc GROUP BY 1,2`;
+/** Lists whose rows are billed visits: their labels come from VISIT_LABEL_SELECT, not lead_map. */
+const VISIT_LIST_KINDS = ["billedVisits", "billedNotCap"];
+/**
+ * OPD visits billed in HIS (care.opvisit) for the selected units and dates, with the bill's doctor and
+ * department in OCTA's spelling through care.doc, as every other list maps them, plus the page
+ * tables' visit labels (visit_department, visit_doctor) and the HIS doctor (his_doctor).
+ * notCaptured keeps only the visits with no OCTA capture on the same key (K05/K07). The Billed list
+ * keeps every visit row, as the Flash report's OP Billed cell counts them (sections.ts matrixSql b).
  */
 const billedVisitRows = (
   filter: DrillFilter,
@@ -207,9 +217,13 @@ const billedVisitRows = (
 ) => {
   const from = `${bind(filter.from)}::date`,
     to = `${bind(filter.to)}::date`;
-  return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,o.comptype AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS}
-      FROM (SELECT DISTINCT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})) o
-      LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=${DOCTOR_KEY("o.doctorname")}${
+  const visits = notCaptured
+    ? `SELECT DISTINCT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})`
+    : `SELECT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")}) AND registrationno IS NOT NULL`;
+  return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,o.comptype AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS},o.doctorname AS his_doctor,vm.department AS visit_department,vm.doctor AS visit_doctor
+      FROM (${visits}) o
+      LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=${DOCTOR_KEY("o.doctorname")}
+      LEFT JOIN (${VISIT_LABEL_SELECT}) vm ON vm.du=${docUnitOf("o.location")} AND vm.k=${DOCTOR_KEY("o.doctorname")}${
         notCaptured
           ? `
       LEFT JOIN (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,${DOCTOR_KEY("x.doctor")} doc,LOWER(TRIM(x.department)) dep FROM care.opd_captured_ultimate x WHERE ${capturedImport("x.")} AND x.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(x.location)) IN (${namesIn(filter, "captured")})) cap
@@ -348,10 +362,11 @@ export const LIST_SOURCES: Record<string, ListSource | null> = {
     population: "1=1",
     extra: {},
   },
-  // Flash report Billed cells: the doctor's billed OPD visits, with the same patient-detail rule.
+  // Flash report Billed cells: the doctor's billed OPD visits, with the same patient-detail rule,
+  // counted as the cell counts them: only doctors listed with a department_bi, or not listed at all.
   billedVisits: {
     relation: billedVisits,
-    population: "1=1",
+    population: countedVisitDoctor("pu.doc_unit", "c.his_doctor"),
     extra: {},
   },
   capNotBilled: {
@@ -814,17 +829,22 @@ function listStatement(
           : kind === "admitted"
             ? 'c.admission=1 AND c."admission converted"=1'
             : lostLead("c.");
+  // A billed visit carries the page tables' visit label (op_doc); a lead, lead_map's (octa_doc).
+  const visitLabels = VISIT_LIST_KINDS.includes(kind);
+  const labelDept = visitLabels ? "c.visit_department" : "lm.department";
+  const labelDoctor = visitLabels ? "c.visit_doctor" : "lm.doctor";
   const labels =
     (filter.deptLabel === undefined
       ? ""
-      : ` AND COALESCE(lm.department,'(unmapped)')=${bind(filter.deptLabel)}::varchar`) +
+      : ` AND COALESCE(${labelDept},'(unmapped)')=${bind(filter.deptLabel)}::varchar`) +
     (filter.doctorLabel === undefined
       ? ""
-      : ` AND COALESCE(lm.doctor,'(unmapped)')=${bind(filter.doctorLabel)}::varchar`);
-  const labelJoin = labelled
-    ? `
+      : ` AND COALESCE(${labelDoctor},'(unmapped)')=${bind(filter.doctorLabel)}::varchar`);
+  const labelJoin =
+    labelled && !visitLabels
+      ? `
       LEFT JOIN (${LEAD_LABEL_SELECT}) lm ON lm.doc_unit=pu.doc_unit AND lm.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' '))`
-    : "";
+      : "";
   const slm =
     (filter.slm === undefined
       ? ""

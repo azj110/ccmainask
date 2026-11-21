@@ -1840,6 +1840,9 @@ export function mountOctaPlatform(
         return forbid(res);
       if (!prior && input.id)
         return void res.status(404).json({ error: "not_found" });
+      // A saved report keeps its unit: an edit from another unit's page must not move its emails.
+      if (prior && input.unitKey !== prior.unitKey)
+        return bad(res, "report_unit_fixed");
       const report: Report = {
         id,
         ownerUserId: prior?.ownerUserId ?? w.userId,

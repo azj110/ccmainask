@@ -594,8 +594,12 @@ describe("load order and degraded boot (items 8, 9)", () => {
         path.includes("/payload?") ? { status: 504, body: {} } : undefined,
     });
     await vi.waitFor(() =>
-      expect(ui.page.children[0]!.textContent).toContain("504"),
+      expect(ui.page.children[0]!.textContent).toContain(
+        "The figures couldn't be loaded.",
+      ),
     );
+    // QA UI-11: the status code stays on the error, never on the screen.
+    expect(ui.page.children[0]!.textContent).not.toContain("504");
     // The core read, its one quiet retry, then the shell.
     expect(ui.calls.filter((c) => c.includes("/payload?"))).toHaveLength(3);
     expect(ui.rendered).toHaveLength(0);

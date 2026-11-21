@@ -201,10 +201,15 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
     values.push(value);
     return `$${values.length}`;
   };
+  // fam: the unit a row's visits are matched under. COPC rolls into Banjara when both are selected,
+  // as in the engine and the drill (visitPayorSelect keyed by unit_key), so every read splits alike.
   const scope = filter.unitKeys
     .map((key) => {
       const unit = UNIT_BY_KEY.get(key)!;
-      return `SELECT ${bind(unit.opvisit)}::varchar op,${bind(unit.captured)}::varchar loc,${bind(unit.doc)}::varchar doc_unit,${bind(unit.arpd)}::varchar arpd_unit`;
+      const parent = unit.conversionInto;
+      const fam =
+        parent && filter.unitKeys.includes(parent) ? parent : unit.key;
+      return `SELECT ${bind(unit.opvisit)}::varchar op,${bind(unit.captured)}::varchar loc,${bind(unit.doc)}::varchar doc_unit,${bind(unit.arpd)}::varchar arpd_unit,${bind(fam)}::varchar fam`;
     })
     .join(" UNION ALL ");
   const mix = bind(filter.casemix);
@@ -213,11 +218,11 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
   const visitPayor =
     payor === "All"
       ? ""
-      : `visit_payor AS (SELECT s.loc,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY s.loc,TRIM(o.registrationno::varchar),o.date),`;
+      : `visit_payor AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY s.fam,TRIM(o.registrationno::varchar),o.date),`;
   const payorJoin =
     payor === "All"
       ? ""
-      : "LEFT JOIN visit_payor vp ON vp.loc=s.loc AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date";
+      : "LEFT JOIN visit_payor vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date";
   const payorWhere =
     payor === "All"
       ? ""
@@ -1536,11 +1541,12 @@ export function createSectionLoader(source: AggregateSource) {
       }
       const diag: Record<string, unknown> = {};
       if (typeof targets.compliance === "number" && matrix) {
+        // Last month on the same basis as this month's matrix: captures by the bill's payor.
         const prior = await read(
           matrixSql(
-            filter,
-            previousMonth(filter.from),
-            previousMonth(filter.to),
+            billBasis,
+            previousMonth(billBasis.from),
+            previousMonth(billBasis.to),
           ),
         );
         if (prior) {

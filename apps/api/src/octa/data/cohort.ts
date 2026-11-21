@@ -307,6 +307,12 @@ export const countedDoctor = (alias: string) =>
 export const countedLeadDoctor = (docUnit: string, doctor: string) =>
   `(EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=${docUnit} AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(${doctor}))) OR NOT EXISTS (SELECT 1 FROM care.doc dn WHERE LOWER(TRIM(dn.unit))=${docUnit} AND LOWER(RTRIM(dn.octa_doc))=LOWER(RTRIM(${doctor}))))`;
 /**
+ * The same test for an OPD-billed visit in a list (sections.ts MAPPED_VISIT, keyed by op_doc):
+ * its HIS doctor is listed with a department_bi, or not listed at all.
+ */
+export const countedVisitDoctor = (docUnit: string, doctor: string) =>
+  `(EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=${docUnit} AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.op_doc))=${opDoctor(doctor)}) OR NOT EXISTS (SELECT 1 FROM care.doc dn WHERE LOWER(TRIM(dn.unit))=${docUnit} AND LOWER(RTRIM(dn.op_doc))=${opDoctor(doctor)}))`;
+/**
  * A capture entered in the EMR rather than through OCTA. The PBIP reads a blank "captured by" as EMR
  * (opd_captured.tmdl:1106), but the source writes the literal 'EMR .' instead: no captured row since
  * 2025-11 has a blank one (Redshift, 2026-11-19), so both spellings count.

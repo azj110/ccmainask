@@ -187,7 +187,7 @@ describe("OCTA extracted entrypoint", () => {
     );
     const body = read("octa/body.html");
     expect(
-      await format(html.split("<body>")[1].split("</body>")[0], {
+      await format(html.split(/<body[^>]*>/)[1].split("</body>")[0], {
         parser: "html",
       }),
     ).toBe(await format(body, { parser: "html" }));
@@ -220,11 +220,11 @@ it("pins reviewed formatted older-open rules, native-hidden CSS/body and unchang
     createHash("sha256").update(read("octa/octa-rules.js")).digest("hex"),
   ).toBe("c9180cb6b8871f3e83dcd5179f204550111fc6e7d546ea6dd6397582f1cb7aa8");
   expect(createHash("sha256").update(read("octa/octa.css")).digest("hex")).toBe(
-    "2213523fd22867f86be1f247d4a8fb39681625b3ab9da7721bc4d5da8dea9169",
+    "002c7b5d815350dad588a1542dbf7973977cdde9cda507d69de4662fe03e0ee5",
   );
   expect(
     createHash("sha256").update(read("octa/body.html")).digest("hex"),
-  ).toBe("15559cf67d745d927e984c7eb7a449cd470b0c624141d67ba525a3c16113f281");
+  ).toBe("27ba154d06139edd3aa1cfbbcf1ef373770ab66e03faa33f48bd0a2e6040f392");
 });
 
 it("reads the extracted public files through the checked manifest and REST route", async () => {

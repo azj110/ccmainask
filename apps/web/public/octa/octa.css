@@ -5752,43 +5752,6 @@ tbody tr.drill-row td:first-child {
   margin-left: 8px;
   vertical-align: middle;
 }
-.doc-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-  margin: 12px 0 18px;
-}
-.doc-tile {
-  border: 1px solid var(--line, #d4dbe5);
-  border-radius: 14px;
-  padding: 14px 16px;
-  background: #fff;
-}
-.doc-tile .dt-k {
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--slate2, #647491);
-}
-.doc-tile .dt-v {
-  font-size: 24px;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-  color: var(--navy3, #080f1a);
-  margin-top: 4px;
-}
-.doc-tile .dt-s {
-  font-size: 12px;
-  color: var(--slate2, #647491);
-  margin-top: 2px;
-}
-.doc-cmp {
-  border: 1px solid var(--line, #d4dbe5);
-  border-radius: 14px;
-  padding: 14px 16px;
-  background: #ffffff;
-  margin-bottom: 16px;
-}
 
 .kgrid-4 {
   grid-template-columns: repeat(4, 1fr);
@@ -6004,23 +5967,28 @@ tbody tr.drill-row td:first-child {
 .doc-lower {
   margin-top: 18px;
 }
+/* Doctor tiles speak the card type scale: label as .ucard .u-lbl, value as .ucard .u-val. */
 .doc-tile {
-  border: 1px solid var(--line, #d4dbe5);
-  border-radius: 14px;
-  padding: 14px 16px;
-  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 15px 16px;
+  background: var(--card);
+  min-width: 0;
 }
 .doc-tile .dt-k {
-  font-size: 11px;
-  letter-spacing: 0.05em;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  line-height: 1.35;
   text-transform: uppercase;
-  color: var(--slate2, #647491);
+  color: var(--slate);
 }
 .doc-tile .dt-v {
-  font-size: 24px;
-  font-weight: 650;
+  font-family: var(--font-d);
+  font-size: 30px;
+  font-weight: 600;
   letter-spacing: -0.4px;
-  color: var(--navy3, #080f1a);
+  color: var(--ink);
   margin-top: 4px;
 }
 .doc-tile .dt-v.dt-na {
@@ -6037,10 +6005,13 @@ tbody tr.drill-row td:first-child {
 }
 .doc-tile .mx-action {
   margin-top: 8px;
+  white-space: normal;
+  max-width: 100%;
+  text-align: left;
 }
 .doc-cmp {
-  border: 1px solid var(--line, #d4dbe5);
-  border-radius: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
   padding: 14px 16px;
   background: #ffffff;
   margin-bottom: 16px;
@@ -6574,18 +6545,8 @@ thead th {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-@media (max-width: 700px) {
-  .mh-title-row > div:last-child {
-    gap: 8px;
-  }
-  .window-chip {
-    white-space: normal;
-  }
-  .octa-menu {
-    left: 0;
-    right: auto;
-    max-width: calc(100vw - 28px);
-  }
+/* Phone and tablet: one tab row that scrolls sideways, never a second row. */
+@media (max-width: 1180px) {
   .tabs {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -6601,6 +6562,19 @@ thead th {
     font-size: 12px;
     letter-spacing: 0.6px;
     white-space: nowrap;
+  }
+}
+@media (max-width: 700px) {
+  .mh-title-row > div:last-child {
+    gap: 8px;
+  }
+  .window-chip {
+    white-space: normal;
+  }
+  .octa-menu {
+    left: 0;
+    right: auto;
+    max-width: calc(100vw - 28px);
   }
   .sec-title {
     flex-wrap: wrap;
@@ -6695,6 +6669,9 @@ dialog.octa-modal:has(.data-table) {
   align-items: center;
   gap: 8px;
 }
+.check-row input {
+  margin-right: 8px;
+}
 .field-error {
   color: var(--red);
   font-size: 12px;
@@ -6720,10 +6697,19 @@ dialog.octa-modal:has(.data-table) {
 }
 /* A start that failed: the tabs and filters need the application, so they stay out of the way. */
 body.octa-boot-failed nav.tabs,
-body.octa-boot-failed #gfilters {
+body.octa-boot-failed #gfilters,
+body.octa-boot-failed .window-chip {
   display: none;
 }
-#foot-stamp:empty {
+/* Still starting: the role-gated shell (tabs, filters, title) waits for the session. */
+body.octa-booting nav.tabs,
+body.octa-booting #gfilters,
+body.octa-booting #page-title,
+body.octa-booting #crumb {
+  visibility: hidden;
+}
+#foot-stamp:empty,
+#foot-stamp:empty + .mh-sep {
   display: none;
 }
 .crumb .crumb-link {
@@ -6767,4 +6753,75 @@ body.octa-boot-failed #gfilters {
 }
 dialog.octa-modal form > .btn-secondary {
   margin: 14px 8px 8px 0;
+}
+/* Settings forms: label and input pairs, not data tables; they never force a sideways scroll. */
+table.form-tbl {
+  min-width: 0;
+}
+.form-tbl td {
+  white-space: normal;
+  text-align: left;
+}
+#au-pages label {
+  display: inline-block;
+}
+@media (max-width: 700px) {
+  .form-tbl td {
+    display: block;
+    border-bottom: 0;
+    padding: 4px 10px;
+  }
+  .form-tbl tr {
+    display: block;
+    border-bottom: 1px solid var(--line2);
+    padding: 6px 0;
+  }
+  .form-tbl-cards thead {
+    display: none;
+  }
+  .form-tbl td input:not([type="checkbox"]),
+  .form-tbl td select {
+    max-width: 100%;
+  }
+}
+/* A missing figure on a hot tile is quiet, not an alarm. */
+.m-kpis .mk.hot .v.octa-na {
+  color: var(--slate2);
+}
+@media (max-width: 400px) {
+  .list-actions {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .list-actions button {
+    flex: 1 1 100%;
+  }
+}
+/* My follow-ups on a phone: one card per follow-up, Close at full width. */
+@media (max-width: 480px) {
+  .octa-followups thead {
+    display: none;
+  }
+  .octa-followups,
+  .octa-followups tbody,
+  .octa-followups tr,
+  .octa-followups td {
+    display: block;
+    min-width: 0;
+    width: auto;
+  }
+  .octa-followups tr {
+    border-bottom: 1px solid var(--line2);
+    padding: 8px 0;
+  }
+  .octa-followups td {
+    border: 0;
+    padding: 2px 0;
+    white-space: normal;
+    text-align: left;
+  }
+  .octa-followups td button {
+    width: 100%;
+    margin-top: 6px;
+  }
 }

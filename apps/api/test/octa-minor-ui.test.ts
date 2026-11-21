@@ -169,7 +169,7 @@ describe("owner-approved minor UI items", () => {
     expect(sql).toContain("FROM care.opvisit");
     // Every billed visit, not only the ones without a capture; narrowed by the doctor label.
     expect(sql).not.toContain("cap.uhid IS NULL");
-    expect(sql).toContain("COALESCE(lm.doctor,'(unmapped)')=");
+    expect(sql).toContain("COALESCE(c.visit_doctor,'(unmapped)')=");
     // Masked reads carry no identifiers, as every other list.
     source.mockClear();
     await load(filter, "billedVisits", 1, 50, false);

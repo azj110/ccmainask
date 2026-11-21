@@ -90,7 +90,8 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Re-pinned 2026-11-19: the removed 90+ day card, then the Pipeline Volume tooltip saying a lead
   // counts as Lost (Aged out) on day 91 (D-53). Re-pinned 2026-11-21: the five approved pipeline age
   // bands, Pipeline without Date/Period controls, one Payor control, the as-on note and SLM colspans.
+  // Re-pinned 2026-11-21 (QA UI-05): an empty Stale & valuable table says so and its Work now waits.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("fcf338370881fd2e49d176be82675c5547d12f994c17d1c94ed4b6a090730308");
+  ).toBe("5fe35a2f42875146d649f0bd6c8b69584ad5ea8dec4e2d6f849cabf94ccfe1f3");
 });
