@@ -128,7 +128,7 @@ body {
   font-family: var(--font-b);
   background: var(--paper);
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 button {
@@ -175,14 +175,14 @@ button {
 .mh-brand span {
   font-family: var(--font-b);
   font-weight: 600;
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 2px;
   text-transform: uppercase;
   color: var(--slate2);
   margin-left: 10px;
 }
 .mh-meta {
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.8px;
   text-transform: uppercase;
   color: var(--slate2);
@@ -200,7 +200,7 @@ button {
   padding: 20px 0 16px;
 }
 .crumb {
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 2.2px;
   text-transform: uppercase;
   color: var(--red);
@@ -210,7 +210,7 @@ button {
 .mh-title-row h1 {
   font-family: var(--font-d);
   font-weight: 600;
-  font-size: 34px;
+  font-size: 30px;
   line-height: 1.05;
   color: var(--ink);
   letter-spacing: -0.3px;
@@ -222,7 +222,7 @@ button {
   border: 1px solid var(--line2);
   border-radius: 3px;
   padding: 8px 14px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate);
   font-weight: 500;
   white-space: nowrap;
@@ -395,7 +395,7 @@ button {
 }
 .dp-caret {
   color: var(--slate2);
-  font-size: 9px;
+  font-size: 10px;
 }
 .dp-panel {
   position: absolute;
@@ -459,7 +459,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--slate2);
   text-transform: uppercase;
@@ -544,7 +544,7 @@ button {
 .mode-toggle button {
   padding: 6px 13px;
   border-radius: 2px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.8px;
   text-transform: uppercase;
@@ -619,7 +619,7 @@ button {
 }
 .sec-title h2 {
   font-family: var(--font-d);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ink);
   letter-spacing: 0;
@@ -691,13 +691,13 @@ button {
 .vital .val {
   font-family: var(--font-d);
   font-weight: 600;
-  font-size: 26px;
+  font-size: 24px;
   color: var(--ink);
   letter-spacing: -0.4px;
   margin-top: 3px;
 }
 .vital .sub {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate2);
   margin-top: 3px;
   line-height: 1.35;
@@ -721,7 +721,7 @@ button {
   position: relative;
 }
 .kpi .lbl {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate);
   font-weight: 700;
   letter-spacing: 0.5px;
@@ -733,7 +733,7 @@ button {
 .kpi .val {
   font-family: var(--font-d);
   font-weight: 600;
-  font-size: 27px;
+  font-size: 30px;
   color: var(--ink);
   margin-top: 5px;
   letter-spacing: -0.4px;
@@ -744,7 +744,7 @@ button {
   font-weight: 500;
 }
 .kpi .sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate);
   margin-top: 3px;
 }
@@ -776,7 +776,7 @@ button {
   border-radius: 50%;
   border: 1px solid var(--line2);
   color: var(--slate2);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -811,7 +811,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 3px;
@@ -838,7 +838,7 @@ button {
   color: var(--navy2);
 }
 .flag {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   color: var(--amber);
   background: var(--amber-bg);
@@ -848,7 +848,7 @@ button {
   letter-spacing: 0.4px;
 }
 .sample-pill {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.8px;
   color: var(--slate2);
@@ -861,7 +861,7 @@ button {
   background: var(--paper);
 }
 .signoff-pill {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
   color: var(--amber);
@@ -900,7 +900,7 @@ button {
 }
 .ledger .hd h3 {
   font-family: var(--font-d);
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.2px;
 }
@@ -924,7 +924,7 @@ button {
   background: rgba(255, 255, 255, 0.03);
 }
 .stage .s-lbl {
-  font-size: 9.5px;
+  font-size: 10px;
   letter-spacing: 1.6px;
   text-transform: uppercase;
   color: #9bc2ff;
@@ -932,14 +932,14 @@ button {
 }
 .stage .s-val {
   font-family: var(--font-d);
-  font-size: 31px;
+  font-size: 30px;
   font-weight: 600;
   margin-top: 5px;
   letter-spacing: -0.5px;
   color: #fff;
 }
 .stage .s-sub {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #c4cde8;
   margin-top: 3px;
   line-height: 1.4;
@@ -965,7 +965,7 @@ button {
   white-space: nowrap;
 }
 .leak .l-lbl {
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.8px;
   text-transform: uppercase;
   color: #9bc2ff;
@@ -996,7 +996,7 @@ button {
 }
 .ledger .lf b {
   font-family: var(--font-d);
-  font-size: 16px;
+  font-size: 15px;
   color: #fff;
   display: block;
   letter-spacing: -0.2px;
@@ -1043,7 +1043,7 @@ button {
 }
 .q-body .q-t {
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--ink);
 }
 .q-body .q-d {
@@ -1053,7 +1053,7 @@ button {
   line-height: 1.5;
 }
 .q-body .q-link {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--navy3);
   margin-top: 5px;
@@ -1075,7 +1075,7 @@ button {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
   min-width: 640px;
 }
 thead th {
@@ -1143,7 +1143,7 @@ tbody tr.drill-row td:first-child {
 }
 .mono {
   font-family: var(--font-m);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate);
 }
 .bar-cell {
@@ -1175,7 +1175,7 @@ tbody tr.drill-row td:first-child {
 
 .chart-card h3 {
   font-family: var(--font-d);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--ink);
   display: flex;
@@ -1184,7 +1184,7 @@ tbody tr.drill-row td:first-child {
   margin-bottom: 4px;
 }
 .chart-card .ch-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate2);
   margin-bottom: 14px;
   line-height: 1.5;
@@ -1277,7 +1277,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
   display: block;
   font-family: var(--font-d);
-  font-size: 16px;
+  font-size: 15px;
   margin-bottom: 6px;
   font-weight: 600;
 }
@@ -1320,7 +1320,7 @@ tbody tr.drill-row td:first-child {
   border: 1px solid #e7cfa4;
   border-radius: var(--radius-sm);
   padding: 12px 15px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: #6e4508;
   margin-top: 12px;
   line-height: 1.55;
@@ -1353,7 +1353,7 @@ tbody tr.drill-row td:first-child {
   gap: 9px;
 }
 .gfilter .gf-lbl {
-  font-size: 9.5px;
+  font-size: 10px;
   letter-spacing: 1.5px;
   text-transform: uppercase;
   color: var(--slate2);
@@ -1368,7 +1368,7 @@ tbody tr.drill-row td:first-child {
 }
 .seg button {
   padding: 6px 13px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--slate);
   border-right: 1px solid var(--line2);
@@ -1387,7 +1387,7 @@ tbody tr.drill-row td:first-child {
 }
 .gf-more select {
   font-family: var(--font-b);
-  font-size: 11.5px;
+  font-size: 12px;
   border: 1px solid var(--line2);
   border-radius: 4px;
   padding: 6px 8px;
@@ -1452,7 +1452,7 @@ tbody tr.drill-row td:first-child {
 .ucard .u-val {
   font-family: var(--font-d);
   font-weight: 600;
-  font-size: 27px;
+  font-size: 30px;
   color: var(--ink);
   letter-spacing: -0.4px;
   margin-top: auto;
@@ -1514,7 +1514,7 @@ tbody tr.drill-row td:first-child {
 .heat tr.live-row td:first-child::after {
   content: "LIVE";
   font-family: var(--font-b);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
   color: var(--teal);
@@ -1526,7 +1526,7 @@ tbody tr.drill-row td:first-child {
 .heat tr.sample-row td:first-child::after {
   content: "SAMPLE";
   font-family: var(--font-b);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
   color: var(--slate2);
@@ -1599,7 +1599,7 @@ tbody tr.drill-row td:first-child {
   min-width: 120px;
 }
 .pagefilters .pf-date {
-  font-size: 11.5px;
+  font-size: 12px;
   border: 1px solid var(--line2);
   border-radius: 4px;
   padding: 6px 8px;
@@ -1609,7 +1609,7 @@ tbody tr.drill-row td:first-child {
 
 .gf-sel {
   font-family: var(--font-b);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink);
   background: var(--card);
@@ -1677,15 +1677,15 @@ tbody tr.drill-row td:first-child {
   min-height: 92px;
 }
 .vitals-row .ucard .u-val {
-  font-size: 22px;
+  font-size: 24px;
   padding-top: 6px;
 }
 .vitals-row .ucard .u-lbl {
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.4px;
 }
 .vitals-row .ucard .u-sub {
-  font-size: 9.5px;
+  font-size: 10px;
 }
 @media (max-width: 1300px) {
   .vitals-row {
@@ -1730,7 +1730,7 @@ tbody tr.drill-row td:first-child {
   line-height: 1.3;
 }
 .kcard .k-status {
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -1798,7 +1798,7 @@ tbody tr.drill-row td:first-child {
   position: absolute;
   top: 0;
   transform: translate(-50%, 0);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--slate);
@@ -1825,7 +1825,7 @@ tbody tr.drill-row td:first-child {
   display: flex;
   justify-content: space-between;
   margin: 4px 2px 8px;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.2px;
   color: var(--slate2);
@@ -1845,7 +1845,7 @@ tbody tr.drill-row td:first-child {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.35;
 }
 .kcard .k-line .k-k {
@@ -1874,7 +1874,7 @@ tbody tr.drill-row td:first-child {
   right: 0;
   background: var(--navy);
   color: #fff;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 400;
   line-height: 1.45;
   padding: 9px 11px;
@@ -1961,7 +1961,7 @@ tbody tr.drill-row td:first-child {
 }
 .fbar b {
   position: relative;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: #fff;
   padding-left: 8px;
@@ -1984,13 +1984,13 @@ tbody tr.drill-row td:first-child {
 .fpts small {
   display: block;
   font-family: var(--font-b);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 400;
   color: var(--slate2);
   margin-top: 1px;
 }
 .fpts small.fpts-h {
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -2003,7 +2003,7 @@ tbody tr.drill-row td:first-child {
   padding: 9px 13px 11px;
 }
 .fdocs-h {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
@@ -2017,7 +2017,7 @@ tbody tr.drill-row td:first-child {
   align-items: baseline;
   padding: 5px 0;
   border-top: 1px dotted var(--hairline);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .fdoc:first-of-type {
   border-top: none;
@@ -2033,7 +2033,7 @@ tbody tr.drill-row td:first-child {
 }
 .fdoc-b,
 .fdoc-g {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate2);
 }
 .fdoc-g {
@@ -2080,7 +2080,7 @@ tbody tr.drill-row td:first-child {
 }
 .cmd-ins-more {
   display: inline-block;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.4px;
   background: #f6f7f9;
@@ -2090,7 +2090,7 @@ tbody tr.drill-row td:first-child {
   margin-right: 8px;
 }
 .cmd-ins-t {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--ink);
 }
@@ -2130,7 +2130,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .diag-hd .diag-tag {
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -2178,7 +2178,7 @@ tbody tr.drill-row td:first-child {
 }
 .diag-b b.diag-rule {
   display: inline-block;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -2192,13 +2192,13 @@ tbody tr.drill-row td:first-child {
   line-height: 1.45;
 }
 .diag-b .diag-d {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate);
   line-height: 1.55;
   margin-top: 4px;
 }
 .diag-b .diag-ev {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate2);
   line-height: 1.5;
   margin-top: 5px;
@@ -2267,7 +2267,7 @@ tbody tr.drill-row td:first-child {
   border-top: 1px solid var(--line);
 }
 .cvz-foot-t {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate);
   line-height: 1.5;
 }
@@ -2284,7 +2284,7 @@ tbody tr.drill-row td:first-child {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate);
 }
 .cvz-leg i {
@@ -2338,7 +2338,7 @@ tbody tr.drill-row td:first-child {
   justify-content: center;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: #fff;
   min-width: 1.5px;
@@ -2348,7 +2348,7 @@ tbody tr.drill-row td:first-child {
   padding-left: 8px;
   background: var(--navy);
   border-radius: 3px 0 0 3px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .cvz-tail {
   background: #e8eaef;
@@ -2426,7 +2426,7 @@ tbody tr.drill-row td:first-child {
 }
 .cvz-lbl small,
 .cvz-val small {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate2);
 }
 .cvz-bar {
@@ -2530,7 +2530,7 @@ tbody tr.drill-row td:first-child {
   right: 10px;
   background: var(--navy3);
   color: #fff;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
@@ -2572,7 +2572,7 @@ tbody tr.drill-row td:first-child {
 .adv-funnel-row .fl-v {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 15px;
   color: var(--ink);
   width: 96px;
   text-align: right;
@@ -2618,12 +2618,12 @@ tbody tr.drill-row td:first-child {
 .adv-donut-big {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 22px;
+  font-size: 24px;
   line-height: 1;
   color: var(--ink);
 }
 .adv-donut-lbl {
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
@@ -2664,7 +2664,7 @@ tbody tr.drill-row td:first-child {
 .adv-legend .al-v {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 15px;
   color: var(--ink);
   flex: none;
 }
@@ -2711,7 +2711,7 @@ tbody tr.drill-row td:first-child {
   text-overflow: ellipsis;
 }
 .top-sub {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate2);
   margin-top: 1px;
   white-space: nowrap;
@@ -2733,7 +2733,7 @@ tbody tr.drill-row td:first-child {
   text-align: right;
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 15px;
   color: var(--ink);
 }
 .top-vol small {
@@ -2785,7 +2785,7 @@ tbody tr.drill-row td:first-child {
 .matrix-tbl th {
   background: #f6f7f9;
   font-weight: 700;
-  font-size: 9.5px;
+  font-size: 10px;
   letter-spacing: 0.6px;
   text-transform: uppercase;
   color: var(--slate2);
@@ -2825,7 +2825,7 @@ tbody tr.drill-row td:first-child {
   border-radius: 5px;
   background: var(--navy);
   color: #fff;
-  font-size: 9px;
+  font-size: 10px;
   margin-right: 8px;
   transition: transform 0.15s;
   vertical-align: middle;
@@ -2853,7 +2853,7 @@ tbody tr.drill-row td:first-child {
 }
 .mx-unit-tbl th {
   text-align: center;
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.5px;
   text-transform: uppercase;
   color: var(--slate2);
@@ -2909,7 +2909,7 @@ tbody tr.drill-row td:first-child {
   flex-wrap: wrap;
 }
 .league-note {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate2);
 }
 .btn-primary {
@@ -2923,11 +2923,29 @@ tbody tr.drill-row td:first-child {
 .btn-primary:hover {
   background: var(--navy3);
 }
+/* The second action beside a primary one: same size, outlined. */
+.btn-secondary {
+  background: var(--card);
+  color: var(--navy);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 7px 13px;
+  border: 1px solid var(--line2);
+  border-radius: 11px;
+}
+.btn-secondary:hover {
+  border-color: var(--navy3);
+}
+.btn-secondary:disabled,
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .stale-link {
   color: var(--red);
   font-weight: 600;
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .stale-link:hover {
   text-decoration: underline;
@@ -2941,6 +2959,13 @@ tbody tr.drill-row td:first-child {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line2);
 }
+.list-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+  order: 99;
+}
 .sf {
   display: flex;
   flex-direction: column;
@@ -2953,7 +2978,7 @@ tbody tr.drill-row td:first-child {
 }
 .sf select {
   font-family: var(--font-b);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink);
   text-transform: none;
@@ -2975,7 +3000,7 @@ tbody tr.drill-row td:first-child {
 }
 .stale-tbl th {
   text-align: center;
-  font-size: 8.5px;
+  font-size: 10px;
   letter-spacing: 0.4px;
   text-transform: uppercase;
   color: var(--slate2);
@@ -3033,7 +3058,7 @@ tbody tr.drill-row td:first-child {
   margin-bottom: 2px;
 }
 .uc-badge {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -3053,7 +3078,7 @@ tbody tr.drill-row td:first-child {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .uc-metric .m-k {
   color: var(--slate2);
@@ -3066,7 +3091,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .uc-metric .m-bic {
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--slate2);
 }
 .uc-metric .m-bic.lead {
@@ -3079,7 +3104,7 @@ tbody tr.drill-row td:first-child {
   margin-left: 12px;
 }
 .cluster-picker button {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   padding: 5px 11px;
   border-radius: 20px;
@@ -3167,7 +3192,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .own-ico {
-  font-size: 9px;
+  font-size: 10px;
   color: var(--navy3);
 }
 .own-card {
@@ -3189,7 +3214,7 @@ tbody tr.drill-row td:first-child {
   align-items: center;
   justify-content: center;
   font-family: var(--font-d);
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 700;
   flex: none;
 }
@@ -3200,7 +3225,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .own-title {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--slate);
   margin-top: 2px;
 }
@@ -3217,7 +3242,7 @@ tbody tr.drill-row td:first-child {
 }
 .own-mail {
   font-family: var(--font-m);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate2);
   margin-top: 5px;
 }
@@ -3287,7 +3312,7 @@ tbody tr.drill-row td:first-child {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -3311,7 +3336,7 @@ tbody tr.drill-row td:first-child {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate);
 }
 .oc-sw {
@@ -3350,7 +3375,7 @@ tbody tr.drill-row td:first-child {
   margin-bottom: 6px;
 }
 .oc-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--ink);
   white-space: nowrap;
@@ -3385,7 +3410,7 @@ tbody tr.drill-row td:first-child {
   justify-content: center;
   background: #0566ff;
   color: #fff;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   min-width: 30px;
 }
@@ -3394,7 +3419,7 @@ tbody tr.drill-row td:first-child {
   height: 100%;
 }
 .oc-meta {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate2);
   white-space: nowrap;
   flex: none;
@@ -3410,7 +3435,7 @@ tbody tr.drill-row td:first-child {
   display: inline-block;
   width: 12px;
   color: var(--slate2);
-  font-size: 9px;
+  font-size: 10px;
 }
 .oc-row.open .oc-caret {
   color: var(--navy3);
@@ -3423,7 +3448,7 @@ tbody tr.drill-row td:first-child {
   border-radius: 9px;
 }
 .oc-docs-hd {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.3px;
   text-transform: uppercase;
@@ -3438,7 +3463,7 @@ tbody tr.drill-row td:first-child {
   padding: 5px 0;
 }
 .oc-doc-name {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
@@ -3467,7 +3492,7 @@ tbody tr.drill-row td:first-child {
 }
 .oc-doc-val small {
   font-family: var(--font-b);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--slate2);
 }
@@ -3499,11 +3524,11 @@ tbody tr.drill-row td:first-child {
 .ad-tbl {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ad-tbl thead th {
   text-align: right;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.4px;
   text-transform: uppercase;
@@ -3543,7 +3568,7 @@ tbody tr.drill-row td:first-child {
   display: inline-block;
   width: 14px;
   color: var(--navy3);
-  font-size: 9px;
+  font-size: 10px;
 }
 .ad-docrow td {
   padding: 0 10px 10px !important;
@@ -3556,7 +3581,7 @@ tbody tr.drill-row td:first-child {
 }
 .oc-allbtn {
   font-family: var(--font-b);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.3px;
   color: var(--navy2);
@@ -3591,7 +3616,7 @@ tbody tr.drill-row td:first-child {
   padding: 12px 13px;
 }
 .bic-lbl {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -3599,7 +3624,7 @@ tbody tr.drill-row td:first-child {
 }
 .bic-val {
   font-family: var(--font-d);
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--green);
   line-height: 1.1;
@@ -3622,7 +3647,7 @@ tbody tr.drill-row td:first-child {
 }
 .bic-avg {
   font-family: var(--font-d);
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   color: var(--amber2);
   line-height: 1.1;
@@ -3644,11 +3669,11 @@ tbody tr.drill-row td:first-child {
 .ins-title {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 16px;
+  font-size: 15px;
   color: var(--ink);
 }
 .ins-tag {
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -3703,7 +3728,7 @@ tbody tr.drill-row td:first-child {
   line-height: 1;
 }
 .ins-donut .d-lbl {
-  font-size: 8.5px;
+  font-size: 10px;
   letter-spacing: 0.4px;
   text-transform: uppercase;
   color: var(--slate2);
@@ -3787,7 +3812,7 @@ tbody tr.drill-row td:first-child {
 .lag-legend {
   display: flex;
   gap: 16px;
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--slate2);
   margin-bottom: 10px;
 }
@@ -3812,7 +3837,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .lag-dept {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--slate2);
   margin-left: 6px;
@@ -3840,7 +3865,7 @@ tbody tr.drill-row td:first-child {
   border-radius: 4px;
 }
 .lag-v {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--ink);
   white-space: nowrap;
@@ -3862,7 +3887,7 @@ tbody tr.drill-row td:first-child {
   background: var(--navy);
   color: #fff;
   font-family: var(--font-b);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.2px;
   padding: 9px 12px;
@@ -3918,7 +3943,7 @@ tbody tr.drill-row td:first-child {
   min-width: 0;
 }
 .pl-tag {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
@@ -4039,7 +4064,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .cx-pill {
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.4px;
   text-transform: uppercase;
@@ -4057,14 +4082,14 @@ tbody tr.drill-row td:first-child {
 .cx-big {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 26px;
+  font-size: 24px;
   line-height: 1;
   display: flex;
   align-items: baseline;
   gap: 6px;
 }
 .cx-big small {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.4px;
   text-transform: uppercase;
@@ -4087,7 +4112,7 @@ tbody tr.drill-row td:first-child {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 11.5px;
+  font-size: 12px;
   margin-bottom: 5px;
 }
 .att-k {
@@ -4130,7 +4155,7 @@ tbody tr.drill-row td:first-child {
 .cx-unit {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 19px;
+  font-size: 18px;
   color: var(--ink);
   margin: 2px 0 10px;
 }
@@ -4143,7 +4168,7 @@ tbody tr.drill-row td:first-child {
 .cx-num {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 28px;
+  font-size: 30px;
   line-height: 1;
 }
 .cx-num.good {
@@ -4153,7 +4178,7 @@ tbody tr.drill-row td:first-child {
   color: var(--red);
 }
 .cx-lbl {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--slate2);
   font-weight: 500;
 }
@@ -4180,7 +4205,7 @@ tbody tr.drill-row td:first-child {
   gap: 2px;
 }
 .cx-dm-k {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.3px;
   text-transform: uppercase;
@@ -4215,7 +4240,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .sort-ar {
-  font-size: 9px;
+  font-size: 10px;
   opacity: 0.35;
   margin-left: 3px;
 }
@@ -4295,7 +4320,7 @@ tbody tr.drill-row td:first-child {
 .comp-pct {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 15px;
 }
 .comp-pct.cp-ok {
   color: var(--green);
@@ -4368,7 +4393,7 @@ tbody tr.drill-row td:first-child {
 }
 .ins-strip-tag {
   flex: none;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -4379,7 +4404,7 @@ tbody tr.drill-row td:first-child {
   margin-top: 1px;
 }
 .ins-strip-body {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
   line-height: 1.55;
 }
@@ -4447,7 +4472,7 @@ tbody tr.drill-row td:first-child {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
   cursor: pointer;
 }
@@ -4528,7 +4553,7 @@ tbody tr.drill-row td:first-child {
     grid-template-columns: repeat(2, 1fr);
   }
   .fs-val {
-    font-size: 22px;
+    font-size: 24px;
   }
 }
 .fstep {
@@ -4578,7 +4603,7 @@ tbody tr.drill-row td:first-child {
 .fs-val {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 26px;
+  font-size: 24px;
   color: var(--ink);
   line-height: 1.05;
   letter-spacing: -0.5px;
@@ -4590,12 +4615,12 @@ tbody tr.drill-row td:first-child {
   color: var(--green);
 }
 .fs-pct {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--slate);
 }
 .fs-sub {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--slate2);
 }
@@ -4657,7 +4682,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .ha-tag {
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.4px;
   text-transform: uppercase;
@@ -4684,7 +4709,7 @@ tbody tr.drill-row td:first-child {
   padding-bottom: 0;
 }
 .ha-k {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate2);
   font-weight: 500;
 }
@@ -4725,7 +4750,7 @@ tbody tr.drill-row td:first-child {
   justify-content: space-between;
   align-items: baseline;
   gap: 2px 8px;
-  font-size: 10.5px;
+  font-size: 11px;
 }
 .fs-fl .ffk {
   color: var(--slate2);
@@ -4778,7 +4803,7 @@ tbody tr.drill-row td:first-child {
   background: var(--red);
 }
 .ins-lead-body {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
   line-height: 1.55;
 }
@@ -4803,7 +4828,7 @@ tbody tr.drill-row td:first-child {
   transform: translateY(-1px);
 }
 .preset-chip {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate);
   background: var(--paper);
   border: 1px solid var(--line);
@@ -4823,7 +4848,7 @@ tbody tr.drill-row td:first-child {
 }
 
 .q-inline-btn {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #fff;
   background: var(--red);
@@ -4841,7 +4866,7 @@ tbody tr.drill-row td:first-child {
 .mom-tbl {
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   min-width: 1800px;
   background: var(--card);
 }
@@ -4849,7 +4874,7 @@ tbody tr.drill-row td:first-child {
   background: #dae8ff;
   color: var(--ink);
   font-weight: 700;
-  font-size: 9.5px;
+  font-size: 10px;
   letter-spacing: 0.3px;
   text-transform: uppercase;
   line-height: 1.35;
@@ -4933,7 +4958,7 @@ tbody tr.drill-row td:first-child {
   text-align: left;
   max-width: 240px;
   white-space: normal;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.4;
   color: var(--slate);
 }
@@ -4983,7 +5008,7 @@ tbody tr.drill-row td:first-child {
 }
 .modal .m-hd h3 {
   font-family: var(--font-d);
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -4998,7 +5023,7 @@ tbody tr.drill-row td:first-child {
   border-radius: 3px;
   border: 1px solid var(--line2);
   color: var(--slate);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   background: var(--paper);
 }
@@ -5031,7 +5056,7 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
 }
 .m-kpis .mk .l {
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--slate2);
   text-transform: uppercase;
   letter-spacing: 0.8px;
@@ -5075,7 +5100,7 @@ tbody tr.drill-row td:first-child {
   min-width: 0;
 }
 .mgroup .mg-cap {
-  font-size: 9.5px;
+  font-size: 10px;
   letter-spacing: 1.6px;
   text-transform: uppercase;
   color: var(--red);
@@ -5093,7 +5118,7 @@ tbody tr.drill-row td:first-child {
 }
 .mg-row b {
   font-family: var(--font-d);
-  font-size: 16px;
+  font-size: 15px;
   color: var(--ink);
   white-space: nowrap;
   font-weight: 600;
@@ -5122,7 +5147,7 @@ tbody tr.drill-row td:first-child {
 .mgroup.dark .rc-t {
   font-family: var(--font-d);
   font-weight: 600;
-  font-size: 17px;
+  font-size: 18px;
 }
 .mgroup.dark .rc-s {
   font-size: 10px;
@@ -5167,7 +5192,7 @@ tbody tr.drill-row td:first-child {
 .ocard .oc-v {
   font-family: var(--font-d);
   font-weight: 600;
-  font-size: 25px;
+  font-size: 24px;
   color: var(--ink);
   margin-top: 5px;
   letter-spacing: -0.4px;
@@ -5191,7 +5216,7 @@ tbody tr.drill-row td:first-child {
 }
 .eyebrow h2 {
   font-family: var(--font-d);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -5215,7 +5240,7 @@ tbody tr.drill-row td:first-child {
   border-radius: 6px;
   padding: 5px 8px;
   font-family: var(--font-b);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink);
   background: var(--card);
 }
@@ -5235,7 +5260,7 @@ tbody tr.drill-row td:first-child {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate);
 }
 .exc-toggle input {
@@ -5281,7 +5306,7 @@ tbody tr.drill-row td:first-child {
   margin: 6px 0 4px;
 }
 .cb-hd {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--ink);
 }
@@ -5355,7 +5380,7 @@ tbody tr.drill-row td:first-child {
     transform: rotate(90deg);
   }
   .mh-title-row h1 {
-    font-size: 26px;
+    font-size: 24px;
   }
 }
 @media (max-width: 700px) {
@@ -5446,7 +5471,7 @@ tbody tr.drill-row td:first-child {
   text-transform: none !important;
   letter-spacing: 0.1px !important;
   font-weight: 600 !important;
-  font-size: 10.5px !important;
+  font-size: 11px !important;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -5565,7 +5590,7 @@ tbody tr.drill-row td:first-child {
   color: var(--navy) !important;
   border-bottom: 2px solid var(--navy2) !important;
   border-right: 1px solid #d4dbe5 !important;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
 }
 .matrix-tbl thead tr:first-child th {
@@ -5619,7 +5644,7 @@ tbody tr.drill-row td:first-child {
   color: var(--navy3);
 }
 .mx-tag-best {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.3px;
   text-transform: uppercase;
@@ -5674,7 +5699,7 @@ tbody tr.drill-row td:first-child {
 }
 .signin-card p {
   margin: 0 0 16px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--slate2, #647491);
 }
 .signin-card label {
@@ -5703,7 +5728,7 @@ tbody tr.drill-row td:first-child {
   background: var(--navy3, #080f1a);
   color: #fff;
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -5712,7 +5737,7 @@ tbody tr.drill-row td:first-child {
   margin: 60px auto;
   text-align: center;
   color: var(--slate2, #647491);
-  font-size: 13.5px;
+  font-size: 13px;
 }
 .asof-note {
   display: inline-flex;
@@ -5723,7 +5748,7 @@ tbody tr.drill-row td:first-child {
   color: #31507f;
   border-radius: 999px;
   padding: 3px 10px;
-  font-size: 11.5px;
+  font-size: 12px;
   margin-left: 8px;
   vertical-align: middle;
 }
@@ -5753,7 +5778,7 @@ tbody tr.drill-row td:first-child {
   margin-top: 4px;
 }
 .doc-tile .dt-s {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate2, #647491);
   margin-top: 2px;
 }
@@ -5837,7 +5862,7 @@ tbody tr.drill-row td:first-child {
   padding: 5px 12px;
   cursor: pointer;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--navy3, #080f1a);
 }
 .octa-user .ou-btn b {
@@ -5863,7 +5888,7 @@ tbody tr.drill-row td:first-child {
   display: block;
 }
 .octa-menu .om-h {
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--slate2, #647491);
@@ -5871,7 +5896,7 @@ tbody tr.drill-row td:first-child {
 }
 .octa-menu .om-d {
   padding: 2px 10px 8px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .octa-menu .om-d div {
   color: var(--slate2, #647491);
@@ -5886,7 +5911,7 @@ tbody tr.drill-row td:first-child {
   border-radius: 8px;
   cursor: pointer;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--navy3, #080f1a);
 }
 .octa-menu button:hover {
@@ -5920,7 +5945,7 @@ tbody tr.drill-row td:first-child {
 }
 .signin-card p {
   margin: 0 0 16px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--slate2, #647491);
 }
 .signin-card label {
@@ -5952,7 +5977,7 @@ tbody tr.drill-row td:first-child {
   background: var(--navy3, #080f1a);
   color: #fff;
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -5968,7 +5993,7 @@ tbody tr.drill-row td:first-child {
   margin: 60px auto;
   text-align: center;
   color: var(--slate2, #647491);
-  font-size: 13.5px;
+  font-size: 13px;
 }
 .doc-grid {
   display: grid;
@@ -5999,14 +6024,14 @@ tbody tr.drill-row td:first-child {
   margin-top: 4px;
 }
 .doc-tile .dt-v.dt-na {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
   letter-spacing: 0;
   color: var(--slate2, #647491);
   margin-top: 10px;
 }
 .doc-tile .dt-s {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate2, #647491);
   margin-top: 2px;
 }
@@ -6103,11 +6128,11 @@ dialog.octa-modal h3 {
   font-size: 15px;
 }
 dialog.octa-modal .m-hd h3 {
-  font-size: 19px;
+  font-size: 18px;
 }
 dialog.octa-modal form label {
   display: block;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.8px;
   text-transform: uppercase;
@@ -6142,7 +6167,7 @@ dialog.octa-modal form button[type="submit"] {
   background: var(--navy);
   color: #fff;
   font-family: var(--font-b);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -6166,11 +6191,11 @@ dialog.octa-modal fieldset {
 }
 .octa-notice {
   padding: 10px 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--slate);
 }
 .octa-def {
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--ink);
 }
@@ -6189,7 +6214,7 @@ dialog.octa-modal fieldset {
 }
 .octa-na {
   font-family: var(--font-b) !important;
-  font-size: 14px !important;
+  font-size: 15px !important;
   font-weight: 500 !important;
   letter-spacing: 0 !important;
   line-height: 1.4 !important;
@@ -6235,7 +6260,7 @@ dialog.octa-modal fieldset {
   text-align: left;
   padding: 7px 10px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--slate);
   border-left: 2px solid transparent;
   transition:
@@ -6304,7 +6329,7 @@ dialog.octa-modal fieldset {
 }
 #view-settings .set-card p.note,
 #view-settings .set-card > p {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--slate);
   margin: 0 0 12px;
@@ -6332,7 +6357,7 @@ dialog.octa-modal fieldset {
   border: 1px solid var(--line2) !important;
   border-radius: 8px !important;
   padding: 7px 10px !important;
-  font-size: 12.5px !important;
+  font-size: 13px !important;
   background: #fff;
   color: var(--ink);
   transition:
@@ -6412,7 +6437,7 @@ dialog.octa-modal fieldset {
     padding: 14px 14px 16px;
   }
   #view-settings .set-card > .sec-title h2 {
-    font-size: 16px;
+    font-size: 15px;
   }
   #view-settings #add-user-host td:first-child {
     width: auto;
@@ -6573,7 +6598,7 @@ thead th {
   .nav-btn {
     flex: none;
     padding: 11px 12px 9px;
-    font-size: 11.5px;
+    font-size: 12px;
     letter-spacing: 0.6px;
     white-space: nowrap;
   }
@@ -6608,6 +6633,7 @@ thead th {
 }
 dialog.octa-modal:has(.data-table) {
   width: min(1320px, calc(100vw - 48px));
+  max-width: none;
 }
 /* Settings on/off rows and their Save. */
 .sf-check {
@@ -6615,7 +6641,7 @@ dialog.octa-modal:has(.data-table) {
   flex-direction: row;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
@@ -6655,7 +6681,7 @@ dialog.octa-modal:has(.data-table) {
   min-width: 0;
 }
 .rep-meta {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--slate2);
 }
 .rep-actions {
@@ -6671,13 +6697,13 @@ dialog.octa-modal:has(.data-table) {
 }
 .field-error {
   color: var(--red);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 /* Freshness and notices under one style; a problem reads as a warning. */
 .octa-fresh {
   padding: 4px 14px;
   color: var(--slate);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .octa-notice.warn {
   background: #fff7e6;
@@ -6706,4 +6732,39 @@ body.octa-boot-failed #gfilters {
 }
 .crumb .crumb-link:hover {
   text-decoration: underline;
+}
+/* Doctor page on a phone: two tiles a row; the empty Procedure Mix is a sentence, not a table. */
+.doc-na-block {
+  padding: 10px 0 4px;
+  white-space: normal;
+  text-align: left;
+}
+.octa-user .ou-btn b {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+@media (max-width: 480px) {
+  .doc-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* Composer: the To line wraps, the sent state reads as done. */
+.compose-to {
+  overflow-wrap: anywhere;
+}
+.compose-done {
+  font-weight: 600;
+  color: var(--green);
+}
+/* SLM page: one muted marker for a missing value; card labels hold two lines so values align. */
+#view-slm td.na-cell {
+  color: var(--slate2);
+}
+.ocard .oc-l {
+  min-height: 3em;
+  line-height: 1.5;
+}
+dialog.octa-modal form > .btn-secondary {
+  margin: 14px 8px 8px 0;
 }

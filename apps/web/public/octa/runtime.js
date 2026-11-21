@@ -58,7 +58,35 @@
       notice.append(b);
     }
   };
+  // An open dialog sits in the top layer over the page notice, so its words go into that dialog.
+  const openDialog = () => {
+    try {
+      const open = [
+        ...(document.querySelectorAll?.("dialog.octa-modal[open]") ?? []),
+      ];
+      return open[open.length - 1] ?? null;
+    } catch {
+      return null;
+    }
+  };
   const show = (text) => {
+    const top = openDialog();
+    if (top) {
+      let alert = [...(top.children ?? [])].find(
+        (c) => c.getAttribute?.("role") === "alert",
+      );
+      if (!alert && text) {
+        alert = document.createElement("p");
+        alert.setAttribute("role", "alert");
+        const head = top.querySelector?.(".m-hd");
+        if (head?.after) head.after(alert);
+        else top.append(alert);
+      }
+      if (alert) {
+        alert.textContent = text || "";
+        if (text) return;
+      }
+    }
     noticeText = text;
     paintNotice();
   };
@@ -128,6 +156,7 @@
       } catch {
         /* Not every refusal has a body. */
       }
+      e.body = detail;
       // The server's own words for the user, where it has them.
       if (typeof detail.message === "string") e.plain = detail.message;
       if (raw && typeof detail.error === "string") {
@@ -190,10 +219,13 @@
     });
   }
   // v21 modal chrome on a native dialog: showModal keeps the focus trap and Esc.
-  function modal(title, sub) {
-    document.getElementById("octa-dialog")?.remove();
+  // stack: opens over an open dialog (a composer over its patient list) instead of replacing it.
+  function modal(title, sub, stack = false) {
+    const id = stack ? "octa-compose" : "octa-dialog";
+    document.getElementById(id)?.remove();
+    const opener = stack ? document.activeElement : null;
     const d = element("dialog", null, document.body, {
-      id: "octa-dialog",
+      id,
       className: "modal octa-modal",
     });
     const head = element("div", null, d, { className: "m-hd" });
@@ -206,8 +238,12 @@
       onclick: () => d.close(),
     });
     close.setAttribute("aria-label", "Close");
-    d.addEventListener("close", () => d.remove());
-    trackBackButton(d);
+    d.addEventListener("close", () => {
+      d.remove();
+      // Back to the button that opened it, on the list that is still open.
+      if (opener?.isConnected && opener.focus) opener.focus();
+    });
+    if (!stack) trackBackButton(d);
     // The veil closes it, unless a send has disabled the close button.
     d.addEventListener("click", (e) => {
       if (e.target === d && !close.disabled) d.close();
@@ -236,6 +272,7 @@
       });
       element("button", "Cancel", actions, {
         type: "button",
+        className: "btn-secondary",
         onclick: () => {
           resolve(false);
           d.close();
@@ -247,6 +284,39 @@
       });
       d.showModal();
     });
+  }
+  // One follow-up's state, in words: delivery first, then what has happened since.
+  const IST_TIME = (iso) =>
+    iso
+      ? new Date(iso).toLocaleString("en-IN", {
+          timeZone: "Asia/Kolkata",
+          day: "numeric",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "";
+  function followupStatus(f) {
+    const delivery =
+      f.deliveryStatus === "sent"
+        ? "Delivered"
+        : f.deliveryStatus === "pending"
+          ? "Delivery pending"
+          : f.deliveryStatus === "failed"
+            ? "Not delivered"
+            : "Delivery not confirmed";
+    return [
+      delivery,
+      f.nudgedAt ? "Reminder sent " + IST_TIME(f.nudgedAt) : "",
+      f.escalatedAt ? "Escalated " + IST_TIME(f.escalatedAt) : "",
+      f.closedAt
+        ? f.closedReason === "leads_closed"
+          ? "Closed: leads no longer open"
+          : "Closed " + IST_TIME(f.closedAt)
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   function login(message) {
     page.hidden = true;
@@ -1561,7 +1631,15 @@
     if (canAct) {
       // G9: this exact list, drafted for the sender to review. Nothing goes without Send.
       // Not for an SLM-narrowed list: rows reach an SLM only through the Settings mapping.
-      emailButton = element("button", send?.label ?? "Email", bar, {
+      // Both actions in one group at the end of the filter row: Download outlined, Email filled.
+      const listActions = element("div", null, bar, {
+        className: "list-actions",
+      });
+      downloadButton = element("button", "Download Excel", listActions, {
+        type: "button",
+        className: "btn-secondary",
+      });
+      emailButton = element("button", send?.label ?? "Email", listActions, {
         type: "button",
         className: "btn-primary",
         hidden: !!filters.slm,
@@ -1632,14 +1710,11 @@
           };
         },
       });
-      downloadButton = element("button", "Download Excel", bar, {
-        type: "button",
-        onclick: () =>
-          exportView(kind, filters, "xlsx", selectionFields()).catch((e) => {
-            exportStatus.textContent = plainWhy(e);
-            fail({ ...e, message: plainWhy(e), status: e.status });
-          }),
-      });
+      downloadButton.onclick = () =>
+        exportView(kind, filters, "xlsx", selectionFields()).catch((e) => {
+          exportStatus.textContent = plainWhy(e);
+          fail({ ...e, message: plainWhy(e), status: e.status });
+        });
       setActionsReady(false);
     }
     const body = element("div", null, d, { className: "tbl-wrap octa-list" }),
@@ -2118,18 +2193,17 @@
         m?.value == null ? NA : Number(m.value).toLocaleString("en-IN");
       // Why a figure is missing, in words for every role. Server reasons name source mappings:
       // Admin reads them too, on their own line.
+      // The tile already says Not available, so the note says only why.
       const records = (what) =>
-        "Not available because this doctor's " +
-        what +
-        " aren't available for these dates.";
+        "This doctor's " + what + " aren't available for these dates.";
       const DOCTOR_WHY = {
         D1: records("OP visit records"),
         D2: records("admission records"),
         D3: records("lead records"),
-        D4: "Not available because this doctor's open leads couldn't be read.",
-        D5: "Not available because advised procedures are recorded as unnamed service codes, which can't be matched to billing.",
+        D4: "This doctor's open leads couldn't be read.",
+        D5: "Advised procedures are recorded as unnamed service codes, which can't be matched to billing.",
         D6: records("lead records"),
-        D7: "Not available because this doctor's specialty peers in your units couldn't be compared for these dates (fewer than 2 doctors, or the read failed).",
+        D7: "This doctor's specialty peers in your units couldn't be compared for these dates (fewer than 2 doctors, or the read failed).",
         D8: records("Pharmacy billing records"),
         D9: records("PET billing records"),
         D10: records("CT billing records"),
@@ -2139,13 +2213,21 @@
         const missing =
           id === "D4" ? m?.value?.volume == null : m?.value == null;
         if (!missing) return undefined;
-        const detail =
-          me.profile.admin && m?.reason ? " Source detail: " + m.reason : "";
-        return DOCTOR_WHY[id] + detail;
+        return DOCTOR_WHY[id];
       };
-      const card = (parent, label, value, note) => {
+      // Admin's source detail sits behind an (i) marker, never inline.
+      const sourceTip = (holder, m) => {
+        if (!me.profile.admin || !m?.reason || m?.value != null) return;
+        const tip = element("span", "i", holder, { className: "info" });
+        tip.tabIndex = 0;
+        tip.dataset.tip = "Source detail: " + m.reason;
+        tip.title = "Source detail: " + m.reason;
+        tip.style.marginLeft = "6px";
+      };
+      const card = (parent, label, value, note, m) => {
         const c = element("div", null, parent, { className: "doc-tile" });
-        element("div", label, c, { className: "dt-k" });
+        const k = element("div", label, c, { className: "dt-k" });
+        sourceTip(k, m);
         c.figure = element("div", value, c, {
           className: value === NA ? "dt-v dt-na" : "dt-v",
         });
@@ -2158,21 +2240,45 @@
         if (!single) secTitle(unit.name, "h3");
         const m = unit.metrics || {};
         const grid = element("div", null, v, { className: "doc-grid" });
-        card(grid, "OP consults", count(m.D1), why("D1", m.D1));
-        card(grid, "Advised", percent(m.D3), why("D3", m.D3));
-        card(grid, opLabel("IP"), percent(m.D2), why("D2", m.D2));
+        card(grid, "OP consults", count(m.D1), why("D1", m.D1), m.D1);
+        card(grid, "Advised", percent(m.D3), why("D3", m.D3), m.D3);
+        card(grid, opLabel("IP"), percent(m.D2), why("D2", m.D2), m.D2);
         // PET hides where the hospital does not offer it (PRD Doctor page).
-        if (m.D9) card(grid, opLabel("PET"), percent(m.D9), why("D9", m.D9));
-        card(grid, opLabel("CT"), percent(m.D10), why("D10", m.D10));
-        card(grid, opLabel("MRI"), percent(m.D11), why("D11", m.D11));
-        card(grid, opLabel("Pharmacy"), percent(m.D8), why("D8", m.D8));
-        card(grid, "Lost leads", count(m.D6), why("D6", m.D6));
+        if (m.D9)
+          card(grid, opLabel("PET"), percent(m.D9), why("D9", m.D9), m.D9);
+        card(grid, opLabel("CT"), percent(m.D10), why("D10", m.D10), m.D10);
+        card(grid, opLabel("MRI"), percent(m.D11), why("D11", m.D11), m.D11);
+        card(grid, opLabel("Pharmacy"), percent(m.D8), why("D8", m.D8), m.D8);
+        const lostCard = card(
+          grid,
+          "Lost leads",
+          count(m.D6),
+          why("D6", m.D6),
+          m.D6,
+        );
+        // Same as the other tiles with a list behind them.
+        element("button", "View lost leads →", lostCard, {
+          type: "button",
+          onclick: () =>
+            drill(
+              "lost",
+              doctorListScope(
+                unit.key,
+                shownName,
+                "Lost leads — " + shownName,
+                "This doctor's leads closed as lost",
+              ),
+            ).catch(fail),
+        });
         // Group average only: no colleague names, no position. Spec E hides it under two doctors.
         if (!/fewer than two/i.test(m.D7?.reason ?? "")) {
           const compare = element("div", null, v, { className: "doc-cmp" });
           element("b", "How You Compare", compare);
           if (m.D7?.value == null)
-            element("div", why("D7", m.D7), compare, { className: "doc-na" });
+            sourceTip(
+              element("div", why("D7", m.D7), compare, { className: "doc-na" }),
+              m.D7,
+            );
           else
             element(
               "div",
@@ -2189,12 +2295,6 @@
         // Its own frame, so a phone scrolls the table and not the page.
         const mixFrame = element("div", null, v);
         mixFrame.style.overflowX = "auto";
-        const mix = element("table", null, mixFrame, { className: "tbl" });
-        const head = element("tr", null, element("thead", null, mix));
-        ["Procedure", "Advised", "Completed", "Completed %"].forEach((h) =>
-          element("th", h, head),
-        );
-        const mixBody = element("tbody", null, mix);
         // SOURCE SLOT, Procedure Mix: the one place to add it. No advice-to-billing service mapping is
         // validated (metric D5), so the server sends procedureMix: null and this row says so. When it
         // sends [{ unitKey, procedure, advised, completed }], each row opens the patients behind it.
@@ -2203,20 +2303,27 @@
         const mixRows = Array.isArray(r.procedureMix)
           ? r.procedureMix.filter((row) => row.unitKey === unit.key)
           : null;
-        if (mixRows === null)
-          element("td", why("D5", m.D5), element("tr", null, mixBody), {
-            className: "doc-na",
-            colSpan: 4,
-          });
-        else if (!mixRows.length)
-          element(
-            "td",
-            "Nothing here for these dates.",
-            element("tr", null, mixBody),
-            {
-              colSpan: 4,
-            },
+        // No rows: one plain sentence, no empty table under sortable headings.
+        let mixBody = null;
+        if (mixRows?.length) {
+          const mix = element("table", null, mixFrame, { className: "tbl" });
+          const head = element("tr", null, element("thead", null, mix));
+          ["Procedure", "Advised", "Completed", "Completed %"].forEach((h) =>
+            element("th", h, head),
           );
+          mixBody = element("tbody", null, mix);
+        }
+        if (mixRows === null)
+          sourceTip(
+            element("div", why("D5", m.D5), mixFrame, {
+              className: "doc-na doc-na-block",
+            }),
+            m.D5,
+          );
+        else if (!mixRows.length)
+          element("div", "Nothing here for these dates.", mixFrame, {
+            className: "doc-na doc-na-block",
+          });
         else
           mixRows.forEach((row) => {
             const tr = element("tr", null, mixBody, {
@@ -2250,8 +2357,11 @@
         const pipelineCard = card(
           lower,
           "Open pipeline, as on today",
-          m.D4?.value?.volume == null ? NA : String(m.D4.value.volume),
+          m.D4?.value?.volume == null
+            ? NA
+            : Number(m.D4.value.volume).toLocaleString("en-IN"),
           why("D4", m.D4),
+          m.D4?.value?.volume == null ? { reason: m.D4?.reason } : null,
         );
         const open = (kind, label, title, sub) =>
           element("button", label, pipelineCard, {
@@ -2299,7 +2409,7 @@
               figures.billed.toLocaleString("en-IN") +
               " billed"
             : figures?.reason ||
-              "Not available because this doctor has no billed visits for these dates.";
+              "This doctor has no billed visits for these dates.";
         };
         doctorCompliance(unit, shownName)
           .then(paintCompliance)
@@ -2586,6 +2696,25 @@
           }
         : {}),
     };
+    // As-on-today lists ignore the dates, so their file is named by today, not by the date filter.
+    const asOnToday = ["pipeline", "olderOpen"].includes(kind);
+    // The user decides first: nothing is prepared, released or audited until Download is pressed.
+    const notes = [
+      "Records may change while the file is prepared, so it can differ slightly from the screen.",
+      ...(kind === "lost"
+        ? ["Dates here are consultation dates, not the date the lead was lost."]
+        : asOnToday
+          ? [
+              "This is today's open list" +
+                (kind === "pipeline"
+                  ? " (under 90 days)"
+                  : " (90 days or more)") +
+                ". The date filter does not change it.",
+            ]
+          : []),
+      "This download is recorded in the audit log.",
+    ];
+    if (!(await confirmDownload(notes))) return;
     show("Preparing download…");
     const r = await request(
       api + "/actions/export",
@@ -2608,27 +2737,9 @@
       throw new Error(
         "This file can't be prepared right now. Please try again shortly.",
       );
-    // The server has audited this release; the user still decides, in plain words.
-    const notes = [
-      ...(status === "partial"
-        ? ["Some details are not available in this file."]
-        : []),
-      "Records may change while the file is prepared, so it can differ slightly from the screen.",
-      ...(kind === "lost"
-        ? ["Dates here are consultation dates, not the date the lead was lost."]
-        : ["pipeline", "olderOpen"].includes(kind)
-          ? [
-              "This is today's open list" +
-                (kind === "pipeline"
-                  ? " (under 90 days)"
-                  : " (90 days or more)") +
-                ". The date filter does not change it, even though the file name shows dates.",
-            ]
-          : []),
-      "This download is recorded in the audit log.",
-    ];
-    show("");
-    if (!(await confirmDownload(notes))) return;
+    const today = new Date().toLocaleDateString("en-CA", {
+      timeZone: "Asia/Kolkata",
+    });
     const url = URL.createObjectURL(await r.blob());
     const a = element("a", null, document.body, {
       href: url,
@@ -2638,12 +2749,15 @@
         "-" +
         (body.unitKey ?? "all-units") +
         "-" +
-        body.from +
-        "-" +
-        body.to +
+        (asOnToday ? "as-on-" + today : body.from + "-" + body.to) +
         "." +
         format,
     });
+    show(
+      status === "partial"
+        ? "Downloaded. Some details are not available in this file."
+        : "",
+    );
     try {
       a.click();
     } finally {
@@ -2719,19 +2833,22 @@
         ...(options.rowRecipient ? { rowRecipient: options.rowRecipient } : {}),
       }),
     });
+    // From a patient list the composer stacks over it, so the list, its filters and ticks stay.
+    const listOpen = !!document.getElementById("octa-dialog")?.open;
     const d =
       options.host ||
-      modal(COMPOSE_TITLES[action] || "Email", "From: " + r.from);
+      modal(COMPOSE_TITLES[action] || "Email", "From: " + r.from, listOpen);
     if (options.host) {
       element("h3", r.draft?.subject || "", d);
       element("p", "From: " + r.from, d);
     }
-    if (r.summary?.rowCount != null)
-      element(
-        "p",
-        r.summary.rowCount + " records. Full list attached as Excel.",
-        d,
-      );
+    const records = (n) =>
+      Number(n).toLocaleString("en-IN") +
+      (n === 1 ? " record" : " records") +
+      " · Excel attached";
+    // The count shows once: on each To line when the server names recipients, else here.
+    if (r.summary?.rowCount != null && !r.messages?.length)
+      element("p", records(r.summary.rowCount), d, { className: "m-sub" });
     if (r.missing?.length) {
       const list = element("ul", null, d);
       const words = {
@@ -2764,9 +2881,9 @@
         .split(/[;,]/)
         .map((x) => x.trim())
         .filter(Boolean);
-    const editor = (draft, heading, pick) => {
+    const editor = (draft, heading, pick, sentTo) => {
       const f = element("form", null, d);
-      element("h3", heading, f);
+      element("h3", heading, f, { className: "compose-to" });
       const toUserId = pick?.(f);
       const subject = element("input", null, element("label", "Subject", f), {
         value: draft.subject,
@@ -2779,6 +2896,56 @@
       const press = element("button", "Send", f, { type: "submit" });
       const status = element("p", "", f);
       status.setAttribute("role", "status");
+      // A follow-up's id, as the server stores it, so its delivery can be read back.
+      const followupId = (result) =>
+        result?.followup?.id ??
+        result?.id ??
+        (draft.requestId ? me.userId + "-" + draft.requestId : null);
+      const offerCheck = (result, out = status, host = f) => {
+        if (f.querySelector?.(".compose-check")) return;
+        const id = followupId(result);
+        if (!id) return;
+        const check = element("button", "Check status", host, {
+          type: "button",
+          className: "btn-secondary compose-check",
+        });
+        check.onclick = async () => {
+          check.disabled = true;
+          try {
+            const list = await request(api + "/followups");
+            const record = list.followups?.find((x) => x.id === id);
+            out.textContent = record
+              ? followupStatus(record)
+              : "Follow-up status unavailable. Do not resend; check later.";
+          } catch (e) {
+            out.textContent =
+              e.status === 401
+                ? "Session expired. Sign in again."
+                : "Follow-up status unavailable. Do not resend; check later.";
+          } finally {
+            check.disabled = false;
+          }
+        };
+      };
+      // Sent: the form gives way to a clear done state with one way out.
+      const done = (result, who = sentTo) => {
+        [...f.children].forEach((c) => (c.hidden = true));
+        const ok = element("p", "Sent" + (who ? " to " + who : "") + ".", f, {
+          className: "compose-done",
+        });
+        ok.setAttribute("role", "status");
+        const actions = element("div", null, f, { className: "m-actions" });
+        if (draft.requestId) {
+          f.querySelector?.(".compose-check")?.remove();
+          offerCheck(result, ok, actions);
+        }
+        if (typeof d.close === "function")
+          element("button", "Done", actions, {
+            type: "button",
+            className: "btn-primary",
+            onclick: () => d.close(),
+          });
+      };
       f.onsubmit = async (event) => {
         event.preventDefault();
         if (press.disabled) return;
@@ -2809,13 +2976,25 @@
           });
           const outcome =
             result.results?.[0]?.status ?? result.deliveryStatus ?? "sent";
+          if (outcome === "failed" && draft.requestId)
+            draft.requestId = crypto.randomUUID();
           status.textContent =
             outcome === "sent"
-              ? "Sent."
+              ? ""
               : outcome === "failed"
                 ? "Not sent. You can press Send again."
                 : "Delivery could not be confirmed. Do not resend.";
           press.disabled = outcome === "sent" || outcome !== "failed";
+          if (outcome === "sent")
+            done(
+              result,
+              sentTo ||
+                (typeof chosen === "string"
+                  ? f.querySelector?.("select[aria-label=Recipient]")
+                      ?.selectedOptions?.[0]?.textContent
+                  : chosen?.to),
+            );
+          else if (draft.requestId) offerCheck(result);
         } catch (e) {
           if (e.status === 422) {
             status.textContent =
@@ -2834,6 +3013,12 @@
           } else if (e.status === 400) {
             status.textContent =
               "Not sent: check the To, CC and BCC addresses.";
+            press.disabled = false;
+          } else if (e.status === 409 && e.body?.deliveryStatus === "failed") {
+            // Recorded but never delivered: a fresh id makes the next Send a new attempt.
+            if (draft.requestId) draft.requestId = crypto.randomUUID();
+            status.textContent =
+              "Not sent: the last attempt failed. Press Send to try again.";
             press.disabled = false;
           } else if (e.status === 409) {
             status.textContent = "Already recorded. Not sent again.";
@@ -2858,26 +3043,37 @@
         m.send,
         "To: " +
           m.recipient.displayName +
-          (m.rowCount == null ? "" : " · " + m.rowCount + " records"),
+          (m.rowCount == null
+            ? r.summary?.rowCount == null
+              ? ""
+              : " · " + records(r.summary.rowCount)
+            : " · " + records(m.rowCount)),
+        undefined,
+        m.recipient.displayName,
       ),
     );
     // No contact configured for these: the sender types the address, then presses Send.
     (r.typedRefusal ? [] : r.typed || []).forEach((t) =>
-      editor(t.send, "To: " + t.label, (f) => {
-        if (t.note) element("p", t.note, f);
-        const address = element(
-          "input",
-          null,
-          element("label", "Type the recipient's email", f),
-          { type: "email", value: t.to || "" },
-        );
-        address.required = true;
-        address.dataset.typedRecipient = "true";
-        return () =>
-          address.value.trim()
-            ? { to: address.value.trim().toLowerCase(), typed: true }
-            : undefined;
-      }),
+      editor(
+        t.send,
+        "To: " + t.label,
+        (f) => {
+          if (t.note) element("p", t.note, f);
+          const address = element(
+            "input",
+            null,
+            element("label", "Type the recipient's email", f),
+            { type: "email", value: t.to || "" },
+          );
+          address.required = true;
+          address.dataset.typedRecipient = "true";
+          return () =>
+            address.value.trim()
+              ? { to: address.value.trim().toLowerCase(), typed: true }
+              : undefined;
+        },
+        t.label,
+      ),
     );
     // List actions: the sender picks To from the staff list.
     if (!r.messages?.length && !r.typed?.length)
@@ -2970,6 +3166,45 @@
       (n === 1 ? " recipient" : " recipients")
     );
   };
+  // When a schedule next runs, in IST, from its cadence and the day it last sent.
+  function nextRun(s, lastSentDate, now = new Date()) {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        hourCycle: "h23",
+      })
+        .formatToParts(now)
+        .map((x) => [x.type, x.value]),
+    );
+    const today = Date.UTC(+parts.year, +parts.month - 1, +parts.day);
+    for (let i = 0; i <= 62; i++) {
+      const day = new Date(today + i * 86400000);
+      const iso = day.toISOString().slice(0, 10);
+      if (i === 0 && lastSentDate === iso) continue;
+      const fits =
+        s.cadence === "daily" ||
+        (s.cadence === "weekly" && day.getUTCDay() === s.weekday) ||
+        (s.cadence === "monthly" && day.getUTCDate() === s.dayOfMonth);
+      if (!fits) continue;
+      if (i === 0 && +parts.hour >= s.hour) return "due now";
+      return (
+        day.toLocaleDateString("en-IN", {
+          timeZone: "UTC",
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+        }) +
+        ", " +
+        String(s.hour).padStart(2, "0") +
+        ":00 IST"
+      );
+    }
+    return "";
+  }
   async function reports() {
     const d = modal("Saved and shared reports"),
       list = element("div", null, d),
@@ -3004,6 +3239,12 @@
       ["pipeline", "Pipeline UHID list"],
       ["lost", "Lost leads"],
     ].forEach(([value, label]) => element("option", label, dataset, { value }));
+    const switchedOff = element(
+      "p",
+      "Automatic emails are switched off by the administrator, so schedules are saved but nothing is sent until they are switched on.",
+      f,
+      { className: "note", hidden: true },
+    );
     const cadence = element("select", null, element("label", "Schedule", f));
     cadence.setAttribute("aria-label", "Schedule");
     [
@@ -3070,6 +3311,13 @@
     };
     cadence.onchange = syncSchedule;
     syncSchedule();
+    // Edit fills this form from a saved row; Save then updates that report by its id.
+    let editingId = null;
+    const cancelEdit = element("button", "Cancel edit", null, {
+      type: "button",
+      className: "btn-secondary",
+      hidden: true,
+    });
     const save = element("button", "Save current report configuration", f, {
         type: "submit",
       }),
@@ -3078,9 +3326,51 @@
         "A saved schedule does not confirm that a report was delivered.",
         f,
       );
+    save.after?.(cancelEdit);
+    const resetForm = () => {
+      editingId = null;
+      save.textContent = "Save current report configuration";
+      cancelEdit.hidden = true;
+      name.value = "";
+      shared.checked = false;
+      cadence.value = "None";
+      recipients.value = me.email || "";
+      syncSchedule();
+    };
+    cancelEdit.onclick = () => {
+      resetForm();
+      message.textContent = "";
+    };
+    const startEdit = (report) => {
+      editingId = report.id;
+      name.value = report.name;
+      shared.checked = !!report.shared;
+      const wanted =
+        report.definition?.columns?.length &&
+        [...dataset.options].some((o) => o.value === "custom")
+          ? "custom"
+          : report.definition?.dataset;
+      if ([...dataset.options].some((o) => o.value === wanted))
+        dataset.value = wanted;
+      const s = report.schedule;
+      cadence.value = s?.cadence ?? "None";
+      if (s) {
+        hour.value = String(s.hour);
+        if (s.weekday != null) weekday.value = String(s.weekday);
+        if (s.dayOfMonth != null) dayOfMonth.value = String(s.dayOfMonth);
+        recipients.value = (s.recipients || []).join(", ");
+      }
+      syncSchedule();
+      save.textContent = "Save changes";
+      cancelEdit.hidden = false;
+      message.textContent =
+        'Editing "' + report.name + '". Save changes updates it.';
+      name.focus();
+    };
     const refresh = async () => {
       const r = await request(api + "/reports");
       if (!Array.isArray(r.reports)) throw new Error("Reports unavailable");
+      switchedOff.hidden = r.automaticEmails !== false;
       list.replaceChildren();
       r.reports.forEach((report) => {
         const row = element("div", null, list, { className: "rep-row" });
@@ -3093,12 +3383,37 @@
             me.units.find((u) => u.key === report.unitKey)?.label ||
               report.unitKey,
             report.schedule ? scheduleText(report.schedule) : "Not scheduled",
+            ...(report.schedule
+              ? [
+                  r.automaticEmails === false
+                    ? "Paused: automatic emails are off"
+                    : "Next: " +
+                      (nextRun(report.schedule, report.lastSentDate) ||
+                        "Not available"),
+                  "Last sent: " +
+                    (report.lastSentDate
+                      ? new Date(
+                          report.lastSentDate + "T00:00:00Z",
+                        ).toLocaleDateString("en-IN", {
+                          timeZone: "UTC",
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })
+                      : "Not yet"),
+                ]
+              : []),
           ].join(" · "),
           text,
           { className: "rep-meta" },
         );
         if (report.schedule) meta.title = report.schedule.recipients.join(", ");
         const actions = element("div", null, row, { className: "rep-actions" });
+        if (report.ownerUserId === me.userId || me.profile.admin)
+          element("button", "Edit", actions, {
+            type: "button",
+            onclick: () => startEdit(report),
+          });
         element("button", "Apply", actions, {
           type: "button",
           onclick: async () => {
@@ -3178,6 +3493,7 @@
         const result = await request(api + "/reports", {
           method: "POST",
           body: JSON.stringify({
+            ...(editingId ? { id: editingId } : {}),
             name: name.value,
             unitKey: unitKey(),
             shared: shared.checked,
@@ -3189,13 +3505,11 @@
         if (!check.reports.some((r) => r.id === result.report?.id))
           throw new Error("Saved report could not be verified");
         message.textContent =
-          'Saved "' + name.value.trim() + '" ✓ It is listed above.';
+          (editingId ? 'Updated "' : 'Saved "') +
+          name.value.trim() +
+          '" ✓ It is listed above.';
         // Ready for the next one: the form starts empty again.
-        name.value = "";
-        shared.checked = false;
-        cadence.value = "None";
-        recipients.value = me.email || "";
-        syncSchedule();
+        resetForm();
       } catch (e) {
         message.textContent = e.message;
       } finally {
@@ -3597,6 +3911,11 @@
       pill,
     );
     element("span", "· " + role, pill);
+    pill.title =
+      ((me.profile.role === "doctor" && me.profile.doctorName) ||
+        me.displayName) +
+      " · " +
+      role;
     pill.setAttribute("aria-haspopup", "true");
     pill.setAttribute("aria-expanded", "false");
     const menu = element("div", null, wrap, { className: "octa-menu" });
@@ -4041,8 +4360,102 @@
     };
     dialog.showModal();
   }
+  // The follow-ups this user asked for: delivery, reminder, escalation and close, with Close.
+  async function myFollowups() {
+    const d = modal(
+      "My follow-ups",
+      me.profile.admin
+        ? "Follow-ups in your units, newest first"
+        : "Follow-ups you asked for, newest first",
+    );
+    const status = element("p", "", d);
+    status.setAttribute("role", "alert");
+    const body = element("div", null, d, { className: "tbl-wrap octa-list" });
+    const paint = async () => {
+      body.replaceChildren(element("p", "Loading…"));
+      const r = await request(api + "/followups");
+      const items = (r.followups || [])
+        .slice()
+        .sort((a, b) => String(b.createdAt).localeCompare(a.createdAt));
+      body.replaceChildren();
+      if (!items.length) {
+        element("p", "No follow-ups yet.", body, { className: "note" });
+        return;
+      }
+      const t = element("table", null, body, { className: "data-table" });
+      const head = element("tr", null, element("thead", null, t));
+      ["Subject", "Unit", "Sent", "Status", ""].forEach((h) =>
+        element("th", h, head),
+      );
+      const rows = element("tbody", null, t);
+      items.forEach((f) => {
+        const tr = element("tr", null, rows);
+        element("td", f.subject || "Follow-up", tr, {
+          className: "wrap-text",
+        });
+        element(
+          "td",
+          me.units.find((u) => u.key === f.unitKey)?.label || f.unitKey,
+          tr,
+        );
+        element("td", IST_TIME(f.createdAt), tr);
+        element("td", followupStatus(f), tr, { className: "wrap-text" });
+        const cell = element("td", null, tr);
+        if (!f.closedAt)
+          element("button", "Close", cell, {
+            type: "button",
+            className: "btn-secondary",
+            onclick: async (e) => {
+              e.target.disabled = true;
+              try {
+                await request(
+                  api +
+                    "/actions/followup/" +
+                    encodeURIComponent(f.id) +
+                    "/close",
+                  { method: "POST" },
+                );
+                status.textContent = "Closed: " + (f.subject || "follow-up");
+                await paint();
+              } catch (err) {
+                e.target.disabled = false;
+                status.textContent =
+                  err.status === 409
+                    ? "This follow-up changed. Showing the latest."
+                    : err.message;
+                if (err.status === 409) await paint().catch(() => {});
+              }
+            },
+          });
+      });
+    };
+    await paint().catch((e) => {
+      body.replaceChildren();
+      status.textContent =
+        e.status === 401
+          ? "Session expired. Sign in again."
+          : "Follow-ups couldn't be read right now. Please try again shortly.";
+    });
+  }
   document.addEventListener("octa:rendered", () => {
     if (payload && pendingLate.has(payload)) void startLate(payload);
+    const pipe = document.getElementById("view-pipeline");
+    // Beside the as-on line, not inside a notice that may sit above it.
+    const asOn = pipe?.querySelector(".asof-note")?.parentElement;
+    if (
+      asOn &&
+      !pipe.querySelector("[data-my-followups]") &&
+      me?.profile?.exportAndEmail &&
+      me.profile.role !== "doctor" &&
+      permitted("pipeline")
+    ) {
+      const b = element("button", "My follow-ups", asOn, {
+        type: "button",
+        onclick: () => myFollowups().catch(fail),
+      });
+      b.dataset.myFollowups = "true";
+      b.style.marginLeft = "10px";
+    }
     const root = document.getElementById("view-reports");
     if (
       root &&

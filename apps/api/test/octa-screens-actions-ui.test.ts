@@ -376,7 +376,9 @@ it("sends each recipient its own edited message, one request each", async () => 
     body: "Body for Asha",
   });
   expect(sends[1]!.body).toMatchObject({ toUserId: "ravi" });
-  expect(ui.texts()).toContain("Sent.");
+  // MAIL-1: a sent form gives way to "Sent to <name>." and a Done button.
+  expect(ui.texts()).toContain("Sent to Asha.");
+  expect(ui.texts()).toContain("Sent to Ravi.");
   // A second press after a send does nothing.
   await ui.submit(first);
   expect(
@@ -437,7 +439,7 @@ it("#7 #17 a typed recipient, with CC and BCC, goes out only on Send, flagged as
     subject: "Compliance action",
     body: "Row figures",
   });
-  expect(ui.texts()).toContain("Sent.");
+  expect(ui.texts()).toContain("Sent to SLM for Cardiology.");
 });
 it("sends a chosen recipient under the field the strict compose schema reads", async () => {
   const ui = harness();

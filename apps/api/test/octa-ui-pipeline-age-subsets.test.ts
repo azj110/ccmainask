@@ -95,9 +95,9 @@ class Element {
   addEventListener() {}
   removeEventListener() {}
   showModal() {
-    // The fake user always cancels the download confirmation.
+    // The fake user always presses Download: the confirmation now comes before the request (J9).
     if (this.id === "octa-confirm")
-      this.querySelectorAll("button").find((b) => b.textContent === "Cancel")!
+      this.querySelectorAll("button").find((b) => b.textContent === "Download")!
         .onclick!();
   }
   close() {

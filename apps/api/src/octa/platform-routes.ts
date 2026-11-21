@@ -1787,6 +1787,8 @@ export function mountOctaPlatform(
       if (!w) return;
       const items = await queryAll(REPORTS_PK, "REPORT#");
       res.status(200).json({
+        // Schedules only send while the admin switch is on; the form says so when it is off.
+        automaticEmails: await automaticEmailsOn(),
         reports: items
           .filter((i) => !i.deletedAt)
           .map((i) => i.report as Report)

@@ -1072,12 +1072,14 @@ describe("Doctor page (item 6)", () => {
   });
   it("gives every missing figure a plain reason, with no source names", async () => {
     const text = await open();
+    // DOC-2: the tile already says Not available, so the note says only why.
     expect(text).toContain(
-      "Not available because this doctor's specialty peers in your units",
+      "This doctor's specialty peers in your units couldn't be compared",
     );
     expect(text).toContain(
-      "Not available because advised procedures are recorded as unnamed service codes",
+      "Advised procedures are recorded as unnamed service codes",
     );
+    expect(text).not.toContain("Not available because");
     expect(text).not.toContain("worked out for a doctor sign-in");
     expect(text).toContain("no billed visits for these dates");
     expect(text).not.toContain("Mapping not validated");
@@ -1085,7 +1087,8 @@ describe("Doctor page (item 6)", () => {
   it("Admin reads the same words, then the source detail", async () => {
     const text = await open(true);
     expect(text).toContain("Pharmacy billing records");
-    expect(text).toContain("Source detail: No billing feed");
+    // DOC-2: Admin's source detail sits on an (i) marker, not inline.
+    expect(text).not.toContain("Source detail:");
   });
   it("hides PET when the server omits it for that unit", async () => {
     expect(await open()).not.toContain("to PET");

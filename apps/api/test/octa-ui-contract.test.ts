@@ -1039,7 +1039,19 @@ it.each([
     expect(source.end).toHaveBeenCalledTimes(1);
     expect(
       (ui.document.downloads[0] as unknown as { download: string }).download,
-    ).toBe("octa-" + kind + "-hitech-2026-03-01-2026-03-31.xlsx");
+    ).toBe(
+      // EXP-2: as-on-today lists are named by today (IST), not by the date filter they ignore.
+      "octa-" +
+        kind +
+        "-hitech-" +
+        (kind === "lost"
+          ? "2026-03-01-2026-03-31"
+          : "as-on-" +
+            new Date().toLocaleDateString("en-CA", {
+              timeZone: "Asia/Kolkata",
+            })) +
+        ".xlsx",
+    );
     expect(
       [...records.values()].some((r) => r.action === "octa.export.release"),
     ).toBe(true);
@@ -1103,7 +1115,8 @@ it.each([0, 10000, 10001])(
     } else {
       expect(ui.calls.at(-1)!.status).toBe(413);
       expect(ui.page.textContent).toContain("too long for one file");
-      expect(ui.confirmations).toHaveLength(0);
+      // J9: the user is asked first; nothing is prepared or released before Download.
+      expect(ui.confirmations).toHaveLength(1);
       expect(ui.blobs).toHaveLength(0);
       expect(ui.document.downloads).toHaveLength(0);
       expect(
@@ -1113,26 +1126,26 @@ it.each([0, 10000, 10001])(
   },
 );
 
-it("shows partial metadata before download and supports cancel", async () => {
+it("asks before any export request, so Cancel releases and audits nothing (J9)", async () => {
   const ui = await exportUI();
-  const spy = vi.spyOn(drillModule, "loadExport").mockResolvedValueOnce({
-    rows: [],
-    status: "partial",
-    reason: "Synthetic partial reason",
-  });
-  const confirm = vi.fn((text: string) => {
-    expect(text).toContain("Some details are not available");
-    expect(ui.blobs).toHaveLength(0);
-    return false;
-  });
+  const spy = vi.spyOn(drillModule, "loadExport");
+  const before = ui.calls.length;
+  const confirm = vi.fn(() => false);
   ui.context.confirm = confirm;
   try {
     await ui.context.downloadPipeUhid();
-    expect(ui.calls.at(-1)!.status).toBe(200);
-    expect(spy).toHaveBeenCalledTimes(1);
     expect(confirm).toHaveBeenCalledTimes(1);
+    expect(
+      ui.calls
+        .slice(before)
+        .some((c) => /actions\/export/.test(c.url.pathname)),
+    ).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
     expect(ui.blobs).toHaveLength(0);
     expect(ui.document.downloads).toHaveLength(0);
+    expect(
+      [...records.values()].some((r) => r.action === "octa.export.release"),
+    ).toBe(false);
   } finally {
     spy.mockRestore();
   }
@@ -1325,10 +1338,11 @@ it("fails closed on absent consistency metadata and displays a supplied partial 
     return response;
   };
   await ui.context.downloadPipeUhid();
-  expect(ui.confirmations.at(-1)).toContain(
+  // Partial is known only after the file is prepared, so it is said after the download.
+  expect(ui.page.textContent).toContain(
     "Some details are not available in this file.",
   );
-  expect(ui.confirmations.at(-1)).not.toContain(
+  expect(ui.page.textContent).not.toContain(
     "Synthetic field mapping unavailable",
   );
   expect(ui.blobs).toHaveLength(1);
@@ -1576,7 +1590,8 @@ it("accepts server consistency labels without asserting snapshot proof", async (
   expect(ui.blobs).toHaveLength(1);
   expect(ui.confirmations[0]).not.toContain("source-single-result");
   expect(ui.confirmations[0]).not.toContain("Synthetic unavailable fields");
-  expect(ui.confirmations[0]).toContain("Some details are not available");
+  expect(ui.page.textContent).toContain("Some details are not available");
+  expect(ui.page.textContent).not.toContain("Synthetic unavailable fields");
   expect(ui.confirmations[0]).toContain("The date filter does not change it");
 });
 

@@ -4797,7 +4797,8 @@ function renderSlm() {
     k = s.cards;
   const rev = (a) => a.slice().reverse();
   const m = s.monthly;
-  const mCols = P.meta.momCols;
+  // The data's own months, newest first, as the Input tables: a header always sits over its value.
+  const mCols = m.labels?.length ? rev(m.labels) : P.meta.momCols;
   const arrow = (cur, prev, higherBetter) => {
     if (prev == null || cur == null) return "";
     if (Math.abs(cur - prev) < 0.01)
@@ -4835,7 +4836,7 @@ function renderSlm() {
     <div class="ocard">${icon(ic.won)}<div class="oc-l">Won</div><div class="oc-v">${fmtIN(k.won)}</div><div class="oc-p">(${octaPctText(k.wonPct)})</div></div>
     <div class="ocard">${icon(ic.lost)}<div class="oc-l">Lost</div><div class="oc-v">${fmtIN(k.lost)}</div><div class="oc-p">(${octaPctText(k.lostPct)})</div></div>
     <div class="ocard">${icon(ic.pipe)}<div class="oc-l">Pipeline · as on today</div><div class="oc-v">${fmtIN(k.pipe)}</div><div class="oc-p">(${octaPctText(k.pipePct)})</div></div>
-    <div class="ocard">${icon(ic.val)}<div class="oc-l">Pipeline Value · as on today</div><div class="oc-v">${octaFixed(k.pipeVal, 2)}</div><div class="oc-p">₹ lacs</div></div>
+    <div class="ocard">${icon(ic.val)}<div class="oc-l">Pipeline Value · as on today</div><div class="oc-v">${k.pipeVal == null || !Number.isFinite(Number(k.pipeVal)) ? "Not available" : Number(k.pipeVal).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div><div class="oc-p">₹ lacs</div></div>
     <div class="ocard">${icon(ic.pipe)}<div class="oc-l">SLM to Pipeline Ratio · as on today</div><div class="oc-v">${octaDays(k.slmRatio)}</div><div class="oc-p">open leads per SLM</div></div>
     <div class="ocard">${icon(ic.inc)}<div class="oc-l">SLM Incentive <span class="info" tabindex="0" data-tip="Binds to the SLM payout model once incentive rules are configured in CarePro.">i</span></div><div class="oc-v">--</div><div class="oc-p">&nbsp;</div></div>
   </div>
@@ -4845,7 +4846,7 @@ function renderSlm() {
     ${mRow("Advised To IP Conversion", m.advIP, (v) => octaFixed(v, 2) + "%", true)}
     ${mRow("OP To IP Conversion % (with ER)", m.opipER, (v) => octaFixed(v, 2) + "%", true)}
     ${mRow("OP To IP Conversion % (w/o ER)", m.opipNoER, (v) => octaFixed(v, 2) + "%", true)}
-    <tr><td>SLM Incentive</td>${mCols.map(() => "<td></td>").join("")}</tr>
+    <tr><td>SLM Incentive</td>${mCols.map(() => "<td>—</td>").join("")}</tr>
   </tbody></table></div>
 
   ${s.filtered ? '<div class="note" style="margin-top:8px">The monthly tables are unit-wide; they do not narrow by the page filters.</div>' : ""}
@@ -4906,6 +4907,21 @@ function renderSlm() {
   <div class="tbl-wrap"><table id="tbl-slm-rep"><thead><tr><th>SLM</th><th>Total OPD Captured</th><th>Advised From Captured</th><th>Won</th><th>Won (%)</th><th>Lost</th><th>Lost (%)</th><th>Pipeline (as on today)</th><th>Pipeline (%) (as on today)</th><th>Pipeline (in window) <span class="info" tabindex="0" data-tip="Advised leads of the selected window still open: neither converted nor lost, and under 90 days old (on day 91 a lead is Lost, reason Aged out).">i</span></th><th>Prescription capture (%)</th><th>Advised to IP (%)</th></tr></thead><tbody></tbody></table></div>
 `;
   fillSlmReport();
+}
+/* One muted marker for a missing value in every SLM table cell; the words stay in its tooltip. */
+function slmMarkMissing() {
+  document.querySelectorAll("#view-slm td").forEach((td) => {
+    const t = td.textContent.trim();
+    if (
+      td.title ||
+      td.children.length ||
+      !["Not available", "--", "—"].includes(t)
+    )
+      return;
+    td.textContent = "—";
+    td.title = "Not available";
+    td.classList.add("na-cell");
+  });
 }
 const SLM_OPEN = { slms: {}, depts: {}, doctors: {} };
 function toggleSlmLevel(level, key) {
@@ -5016,6 +5032,7 @@ function fillSlmReport() {
     (s.filtered
       ? ""
       : `<tr class="total-row"><td>Total</td><td>${fmtIN(s.reportTotal.captured)}</td><td>${fmtIN(s.reportTotal.advised)}</td><td>${fmtIN(s.reportTotal.won)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td><td>${fmtIN(s.reportTotal.lost)}</td><td>${octaPctText(s.reportTotal.lostPct)}</td><td>${fmtIN(s.reportTotal.pipe)}</td><td>${octaPctText(s.reportTotal.pipePct)}</td><td>${fmtIN(s.reportTotal.pipeWindow)}</td><td>${octaPctText(s.reportTotal.rxCap)}</td><td>${octaPctText(s.reportTotal.wonPct)}</td></tr>`);
+  slmMarkMissing();
 }
 /* ---------------- MODALS ---------------- */
 const tableHTML = (heads, rows) =>
@@ -9093,16 +9110,16 @@ function renderSettings() {
 
   <div class="sec-title"><h2>KPI status bands</h2><div class="rule"></div><span class="note">what makes a KPI card read Off track / Watch / On track · shown when you tap the status chip</span></div>
   <div class="tbl-wrap"><table><thead><tr><th style="width:46%">Rule</th><th>Threshold</th><th>Applies to</th></tr></thead><tbody>
-    <tr><td><b>On track</b> when the KPI reaches at least this share of its target</td><td><input type="number" min="0" step="any" oninput="octaCheckThreshold(this)" id="sb-on" value="${octaText(STATUS_BANDS.on == null ? "" : STATUS_BANDS.on * 100)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% of target</span></td><td style="font-size:11.5px;color:var(--slate2)">every KPI card, all personas</td></tr>
-    <tr><td><b>Watch</b> when it reaches at least this share of its target</td><td><input type="number" min="0" step="any" oninput="octaCheckThreshold(this)" id="sb-watch" value="${octaText(STATUS_BANDS.watch == null ? "" : STATUS_BANDS.watch * 100)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% of target</span></td><td style="font-size:11.5px;color:var(--slate2)">below this, the card reads Off track</td></tr>
+    <tr><td><b>On track</b> when the KPI reaches at least this share of its target</td><td><input type="number" min="0" step="any" oninput="octaCheckThreshold(this)" id="sb-on" value="${octaText(STATUS_BANDS.on == null ? "" : STATUS_BANDS.on * 100)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% of target</span></td><td style="font-size:12px;color:var(--slate2)">every KPI card, all personas</td></tr>
+    <tr><td><b>Watch</b> when it reaches at least this share of its target</td><td><input type="number" min="0" step="any" oninput="octaCheckThreshold(this)" id="sb-watch" value="${octaText(STATUS_BANDS.watch == null ? "" : STATUS_BANDS.watch * 100)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% of target</span></td><td style="font-size:12px;color:var(--slate2)">below this, the card reads Off track</td></tr>
   </tbody></table></div>
 
   <div class="sec-title"><h2>Insight diagnostics</h2><div class="rule"></div><span class="note">thresholds behind the four monitored logics that explain a KPI move on each service page</span></div>
   <div class="tbl-wrap"><table><thead><tr><th style="width:46%">Logic</th><th>Threshold</th><th>Fires when</th></tr></thead><tbody>
-    <tr><td><b>1 · Specialty volume</b> — minimum share of monthly volume for a specialty to count as material</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-share" value="${octaText(DIAG_CFG.share)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% share</span></td><td style="font-size:11.5px;color:var(--slate2)">specialty is above this share <i>and</i> its own volume fell more than the drop below</td></tr>
-    <tr><td><b>1 · Specialty volume</b> — month-on-month drop that triggers the flag</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-drop" value="${octaText(DIAG_CFG.drop)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% fall</span></td><td style="font-size:11.5px;color:var(--slate2)">applied to that specialty's own volume</td></tr>
-    <tr><td><b>4 · Stale pipeline</b> — follow-up-not-attempted level that breaks the normal band</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-fuAlert" value="${octaText(DIAG_CFG.fuAlert)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">%</span></td><td style="font-size:11.5px;color:var(--slate2)">crossing this routes to SLM performance</td></tr>
-    <tr><td><b>4 · Stale pipeline</b> — rise in stale share of open leads that counts as disproportionate</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-staleJump" value="${octaText(DIAG_CFG.staleJump)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% change</span></td><td style="font-size:11.5px;color:var(--slate2)">month-on-month change in stale share</td></tr>
+    <tr><td><b>1 · Specialty volume</b> — minimum share of monthly volume for a specialty to count as material</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-share" value="${octaText(DIAG_CFG.share)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% share</span></td><td style="font-size:12px;color:var(--slate2)">specialty is above this share <i>and</i> its own volume fell more than the drop below</td></tr>
+    <tr><td><b>1 · Specialty volume</b> — month-on-month drop that triggers the flag</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-drop" value="${octaText(DIAG_CFG.drop)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% fall</span></td><td style="font-size:12px;color:var(--slate2)">applied to that specialty's own volume</td></tr>
+    <tr><td><b>4 · Stale pipeline</b> — follow-up-not-attempted level that breaks the normal band</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-fuAlert" value="${octaText(DIAG_CFG.fuAlert)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">%</span></td><td style="font-size:12px;color:var(--slate2)">crossing this routes to SLM performance</td></tr>
+    <tr><td><b>4 · Stale pipeline</b> — rise in stale share of open leads that counts as disproportionate</td><td><input type="number" min="0" max="100" step="any" oninput="octaCheckThreshold(this)" id="dg-staleJump" value="${octaText(DIAG_CFG.staleJump)}" style="width:70px;border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-family:var(--font-m);font-size:12px"> <span style="color:var(--slate2);font-size:11px">% change</span></td><td style="font-size:12px;color:var(--slate2)">month-on-month change in stale share</td></tr>
   </tbody></table></div>
   <button class="btn" style="margin-top:10px" onclick="saveStatusBands()">Save status bands &amp; diagnostics</button>
   <span id="sb-applied" style="margin-left:12px;font-size:12px;color:var(--green);font-weight:600;display:none">✓ Saved — status chips and service-page insights recomputed.</span>
