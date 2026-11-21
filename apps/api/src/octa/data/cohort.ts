@@ -84,6 +84,9 @@ export const payorIs = (group: "CTI" | "Non-CTI", type: string) =>
   `COALESCE(LOWER(TRIM(${type})),'') ${group === "CTI" ? "IN" : "NOT IN"} (${CTI_LIST})`;
 /** A lead's payor type on captured row c: admission_payor, then vp, the visit on the same UHID and date. */
 export const LEAD_PAYOR = "COALESCE(c.admission_payor,vp.t)";
+/** The payor of the bill a capture belongs to: vp, its OPD visit on the same UHID and date. Compliance
+ * counts captures by it (owner decision), so captured and OPD billed split on one basis. */
+export const BILL_PAYOR = "vp.t";
 /**
  * Visit types per unit, patient and date, where a visit with two types stays NULL rather than picking
  * one. scope is a relation with unit_key and lower-cased op. Metrics and the drill both read this.
@@ -289,9 +292,20 @@ export const LEAD_PAGE_DOCTORS = `lead_doc AS (${LEAD_DOC_SELECT})`;
  * over doctor -> octa_doc. DAX matches these keys case-insensitively and ignores trailing spaces.
  * Checked against every unit's PBI dataset for 3-5 Nov 2026: billed and captured matched only with
  * this filter (Raipur billed 1101, not 1120). One row per unit, side and key.
+ *
+ * Owner decision (approved build): a doctor with no care.doc row at all is still counted, on the
+ * "(unmapped)" row, so their visits and captures are not lost. Only a doctor care.doc lists without a
+ * department_bi stays out. mapped_doc therefore holds every listed doctor with counted=1 when any of
+ * its rows has a department_bi; use countedDoctor() for the test.
  */
-export const MAPPED_DOCTORS = `mapped_doc AS (SELECT DISTINCT LOWER(TRIM(unit)) doc_unit,'op'::varchar side,LOWER(RTRIM(op_doc)) k FROM care.doc WHERE department_bi IS NOT NULL AND op_doc IS NOT NULL
- UNION SELECT DISTINCT LOWER(TRIM(unit)),'octa'::varchar,LOWER(RTRIM(octa_doc)) FROM care.doc WHERE department_bi IS NOT NULL AND octa_doc IS NOT NULL)`;
+export const MAPPED_DOCTORS = `mapped_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,'op'::varchar side,LOWER(RTRIM(op_doc)) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) counted FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2,3
+ UNION ALL SELECT LOWER(TRIM(unit)),'octa'::varchar,LOWER(RTRIM(octa_doc)),MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) FROM care.doc WHERE octa_doc IS NOT NULL GROUP BY 1,2,3)`;
+/** A row joined to mapped_doc (alias mv or ml) counts toward billed and captured. */
+export const countedDoctor = (alias: string) =>
+  `(${alias}.k IS NULL OR ${alias}.counted=1)`;
+/** The same test for a captured lead in a list: listed with a department_bi, or not listed at all. */
+export const countedLeadDoctor = (docUnit: string, doctor: string) =>
+  `(EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=${docUnit} AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(${doctor}))) OR NOT EXISTS (SELECT 1 FROM care.doc dn WHERE LOWER(TRIM(dn.unit))=${docUnit} AND LOWER(RTRIM(dn.octa_doc))=LOWER(RTRIM(${doctor}))))`;
 /**
  * A capture entered in the EMR rather than through OCTA. The PBIP reads a blank "captured by" as EMR
  * (opd_captured.tmdl:1106), but the source writes the literal 'EMR .' instead: no captured row since

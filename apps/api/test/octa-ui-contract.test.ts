@@ -865,19 +865,26 @@ it("preserves all-unit group scope when switching basis", async () => {
   );
 });
 
-it("uses the three K28 age bands consistently in pipeline, lost, never-called and stale filters", async () => {
+it("uses the five approved age bands consistently in pipeline, lost, never-called and stale filters", async () => {
   const { context, document } = await boot("admin");
-  const labels = ["0–7 days", "8–30 days", "More than 1 month"];
+  const labels = [
+    "0–7 days",
+    "8–14 days",
+    "15–30 days",
+    "31–60 days",
+    "61–89 days",
+  ];
   for (const [age, label] of [
     [0, labels[0]],
     [7, labels[0]],
     [8, labels[1]],
     [14, labels[1]],
-    [30, labels[1]],
-    [31, labels[2]],
-    [60, labels[2]],
-    [61, labels[2]],
-    [89, labels[2]],
+    [15, labels[2]],
+    [30, labels[2]],
+    [31, labels[3]],
+    [60, labels[3]],
+    [61, labels[4]],
+    [89, labels[4]],
   ] as const) {
     expect(runInContext(`ageBucketOf(${age})`, context)).toBe(label);
     expect(context.ncAgeBucket(age)).toBe(label);
@@ -1350,9 +1357,7 @@ it("requests only the clicked stale unit subset and groups it by SLM", async () 
   const rows = d
     .querySelectorAll("tbody")
     .flatMap((b) => b.querySelectorAll("tr"))
-    .map((tr) =>
-      tr.querySelectorAll("td").map((td) => td.textContent.trim()),
-    );
+    .map((tr) => tr.querySelectorAll("td").map((td) => td.textContent.trim()));
   expect(rows.map((r) => r.slice(1, 4))).toEqual([
     ["Synthetic SLM A", "2", "2"],
     ["Synthetic SLM B", "1", "1"],

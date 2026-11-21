@@ -528,12 +528,11 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
     expect(cards.leads).toBe(
       cube.filter((r) => r[2] === "Dr A").reduce((n, r) => n + Number(r[6]), 0),
     );
-    // K28 buckets: both open leads are 21 and 26 days old on 31 March.
-    expect((await read("pipeline", { age: "8–30 days" })).cards.leads).toBe(2);
+    // Both open leads are 21 and 26 days old on 31 March.
+    expect((await read("pipeline", { age: "15–30 days" })).cards.leads).toBe(2);
+    expect((await read("pipeline", { age: "8–14 days" })).cards.leads).toBe(0);
     expect((await read("pipeline", { age: "0–7 days" })).cards.leads).toBe(0);
-    expect(
-      (await read("pipeline", { age: "More than 1 month" })).cards.leads,
-    ).toBe(0);
+    expect((await read("pipeline", { age: "31–60 days" })).cards.leads).toBe(0);
     expect((await read("pipeline", { challenge: "(blank)" })).cards.leads).toBe(
       2,
     );
@@ -608,7 +607,8 @@ describe("the Compliance split bar's list (P11)", () => {
     const octa = leadRow(HITECH.captured, "dr.a", "1");
     const emr = leadRow(HITECH.captured, "dr.a", "2");
     emr[2] = null;
-    // A doctor care.doc does not know: PBI's bi_Doc filter drops it from the bar, so the list does too.
+    // A doctor care.doc does not know is counted on the unmapped row (owner decision), in the bar
+    // and in its list alike.
     const stranger = leadRow(HITECH.captured, "dr.unknown", "3");
     f.insert("opd_captured_ultimate", [octa, emr, stranger]);
     const uhids = async (over: Record<string, string>) =>
@@ -626,8 +626,8 @@ describe("the Compliance split bar's list (P11)", () => {
     ]);
     expect(
       (await uhids({ capturedSource: "OCTA", pageCohort: "all" })).sort(),
-    ).toEqual(["1"]);
-    expect((await uhids({})).sort()).toEqual(["1", "2"]);
+    ).toEqual(["1", "3"]);
+    expect((await uhids({})).sort()).toEqual(["1", "2", "3"]);
     await expect(
       createDrillLoader(f.source)(
         { ...march(), capturedSource: "EMR" } as never,

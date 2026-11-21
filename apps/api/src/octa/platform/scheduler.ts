@@ -37,16 +37,21 @@ export const FOLLOWUPS_PK = "OCTA#FOLLOWUPS";
 
 export const ScheduleSchema = z
   .object({
-    cadence: z.enum(["daily", "weekly"]),
+    cadence: z.enum(["daily", "weekly", "monthly"]),
     /** 0 = Sunday (IST). Required for weekly. */
     weekday: z.number().int().min(0).max(6).optional(),
+    /** Day of the month (IST), 1-28 so every month has it. Required for monthly. */
+    dayOfMonth: z.number().int().min(1).max(28).optional(),
     /** IST hour at/after which the report is sent. */
     hour: z.number().int().min(0).max(23).default(8),
     recipients: z.array(z.string().email().max(254)).min(1).max(50),
   })
   .strict()
-  .refine((s) => s.cadence === "daily" || s.weekday !== undefined, {
+  .refine((s) => s.cadence !== "weekly" || s.weekday !== undefined, {
     message: "weekday required",
+  })
+  .refine((s) => s.cadence !== "monthly" || s.dayOfMonth !== undefined, {
+    message: "dayOfMonth required",
   });
 
 export type Report = {
@@ -229,7 +234,9 @@ export function reportDue(r: Report, now: Date): boolean {
   return (
     r.lastSentDate !== t.date &&
     t.hour >= r.schedule.hour &&
-    (r.schedule.cadence === "daily" || r.schedule.weekday === t.weekday)
+    (r.schedule.cadence === "daily" ||
+      (r.schedule.cadence === "weekly" && r.schedule.weekday === t.weekday) ||
+      (r.schedule.cadence === "monthly" && r.schedule.dayOfMonth === t.day))
   );
 }
 

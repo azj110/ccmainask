@@ -533,6 +533,31 @@ it("#8 saves a schedule with the dataset the server needs, month to date", async
   expect(inputs[0]!.value).toBe("");
   expect(selects[1]!.value).toBe("None");
 });
+it("#8 saves a monthly schedule with its day of the month", async () => {
+  const ui = harness();
+  ui.replies.set("/reports", {
+    body: {
+      report: { id: "r1" },
+      reports: [{ id: "r1", name: "N", unitKey: "hitech", shared: false }],
+    },
+  });
+  ui.replies.set("/recipients", { body: { recipients: [] } });
+  await (ui.octa as unknown as { reports: () => Promise<void> }).reports();
+  const form = ui.dialogNodes().find((n) => n.tag === "form")!;
+  const inputs = ui.walk(form).filter((n) => n.tag === "input");
+  const selects = ui.walk(form).filter((n) => n.tag === "select");
+  inputs[0]!.value = "Monthly";
+  selects[1]!.value = "monthly";
+  // Dataset, Schedule, Weekday, Day of month.
+  selects[3]!.value = "12";
+  inputs.at(-1)!.value = "uh@synthetic.test";
+  await ui.submit(form);
+  const save = ui.posts.find((p) => p.path.endsWith("/reports"))!;
+  expect(save.body).toMatchObject({
+    schedule: { cadence: "monthly", dayOfMonth: 12 },
+  });
+  expect(save.body.schedule).not.toHaveProperty("weekday");
+});
 it("#12 sends the builder's columns with a custom download", async () => {
   const ui = harness();
   (ui.context.OCTA_RENDER as Record<string, unknown>).customColumns = () => [
@@ -575,24 +600,24 @@ it("#10 opens a list under its own title, and an overlap with nothing in it need
   expect(url).toContain("/drill/admitted?");
   expect(url).toContain("deptLabel=D");
   expect(url).toContain("doctorLabel=Dr");
-  // Page filter More than 1 month with a tile for 0-7 days: nothing can be in both.
+  // Page filter 61–89 days with a tile for 0-7 days: nothing can be in both.
   (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({
-    age: "More than 1 month",
+    age: "61–89 days",
   });
   const before = fetches().length;
   await drill("pipeline", { ageSubset: "0-7" });
   expect(fetches()).toHaveLength(before);
   expect(ui.texts()).toContain("No records for this selection");
-  // Page filter More than 1 month with the stale tile: days 31-89, the over30 band.
+  // Page filter 61–89 days with the stale tile: days 61-89, that band.
   await drill("pipeline", { ageSubset: "stale" });
   const read = fetches()
     .slice(before)
     .map(([url]) => String(url))
     .filter((url) => url.includes("/drill/pipeline?"));
   expect(read).toHaveLength(1);
-  expect(read[0]).toContain("ageSubset=over30");
+  expect(read[0]).toContain("ageSubset=61-89");
 });
-it("#10 reads the stale leads inside the 8–30 days page filter (days 14-30), not an empty list", async () => {
+it("#10 reads the stale leads inside the 8–14 days page filter (day 14), not an empty list", async () => {
   const ui = harness();
   ui.replies.set("/drill/", {
     body: {
@@ -609,9 +634,9 @@ it("#10 reads the stale leads inside the 8–30 days page filter (days 14-30), n
   ).drill;
   const fetches = () =>
     (ui.context.fetch as { mock: { calls: unknown[][] } }).mock.calls;
-  // Leads aged 14-30 days are in both the 8–30 days band and the stale tile (14 days or more).
+  // Leads aged 14 days are in both the 8–14 days band and the stale tile (14 days or more).
   (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({
-    age: "8–30 days",
+    age: "8–14 days",
   });
   const before = fetches().length;
   await drill("pipeline", { ageSubset: "stale" });

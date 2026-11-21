@@ -185,7 +185,20 @@ export function loadGroups(unitKeys: string[]): string[][] {
  */
 function hideCombinedOpdVolume(
   payload: ReturnType<typeof buildPagePayload>,
+  metrics: MetricsResult,
 ): void {
+  // Compliance rolls COPC into Banjara (owner decision); a viewer not authorized for COPC sees
+  // Banjara's own OPD billed instead, and no combined monthly volume.
+  const own = metrics.units.filter((u) => u.key !== "copc");
+  payload.db.compliance.billed =
+    payload.db.compliance.billed === null ||
+    !own.length ||
+    own.some((u) => typeof u.facts.billed !== "number")
+      ? null
+      : own.reduce((n, u) => n + (u.facts.billed as number), 0);
+  payload.db.compliance.trend.billed = payload.db.compliance.trend.billed.map(
+    () => null,
+  );
   payload.db.conversion.cards.billed = null;
   payload.db.conversion.trend.billed = payload.db.conversion.trend.billed.map(
     () => null,
@@ -746,7 +759,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                 today,
                 configuration,
               );
-              if (conversionOnlyCopc) hideCombinedOpdVolume(payload);
+              if (conversionOnlyCopc) hideCombinedOpdVolume(payload, metrics);
               ageAndSource(payload, metrics, selected);
               answer = {
                 ...latePatch(payload, late, q.base),
@@ -876,7 +889,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           today,
           configuration,
         );
-        if (conversionOnlyCopc) hideCombinedOpdVolume(payload);
+        if (conversionOnlyCopc) hideCombinedOpdVolume(payload, result);
         ageAndSource(payload, result, selected);
         res.json({
           ...payload,

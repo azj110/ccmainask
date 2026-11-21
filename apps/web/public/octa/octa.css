@@ -1844,6 +1844,7 @@ tbody tr.drill-row td:first-child {
 .kcard .k-line {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   font-size: 10.5px;
   line-height: 1.35;
 }
@@ -1853,6 +1854,7 @@ tbody tr.drill-row td:first-child {
 }
 .kcard .k-line .k-v {
   color: var(--ink);
+  text-align: right;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -2697,6 +2699,8 @@ tbody tr.drill-row td:first-child {
 .top-main {
   min-width: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .top-name {
   font-size: 13px;
@@ -4200,7 +4204,7 @@ tbody tr.drill-row td:first-child {
 .heat th.sortable {
   cursor: pointer;
   user-select: none;
-  white-space: nowrap;
+  white-space: normal;
   transition: background 0.12s;
 }
 .heat th.sortable:hover {
@@ -4514,9 +4518,17 @@ tbody tr.drill-row td:first-child {
   box-shadow: var(--shadow);
   overflow: hidden;
 }
-@media (max-width: 760px) {
+@media (max-width: 1100px) {
   .funnel-row {
     grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .funnel-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .fs-val {
+    font-size: 22px;
   }
 }
 .fstep {
@@ -5542,7 +5554,8 @@ tbody tr.drill-row td:first-child {
 /* --- Performance Matrix: bright header, darker grid lines --- */
 .kpi-matrix-wrap {
   padding: 0 !important;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .matrix-tbl {
   border: 1px solid #d4dbe5;
@@ -5637,75 +5650,6 @@ tbody tr.drill-row td:first-child {
 
 #persona {
   display: none !important;
-}
-.octa-user {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  position: relative;
-}
-.octa-user .ou-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--line, #d4dbe5);
-  background: #fff;
-  border-radius: 999px;
-  padding: 5px 12px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12.5px;
-  color: var(--navy3, #080f1a);
-}
-.octa-user .ou-btn b {
-  font-weight: 650;
-}
-.octa-user .ou-btn span {
-  color: var(--slate2, #647491);
-}
-.octa-menu {
-  position: absolute;
-  right: 0;
-  top: 110%;
-  z-index: 60;
-  background: #fff;
-  border: 1px solid var(--line, #d4dbe5);
-  border-radius: 12px;
-  box-shadow: 0 12px 30px rgba(16, 32, 64, 0.16);
-  min-width: 230px;
-  padding: 6px;
-  display: none;
-}
-.octa-menu.on {
-  display: block;
-}
-.octa-menu .om-h {
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--slate2, #647491);
-  padding: 8px 10px 4px;
-}
-.octa-menu button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  background: none;
-  padding: 7px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12.5px;
-  color: var(--navy3, #080f1a);
-}
-.octa-menu button:hover {
-  background: #f2f5fa;
-}
-.octa-menu hr {
-  border: 0;
-  border-top: 1px solid var(--line, #d4dbe5);
-  margin: 6px 4px;
 }
 .signin-veil {
   position: fixed;
@@ -6083,7 +6027,8 @@ tbody tr.drill-row td:first-child {
 }
 td.doc-na {
   padding: 18px 12px;
-  text-align: center;
+  text-align: left;
+  white-space: normal;
 }
 .doc-note {
   margin: 24px auto 0;
@@ -6571,4 +6516,194 @@ thead th {
 }
 .dq.rolled-note .mx-action {
   margin-left: 6px;
+}
+
+/* ============================================================
+   UAT polish (old design): masthead wrap, phone navigation, KPI grid at tablet widths, lists,
+   settings rows and saved reports. Later rules, so they win over the blocks above.
+   ============================================================ */
+.mh-title-row > div:last-child {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.octa-user .ou-btn {
+  white-space: nowrap;
+  max-width: 100%;
+}
+.octa-user .ou-btn b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40vw;
+}
+.kcard .k-foot:empty {
+  border-top: 0;
+  padding-top: 0;
+}
+@media (min-width: 701px) and (max-width: 900px) {
+  .kgrid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  .kgrid-4 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .mh-title-row > div:last-child {
+    gap: 8px;
+  }
+  .window-chip {
+    white-space: normal;
+  }
+  .octa-menu {
+    left: 0;
+    right: auto;
+    max-width: calc(100vw - 28px);
+  }
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .nav-btn {
+    flex: none;
+    padding: 11px 12px 9px;
+    font-size: 11.5px;
+    letter-spacing: 0.6px;
+    white-space: nowrap;
+  }
+  .sec-title {
+    flex-wrap: wrap;
+  }
+  .sec-title .rule {
+    display: none;
+  }
+  .sec-title .note {
+    flex-basis: 100%;
+    margin-left: 0;
+    text-align: left;
+  }
+}
+@media (max-width: 480px) {
+  .octa-user .ou-btn span {
+    display: none;
+  }
+}
+/* Patient lists: text reads left, numbers right, long text wraps; wider on big screens. */
+.data-table th,
+.data-table td {
+  text-align: left;
+}
+.data-table td.num {
+  text-align: right;
+}
+.data-table td.wrap-text {
+  white-space: normal;
+  max-width: 260px;
+}
+dialog.octa-modal:has(.data-table) {
+  width: min(1320px, calc(100vw - 48px));
+}
+/* Settings on/off rows and their Save. */
+.sf-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+/* Reports: download buttons wrap with a gap; a label stays with its control. */
+.dl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lbl-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+/* Saved reports dialog. */
+.rep-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line2);
+}
+.rep-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.rep-meta {
+  font-size: 11.5px;
+  color: var(--slate2);
+}
+.rep-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.check-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.field-error {
+  color: var(--red);
+  font-size: 11.5px;
+}
+/* Freshness and notices under one style; a problem reads as a warning. */
+.octa-fresh {
+  padding: 4px 14px;
+  color: var(--slate);
+  font-size: 11.5px;
+}
+.octa-notice.warn {
+  background: #fff7e6;
+  border-left: 3px solid #d97706;
+}
+.crumb-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--navy3);
+  font: inherit;
+  letter-spacing: 0;
+}
+/* A start that failed: the tabs and filters need the application, so they stay out of the way. */
+body.octa-boot-failed nav.tabs,
+body.octa-boot-failed #gfilters {
+  display: none;
+}
+#foot-stamp:empty {
+  display: none;
+}
+.crumb .crumb-link {
+  text-transform: none;
+  font-weight: 600;
+}
+.crumb .crumb-link:hover {
+  text-decoration: underline;
 }

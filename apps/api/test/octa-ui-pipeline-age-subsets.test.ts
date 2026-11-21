@@ -181,8 +181,10 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
   p.db.pipeline.olderOpen = olderOpen;
   p.db.pipeline.ageBuckets = [
     ["0–7 days", 1],
-    ["8–30 days", 1],
-    ["More than 1 month", 1],
+    ["8–14 days", 1],
+    ["15–30 days", 1],
+    ["31–60 days", 1],
+    ["61–89 days", 1],
   ];
   for (const unit of Object.values(p.units) as {
     ruleInput: Record<string, unknown>;
@@ -398,11 +400,13 @@ it("transports league stale scope by SLM and keeps each SLM's CSV identical", as
   });
 });
 
-// KPI sheet K28 buckets and the drill tokens they narrow to.
+// Owner-approved bands and the drill tokens they narrow to.
 const bands = [
   ["0–7 days", "0-7"],
-  ["8–30 days", "8-30"],
-  ["More than 1 month", "over30"],
+  ["8–14 days", "8-14"],
+  ["15–30 days", "15-30"],
+  ["31–60 days", "31-60"],
+  ["61–89 days", "61-89"],
 ];
 it.each(["pipe-age", "pf-age"])(
   "normalizes actual %s labels for list and CSV",
@@ -454,7 +458,17 @@ it("uses the actual stale card and age-chart handlers", async () => {
   expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/pipeline");
   expect(calls.at(-1)!.searchParams.has("ageSubset")).toBe(false);
 });
-it.each(["stale", "0-7", "8-30", "0-14", "15-30", "31-60", "61-89", "over30"])(
+it.each([
+  "stale",
+  "0-7",
+  "8-14",
+  "8-30",
+  "0-14",
+  "15-30",
+  "31-60",
+  "61-89",
+  "over30",
+])(
   "sends %s and doctor identically on pagination and export",
   async (ageSubset) => {
     const { context, document, calls, exports } = await boot();
@@ -537,7 +551,7 @@ it("rejects a foreign clicked unit rather than using the global unit", async () 
   expect(calls).toHaveLength(before);
 });
 
-it("offers keyboard buttons for exactly the three K28 age bands", async () => {
+it("offers keyboard buttons for exactly the five approved age bands", async () => {
   const { context, document, calls } = await boot();
   const html = document.getElementById("view-pipeline")!.innerHTML;
   const buttons = [
@@ -545,7 +559,13 @@ it("offers keyboard buttons for exactly the three K28 age bands", async () => {
       /<button type="button" class="mx-action" data-age-drill="([^"]+)" onclick="([^"]+)">/g,
     ),
   ];
-  expect(buttons.map((m) => m[1])).toEqual(["0-7", "8-30", "over30"]);
+  expect(buttons.map((m) => m[1])).toEqual([
+    "0-7",
+    "8-14",
+    "15-30",
+    "31-60",
+    "61-89",
+  ]);
   for (const [, token, handler] of buttons) {
     await runInContext(handler!, context);
     expect(calls.at(-1)!.searchParams.get("ageSubset")).toBe(token);

@@ -91,7 +91,7 @@ it("date preset and comparison override one another; reversed range is disabled 
 it("Back closes a dialog first, then restores every filter and view at each depth", async () => {
   const { node, run } = boot();
   run(
-    "state.view='cluster'; NAV_STACK=[]; gstate.payor='CTI'; selectView('command'); gstate.payor='All'; selectView('conversion'); gstate.casemix='Surgical'; selectView('doctor'); gstate.casemix='All';",
+    "state.view='compliance'; NAV_STACK=[]; gstate.payor='CTI'; selectView('command'); gstate.payor='All'; selectView('conversion'); gstate.casemix='Surgical'; selectView('doctor'); gstate.casemix='All';",
   );
   expect(run("NAV_STACK.length")).toBe(3);
   node("modal-veil").classList.contains.mockReturnValueOnce(true);
@@ -106,7 +106,7 @@ it("Back closes a dialog first, then restores every filter and view at each dept
   await run("goBack()");
   await run("goBack()");
   expect(run("[state.view,gstate.payor,NAV_STACK.length]")).toEqual([
-    "cluster",
+    "compliance",
     "CTI",
     0,
   ]);

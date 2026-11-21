@@ -89,9 +89,9 @@
       <div class="gfilter">
         <span class="gf-lbl">Period</span>
         <div class="seg" id="seg-period">
-          <button class="on" onclick="setSeg('period','MoM',this)">MOM</button
-          ><button onclick="setSeg('period','QoQ',this)">QOQ</button
-          ><button onclick="setSeg('period','YoY',this)">YOY</button>
+          <button class="on" onclick="setSeg('period','MoM',this)">MoM</button
+          ><button onclick="setSeg('period','QoQ',this)">QoQ</button
+          ><button onclick="setSeg('period','YoY',this)">YoY</button>
         </div>
       </div>
       <div class="gfilter">
@@ -133,7 +133,13 @@
         </div>
       </div>
       <span id="page-filters-slot" class="gfilter-slot"></span>
-      <button type="button" class="mx-action" id="reset-filters" onclick="resetFilters()" title="Every filter back to its default">
+      <button
+        type="button"
+        class="mx-action"
+        id="reset-filters"
+        onclick="resetFilters()"
+        title="Every filter back to its default"
+      >
         Reset filters
       </button>
       <div class="mode-toggle" id="mode-toggle" style="margin-left: auto">

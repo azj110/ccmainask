@@ -218,9 +218,10 @@ it("filters every leg by the owner's payor groups, and the groups partition the 
     // Visits by comptype: cash and TPA are CTI, staff is not.
     expect(cti.facts.billed).toBe(2);
     expect(non.facts.billed).toBe(1);
-    // Leads by admission payor, then the visit's comptype; a blank is Non-CTI.
-    expect(cti.facts.captured).toBe(1);
-    expect(non.facts.captured).toBe(3);
+    // Captured by its bill's payor (owner decision): leads 1 and 2 were billed CASH and TPA, lead 3
+    // STAFF, lead 9 has no bill (Non-CTI). Other lead figures keep the admission payor first.
+    expect(cti.facts.captured).toBe(2);
+    expect(non.facts.captured).toBe(2);
     // Admissions by company name through master: an unknown or two-type name is Non-CTI.
     expect(cti.metrics.G1.status).toBeDefined();
     // Bill rows by company type.

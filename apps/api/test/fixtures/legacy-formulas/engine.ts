@@ -218,15 +218,17 @@ export const pipelineAgeBuckets = (
 ): [string, number | null][] =>
   [
     ["0–7 days", "pipelineAge0To7"],
-    ["8–30 days", "pipelineAge8To30"],
-    ["More than 1 month", "pipelineOver30"],
+    ["8–14 days", "pipelineAge8To14"],
+    ["15–30 days", "pipelineAge15To30"],
+    ["31–60 days", "pipelineAge31To60"],
+    ["61–89 days", "pipelineAge61To90"],
   ].map(([label, key]) => [label, facts[key] ?? null]);
 
 const BAD_LOST =
   "'Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised'";
 const LOST = `admission=1 AND "admission converted"=0 AND "admission lost"=1 AND COALESCE(lead_lost_reason,'') NOT IN (${BAD_LOST})`;
 const CAPTURED = `LOWER(TRIM(location)) IN (LOWER($4),LOWER($13)) AND ${capturedImport()} AND ($9::varchar IS NULL OR doctor=$9) AND ($10::varchar='All' OR ($10='Medical' AND admissiontype='MM') OR ($10='Surgical' AND admissiontype IN ('Surgery','DC')))`;
-const INPUT_CTES = `WITH input AS (SELECT $1::date f,$2::date t,$3::varchar ov,$4::varchar loc,$5::varchar adm,$6::varchar mst,$7::varchar doc,$8::varchar arpd,$9::varchar doctor,$10::varchar mix,$11::varchar own,$12::varchar copc_op,$13::varchar copc_loc,$14::varchar copc_adm,$15::varchar copc_mst), dd AS (SELECT REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc, MAX(octa_doc) octa_doc FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1), selected_doc AS (SELECT op_doc FROM dd WHERE octa_doc=$9::varchar), ${LEAD_PAGE_DOCTORS}, mapped_op AS (SELECT DISTINCT LOWER(RTRIM(op_doc)) k FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) AND department_bi IS NOT NULL), mapped_octa AS (SELECT DISTINCT LOWER(RTRIM(octa_doc)) k FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) AND department_bi IS NOT NULL)`;
+const INPUT_CTES = `WITH input AS (SELECT $1::date f,$2::date t,$3::varchar ov,$4::varchar loc,$5::varchar adm,$6::varchar mst,$7::varchar doc,$8::varchar arpd,$9::varchar doctor,$10::varchar mix,$11::varchar own,$12::varchar copc_op,$13::varchar copc_loc,$14::varchar copc_adm,$15::varchar copc_mst), dd AS (SELECT REGEXP_REPLACE(TRIM(op_doc),' +',' ') op_doc, MAX(octa_doc) octa_doc FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) GROUP BY 1), selected_doc AS (SELECT op_doc FROM dd WHERE octa_doc=$9::varchar), ${LEAD_PAGE_DOCTORS}, mapped_op AS (SELECT LOWER(RTRIM(op_doc)) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) counted FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) AND op_doc IS NOT NULL GROUP BY 1), mapped_octa AS (SELECT LOWER(RTRIM(octa_doc)) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) counted FROM care.doc WHERE LOWER(TRIM(unit))=LOWER($7) AND octa_doc IS NOT NULL GROUP BY 1)`;
 // Doctor scope as LEFT JOIN + IS NOT NULL: Redshift rejects correlated OR EXISTS. dd has one row per op_doc.
 const doctorJoin = (field: string) =>
   `LEFT JOIN selected_doc sd ON sd.op_doc=REGEXP_REPLACE(TRIM(${field}),' +',' ')`;
@@ -239,11 +241,14 @@ const LEAD_PAGE =
   "1 lead_page";
 const PIPELINE_PAGE = "($9::varchar IS NOT NULL OR ld.pipeline_page=1)";
 const DOCTOR_SCOPE = "($9::varchar IS NULL OR sd.op_doc IS NOT NULL)";
-// PBI's bi_Doc-not-blank page filter: billed and captured keep only doctors with a department_bi.
-const LEAD_MAPPED = "CASE WHEN mo.k IS NOT NULL THEN 1 ELSE 0 END doc_mapped";
+// PBI's bi_Doc-not-blank page filter: billed and captured drop doctors care.doc lists without a
+// department_bi. A doctor with no care.doc row counts, on the unmapped row (owner decision).
+const LEAD_MAPPED =
+  "CASE WHEN mo.k IS NULL OR mo.counted=1 THEN 1 ELSE 0 END doc_mapped";
 const LEAD_MAPPED_JOIN =
   "LEFT JOIN mapped_octa mo ON mo.k=LOWER(RTRIM(c.doctor))";
-const VISIT_MAPPED = "CASE WHEN mp.k IS NOT NULL THEN 1 ELSE 0 END doc_mapped";
+const VISIT_MAPPED =
+  "CASE WHEN mp.k IS NULL OR mp.counted=1 THEN 1 ELSE 0 END doc_mapped";
 const VISIT_MAPPED_JOIN =
   "LEFT JOIN mapped_op mp ON mp.k=LOWER(REPLACE(REPLACE(TRIM(o.doctorname),'  ',' '),'  ',' '))";
 const CTES = `${INPUT_CTES},
@@ -295,7 +300,7 @@ const coreSql = (historical = false) => `${CTES},
  (SELECT COUNT(*) FROM older_open_leads) older_open,
  (SELECT AVG((current_date-cons_date::date)::float) FROM p) pipeline_avg_age,
  (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 0 AND 7) pipeline_age_0_7,
- (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 8 AND 30) pipeline_age_8_30,
+ (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 8 AND 14) pipeline_age_8_14,
  (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 0 AND 14) pipeline_age_0_14,
  (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 15 AND 30) pipeline_age_15_30,
  (SELECT COUNT(*) FROM p WHERE current_date-cons_date::date BETWEEN 31 AND 60) pipeline_age_31_60,
@@ -572,7 +577,7 @@ export function createMetricsLoader(source: AggregateSource) {
           "olderOpen",
           "pipelineAvgAge",
           "pipelineAge0To7",
-          "pipelineAge8To30",
+          "pipelineAge8To14",
           "pipelineAge0To14",
           "pipelineAge15To30",
           "pipelineAge31To60",
@@ -633,7 +638,7 @@ export function createMetricsLoader(source: AggregateSource) {
         olderOpen: "older_open",
         pipelineAvgAge: "pipeline_avg_age",
         pipelineAge0To7: "pipeline_age_0_7",
-        pipelineAge8To30: "pipeline_age_8_30",
+        pipelineAge8To14: "pipeline_age_8_14",
         pipelineAge0To14: "pipeline_age_0_14",
         pipelineAge15To30: "pipeline_age_15_30",
         pipelineAge31To60: "pipeline_age_31_60",
@@ -680,7 +685,7 @@ export function createMetricsLoader(source: AggregateSource) {
         facts[k] === null
           ? unavailable("Source aggregate unavailable", "unavailable")
           : available(facts[k]);
-      set(["C3", "U3", "D1"], fact("billed"));
+      set(["C3", "U3", "D1"], fact("conversionBilled"));
       set(["C4", "U4"], rate(facts.captured, facts.conversionBilled));
       set(
         ["C5", "U5"],
@@ -1021,7 +1026,12 @@ export function createMetricsLoader(source: AggregateSource) {
           (id) => !["F1", "F2", "F3", "C3", "U3", "D1"].includes(id),
         ))
           metrics[id] = unavailable(reason, "rolled-up");
-        for (const k of Object.keys(facts).filter((k) => k !== "billed"))
+        // Banjara without COPC keeps its own billed card (conversionBilled = billed).
+        for (const k of Object.keys(facts).filter(
+          (k) =>
+            k !== "billed" &&
+            !(!unit.conversionInto && k === "conversionBilled"),
+        ))
           facts[k] = null;
       }
       units.push({ key, label: unit.label, metrics, facts });

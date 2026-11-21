@@ -202,6 +202,8 @@ export const istParts = (d: Date) => {
     date: t.toISOString().slice(0, 10),
     hour: t.getUTCHours(),
     weekday: t.getUTCDay(),
+    /** Day of the month, 1-31 (IST). */
+    day: t.getUTCDate(),
   };
 };
 export const escapeHtml = (s: string) =>

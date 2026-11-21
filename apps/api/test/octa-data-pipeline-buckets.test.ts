@@ -22,8 +22,14 @@ const filter: DataFilter = {
 const profile = { unitKeys: filter.unitKeys, role: "admin" } as Parameters<
   typeof buildPayload
 >[2];
-// KPI sheet K28: up to 7 days, 8-30 days, more than a month.
-const labels = ["0–7 days", "8–30 days", "More than 1 month"];
+// Owner-approved bands of the 0–89 day pipeline (90+ is Lost).
+const labels = [
+  "0–7 days",
+  "8–14 days",
+  "15–30 days",
+  "31–60 days",
+  "61–89 days",
+];
 
 it("propagates K28 buckets and strictly over-30 count per unit, not the home-unit counts", async () => {
   const result = await createMetricsLoader(async (sql, params) =>
@@ -31,7 +37,10 @@ it("propagates K28 buckets and strictly over-30 count per unit, not the home-uni
       unit_key,
       pipeline: unit_key === "hitech" ? 10 : 20,
       pipeline_age_0_7: unit_key === "hitech" ? "1" : "11",
-      pipeline_age_8_30: "2",
+      pipeline_age_8_14: "2",
+      pipeline_age_15_30: "3",
+      pipeline_age_31_60: "4",
+      pipeline_age_61_90: "3",
       pipeline_over_30: "7",
       stale: "9",
       unpriced: 0,
@@ -43,7 +52,9 @@ it("propagates K28 buckets and strictly over-30 count per unit, not the home-uni
   const buckets = [
     [labels[0], 12],
     [labels[1], 4],
-    [labels[2], 14],
+    [labels[2], 6],
+    [labels[3], 8],
+    [labels[4], 6],
   ];
   expect(payload.db.pipeline.ageBuckets).toEqual(buckets);
   expect(payload.db.pipeline.stale).toMatchObject({ count: 18, over1mo: 14 });
@@ -51,7 +62,9 @@ it("propagates K28 buckets and strictly over-30 count per unit, not the home-uni
     const expected = [
       [labels[0], unit.key === "raipur" ? 11 : 1],
       [labels[1], 2],
-      [labels[2], 7],
+      [labels[2], 3],
+      [labels[3], 4],
+      [labels[4], 3],
     ];
     for (const id of ["C6", "U7", "D4"])
       expect(unit.metrics[id].value).toMatchObject({
@@ -95,9 +108,9 @@ it("uses calendar days for D-19 >=14 and D-52 boundaries; calls never reset age"
     expect(facts).toMatchObject({
       pipeline: 13,
       olderOpen: 2,
-      // K28: 0, 1, 2, 7 | 8, 13, 14, 15, 30 | 31, 60, 61, 89.
+      // Bands: 0, 1, 2, 7 | 8, 13, 14 | 15, 30 | 31, 60 | 61, 89.
       pipelineAge0To7: 4,
-      pipelineAge8To30: 5,
+      pipelineAge8To14: 3,
       pipelineAge0To14: 7,
       pipelineAge15To30: 2,
       pipelineAge31To60: 2,
@@ -141,7 +154,10 @@ it.each([null, undefined, "", "bad", "Infinity"])(
         unpriced: 0,
         pipeline_value_l: 2,
         pipeline_age_0_7: missing,
-        pipeline_age_8_30: missing,
+        pipeline_age_8_14: missing,
+        pipeline_age_15_30: missing,
+        pipeline_age_31_60: missing,
+        pipeline_age_61_90: missing,
         pipeline_over_30: missing,
       },
     ])({ ...filter, unitKeys: ["hitech"] });
@@ -159,7 +175,7 @@ it("retains real empty-cohort zeros and fails closed on source failure and COPC 
   const zero = {
     pipeline: 0,
     pipeline_age_0_7: 0,
-    pipeline_age_8_30: 0,
+    pipeline_age_8_14: 0,
     pipeline_age_0_14: 0,
     pipeline_age_15_30: 0,
     pipeline_age_31_60: 0,

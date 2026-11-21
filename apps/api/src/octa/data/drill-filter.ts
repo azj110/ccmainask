@@ -8,6 +8,7 @@ import type { DataFilter } from "./engine.js";
 export const ageSubsetSchema = z.enum([
   "stale",
   "0-7",
+  "8-14",
   "8-30",
   "14-30",
   "0-14",
@@ -49,12 +50,15 @@ export const adviceFlagSchema = z.enum([
 // only at this boundary and compared with that same expression: an unknown one matches no rows.
 export const reasonGroupSchema = departmentSchema.refine((v) => v.length > 0);
 // v21's Lead Age bands on a list without the pipeline's own age subsets.
-// KPI sheet K28 buckets: up to 7 days, 8-30 days, more than a month. 8-14 and 15-30 stay accepted.
+// Owner-approved bands: 0-7, 8-14, 15-30, 31-60, 61-89 (90+ is Lost). 8-30 and over30 stay
+// accepted for saved filters made before the change.
 export const leadAgeSchema = z.enum([
   "0-7",
   "8-30",
   "8-14",
   "15-30",
+  "31-60",
+  "61-89",
   "over30",
   // OPP's second leakage tile: still not converted a week after advice.
   "over7",
@@ -67,6 +71,8 @@ export const leadAgeBounds: Record<
   "8-30": [8, 30],
   "8-14": [8, 14],
   "15-30": [15, 30],
+  "31-60": [31, 60],
+  "61-89": [61, 89],
   over30: [31, 1000000],
   over7: [8, 1000000],
 };
@@ -290,6 +296,7 @@ export const pipelineAgeBounds: Record<
 > = {
   stale: [14, 89],
   "0-7": [0, 7],
+  "8-14": [8, 14],
   "8-30": [8, 30],
   "14-30": [14, 30],
   "0-14": [0, 14],

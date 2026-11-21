@@ -22,7 +22,7 @@
     if (!freshness) {
       freshness = document.createElement("div");
       freshness.setAttribute("role", "status");
-      freshness.style.cssText = "padding:4px 14px;color:#475569;font-size:12px";
+      freshness.className = "octa-fresh";
       page.prepend(freshness);
       page.prepend(notice);
     }
@@ -33,7 +33,12 @@
   const problems = new Map();
   let noticeText = "";
   const paintNotice = () => {
-    const list = [...problems.entries()];
+    // A page's table or age problem shows only on that page; others wait until it is open again.
+    const here = activeView();
+    const list = [...problems.entries()].filter(
+      ([key]) => !/^(section|age):/.test(key) || key.endsWith(":" + here),
+    );
+    notice.classList?.toggle?.("warn", list.length > 0);
     // Setting the text also clears any Retry button from the last paint.
     notice.textContent = [noticeText, ...list.map(([, x]) => x.text)]
       .filter(Boolean)
@@ -313,6 +318,20 @@
         : name;
   };
   const activeView = () => window.OCTA_RENDER?.currentView?.() ?? current;
+  // Page names for notices; internal view keys never reach the screen.
+  const VIEW_NAMES = {
+    command: "Command Center",
+    group: "Group Command Center",
+    cluster: "Cluster Command Center",
+    compliance: "Compliance",
+    conversion: "Conversion",
+    advised: "Advised",
+    pipeline: "Pipeline",
+    slm: "SLM Performance",
+    reports: "Reports",
+    settings: "Settings",
+    doctor: "Doctor",
+  };
   function permitted(v) {
     return (
       me?.pages?.map(viewName).includes(v) ||
@@ -509,8 +528,8 @@
       // Stays marked until Retry: this page's own render would otherwise ask again at once.
       problem(
         "section:" + view,
-        view,
-        "The " + view + " tables: not available.",
+        VIEW_NAMES[view] || view,
+        (VIEW_NAMES[view] || "This page's") + " tables didn't load.",
         () => {
           loaded.delete(view);
           return loadViewSection(view);
@@ -805,12 +824,15 @@
   const PIPELINE_AGE_TOKENS = new Map([
     [">=14 days", "stale"],
     ["0–7 days", "0-7"],
-    ["8–30 days", "8-30"],
-    ["More than 1 month", "over30"],
+    ["8–14 days", "8-14"],
+    ["15–30 days", "15-30"],
+    ["31–60 days", "31-60"],
+    ["61–89 days", "61-89"],
   ]);
   const AGE_BOUNDS = {
     stale: [14, 89],
     "0-7": [0, 7],
+    "8-14": [8, 14],
     "8-30": [8, 30],
     // The stale part of 8-30 days: what the 8-30 page filter and the stale tile share.
     "14-30": [14, 30],
@@ -916,6 +938,7 @@
         ![
           "stale",
           "0-7",
+          "8-14",
           "8-30",
           "14-30",
           "0-14",
@@ -1063,6 +1086,7 @@
   const AGE_LABELS = {
     stale: "14 days or more",
     "0-7": "0–7 days",
+    "8-14": "8–14 days",
     "8-30": "8–30 days",
     "14-30": "14–30 days",
     "0-14": "0–14 days",
@@ -1081,11 +1105,13 @@
     scope.department ||
     scope.doctor ||
     "";
-  // KPI sheet K28 buckets.
+  // Owner-approved bands (90+ is Lost).
   const LEAD_AGE_BANDS = [
     ["0-7", "0–7 days"],
-    ["8-30", "8–30 days"],
-    ["over30", "More than 1 month"],
+    ["8-14", "8–14 days"],
+    ["15-30", "15–30 days"],
+    ["31-60", "31–60 days"],
+    ["61-89", "61–89 days"],
     ["over7", "More than 7 days"],
   ];
   // Each list's filters and order, from v21. facet names the server's option list for it.
@@ -1094,8 +1120,10 @@
       label: "Lead Age",
       fixed: [
         ["0-7", "0–7 days"],
-        ["8-30", "8–30 days"],
-        ["over30", "More than 1 month"],
+        ["8-14", "8–14 days"],
+        ["15-30", "15–30 days"],
+        ["31-60", "31–60 days"],
+        ["61-89", "61–89 days"],
         ["stale", "14 days or more"],
       ],
     },
@@ -1678,7 +1706,14 @@
     const showTiles = () => {
       if (summary)
         tiles.forEach(({ value, read }) => {
-          value.textContent = String(read(summary));
+          const v = read(summary);
+          // A field the server left out is Not available, never "undefined"; counts group en-IN.
+          value.textContent =
+            v === null || v === undefined || Number.isNaN(v)
+              ? "Not available"
+              : typeof v === "number"
+                ? v.toLocaleString("en-IN")
+                : String(v);
         });
       unpricedNote.textContent =
         summary?.unpriced > 0
@@ -1696,8 +1731,12 @@
       }
       count.textContent =
         "Showing " +
-        seenRows.length +
-        (summary ? " of " + summary.total : next.hidden ? "" : "+");
+        seenRows.length.toLocaleString("en-IN") +
+        (summary && typeof summary.total === "number"
+          ? " of " + summary.total.toLocaleString("en-IN")
+          : next.hidden
+            ? ""
+            : "+");
     };
     // Tiles and dropdowns: one read of the same list. Rows don't wait for it, nor fail with it.
     const loadSummary = async () => {
@@ -1830,6 +1869,14 @@
                 : LIST_READ_FAILED,
             body,
           );
+        if (mine === generation) {
+          // A failed read leaves no loading marks, no Load more and no actions on an empty list.
+          tiles.forEach(({ value }) => {
+            if (value.textContent === "…") value.textContent = "Not available";
+          });
+          next.hidden = true;
+          if (!seenRows.length) setActionsReady(false);
+        }
       } finally {
         busy = false;
         next.disabled = false;
@@ -1906,6 +1953,18 @@
     if (rowAction) element("th", "", h);
     const b = element("tbody", null, t);
     const DATES = ["date", "lastActivity", "nextFollowUp"];
+    // Numbers right-aligned; long text wraps instead of widening the table.
+    const NUMBER_KEYS = ["leadAge", "estimate", "amount", "value", "calls"];
+    const WRAP_KEYS = [
+      "name",
+      "patient",
+      "remarks",
+      "reason",
+      "payor",
+      "unit",
+      "department",
+      "doctor",
+    ];
     const append = (list) =>
       list.forEach((row) => {
         const tr = element("tr", null, b);
@@ -1939,7 +1998,13 @@
               ? window.octaDay(value)
               : value,
             tr,
-            key === "uhid" ? { className: "mono" } : {},
+            key === "uhid"
+              ? { className: "mono" }
+              : NUMBER_KEYS.includes(key)
+                ? { className: "num" }
+                : WRAP_KEYS.includes(key)
+                  ? { className: "wrap-text" }
+                  : {},
           );
         });
         if (rowAction) rowAction(row, element("td", null, tr));
@@ -2775,6 +2840,12 @@
           } else if (e.status === 502) {
             status.textContent =
               "Delivery could not be confirmed. Do not resend.";
+          } else if (e.status === 503) {
+            // Nothing left: a fresh request id, so pressing Send again is a new attempt, not a replay.
+            if (draft.requestId) draft.requestId = crypto.randomUUID();
+            status.textContent =
+              "Not sent: email is unavailable right now. Press Send to try again.";
+            press.disabled = false;
           } else {
             status.textContent = "Not sent: " + e.message;
             press.disabled = false;
@@ -2872,6 +2943,33 @@
       ...(columns?.length ? { columns } : {}),
     };
   }
+  const WEEKDAYS = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+  ];
+  // "Weekly · Mon 07:00 IST → 3 recipients"
+  const scheduleText = (s) => {
+    const when =
+      s.cadence === "weekly"
+        ? "Weekly · " + (WEEKDAYS[s.weekday] || "").slice(0, 3)
+        : s.cadence === "monthly"
+          ? "Monthly · day " + s.dayOfMonth
+          : "Daily";
+    const n = s.recipients?.length || 0;
+    return (
+      when +
+      " " +
+      String(s.hour).padStart(2, "0") +
+      ":00 IST → " +
+      n +
+      (n === 1 ? " recipient" : " recipients")
+    );
+  };
   async function reports() {
     const d = modal("Saved and shared reports"),
       list = element("div", null, d),
@@ -2881,8 +2979,18 @@
       const e = element("input", null, l, { type });
       return e;
     };
-    const name = field("Report name"),
-      shared = field("Share within authorized unit", "checkbox");
+    const nameLabel = element("label", "Report name", f);
+    const name = element("input", null, nameLabel, { type: "text" });
+    // A checkbox reads input first, then its words, on one line.
+    const sharedLabel = element("label", null, f, { className: "check-row" });
+    const shared = element("input", null, sharedLabel, { type: "checkbox" });
+    element("span", "Share within authorized unit", sharedLabel);
+    const nameError = element("span", "", nameLabel, {
+      id: "rep-name-error",
+      className: "field-error",
+    });
+    nameError.setAttribute("role", "alert");
+    name.setAttribute("aria-describedby", "rep-name-error");
     const dataset = element("select", null, element("label", "Report", f));
     dataset.setAttribute("aria-label", "Report");
     const customColumns = window.OCTA_RENDER.customColumns?.();
@@ -2896,19 +3004,31 @@
       ["pipeline", "Pipeline UHID list"],
       ["lost", "Lost leads"],
     ].forEach(([value, label]) => element("option", label, dataset, { value }));
-    const cadence = element("select", null, f);
+    const cadence = element("select", null, element("label", "Schedule", f));
     cadence.setAttribute("aria-label", "Schedule");
-    ["None", "daily", "weekly"].forEach((x) =>
-      element("option", x, cadence, { value: x }),
-    );
+    [
+      ["None", "None"],
+      ["daily", "Daily"],
+      ["weekly", "Weekly"],
+      ["monthly", "Monthly"],
+    ].forEach(([value, label]) => element("option", label, cadence, { value }));
     const hour = field("Hour (IST)", "number");
     hour.min = "0";
     hour.max = "23";
     hour.value = "8";
-    const weekday = field("Weekday (0 Sunday–6 Saturday)", "number");
-    weekday.min = "0";
-    weekday.max = "6";
+    const weekday = element("select", null, element("label", "Weekday", f));
+    WEEKDAYS.forEach((label, value) =>
+      element("option", label, weekday, { value: String(value) }),
+    );
     weekday.value = "1";
+    // 1-28, so every month has the day.
+    const dayOfMonth = element(
+      "select",
+      null,
+      element("label", "Day of month", f),
+    );
+    for (let n = 1; n <= 28; n++)
+      element("option", String(n), dayOfMonth, { value: String(n) });
     const recipients = field("Scheduled recipients (comma separated)");
     // Goes to the user by default; others come from the staff list (spec D.10).
     recipients.value = me.email || "";
@@ -2944,6 +3064,7 @@
       const on = cadence.value !== "None";
       hideField(hour, !on);
       hideField(weekday, cadence.value !== "weekly");
+      hideField(dayOfMonth, cadence.value !== "monthly");
       hideField(recipients, !on);
       staffPick.hidden = !on;
     };
@@ -2962,25 +3083,23 @@
       if (!Array.isArray(r.reports)) throw new Error("Reports unavailable");
       list.replaceChildren();
       r.reports.forEach((report) => {
-        const row = element("div", null, list);
-        element(
+        const row = element("div", null, list, { className: "rep-row" });
+        const text = element("div", null, row, { className: "rep-text" });
+        element("b", report.name, text);
+        const meta = element(
           "span",
-          report.name +
-            " · " +
-            (report.shared ? "Shared" : "Private") +
-            " · " +
-            report.unitKey +
-            (report.schedule
-              ? " · " +
-                report.schedule.cadence +
-                " at " +
-                report.schedule.hour +
-                ":00 IST to " +
-                report.schedule.recipients.join(", ")
-              : ""),
-          row,
+          [
+            report.shared ? "Shared" : "Private",
+            me.units.find((u) => u.key === report.unitKey)?.label ||
+              report.unitKey,
+            report.schedule ? scheduleText(report.schedule) : "Not scheduled",
+          ].join(" · "),
+          text,
+          { className: "rep-meta" },
         );
-        element("button", "Apply", row, {
+        if (report.schedule) meta.title = report.schedule.recipients.join(", ");
+        const actions = element("div", null, row, { className: "rep-actions" });
+        element("button", "Apply", actions, {
           type: "button",
           onclick: async () => {
             try {
@@ -3003,7 +3122,7 @@
             }
           },
         });
-        element("button", "Delete", row, {
+        element("button", "Delete", actions, {
           type: "button",
           onclick: async () => {
             if (
@@ -3032,9 +3151,11 @@
     f.onsubmit = async (e) => {
       e.preventDefault();
       if (!name.value.trim()) {
-        message.textContent = "Name required";
+        nameError.textContent = "Name required";
+        name.focus();
         return;
       }
+      nameError.textContent = "";
       save.disabled = true;
       try {
         const schedule =
@@ -3045,6 +3166,9 @@
                 hour: Number(hour.value),
                 ...(cadence.value === "weekly"
                   ? { weekday: Number(weekday.value) }
+                  : {}),
+                ...(cadence.value === "monthly"
+                  ? { dayOfMonth: Number(dayOfMonth.value) }
                   : {}),
                 recipients: recipients.value
                   .split(",")
@@ -3093,6 +3217,8 @@
         return;
       }
       current = view;
+      if (noticeText === "This page is not authorized") noticeText = "";
+      paintNotice();
       if (view === "doctor") return doctor(options?.name, options);
       const result = original(view, options);
       void loadViewSection(view);
@@ -3214,13 +3340,29 @@
     }
     // A list's row names its own unit, which under All units is the only one the draft can use.
     // This patient only, where the list shows the UHID; the server sends it to the lead's own SLM.
-    window.askFollowUp = (department, doctor, unit, uhid) =>
-      composeAction("followup", {
+    // The third argument is a unit key (patient lists), an SLM name (the Work now panel), or
+    // { slm, unit, uhid }. An SLM narrows to that SLM's stale leads.
+    window.askFollowUp = (department, doctor, third, uhid) => {
+      const o =
+        third && typeof third === "object"
+          ? third
+          : typeof third === "string" &&
+              third &&
+              !me?.units?.some((u) => u.key === third)
+            ? { slm: third }
+            : { unit: third };
+      const one = o.uhid ?? uhid;
+      return composeAction("followup", {
         kind: "pipeline",
-        ...(unit ? { unit } : {}),
-        scope: { department, ...(doctor ? { doctor } : {}) },
-        ...(typeof uhid === "string" && uhid ? { uhids: [uhid] } : {}),
+        ...(o.unit ? { unit: o.unit } : {}),
+        scope: {
+          department,
+          ...(doctor ? { doctor } : {}),
+          ...(o.slm ? { slm: o.slm, ageSubset: "stale" } : {}),
+        },
+        ...(typeof one === "string" && one ? { uhids: [one] } : {}),
       });
+    };
     // Every modal key resolves: a patient list where the server has one, and a
     // plain unavailable message where the source is not validated. A key never
     // silently opens a broader list.
@@ -3555,14 +3697,31 @@
       const brand = document.querySelector(".mh-brand span");
       if (brand) brand.textContent = payload.scope.homeUnit;
       mountUserMenu();
+      document.body?.classList?.remove?.("octa-booting");
       show("");
     } catch (e) {
-      if (e.status !== 401) fail(e);
+      if (e.status !== 401) {
+        fail(e);
+        // The tabs and filters need the application; without it they would do nothing.
+        if (typeof window.OCTA_RENDER !== "function") {
+          document.body?.classList?.add?.("octa-boot-failed");
+          for (const id of ["window-label", "dp-label"]) {
+            const el = document.getElementById(id);
+            if (el) el.textContent = "";
+          }
+        }
+        problem("boot", "the page", "", () => {
+          document.body?.classList?.remove?.("octa-boot-failed");
+          return boot();
+        });
+      }
     }
   }
   window.OCTA = {
     request,
     store,
+    // Whether a page's tables have answered for the payload on screen.
+    sectionLoaded: (view) => sections.get(payload)?.get(view) != null,
     canAccessSettings: () => !!me?.profile.admin && permitted("settings"),
     permitted: (view) => !!permitted(view),
     refetch,
@@ -3616,24 +3775,34 @@
         !permitted("settings")
       )
         return;
-      root.replaceChildren(status);
+      root.replaceChildren();
+      // One toolbar: the status words and Refresh on one line.
+      const bar = element("div", null, root, { className: "set-row" });
+      bar.append(status);
       status.textContent = users.length ? "" : "No staff accounts found.";
-      element("button", "Refresh directory", root, {
+      element("button", "Refresh directory", bar, {
         type: "button",
         onclick: () => staffDirectory(),
       });
-      const table = element("table", null, root);
+      if (!users.length) return users;
+      // The table scrolls in its own frame on a phone.
+      const wrap = element("div", null, root, { className: "tbl-wrap" });
+      const table = element("table", null, wrap);
       const header = element("tr", null, element("thead", null, table));
-      ["User", "Role", "Units", "Pages", "Status", ""].forEach((name) =>
+      ["User", "Role", "Units", "Pages", "Status", "Action"].forEach((name) =>
         element("th", name, header),
       );
+      const unitName = (key) =>
+        me.units.find((u) => u.key === key)?.label || key;
       const body = element("tbody", null, table);
       users.forEach((record) => {
         const row = element("tr", null, body);
         [
           record.displayName + " (" + record.userId + ")",
           friendlyRole(record.role),
-          record.unitKeys?.join(", ") || record.clusterKey || "All units",
+          record.unitKeys?.map(unitName).join(", ") ||
+            record.clusterKey ||
+            "All units",
           record.pages?.join(", ") || "Role default",
           record.disabled ? "Disabled" : "Enabled",
         ].forEach((value) => element("td", value, row));

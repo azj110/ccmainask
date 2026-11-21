@@ -1023,10 +1023,12 @@ describe("#10 #11 list and section reads", () => {
     return { result, sql: calls[0]?.[0] ?? "", values: calls[0]?.[1] ?? [] };
   };
   it("lists funnel stages from the cards' own population", async () => {
-    // Captured keeps only doctors PBI's bi_Doc filter keeps, as the captured tile does.
+    // Captured keeps the doctors the captured tile counts: listed with a department_bi, or not
+    // listed in care.doc at all (the unmapped row, owner decision).
     expect((await read("captured")).sql).toContain(
-      "AND EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL",
+      "AND (EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL",
     );
+    expect((await read("captured")).sql).toContain("OR NOT EXISTS");
     expect((await read("advised")).sql).toContain("AND c.admission=1");
     expect((await read("admitted")).sql).toContain(
       'c.admission=1 AND c."admission converted"=1',
@@ -1471,7 +1473,7 @@ describe("#11 Pipeline filters", () => {
     [{ "pipe-dept": "Cardiology" }, 10, 6],
     [{ "pipe-doctor": "Dr C" }, 5, 5],
     [{ "pipe-age": "0–7 days" }, 4, 0],
-    [{ "pipe-age": "More than 1 month" }, 3, 3],
+    [{ "pipe-age": "61–89 days" }, 3, 3],
     [{ "pipe-chal": "Estimate" }, 9, 9],
   ])("%j shows the server's volume and stale", async (filter, vol, stale) => {
     const ui = await withTiles(conversionPayload, "pipeline", filter, {
@@ -1492,13 +1494,15 @@ describe("#11 Pipeline filters", () => {
       { leads: 5, estimateYes: 1, estimateNo: 4, avgAge: 47.6 },
     );
     const p = ui.run("pipelineView()");
-    // K28: day 14 is in 8–30 days; 61–89 in More than 1 month.
+    // Day 14 is in 8–14 days (and stale); 90+ is never a band.
     expect(p.ageBuckets.map((b: unknown[]) => b[0])).toEqual([
       "0–7 days",
-      "8–30 days",
-      "More than 1 month",
+      "8–14 days",
+      "15–30 days",
+      "31–60 days",
+      "61–89 days",
     ]);
-    expect(p.ageBuckets.map((b: unknown[]) => b[1])).toEqual([0, 2, 3]);
+    expect(p.ageBuckets.map((b: unknown[]) => b[1])).toEqual([0, 2, 0, 0, 3]);
     expect(p.challenges).toEqual([
       ["Estimate", 3],
       ["Not marked", 2],

@@ -99,7 +99,8 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
   const metrics: Result["units"][number]["metrics"] = {};
   const ids = new Set(units.flatMap((u) => Object.keys(u.metrics)));
   for (const id of ids) {
-    const every = ["C3", "U3", "D1"].includes(id) ? units : conversion;
+    // OPD Billed pools as the compliance % does: Banjara's figure already holds COPC.
+    const every = conversion;
     const left = FEED_ONLY_POOLS.includes(id) ? excludedByFeed(every) : [];
     const children = every.filter((u) => !left.includes(u));
     const rows = children.map((u) => u.metrics[id]);
@@ -617,7 +618,8 @@ export function buildPayload(
       read: (unit: Result["units"][number]) => number | null,
     ) => monthly.map((units) => (units.length ? read(aggregate(units)) : null));
     const history = {
-      billed: factSeries((u) => u.facts.billed ?? null),
+      // Compliance trend, on the card's basis (COPC rolled into Banjara).
+      billed: factSeries((u) => u.facts.conversionBilled ?? null),
       captured: factSeries((u) => u.facts.captured ?? null),
       // KPI sheet K01: the Conversion page's billed is every specialty's, as Compliance's.
       pageBilled: factSeries((u) => u.facts.conversionBilled ?? null),
@@ -1239,7 +1241,8 @@ export function buildPayload(
     },
     db: {
       compliance: {
-        billed: get("billed"),
+        // COPC rolled into Banjara, as the rate and the coordinator total (owner decision).
+        billed: get("conversionBilled"),
         captured: get("captured"),
         rate: val(home, "U4"),
         depts: [],

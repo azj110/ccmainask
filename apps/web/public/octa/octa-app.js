@@ -424,7 +424,9 @@ function syncBackBtn() {
   const row = document.getElementById("crumb-row");
   if (!b) return;
   const drilled = NAV_STACK.length > 0;
-  if (drilled) {
+  // With a trail of levels, its last link is the way back: one control, not two.
+  const trail = NAV_STACK.slice(CRUMB_BASE).length > 0;
+  if (drilled && !trail) {
     const prevEntry = NAV_STACK[NAV_STACK.length - 1];
     const prev = (prevEntry && prevEntry.v) || prevEntry;
     b.style.display = "";
@@ -444,7 +446,7 @@ function syncBackBtn() {
             (entry, i) =>
               '<button type="button" onclick="jumpCrumb(' +
               (CRUMB_BASE + i) +
-              ')" style="background:none;border:0;padding:0;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;cursor:pointer;text-decoration:underline">' +
+              ')" class="crumb-link">' +
               octaText(titleOf(entry?.v || entry)) +
               "</button> › ",
           )
@@ -490,6 +492,7 @@ function scrollViewTop() {
 }
 function selectView(v, opts) {
   opts = opts || {};
+  closeDatePicker();
   // any go() that isn't a top-nav click or a Back is a drill-down → remember where we came from
   if (!opts.noPush && state.view && state.view !== v) {
     NAV_STACK.push(navSnapshot());
@@ -502,6 +505,8 @@ function selectView(v, opts) {
     if (t) svcTab(t, "Admission");
   }
   state.view = v;
+  // CTI/Non-CTI work on Compliance only: leaving it puts Payor back to All and reads again.
+  if (syncPayorAvailability() && !octaLoading) refreshForFilters();
   document
     .querySelectorAll(".nav-btn")
     .forEach((b) =>
@@ -627,7 +632,10 @@ function octaGoCore(v, opts = {}) {
   // Reports shows Payor, Period and Base, which its exports apply; its Unit and Range are its own.
   if (gf) {
     const dp = gf.querySelector(".dp-wrap");
-    if (dp) dp.style.display = v === "reports" ? "none" : "";
+    if (dp)
+      dp.style.display = v === "reports" || v === "pipeline" ? "none" : "";
+    const period = document.getElementById("seg-period")?.closest?.(".gfilter");
+    if (period) period.style.display = v === "pipeline" ? "none" : "";
     const gu = document.getElementById("gf-unit");
     if (gu && v === "reports") gu.style.display = "none";
   }
@@ -3718,7 +3726,9 @@ function renderServiceTab(tab) {
       "</b>" +
       (failed
         ? "Not available: this service's figures couldn't be read. Try again shortly."
-        : "Loading this service's figures…") +
+        : window.OCTA?.sectionLoaded?.("advised")
+          ? "No figures for this service at this unit in the selected window."
+          : "Loading this service's figures…") +
       "</div>";
     return;
   }
@@ -4494,11 +4504,13 @@ function setAdmVolCompare(mode) {
 }
 window.setAdmVolCompare = setAdmVolCompare;
 /* ---------------- PIPELINE ---------------- */
-/* KPI sheet K28: up to 7 days, 8-30 days, more than a month. */
+/* Owner-approved age bands of the 0–89 day pipeline (90+ is Lost). */
 const CUBE_AGE_BANDS = {
   "0–7 days": ["0-7"],
-  "8–30 days": ["8-13", "14", "15-30"],
-  "More than 1 month": ["31-60", "61-89"],
+  "8–14 days": ["8-13", "14"],
+  "15–30 days": ["15-30"],
+  "31–60 days": ["31-60"],
+  "61–89 days": ["61-89"],
 };
 /* The Pipeline page behind the page filters, recounted from one grouped read of the open leads.
    A selected department or doctor reads all its rows, as its table row and its list do. */
@@ -4610,7 +4622,7 @@ function renderPipeline() {
   const notMarkedN = notMarked ? notMarked[1] : p.challenges.length ? 0 : null;
   const notMarkedPct = pct(notMarkedN, p.vol, "% untagged");
   document.getElementById("view-pipeline").innerHTML = `
-  <div style="margin-top:12px"><span class="asof-note" style="margin-left:0">${octaText(pipelineAsOn())} · since inception</span></div>
+  <div style="margin-top:12px"><span class="asof-note" style="margin-left:0">${octaText(pipelineAsOn())} · open leads under 90 days</span></div>
   <div class="grid g-kpi" style="margin-top:16px">
     ${olderOpenCard(p.olderOpen)}
     <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Source-open advised leads aged 0–89 days. Snapshot as of today. On day 91 a lead counts as Lost, reason Aged out.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
@@ -4629,10 +4641,12 @@ function renderPipeline() {
   </div>
 
   <div class="grid g-2" style="margin-top:14px">
-    <div class="card chart-card"><div class="cc-head"><h3>Lead age distribution</h3><button class="mx-action" onclick="openPipeDetail({label:'By lead age',title:'Pipeline by lead age — UHID detail',sub:'Open leads across age buckets'})">Details</button></div><div class="ch-sub">As-on-today age bands (KPI sheet: up to 7 days, 8–30 days, more than a month) · stale starts at day 14</div><div class="chart-box"><canvas id="ch-age"></canvas></div><div role="group" aria-label="View pipeline age subset">${[
+    <div class="card chart-card"><div class="cc-head"><h3>Lead age distribution</h3><button class="mx-action" onclick="openPipeDetail({label:'By lead age',title:'Pipeline by lead age — UHID detail',sub:'Open leads across age buckets'})">Details</button></div><div class="ch-sub">As-on-today age bands · 90+ days counts as Lost · stale from day 14</div><div class="chart-box"><canvas id="ch-age"></canvas></div><div role="group" aria-label="View pipeline age subset">${[
       ["0-7", "0–7 days"],
-      ["8-30", "8–30 days"],
-      ["over30", "More than 1 month"],
+      ["8-14", "8–14 days"],
+      ["15-30", "15–30 days"],
+      ["31-60", "31–60 days"],
+      ["61-89", "61–89 days"],
     ]
       .map(
         ([token, label]) =>
@@ -4885,7 +4899,7 @@ function renderSlm() {
           `<td>${fmtIN(v)} (${pct(v, v + rev(s.converted.inorganic)[i], "%")})</td>`,
       )
       .join("")}</tr>
-    <tr class="total-row"><td>Follow-up done per Conversion (Avg)</td><td>${s.converted.fuPerConv ?? "Not available"}</td><td></td><td></td><td></td></tr>
+    <tr class="total-row"><td>Follow-up done per Conversion (Avg)</td><td>${s.converted.fuPerConv ?? "Not available"}</td>${(s.converted.labels || []).length > 1 ? `<td colspan="${s.converted.labels.length - 1}"></td>` : ""}</tr>
   </tbody></table></div>
 
   <div class="eyebrow"><h2>Detailed SLM Conversion Report</h2></div>
@@ -4957,7 +4971,7 @@ function slmDrillRows(s, name) {
               cells([r]) +
               "</tr>" +
               (docOpen
-                ? '<tr class="drill-row"><td colspan="11" style="padding-left:74px">' +
+                ? '<tr class="drill-row"><td colspan="12" style="padding-left:74px">' +
                   ["All", "CTI", "Non-CTI"]
                     .map(
                       (payor) =>
@@ -5009,11 +5023,19 @@ const tableHTML = (heads, rows) =>
 const mono = (u) => octaMarkup(`<span class="mono">${octaText(u)}</span>`);
 const selHTML = (id, label, opts) =>
   `<select id="${id}" onchange="${id.startsWith("pf") ? "fillPipeFull()" : id.startsWith("sc") ? "fillSlmCalls()" : "fillSlmConv()"}" aria-label="${label}"><option value="">${label}: All</option>${opts.map((o) => `<option>${octaText(o)}</option>`).join("")}</select>`;
-const PIPE_AGE_BUCKETS = ["0–7 days", "8–30 days", "More than 1 month"];
+const PIPE_AGE_BUCKETS = [
+  "0–7 days",
+  "8–14 days",
+  "15–30 days",
+  "31–60 days",
+  "61–89 days",
+];
 const ageBucketOf = (d) =>
   !Number.isFinite(d) || d < 0 || d >= 90
     ? "Not available"
-    : PIPE_AGE_BUCKETS[d <= 7 ? 0 : d <= 30 ? 1 : 2];
+    : PIPE_AGE_BUCKETS[
+        d <= 7 ? 0 : d <= 14 ? 1 : d <= 30 ? 2 : d <= 60 ? 3 : 4
+      ];
 
 /* --- pipeline full detail (filterable) --- */
 let PIPE_PRESET = {};
@@ -5831,17 +5853,25 @@ function workNowPrepare() {
   });
 }
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") closeModal();
+  if (e.key === "Escape") {
+    closeDatePicker();
+    closeModal();
+  }
+});
+document.addEventListener("click", (e) => {
+  const panel = document.getElementById("dp-panel");
+  if (!panel || panel.style.display === "none") return;
+  if (!e.target?.closest?.(".dp-wrap")) closeDatePicker();
 });
 
 const PAGE_FILTERS = {
   compliance:
     '<select id="cf-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="cf-depts-btn" class="gf-sel" onclick="toggleCompDepts()" aria-expanded="false">All ▾</button><div id="cf-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="cf-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Coordinator</span><select id="cf-coord" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
   conversion:
-    '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="conv-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Payor</span><select id="conv-payor" class="gf-sel" onchange="setPagePayor(this.value)"><option value="">All</option></select></div>',
+    '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="conv-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
   pipeline:
-    '<div class="gfilter"><span class="gf-lbl">Department</span><select id="pipe-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="pipe-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Payor</span><select id="pipe-payor" class="gf-sel" onchange="setPagePayor(this.value)"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Lead Age</span><select id="pipe-age" class="gf-sel" onchange="applyFilters()"><option value="">All</option><option>0–7 days</option><option>8–30 days</option><option>More than 1 month</option></select></div><div class="gfilter"><span class="gf-lbl">Challenge</span><select id="pipe-chal" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
-  slm: '<div class="gfilter"><span class="gf-lbl">Department</span><select id="slm-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="slm-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Payor</span><select id="slm-payor" class="gf-sel" onchange="setPagePayor(this.value)"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">SLM</span><select id="slm-slm" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
+    '<div class="gfilter"><span class="gf-lbl">Department</span><select id="pipe-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="pipe-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Lead Age</span><select id="pipe-age" class="gf-sel" onchange="applyFilters()"><option value="">All</option><option>0–7 days</option><option>8–14 days</option><option>15–30 days</option><option>31–60 days</option><option>61–89 days</option></select></div><div class="gfilter"><span class="gf-lbl">Challenge</span><select id="pipe-chal" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
+  slm: '<div class="gfilter"><span class="gf-lbl">Department</span><select id="slm-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="slm-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">SLM</span><select id="slm-slm" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
 };
 function mountFiltersFor(v) {
   const slot = document.getElementById("page-filters-slot");
@@ -5891,24 +5921,6 @@ function populatePageFilterOptions(v) {
     el.disabled = !options.length;
     el.title = options.length ? "" : "Not available";
   };
-  const payorSelect = {
-    conversion: "conv-payor",
-    pipeline: "pipe-payor",
-    slm: "slm-payor",
-  }[v];
-  if (payorSelect) {
-    add(payorSelect, ["CTI", "Non-CTI"]);
-    const el = document.getElementById(payorSelect);
-    if (el) el.value = gstate.payor === "All" ? "" : gstate.payor;
-    // CTI and Non-CTI wait for a payor on every lead (see PAYOR_GROUPS_READY).
-    if (el && !PAYOR_GROUPS_READY)
-      [...el.options].forEach((o) => {
-        if (o.value) {
-          o.disabled = true;
-          o.title = PAYOR_GROUPS_WAIT;
-        }
-      });
-  }
   if (v === "compliance") {
     add("cf-dept", DB.compliance.depts.map((d) => d[0]).sort());
     const docs = new Set();
@@ -6431,6 +6443,11 @@ let gstate = {
  * same-day OPD bill has none, and the split overstates Non-CTI. Flip to true once it is mapped.
  */
 const PAYOR_GROUPS_READY = false;
+/* Owner decision (approved build): Compliance counts captures by their bill's payor, the same basis
+   as OPD billed, so CTI and Non-CTI work there. Every other page keeps the lock. */
+const PAYOR_GROUP_VIEWS = ["compliance"];
+const payorGroupsOn = (v = state.view) =>
+  PAYOR_GROUPS_READY || PAYOR_GROUP_VIEWS.includes(v);
 const PAYOR_GROUPS_WAIT =
   "CTI and Non-CTI are off until payor data and mapping are in place";
 function payorLock(payor) {
@@ -6439,16 +6456,20 @@ function payorLock(payor) {
     : ' disabled title="' + PAYOR_GROUPS_WAIT + '"';
 }
 /* The top Payor filter: All only, the others greyed, and any CTI/Non-CTI choice reset. */
+/* Returns true when it put a CTI/Non-CTI choice back to All, so the caller reads the server again. */
 function syncPayorAvailability() {
-  window.OCTA_PAYOR_GROUPS_READY = PAYOR_GROUPS_READY;
-  if (PAYOR_GROUPS_READY) return;
-  if (gstate.payor !== "All") gstate.payor = "All";
+  const on = payorGroupsOn();
+  window.OCTA_PAYOR_GROUPS_READY = on;
+  const reset = !on && gstate.payor !== "All";
+  if (reset) gstate.payor = "All";
   document.querySelectorAll("#seg-payor button").forEach((b) => {
-    const all = b.textContent.trim() === "All";
-    b.disabled = !all;
-    b.title = all ? "" : PAYOR_GROUPS_WAIT;
-    b.classList.toggle("on", all);
+    const label = b.textContent.trim();
+    const all = label === "All";
+    b.disabled = !on && !all;
+    b.title = on || all ? "" : PAYOR_GROUPS_WAIT;
+    b.classList.toggle("on", label === gstate.payor);
   });
+  return reset;
 }
 /* Every filter back to its default: Advised base, MoM (this month), all payors, all case mix, and
    none of the page's own filters. One refetch at the end, as a single filter change makes. */
@@ -6480,7 +6501,7 @@ async function resetFilters() {
   else refreshForFilters();
 }
 function setSeg(group, val, btn) {
-  if (group === "payor" && val !== "All" && !PAYOR_GROUPS_READY) return;
+  if (group === "payor" && val !== "All" && !payorGroupsOn()) return;
   gstate[group] = val;
   btn.parentElement
     .querySelectorAll("button")
@@ -6499,7 +6520,7 @@ function setSeg(group, val, btn) {
           : dpRangeFor("This month");
     gstate.dateFrom = range[0];
     gstate.dateTo = range[1];
-    gstate.datePreset = "Custom range";
+    gstate.datePreset = PERIOD_PRESET[val] || "Custom range";
     const f = document.getElementById("date-from"),
       to = document.getElementById("date-to");
     if (f) f.value = range[0];
@@ -6511,6 +6532,12 @@ function setSeg(group, val, btn) {
   refreshForFilters();
 }
 /* ---- Date filter: quick presets + custom range ---- */
+/* The picker preset each Period button's dates are (the ranges match dpRangeFor). */
+const PERIOD_PRESET = {
+  MoM: "This month",
+  QoQ: "This quarter",
+  YoY: "This year",
+};
 const DATE_PRESETS = [
   "Today",
   "Yesterday",
@@ -6683,6 +6710,21 @@ function toggleDatePicker() {
 function closeDatePicker() {
   const p = document.getElementById("dp-panel");
   if (p) p.style.display = "none";
+  dpMessage("");
+}
+/* The custom range's inline message, under its dates. */
+function dpMessage(text) {
+  const box = document.querySelector?.("#dp-panel .dp-custom");
+  if (!box?.querySelector) return;
+  let m = box.querySelector(".dp-msg");
+  if (!m && !text) return;
+  if (!m) {
+    m = document.createElement("div");
+    m.className = "dp-msg field-error";
+    m.setAttribute("role", "alert");
+    box.insertBefore(m, box.querySelector(".dp-foot"));
+  }
+  m.textContent = text;
 }
 function syncDateBounds() {
   const f = document.getElementById("date-from"),
@@ -6729,10 +6771,21 @@ function applyCustomDate() {
   if (!f || !t) return;
   const from = f.value,
     to = t.value;
-  if (!from || !to) return;
-  if (from > to || to > DP_TODAY) return;
   const earliest = dpEarliest();
-  if (earliest && from < earliest) return;
+  const problem =
+    !from || !to
+      ? "Choose a start and an end date"
+      : from > to
+        ? "Start must be on or before end"
+        : to > DP_TODAY
+          ? "End date can't be after today (" +
+            dpPretty(DP_TODAY, DP_TODAY) +
+            ")"
+          : earliest && from < earliest
+            ? "Data starts " + dpPretty(earliest, earliest)
+            : "";
+  dpMessage(problem);
+  if (problem) return;
   gstate.period = "";
   gstate.dateFrom = from;
   gstate.dateTo = to;
@@ -7109,7 +7162,7 @@ function renderReports() {
     <button class="btn" onclick="toggleCustomReport()">＋ Create Custom Report</button>
     <span class="note">pick columns for a matrix table, add an optional chart, view here, then download what you see</span>
   </div>
-  <div class="tbl-actionbar" id="rep-other-reports">
+  <div class="tbl-actionbar dl-row" id="rep-other-reports">
     <button class="mx-action lg" onclick="downloadConvReport()">⬇ Conversion report</button>
     <button class="mx-action lg" onclick="downloadPipeUhid()">⬇ Pipeline UHID list</button>
     <button class="mx-action lg" onclick="downloadOppReport()">⬇ OPP patient list</button>
@@ -7146,7 +7199,7 @@ function renderReports() {
   </tr></thead><tbody></tbody></table></div>
 
   <div class="sec-title" style="margin-top:26px"><h2>MOM Detailed Report</h2><div class="rule"></div><span class="note">month-on-month advised→admitted by doctor · selected reporting window</span></div>
-  <div class="tbl-actionbar"><button class="mx-action lg" onclick="exportMomXLS()">⬇ Download Excel</button><span class="note" style="margin-left:12px">${MOM_DATA.length} rows · all columns from source tracker</span></div>
+  <div class="tbl-actionbar"><button class="mx-action lg" onclick="exportMomXLS()">⬇ Download Excel</button><span class="note" style="margin-left:12px">${MOM_DATA.length} rows · all columns</span></div>
   <div class="tbl-wrap" style="overflow:auto;max-height:680px;border-radius:12px;padding:0"><table id="tbl-mom" class="mom-tbl"><thead><tr>${MOM_HEADERS.map((h, i) => "<th" + (i < 2 ? ' class="mom-sticky"' : "") + ">" + h + (MOM_NOTES[i] ? ' <span class="info" tabindex="0" data-tip="' + octaText(MOM_NOTES[i]) + '">i</span>' : "") + "</th>").join("")}</tr></thead><tbody>${momRowsHTML()}</tbody></table></div>`;
   const rd = document.getElementById("rep-dept");
   [...new Set(REPORT_DATA.map((r) => r[0]))].sort().forEach((x) => {
@@ -8319,9 +8372,9 @@ function settingsExtraSections() {
     "</select></td>";
   return (
     '<div class="sec-title"><h2>Automatic emails</h2><div class="rule"></div><span class="note">scheduled reports, follow-up reminders, the SLM Head copy, alerts, target-change notices and failure notices · off until go-live · emails from a button always wait for Send</span></div>' +
-    '<label class="sf"><input type="checkbox" id="auto-mail-on"> Send automatic emails to configured recipients</label> <button class="btn" type="button" onclick="saveAutomaticEmails()">Save</button> <span id="auto-mail-status" role="status"></span>' +
+    '<div class="set-row"><label class="sf-check"><input type="checkbox" id="auto-mail-on"> Send automatic emails to configured recipients</label> <button class="btn" type="button" onclick="saveAutomaticEmails()">Save</button> <span id="auto-mail-status" role="status"></span></div>' +
     '<div class="sec-title"><h2>SLM access</h2><div class="rule"></div><span class="note">off: an SLM sees only SLM Performance, Pipeline and Advised, for the leads assigned to them · on: also the unit-wide Compliance, Conversion, Reports and Doctor pages · patient lists and the SLM table always stay their own</span></div>' +
-    '<label class="sf"><input type="checkbox" id="slm-unit-totals"> Let SLMs see unit totals</label> <button class="btn" type="button" onclick="saveSlmAccess()">Save</button> <span id="slm-access-status" role="status"></span>' +
+    '<div class="set-row"><label class="sf-check"><input type="checkbox" id="slm-unit-totals"> Let SLMs see unit totals</label> <button class="btn" type="button" onclick="saveSlmAccess()">Save</button> <span id="slm-access-status" role="status"></span></div>' +
     '<div class="sec-title"><h2>Typed email addresses</h2><div class="rule"></div><span class="note">approved company domains, exact match · a subdomain must be listed itself · empty means nobody can type an address · staff-list picks are not affected</span></div>' +
     '<label class="sf">Approved domains <input type="text" id="typed-domains" class="gf-sel" style="min-width:320px" placeholder="example.org, example.com" aria-label="Approved email domains"></label> <button class="btn" type="button" onclick="saveTypedDomains()">Save domains</button> <span id="typed-domains-status" role="status"></span>' +
     '<div class="sec-title"><h2>Clusters</h2><div class="rule"></div><span class="note">unit assignment · not configured means outside any cluster</span></div>' +
@@ -12367,6 +12420,12 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   gstate.dateTo = P.meta.window.to;
   if (options.refetch && ["MoM", "QoQ", "YoY"].includes(P.meta.period))
     gstate.period = P.meta.period;
+  // The default window is a period's: name it as the picker does ("This month"), not Custom range.
+  if (gstate.datePreset === "Custom range" && PERIOD_PRESET[gstate.period]) {
+    const r = dpRangeFor(PERIOD_PRESET[gstate.period]);
+    if (r && r[0] === gstate.dateFrom && r[1] === gstate.dateTo)
+      gstate.datePreset = PERIOD_PRESET[gstate.period];
+  }
   document
     .querySelectorAll("#seg-period button")
     .forEach((b) =>

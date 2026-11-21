@@ -189,7 +189,9 @@ it("counts COPC OP volume separately, conversion once and incomplete Banjara as 
   const f = { ...filter, unitKeys: ["banjara", "copc"] };
   const result = await createMetricsLoader(source)(f);
   const total = poolMetrics(result.units);
-  expect(total.metrics.U3.value).toBe(240);
+  // OPD billed is on the compliance basis: Banjara's figure (conversion_billed) already holds
+  // COPC's visits in the source, so the pool leaves COPC out instead of adding it twice.
+  expect(total.metrics.U3.value).toBe(120);
   expect(total.metrics.U1).toMatchObject({
     numerator: 15,
     denominator: 60,

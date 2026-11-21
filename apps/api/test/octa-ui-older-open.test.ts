@@ -331,13 +331,13 @@ it.each([17, 0, null])(
     expect(view.textContent).toContain("Open pipeline, as on today");
     expect(view.textContent).not.toMatch(/\bD\d+\b/);
     expect(
-      view.querySelectorAll("button").some((b) =>
-        /older open/i.test(b.textContent),
-      ),
+      view
+        .querySelectorAll("button")
+        .some((b) => /older open/i.test(b.textContent)),
     ).toBe(false);
-    expect(
-      view.querySelectorAll("option").map((o) => o.value),
-    ).not.toContain("olderOpen");
+    expect(view.querySelectorAll("option").map((o) => o.value)).not.toContain(
+      "olderOpen",
+    );
     const card = view
       .querySelectorAll(".doc-tile")
       .find((c) => c.textContent.includes("Open pipeline, as on today"))!;
@@ -358,7 +358,7 @@ it.each([17, 0, null])(
 );
 it("keeps day 90 out of operational age bands", async () => {
   const { context } = await boot();
-  expect(runInContext("ageBucketOf(89)", context)).toBe("More than 1 month");
+  expect(runInContext("ageBucketOf(89)", context)).toBe("61–89 days");
   expect(runInContext("ageBucketOf(90)", context)).toBe("Not available");
   expect(context.ncAgeBucket(90)).toBe("Not available");
 });

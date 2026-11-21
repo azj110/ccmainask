@@ -278,11 +278,12 @@ it("keeps unmapped and blank-specialty rows, as the inverted PBI filter does", a
   expect(metrics.X4).toMatchObject({ numerator: 3, denominator: 4, value: 75 });
   expect(facts.headlineAdmitted).toBe(3);
   expect(facts.headlineBilled).toBe(4);
-  // K20 (with ER) on the OP base: every admission but dialysis (11-16) over OPD billed (1, 2, 3).
+  // K20 (with ER) on the OP base: every admission but dialysis (11-16) over OPD billed (1, 2, 3,
+  // and 5, whose doctor has no care.doc row: counted on the unmapped row, owner decision).
   expect(metrics.G1).toMatchObject({
     numerator: 6,
-    denominator: 3,
-    value: 200,
+    denominator: 4,
+    value: 150,
   });
 });
 
@@ -565,8 +566,9 @@ it("counts every specialty on lead metrics (K08-K13), while the Pipeline page ke
   expect(metrics.U8.value).toBe(5);
   expect(metrics.G9.value).toEqual([{ reason: "LAMA", count: 5 }]);
   // K09 Advised % on the advised base: advised over OPD captured (K02, the Compliance figure).
-  expect(facts.captured).toBe(9);
-  expect(metrics.C5).toMatchObject({ numerator: 10, denominator: 9 });
+  // "Not In Doc" has no care.doc row, so its captures count (unmapped row, owner decision).
+  expect(facts.captured).toBe(12);
+  expect(metrics.C5).toMatchObject({ numerator: 10, denominator: 12 });
   expect(metrics.D3).toMatchObject({ numerator: 10, denominator: 15 });
   // Med/surg is a split of admitted, so it must still add up to it.
   expect(metrics.C9.value).toEqual({ medical: 5, surgical: 0 });
@@ -580,10 +582,11 @@ it("keeps the Compliance page off the specialty filter, but on PBI's bi_Doc filt
   const { metrics, facts } = (
     await createMetricsLoader(f.source)({ ...filter, base: "advised" })
   ).units[0];
-  // Dental stays (no specialty filter here); N (blank department_bi) and "Not In Doc" drop, as every
-  // unit report's bi_Doc is not (Blank) page filter drops them (3-5 Nov 2026, all units).
-  expect(facts.captured).toBe(9);
-  expect(metrics.C4).toMatchObject({ numerator: 9, denominator: 4 });
+  // Dental stays (no specialty filter here); N (blank department_bi) drops, as every unit report's
+  // bi_Doc is not (Blank) page filter drops it. "Not In Doc" has no care.doc row at all, so it is
+  // counted on the unmapped row (owner decision, approved build).
+  expect(facts.captured).toBe(12);
+  expect(metrics.C4).toMatchObject({ numerator: 12, denominator: 4 });
   // Decision 2026-11-01 item 4 cites the unfiltered figure.
   expect(metrics.C8.value).toBe(5);
 });
@@ -722,11 +725,11 @@ it("groups U12 by the doc mapping, in PBI's proper case, with the same totals", 
   const { metrics } = (await load({ ...filter, base: "advised" })).units[0];
   expect(metrics.U12.value).toEqual([
     {
-      // N has no department_bi and "Not In Doc" no doc row: PBI's bi_Doc filter drops both from
-      // captured. Their advice still counts, as advised follows the specialty page filter only.
+      // N has no department_bi, so PBI's bi_Doc filter drops it from captured. "Not In Doc" has no
+      // doc row, so its capture counts here (owner decision). Advice counts for both.
       department: "(blank)",
       doctor: "(unmapped)",
-      captured: 0,
+      captured: 1,
       advised: 2,
       admitted: 0,
       // Open since March: past day 91, so Lost, reason Aged out (D-53). Won + Lost = Advised.

@@ -9,6 +9,7 @@ import {
   LEAD_DOC_SELECT,
   LEAD_LABEL_SELECT,
   LEAD_PAYOR,
+  BILL_PAYOR,
   LEAD_PRICE_DOC_SELECT,
   leadAdmissionType,
   leadChallenge,
@@ -24,6 +25,7 @@ import {
   visitPayorOn,
   visitPayorSelect,
   HIS_DOCTOR,
+  countedLeadDoctor,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { resolveDoctor, type AggregateSource } from "./engine.js";
@@ -355,8 +357,7 @@ export const LIST_SOURCES: Record<string, ListSource | null> = {
   capNotBilled: {
     relation: capturedNotBilled,
     // The Captured card's rule: only doctors PBI's bi_Doc filter keeps.
-    population:
-      "EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(c.doctor)))",
+    population: countedLeadDoctor("pu.doc_unit", "c.doctor"),
     extra: {},
     amount: "c.consult_fee",
   },
@@ -732,7 +733,10 @@ function listStatement(
       : `
       LEFT JOIN (${visitPayorSelect(`(${visitUnits})`, visitWithin)}) vp ON ${visitPayorOn("pu")}`;
   const payor =
-    filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, LEAD_PAYOR)}`;
+    filter.payor === "All"
+      ? ""
+      : // Compliance's lists split captures by their bill's payor, as its cards do (owner decision).
+        ` AND ${payorIs(filter.payor, kind === "captured" || kind === "capNotBilled" ? BILL_PAYOR : LEAD_PAYOR)}`;
   // Funnel and lost lists hold every specialty, as their cards do; the pipeline keeps its page rule.
   const page = open ? "ld.pipeline_page=1" : "1=1";
   const dates = open
@@ -798,7 +802,7 @@ function listStatement(
       ? 'c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0'
       : kind === "captured"
         ? // The captured tile's rule (cohort.ts MAPPED_DOCTORS): only doctors PBI's bi_Doc filter keeps.
-          "EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(c.doctor)))"
+          countedLeadDoctor("pu.doc_unit", "c.doctor")
         : kind === "advised"
           ? filter.adviceFlag
             ? ADVICE[filter.adviceFlag]!.advice("c.") +

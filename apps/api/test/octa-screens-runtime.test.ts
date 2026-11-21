@@ -710,7 +710,7 @@ describe("load order and degraded boot (items 8, 9)", () => {
     go("compliance");
     await vi.waitFor(() =>
       expect(ui.page.children[0]!.textContent).toContain(
-        "compliance tables: not available",
+        "Compliance tables didn't load.",
       ),
     );
     const button = ui.page.children[0]!.children[0]!;

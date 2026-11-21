@@ -21,6 +21,8 @@ import {
   LINAC_DEPARTMENT_SELECT,
   lostLead,
   MAPPED_DOCTORS,
+  countedDoctor,
+  BILL_PAYOR,
   mappedLeadJoin,
   mappedVisitJoin,
   payorIs,
@@ -82,11 +84,13 @@ export type CardFilter = {
   challenge?: string;
 };
 /** The Pipeline page's age filter, in the bands the grouped read holds. */
-// KPI sheet K28 buckets, from bands fine enough to also give stale (14 days or more).
+// Owner-approved bands (90+ is Lost), from bands fine enough to also give stale (14 days or more).
 export const PIPELINE_AGE_BANDS: Record<string, readonly string[]> = {
   "0–7 days": ["0-7"],
-  "8–30 days": ["8-13", "14", "15-30"],
-  "More than 1 month": ["31-60", "61-89"],
+  "8–14 days": ["8-13", "14"],
+  "15–30 days": ["15-30"],
+  "31–60 days": ["31-60"],
+  "61–89 days": ["61-89"],
 };
 const round1 = (n: number | null) =>
   n === null ? null : Math.round(n * 10) / 10;
@@ -217,7 +221,7 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
   const payorWhere =
     payor === "All"
       ? ""
-      : ` AND ${payorIs(payor, "COALESCE(c.admission_payor,vp.t)")}`;
+      : ` AND ${payorIs(payor, filter.payorBasis === "bill" ? BILL_PAYOR : "COALESCE(c.admission_payor,vp.t)")}`;
   // An SLM's own leads only (DataFilter.slmScope, set from the profile by the data route).
   const slmWhere = filter.slmScope
     ? ` AND LOWER(TRIM(c.assigned))=LOWER(TRIM(${bind(filter.slmScope)}::varchar))`
@@ -243,7 +247,8 @@ const DOCTOR = "COALESCE(m.doctor,'(unmapped)')";
 // bi_Doc-not-blank filter keeps (see MAPPED_DOCTORS). Other columns keep every row.
 const LEAD_JOIN = `LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(l.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(l.doctor),' +',' ')) ${mappedLeadJoin("LOWER(TRIM(l.doc_unit))", "l.doctor")}`;
 const VISIT_JOIN = `LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(s.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' ')) ${mappedVisitJoin("LOWER(TRIM(s.doc_unit))", "o.doctorname")}`;
-const MAPPED_LEAD = "ml.k IS NOT NULL";
+const MAPPED_LEAD = countedDoctor("ml");
+const MAPPED_VISIT = countedDoctor("mv");
 
 /**
  * The department and doctor table: OPD billed (HIS visits), the window's leads, and (owner request
@@ -268,7 +273,7 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
   return {
     values,
     sql: `${ctes},
- b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN mv.k IS NOT NULL THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
  c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN ${emrCapture("l.")} AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 THEN l.admission_rev::float END)/1e5 revenue_l,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 AND l.admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
  hospital AS (${hospitals}),
  a AS (${
@@ -411,7 +416,7 @@ function deptEconSql(filter: DataFilter, inputs?: SavedInputs) {
   return {
     values,
     sql: `${ctes},
- b AS (SELECT LOWER(TRIM(s.arpd_unit)) arpd_unit,${DEPARTMENT} department,COUNT(CASE WHEN mv.k IS NOT NULL THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ b AS (SELECT LOWER(TRIM(s.arpd_unit)) arpd_unit,${DEPARTMENT} department,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
  c AS (SELECT LOWER(TRIM(l.arpd_unit)) arpd_unit,${DEPARTMENT} department,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)},
  u AS (SELECT arpd_unit,department,billed,0 captured,0 advised,0 admitted FROM b UNION ALL SELECT arpd_unit,department,0,captured,advised,admitted FROM c)
@@ -1405,8 +1410,12 @@ export function createSectionLoader(source: AggregateSource) {
       });
     }
     if (section === "compliance") {
-      const matrix = await read(matrixSql(filter, filter.from, filter.to));
-      const coordinators = await read(coordinatorSql(filter));
+      // Captures split by their bill's payor here, as OPD billed is (owner decision).
+      const billBasis: DataFilter = { ...filter, payorBasis: "bill" };
+      const matrix = await read(
+        matrixSql(billBasis, billBasis.from, billBasis.to),
+      );
+      const coordinators = await read(coordinatorSql(billBasis));
       const compliance: Record<string, unknown> = {};
       if (matrix) {
         const departments = [...by(matrix, "department")];
@@ -1464,7 +1473,7 @@ export function createSectionLoader(source: AggregateSource) {
         });
       };
       const trend: Record<string, unknown> = {};
-      const captures = await read(reconTrendSql(filter, "capNotBilled"));
+      const captures = await read(reconTrendSql(billBasis, "capNotBilled"));
       // OCTA's share of the month's captures (the Captured card's doctors, as the split card).
       const octaShare = monthly(captures, (r) =>
         round1(

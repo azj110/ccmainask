@@ -158,7 +158,9 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     expect(html).not.toContain("moved to another hospital");
     expect(html).toContain("where advised leads originate · Not available");
     // Service tabs fill from their own read when opened; no placeholder figures are drawn.
-    expect(html).toContain('<div id="svc-other" style="display:none;margin-top:16px"></div>');
+    expect(html).toContain(
+      '<div id="svc-other" style="display:none;margin-top:16px"></div>',
+    );
     expect(html).toContain("Pipeline · as on today");
     // The card's title says "as on today"; its footer shows the value only when there is one.
     expect(html).not.toContain("Pipeline value · as on today");
@@ -259,7 +261,7 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     const { node, run } = boot();
     run("renderPipeline()");
     expect(node("view-pipeline").innerHTML).toContain(
-      "Pipeline as on Mon, 2 Nov 2026 · since inception",
+      "Pipeline as on Mon, 2 Nov 2026 · open leads under 90 days",
     );
   });
 
@@ -271,15 +273,16 @@ describe("OCTA v21 PRD navigation behaviour", () => {
 
   it("Back survives tab switches one step at a time", async () => {
     const { run } = boot();
-    run("octaGoCore=(v,o)=>selectView(v,o); state.view='command';");
-    run("gstate.payor='CTI'; navTo('compliance'); gstate.payor='All';");
+    // CTI/Non-CTI is a Compliance-only choice (owner decision), so the trail starts there.
+    run("octaGoCore=(v,o)=>selectView(v,o); state.view='compliance';");
+    run("gstate.payor='CTI'; navTo('command'); gstate.payor='All';");
     run("navTo('conversion')");
     expect(run("NAV_STACK.length")).toBe(2);
     await run("goBack()");
-    expect(run("[state.view,gstate.payor]")).toEqual(["compliance", "All"]);
+    expect(run("[state.view,gstate.payor]")).toEqual(["command", "All"]);
     await run("goBack()");
     expect(run("[state.view,gstate.payor,NAV_STACK.length]")).toEqual([
-      "command",
+      "compliance",
       "CTI",
       0,
     ]);
