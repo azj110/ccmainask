@@ -390,6 +390,14 @@ it.each([
       for (const unit of out) {
         delete unit.metrics.D5;
         delete unit.metrics.D7;
+        // Deliberate since build/formulas (2026-11-21): COPC keeps its own OPD compliance (captured
+        // over its own billed) instead of rolling it into Banjara; conversion still rolls up.
+        if (unit.key === "copc") {
+          delete unit.metrics.C4;
+          delete unit.metrics.U4;
+          delete unit.facts.captured;
+          delete unit.facts.conversionBilled;
+        }
       }
       return out;
     };

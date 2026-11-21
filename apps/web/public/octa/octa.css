@@ -2295,11 +2295,206 @@ tbody tr.drill-row td:first-child {
   color: var(--ink);
   font-weight: 700;
 }
+/* Compliance diagnosis charts, in HTML so type and bar sizes match the page at every width. */
+.cvz-bridge {
+  margin: 4px 0 2px;
+}
+.cvz-marks {
+  position: relative;
+  height: 16px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.cvz-marks > span {
+  position: absolute;
+  bottom: 2px;
+  white-space: nowrap;
+}
+.cvz-mark-bm {
+  transform: translateX(-100%);
+  color: var(--navy3);
+}
+.cvz-marks-under > span {
+  top: 2px;
+  bottom: auto;
+  transform: translateX(-50%);
+}
+.cvz-mark-tgt {
+  color: var(--amber2);
+}
+.cvz-track {
+  position: relative;
+  height: 22px;
+  border-radius: 3px;
+}
+.cvz-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fff;
+  min-width: 1.5px;
+}
+.cvz-now {
+  justify-content: flex-start;
+  padding-left: 8px;
+  background: var(--navy);
+  border-radius: 3px 0 0 3px;
+  font-size: 11.5px;
+}
+.cvz-tail {
+  background: #e8eaef;
+}
+.cvz-rule {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 0;
+  border-left: 1.5px solid var(--navy3);
+}
+.cvz-rule-tgt {
+  border-left: 1.5px dashed var(--amber2);
+}
+.cvz-named {
+  font-size: 11px;
+  color: var(--slate2);
+  margin-top: 2px;
+}
+.cvz-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .cvz-row {
+  display: grid;
+  grid-template-columns: minmax(130px, 220px) minmax(0, 1fr) minmax(92px, auto);
+  align-items: center;
+  gap: 12px;
+  padding: 5px 6px;
+  border-radius: 6px;
   cursor: pointer;
 }
-.cvz-row:hover .cvz-hit {
-  fill: #f6f7f9;
+.cvz-row:hover,
+.cvz-row:focus-visible {
+  background: #f6f7f9;
+  outline: none;
+}
+.cvz-row.cvz-axis {
+  cursor: default;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.cvz-row.cvz-axis:hover {
+  background: none;
+}
+.cvz-bar-axis {
+  position: relative;
+  height: 14px;
+  font-size: 10px;
+  color: var(--slate2);
+}
+.cvz-bar-axis > span {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+.cvz-bar-axis .cvz-axis-bm {
+  transform: translateX(-50%);
+  font-weight: 700;
+  color: var(--navy3);
+}
+.cvz-lbl {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cvz-lbl b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cvz-lbl small,
+.cvz-val small {
+  font-size: 10.5px;
+  color: var(--slate2);
+}
+.cvz-bar {
+  position: relative;
+  height: 12px;
+  border-radius: 2px;
+  background: #f6f7f9;
+}
+.cvz-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+}
+.cvz-hatch {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    45deg,
+    #f6f7f9 0 3px,
+    #d8dce4 3px 4.5px
+  );
+}
+.cvz-bar .cvz-rule {
+  top: -3px;
+  bottom: -3px;
+}
+.cvz-cap-v {
+  position: absolute;
+  top: 50%;
+  transform: translate(calc(-100% - 4px), -50%);
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1;
+}
+.cvz-cap-v.out {
+  transform: translate(4px, -50%);
+  color: var(--ink);
+}
+.cvz-val {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+.cvz-val b {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--navy3);
+}
+@media (max-width: 640px) {
+  /* Too narrow for a figure in every segment: the legend beneath names them. */
+  .cvz-seg:not(.cvz-now) {
+    font-size: 0;
+  }
+  .cvz-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+  }
+  .cvz-row .cvz-bar,
+  .cvz-row .cvz-bar-axis {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .cvz-row.cvz-axis > span:empty {
+    display: none;
+  }
 }
 .kcard.is-best .k-bic .k-v {
   color: var(--green);
@@ -2763,7 +2958,11 @@ tbody tr.drill-row td:first-child {
   border: 1px solid var(--line2);
   border-radius: 4px;
   padding: 6px 9px;
-  min-width: 120px;
+  /* One fixed width: a select sized to its longest option moved every control after it whenever a
+     choice narrowed the other lists. */
+  width: 170px;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 .stale-tbl {
   width: 100%;
@@ -4024,11 +4223,15 @@ tbody tr.drill-row td:first-child {
 /* ===== Compliance page: split KPI, insight strip, action btns ===== */
 .split-kpi {
   display: flex;
-  height: 30px;
-  border-radius: 8px;
+  height: 8px;
+  border-radius: 4px;
   overflow: hidden;
-  margin: 8px 0 8px;
-  border: 1px solid var(--line);
+  margin: 8px 0 2px;
+  background: var(--line);
+}
+/* EMR vs OCTA: the OCTA share is the card's figure, on the same line as its neighbours'. */
+.ucard .split-val small {
+  font-size: 13px;
 }
 .split-seg {
   display: flex;
@@ -4043,14 +4246,14 @@ tbody tr.drill-row td:first-child {
   background: var(--teal);
 }
 .split-seg.emr {
-  background: var(--navy3);
+  background: var(--slate2);
 }
 .split-legend {
   display: flex;
-  gap: 14px;
-  font-size: 10px;
-  color: var(--slate);
-  font-weight: 600;
+  gap: 2px 12px;
+  font-size: 11px;
+  color: var(--slate2);
+  font-weight: 500;
   flex-wrap: wrap;
 }
 .split-legend .lg-item {
@@ -4070,7 +4273,7 @@ tbody tr.drill-row td:first-child {
   background: var(--teal);
 }
 .split-legend .dot-emr {
-  background: var(--navy3);
+  background: var(--slate2);
 }
 /* split-only inline text in table */
 .split-inline {
@@ -4221,6 +4424,14 @@ tbody tr.drill-row td:first-child {
   text-transform: uppercase;
   color: var(--slate2);
   margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ccp-hd .ccp-close {
+  text-transform: none;
+  letter-spacing: 0;
 }
 .ccp-grid {
   display: grid;
@@ -4498,15 +4709,19 @@ tbody tr.drill-row td:first-child {
 }
 .fs-fl {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
+  gap: 2px 8px;
   font-size: 10.5px;
 }
 .fs-fl .ffk {
   color: var(--slate2);
   font-weight: 500;
+  white-space: nowrap;
 }
 .fs-fl .ffv {
+  white-space: nowrap;
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -6341,4 +6556,19 @@ thead th {
 .set-err {
   color: var(--red);
   font-weight: 600;
+}
+/* Settings: the account just added stands out in the staff directory. */
+#staff-directory tr.row-new td {
+  background: var(--green-bg);
+  font-weight: 600;
+}
+/* Command Center: a unit whose conversion rolls into another says so above its cards. */
+.dq.rolled-note {
+  background: #ecf3ff;
+  border-color: #dae8ff;
+  color: #354869;
+  margin-bottom: 12px;
+}
+.dq.rolled-note .mx-action {
+  margin-left: 6px;
 }

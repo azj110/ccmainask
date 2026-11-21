@@ -11,7 +11,8 @@ it("keeps owned classic scripts lint-clean under the unchanged policy", async ()
     "apps/web/public/octa/runtime.js",
   ]);
   expect(results.flatMap((r) => r.messages)).toEqual([]);
-});
+  // Linting both scripts takes about 6 s while the full suite runs in parallel; 5 s timed out.
+}, 30_000);
 
 it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () => {
   const payload = JSON.parse(

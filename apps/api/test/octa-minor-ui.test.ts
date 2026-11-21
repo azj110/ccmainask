@@ -84,9 +84,11 @@ describe("owner-approved minor UI items", () => {
   });
 
   it("names the League BIC column by Base (item 5), Reports shows Payor/Period/Base (item 6)", () => {
+    // The BIC column follows the Base and, since 2026-11-21, the league's service tab.
     expect(appSource).toContain(
-      'label: adv ? "BIC Advised to IP" : "BIC OP to IP"',
+      'const rateWord = (adv ? "Advised to " : "OP to ") + (isAdm ? "IP" : svcName);',
     );
+    expect(appSource).toContain('label: "BIC " + rateWord');
     expect(appSource).not.toContain("BIC Adv to IP");
     expect(appSource).toContain(
       'gf.style.display = v === "settings" ? "none" : "flex"',

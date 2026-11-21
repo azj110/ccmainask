@@ -682,6 +682,7 @@ function applyFilters() {
     "";
   state.slm = (fsl && fsl.value) || "";
   syncConvDeptsButton();
+  syncCompDeptsButton();
   const v = state.view;
   const chosen = {};
   for (const id of PAGE_FILTER_IDS[v] || []) {
@@ -802,7 +803,32 @@ function chartClickHandler(id, cfg) {
     }
   };
 }
+/* A canvas cannot read CSS variables: "var(--red)" paints black while the HTML legend beside it
+   paints red. Every chart colour is resolved to the token's value first, so chart and legend agree. */
+function chartColor(value) {
+  if (typeof value !== "string" || !value.startsWith("var(")) return value;
+  const name = value.slice(4, -1).split(",")[0].trim();
+  const root = typeof document !== "undefined" && document.documentElement;
+  const read =
+    root && typeof getComputedStyle === "function"
+      ? getComputedStyle(root).getPropertyValue(name).trim()
+      : "";
+  return read || value;
+}
+function resolveChartColors(cfg) {
+  for (const set of cfg?.data?.datasets || [])
+    for (const key of [
+      "backgroundColor",
+      "borderColor",
+      "pointBackgroundColor",
+      "pointBorderColor",
+      "hoverBackgroundColor",
+    ])
+      if (Array.isArray(set[key])) set[key] = set[key].map(chartColor);
+      else if (set[key] !== undefined) set[key] = chartColor(set[key]);
+}
 function makeChart(id, cfg) {
+  resolveChartColors(cfg);
   cfg.options = { ...(cfg.options || {}), onClick: chartClickHandler(id, cfg) };
   if (!chartHasData(cfg)) {
     if (charts[id]) {
@@ -949,7 +975,7 @@ function renderCommand() {
     .join("");
   document.getElementById("view-command").innerHTML = `
   <div class="sec-title" style="margin-top:16px"><h2><span class="unit-scope-name">${ACTIVE_UNIT}</span> — unit vitals</h2><div class="rule"></div><span class="mtd-tag" title="Unless a different date range is selected, all figures are Month-to-Date">MTD by default</span></div>
-  <div class="kgrid kgrid-4">${cards}${admissionVolumeCard(P.units[ACTIVE_UNIT], "command")}${olderOpenCard(P.units[ACTIVE_UNIT]?.ruleInput?.olderOpenN)}${configurationReferences(P.scope.units.filter((u) => u.name === ACTIVE_UNIT))}</div>
+  ${rolledUpNote()}<div class="kgrid kgrid-4">${cards}${admissionVolumeCard(P.units[ACTIVE_UNIT], "command")}${olderOpenCard(P.units[ACTIVE_UNIT]?.ruleInput?.olderOpenN)}${configurationReferences(P.scope.units.filter((u) => u.name === ACTIVE_UNIT))}</div>
 
   <div class="cmd-mom-wrap" style="margin-top:22px">${cmdMomTabs()}<div id="cmd-mom-body">${cmdMomBody()}</div></div>
 
@@ -968,6 +994,28 @@ function renderCommand() {
   buildDiagnostics();
   buildInsightCharts();
   watchCmdBlocks();
+}
+/* A unit whose conversion rolls into another (COPC into Banjara) says so above its cards, and offers
+   the unit that holds those figures when the viewer may open it. */
+function rolledUpNote() {
+  const rolled = activeKpis().some((k) =>
+    /rolled into Banjara/i.test(k.reason || ""),
+  );
+  if (!rolled) return "";
+  const parent = P.scope.units.find((u) => u.unitId === "banjara")?.name;
+  return (
+    '<div class="dq rolled-note"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg><div><b>' +
+    octaText(ACTIVE_UNIT) +
+    " admits at Banjara Hills.</b> Its OPD Billed, OPD Captured and Compliance here are its own; advised, conversion, pipeline and revenue figures for its patients are counted in Banjara Hills." +
+    (parent && parent !== ACTIVE_UNIT
+      ? ' <button type="button" class="mx-action" onclick="drillUnit(\'' +
+        octaArg(parent) +
+        "')\">Open " +
+        octaText(parent) +
+        " →</button>"
+      : "") +
+    "</div></div>"
+  );
 }
 /* Owner decision 2026-11-07: v21's Command first; each block only the PRD has stays on the page under its
    own expander, closed until opened, with a count or short summary when closed, remembered per user. */
@@ -2310,16 +2358,21 @@ function complianceView() {
   const dept = pf("cf-dept"),
     doc = pf("cf-doctor"),
     coord = pf("cf-coord");
-  if (!dept && !doc && !coord) return r;
+  // Several departments ticked: tiles, tables and charts are about all of them together.
+  const many = COMP_DEPTS.length > 1 ? COMP_DEPTS : null;
+  if (!dept && !doc && !coord && !many) return r;
+  const inDept = (d) => (many ? many.includes(d) : !dept || d === dept);
   const tiles = serverCards(
     "compliance",
-    onlySet({ department: dept, doctor: doc, coordinator: coord }),
+    onlySet({
+      department: many ? "" : dept,
+      departments: many ? JSON.stringify(many) : "",
+      doctor: doc,
+      coordinator: coord,
+    }),
   );
   const coordinators = r.coordinators.filter(
-    (x) =>
-      (!coord || x[0] === coord) &&
-      (!dept || x[1] === dept) &&
-      (!doc || x[2] === doc),
+    (x) => (!coord || x[0] === coord) && inDept(x[1]) && (!doc || x[2] === doc),
   );
   const deptDoctors = {};
   if (coord) {
@@ -2339,7 +2392,7 @@ function complianceView() {
       ]);
   } else
     Object.entries(r.deptDoctors).forEach(([d, rows]) => {
-      if (dept && d !== dept) return;
+      if (!inDept(d)) return;
       const kept = rows.filter((x) => !doc || x[0] === doc);
       if (kept.length) deptDoctors[d] = kept;
     });
@@ -2351,7 +2404,7 @@ function complianceView() {
           sumOf(rows, (x) => x[2]),
           sumOf(rows, (x) => x[3]),
         ])
-      : r.depts.filter((d) => d[0] === dept);
+      : r.depts.filter((d) => inDept(d[0]));
   return {
     ...r,
     filtered: true,
@@ -2375,6 +2428,13 @@ function openSourceSplit(event) {
     if (note)
       note.textContent =
         "This list can't narrow to one coordinator. Clear the Coordinator filter to open it.";
+    return undefined;
+  }
+  if (COMP_DEPTS.length > 1) {
+    const note = document.getElementById("split-note");
+    if (note)
+      note.textContent =
+        "This list narrows to one department at a time. Pick one department to open it.";
     return undefined;
   }
   return window.octaList?.("captured", {
@@ -2427,12 +2487,12 @@ function renderCompliance() {
   <div class="grid g-kpi" style="margin-top:16px">
     <div class="ucard"><div class="u-lbl">OPD Billed <span class="info" tabindex="0" data-tip="OPD consults billed in HIS during the window.">i</span></div><div class="u-val">${fmtIN(r.billed)}</div><div class="u-sub">HIS · ${octaText(octaWindowText(P.meta.window.label))}</div></div>
     <div class="ucard teal"><div class="u-lbl">OPD Captured <span class="info" tabindex="0" data-tip="Prescriptions digitised through OCTA.">i</span></div><div class="u-val">${fmtIN(r.captured)}</div><div class="u-sub">via OCTA Vision AI</div></div>
-    <div class="ucard amber"><div class="u-lbl">Compliance Rate</div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")}</div><div class="u-sub">${complianceVsLast(r)}</div></div>
+    <div class="ucard amber"><div class="u-lbl">Compliance Rate <span class="info" tabindex="0" data-tip="Compliance % = OPD Captured ÷ OPD Billed × 100: billed OPD consults whose prescription was captured, over all billed OPD consults in the window.">i</span></div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")}</div><div class="u-sub">${complianceVsLast(r)}</div></div>
     <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">EMR vs OCTA Captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: OCTA Vision AI vs direct EMR entry.">i</span></div>
-      ${octaPct == null || emrPct == null ? '<div class="note">Not available</div>' : `<div class="split-kpi"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%">${octaPctText(octaPct)}</div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%">${octaPctText(emrPct)}</div></div>`}
-      <div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i><span>OCTA · ${fmtIN(r.emrOctaSplit.octa)}</span></span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i><span>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></span></div><div class="note" id="split-note" role="status"></div></div>
+      ${octaPct == null || emrPct == null ? '<div class="u-val">Not available</div>' : `<div class="split-kpi" aria-hidden="true"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%"></div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%"></div></div><div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i>OCTA · ${fmtIN(r.emrOctaSplit.octa)}</span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></div><div class="u-val split-val" data-source="OCTA">${fmtIN(octaPct, "<small>% OCTA</small>")}</div><div class="u-sub" data-source="EMR">EMR ${octaPctText(emrPct)}</div>`}
+      <div class="note" id="split-note" role="status"></div></div>
     <div class="ucard red" style="cursor:pointer" onclick="openModal('capnotbilled')"><div class="u-lbl">Capture, not billed <span class="info" tabindex="0" data-tip="Patients captured on OCTA but never billed in HIS — recoverable revenue.">i</span></div><div class="u-val" id="recon-capnotbilled">…</div><div class="u-val2" id="recon-leakage">…</div></div>
-    <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured</div><div class="u-val" id="recon-billednotcap">…</div><div class="u-sub">missed digitisation →</div></div>
+    <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured <span class="info" tabindex="0" data-tip="Billed, not captured = OPD consults billed in HIS with no prescription captured on OCTA in the window: missed digitisation.">i</span></div><div class="u-val" id="recon-billednotcap">…</div><div class="u-sub">missed digitisation →</div></div>
   </div>
   </div>
 
@@ -2868,7 +2928,7 @@ function fstepFoot(o) {
     const flat = Math.abs(d) < 0.05;
     const good = o.goodDir === "down" ? d < 0 : d > 0;
     rows.push(
-      `<div class="fs-fl"><span class="ffk">vs last mo</span><span class="ffv delta-${flat ? "flat" : good ? "good" : "bad"}">${flat ? "→" : d > 0 ? "▲" : "▼"} ${octaPpText(Math.abs(d))}</span></div>`,
+      `<div class="fs-fl"><span class="ffk">vs last month</span><span class="ffv delta-${flat ? "flat" : good ? "good" : "bad"}">${flat ? "→" : d > 0 ? "▲" : "▼"} ${octaPpText(Math.abs(d))}</span></div>`,
     );
   }
   return rows.length ? '<div class="fs-foot">' + rows.join("") + "</div>" : "";
@@ -2883,6 +2943,75 @@ function lastMonthOf(series) {
 function funnelTarget(name) {
   const value = approvedRuleConfig(ACTIVE_UNIT)?.[name];
   return Number.isFinite(value) ? value * 100 : null;
+}
+/* ---- Compliance: several departments at once, for the whole page ---- */
+let COMP_DEPTS = [];
+function clearCompDepts() {
+  COMP_DEPTS = [];
+  syncCompDeptsButton();
+}
+function syncCompDeptsButton() {
+  const b = document.getElementById("cf-depts-btn");
+  if (!b) return;
+  b.textContent =
+    COMP_DEPTS.length > 1
+      ? COMP_DEPTS.length + " departments ▾"
+      : COMP_DEPTS.length === 1
+        ? COMP_DEPTS[0] + " ▾"
+        : (document.getElementById("cf-dept")?.value || "All") + " ▾";
+}
+function setCompDepts(list) {
+  COMP_DEPTS = [...new Set(list)];
+  const single = document.getElementById("cf-dept");
+  if (single) single.value = COMP_DEPTS.length === 1 ? COMP_DEPTS[0] : "";
+  syncCompDeptsButton();
+  applyFilters();
+}
+function toggleCompDepts(force) {
+  const panel = document.getElementById("cf-depts-panel");
+  const btn = document.getElementById("cf-depts-btn");
+  if (!panel) return;
+  const open = force ?? panel.style.display === "none";
+  panel.style.display = open ? "" : "none";
+  btn?.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  const names = [
+    ...new Set((DB.compliance.depts || []).map((d) => d[0])),
+  ].sort();
+  const ticked = new Set(
+    COMP_DEPTS.length ? COMP_DEPTS : [pf("cf-dept")].filter(Boolean),
+  );
+  panel.innerHTML =
+    '<div class="dp-row"><button type="button" class="mx-action" onclick="tickAllCompDepts(true)">Select all</button> <button type="button" class="mx-action" onclick="tickAllCompDepts(false)">Clear</button></div>' +
+    '<div class="dept-list">' +
+    names
+      .map(
+        (n) =>
+          '<label><input type="checkbox" value="' +
+          octaText(n) +
+          '"' +
+          (ticked.has(n) ? " checked" : "") +
+          "> " +
+          octaText(n) +
+          "</label>",
+      )
+      .join("") +
+    "</div>" +
+    '<div class="dp-row"><button type="button" class="btn" onclick="applyCompDeptsPanel()">Apply</button> <button type="button" class="mx-action" onclick="toggleCompDepts(false)">Close</button></div>';
+}
+function tickAllCompDepts(on) {
+  document
+    .querySelectorAll("#cf-depts-panel .dept-list input")
+    .forEach((i) => (i.checked = on));
+}
+function applyCompDeptsPanel() {
+  const ticked = [
+    ...document.querySelectorAll("#cf-depts-panel .dept-list input:checked"),
+  ].map((i) => i.value);
+  toggleCompDepts(false);
+  // Every department ticked is the whole unit, the same as All.
+  const all = new Set((DB.compliance.depts || []).map((d) => d[0]));
+  setCompDepts(ticked.length === all.size ? [] : ticked);
 }
 /* ---- Conversion: several departments at once, and the user's own saved views of them ---- */
 let CONV_DEPTS = [];
@@ -3168,7 +3297,7 @@ function renderConversion() {
       <button class="mx-action lg" onclick="downloadConvReport()">⬇ Download Excel</button>
       <span class="note" style="margin-left:6px">click a column header to sort ▲▼</span>
       <div class="conv-col-panel" id="conv-col-panel" style="display:none">
-        <div class="ccp-hd">Choose columns to display</div>
+        <div class="ccp-hd"><span>Choose columns to display</span><button type="button" class="mx-action ccp-close" onclick="toggleConvCols(false)" aria-label="Close column chooser">Close ✕</button></div>
         <div class="ccp-grid" id="ccp-grid"></div>
         <div class="ccp-foot"><input id="conv-tpl-name" placeholder="Name this view…"><button class="mx-action" onclick="saveConvTemplate()">Save view</button><button class="mx-action" id="conv-tpl-share" onclick="shareConvTemplate()">Share view with unit</button><span id="conv-tpl-note" class="note" role="status" aria-live="polite"></span><button class="mx-action" onclick="applyConvTemplate('')">Reset (all columns)</button></div>
       </div>
@@ -3994,15 +4123,38 @@ function applyConvColVisibility() {
     .map((i) => "#tbl-conv .conv-c" + i + "{display:none}")
     .join("");
 }
-function toggleConvCols() {
+function toggleConvCols(force) {
   const p = document.getElementById("conv-col-panel");
   if (!p) return;
-  const show = p.style.display === "none";
+  const show = typeof force === "boolean" ? force : p.style.display === "none";
   p.style.display = show ? "block" : "none";
   if (show) {
     buildConvColPanel();
     refreshConvTemplateSel();
   }
+}
+/* The column chooser closes like any pop-over: its Close button, Escape, or a click outside it. */
+if (typeof document !== "undefined" && document.addEventListener) {
+  const chooserOpen = () => {
+    const p = document.getElementById?.("conv-col-panel");
+    return p && p.style.display !== "none" ? p : null;
+  };
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && chooserOpen()) toggleConvCols(false);
+  });
+  document.addEventListener("click", (event) => {
+    const p = chooserOpen();
+    const target = event.target;
+    if (
+      !p ||
+      !target?.closest ||
+      !target.isConnected ||
+      p.contains(target) ||
+      target.closest('[onclick^="toggleConvCols"]')
+    )
+      return;
+    toggleConvCols(false);
+  });
 }
 function buildConvColPanel() {
   const g = document.getElementById("ccp-grid");
@@ -5684,7 +5836,7 @@ document.addEventListener("keydown", (e) => {
 
 const PAGE_FILTERS = {
   compliance:
-    '<div class="gfilter"><span class="gf-lbl">Department</span><select id="cf-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="cf-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Coordinator</span><select id="cf-coord" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
+    '<select id="cf-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="cf-depts-btn" class="gf-sel" onclick="toggleCompDepts()" aria-expanded="false">All ▾</button><div id="cf-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="cf-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Coordinator</span><select id="cf-coord" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
   conversion:
     '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="conv-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Payor</span><select id="conv-payor" class="gf-sel" onchange="setPagePayor(this.value)"><option value="">All</option></select></div>',
   pipeline:
@@ -5703,6 +5855,9 @@ function mountFiltersFor(v) {
     if (el && [...(el.options || [])].some((o) => o.value === value))
       el.value = value;
   }
+  // The multi-department buttons say what is chosen after every redraw.
+  syncConvDeptsButton();
+  syncCompDeptsButton();
   // These two pages count pipeline from the Pipeline table, read only once a filter needs it.
   if (["conversion", "slm"].includes(v) && Object.keys(saved).length)
     window.OCTA?.loadSection?.("pipeline");
@@ -6303,6 +6458,7 @@ async function resetFilters() {
     .querySelectorAll("#page-filters-slot select")
     .forEach((el) => (el.value = ""));
   if (typeof clearConvDepts === "function") clearConvDepts();
+  if (typeof clearCompDepts === "function") clearCompDepts();
   const click = (sel) => document.querySelector(sel);
   for (const [group, val] of [
     ["casemix", "All"],
@@ -8574,23 +8730,38 @@ function addUserFromForm() {
     /* Capitals are folded to lowercase in the field itself, so the admin sees the ID to sign in with. */
     const idField = document.getElementById("au-id");
     if (idField) idField.value = idField.value.trim().toLowerCase();
-    await submitAddUser({
-      userId: value("au-id"),
-      password: document.getElementById("au-pass")?.value || "",
-      displayName: value("au-name"),
-      email: value("au-mail"),
-      role: value("au-role"),
-      unitKey: value("au-unit"),
-      clusterKey: value("au-cluster"),
-      doctorName: value("au-doctor"),
-      slmName: value("au-slm"),
-      pages: [...document.querySelectorAll("#au-pages input:checked")].map(
-        (el) => el.value,
-      ),
-    });
     const added = value("au-id");
+    try {
+      await submitAddUser({
+        userId: value("au-id"),
+        password: document.getElementById("au-pass")?.value || "",
+        displayName: value("au-name"),
+        email: value("au-mail"),
+        role: value("au-role"),
+        unitKey: value("au-unit"),
+        clusterKey: value("au-cluster"),
+        doctorName: value("au-doctor"),
+        slmName: value("au-slm"),
+        pages: [...document.querySelectorAll("#au-pages input:checked")].map(
+          (el) => el.value,
+        ),
+      });
+    } catch (e) {
+      if (e.status === 409)
+        throw new Error(
+          "User ID " + added + " already exists. Choose another User ID.",
+          { cause: e },
+        );
+      // A save can be written and still answer late (a timeout or a dropped reply). The directory
+      // is the record: when the account is there, it was added, so the form moves on as usual.
+      if (!e.status || [400, 401, 403].includes(e.status)) throw e;
+      const users = await Promise.resolve(window.OCTA.staffDirectory?.()).catch(
+        () => null,
+      );
+      if (!users?.some?.((u) => u.userId === added)) throw e;
+    }
     resetAddUserForm();
-    await window.OCTA.staffDirectory?.();
+    await window.OCTA.staffDirectory?.({ highlight: added });
     return (
       "User " + added + " added ✓ They sign in with the temporary password."
     );
@@ -9479,11 +9650,25 @@ function heatTd(unit, targetName, value, matrixKey) {
     "',event)\">"
   );
 }
+/* Each service tab reads that service's own conversion rate per unit (the Performance Matrix row). */
+const LEAGUE_MATRIX = {
+  Admission: "opip",
+  "PET-CT": "oppet",
+  CT: "opct",
+  MRI: "opmri",
+  USG: "opusg",
+  LAB: "oplab",
+  Pharmacy: "oppharm",
+};
 function leagueBody(unitList) {
   const svc = ACTIVE_LEAGUE_SERVICE;
+  const isAdm = svc === LEAGUE_SERVICES[0];
   const adv = typeof BASIS !== "undefined" && BASIS === "adv";
-  const opipOf = (u) => P.units[u.name]?.matrix?.opip?.op ?? null;
-  const advIpOf = (u) => P.units[u.name]?.matrix?.opip?.adv ?? null;
+  const svcKey = LEAGUE_MATRIX[svc] || "opip";
+  const svcName = svc === "LAB" ? "Lab" : svc;
+  const opipOf = (u) => P.units[u.name]?.matrix?.[svcKey]?.op ?? null;
+  const advIpOf = (u) => P.units[u.name]?.matrix?.[svcKey]?.adv ?? null;
+  const rateWord = (adv ? "Advised to " : "OP to ") + (isAdm ? "IP" : svcName);
   const bestOf = (f) => {
     const values = unitList.map(f).filter(Number.isFinite);
     return values.length ? Math.max(...values) : null;
@@ -9514,7 +9699,8 @@ function leagueBody(unitList) {
       hisAdmits: d.hisAdmits,
       opip,
       basisVal: adv ? admPct : opip,
-      rank: P.units[u.name]?.leagueOpip ?? null,
+      // D-26 ranks Admission on OP to IP; a service tab ranks on that service's own rate.
+      rank: isAdm ? (P.units[u.name]?.leagueOpip ?? null) : adv ? admPct : opip,
       bicGap:
         bestBasis == null || (adv ? admPct : opip) == null
           ? null
@@ -9529,6 +9715,7 @@ function leagueBody(unitList) {
       staleVal,
       // Against the approved Advised to IP target only; the server's own conversion ratio.
       admAch: (() => {
+        if (!isAdm) return null;
         const target = approvedRuleConfig(u.name).ADVISED_TO_IP_TARGET;
         const conv = admPct ?? d.convPct;
         return Number.isFinite(target) && target > 0 && Number.isFinite(conv)
@@ -9546,12 +9733,12 @@ function leagueBody(unitList) {
     { key: "admitted", label: "Admitted to IP", val: (r) => r.admitted },
     {
       key: "basisVal",
-      label: adv ? "Advised to IP" : "OP to IP",
+      label: rateWord,
       val: (r) => r.basisVal,
     },
     {
       key: "bicGap",
-      label: adv ? "BIC Advised to IP" : "BIC OP to IP",
+      label: "BIC " + rateWord,
       val: (r) => r.bicGap,
     },
     {
@@ -9560,7 +9747,7 @@ function leagueBody(unitList) {
       val: (r) => r.staleVal ?? r.staleN,
     },
     { key: "admAch", label: "Target", val: (r) => r.admAch },
-  ];
+  ].filter((c) => isAdm || !["admitted", "admAch"].includes(c.key));
   // sort: D-26 ranks on OP to IP whatever the Base; D-44 ties go to the higher admission volume.
   const RANK_COL = { key: "rank", val: (r) => r.rank };
   const sc =
@@ -9623,12 +9810,15 @@ function leagueBody(unitList) {
       ' <span class="sub-pct">(' +
       pctStr(r.advPct) +
       ")</span></td>" +
-      "<td>" +
-      fmtIN(r.admitted) +
-      "</td>" +
-      heatTd(r.name, adv ? "ADVISED_TO_IP_TARGET" : null, r.basisVal, "opip") +
+      (isAdm ? "<td>" + fmtIN(r.admitted) + "</td>" : "") +
+      heatTd(
+        r.name,
+        adv && isAdm ? "ADVISED_TO_IP_TARGET" : null,
+        r.basisVal,
+        svcKey,
+      ) +
       pctStr(r.basisVal) +
-      (adv
+      (adv || !isAdm
         ? ""
         : ' <span class="sub-pct">' +
           fmtIN(r.hisAdmits) +
@@ -9637,9 +9827,7 @@ function leagueBody(unitList) {
       "</td>" +
       "<td>" +
       (isBestOpip
-        ? '<span class="pill green">▲ best ' +
-          (adv ? "Advised to IP" : "OP to IP") +
-          "</span>"
+        ? '<span class="pill green">▲ best ' + rateWord + "</span>"
         : r.bicGap == null
           ? '<span class="sub-pct">Not available</span>'
           : '<span class="sub-pct">' +
@@ -9655,9 +9843,8 @@ function leagueBody(unitList) {
       (r.staleVal == null ? "" : " · ₹" + octaFixed(r.staleVal, 1) + "L") +
       (r.staleN == null ? "" : " →") +
       "</span></td>" +
-      "<td>" +
-      achBar(r.admAch) +
-      "</td></tr>";
+      (isAdm ? "<td>" + achBar(r.admAch) + "</td>" : "") +
+      "</tr>";
   });
   h += "</tbody></table></div>";
   // action bar: email all HCOs + stale drill note
@@ -9668,7 +9855,11 @@ function leagueBody(unitList) {
     ")</button>" +
     '<span class="league-note">Service: <b>' +
     svc +
-    "</b> · Ranked on OP to IP, ties to higher admissions · Stale = open leads aged 14 days or more · click a stale count to drill to UHID level</span></div>";
+    "</b> · " +
+    (isAdm
+      ? "Ranked on OP to IP, ties to higher admissions"
+      : "Ranked on " + rateWord + ", the unit's own " + svcName + " rate") +
+    " · Stale = open leads aged 14 days or more · click a stale count to drill to UHID level</span></div>";
   return h;
 }
 /* stale-lead UHID drill modal with filters + select+email */
@@ -11058,128 +11249,75 @@ function complianceVisual(d) {
   const gap = bm - now;
   const named = rows.reduce((a, x) => a + x.pts, 0);
   const tail = Math.max(0, gap - named);
+  /* Drawn in HTML, not a scaled SVG: labels keep the page's own type sizes and bars keep one
+     thickness at every screen width, as the other charts do. Positions are percentages of 0-100%. */
+  const at = (v) => octaFixed(Math.max(0, Math.min(100, v)), 2) + "%";
+  const GREENS = ["#08a742", "#57A184", "#72B69B", "#8FCAB3", "#AEDCC9"];
 
   // ---------- chart 1: bridge to benchmark ----------
-  const W = 700,
-    L = 8,
-    R = 8,
-    plot = W - L - R;
-  const x = (v) => L + (plot * v) / 100;
-  const barY = 34,
-    barH = 30;
-  const GREENS = ["#08a742", "#57A184", "#72B69B", "#8FCAB3", "#AEDCC9"];
-  let cursor = now,
-    seg = "";
-  rows.forEach(function (r, i) {
-    const x0 = x(cursor),
-      x1 = x(cursor + r.pts),
-      w = Math.max(1.5, x1 - x0);
-    seg +=
-      '<rect x="' +
-      octaFixed(x0, 1) +
-      '" y="' +
-      barY +
-      '" width="' +
-      octaFixed(w, 1) +
-      '" height="' +
-      barH +
-      '" fill="' +
-      GREENS[i] +
-      '">' +
-      "<title>" +
-      r.dept +
-      ": +" +
-      octaPpText(r.pts) +
-      " at " +
-      octaPctText(bm) +
-      " capture</title></rect>";
-    if (w > 26)
-      seg +=
-        '<text x="' +
-        octaFixed((x0 + x1) / 2, 1) +
-        '" y="' +
-        (barY + barH / 2 + 3.5) +
-        '" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">+' +
-        octaFixed(r.pts, w > 44 ? 2 : 1) +
-        "%</text>";
-    cursor += r.pts;
-  });
+  let cursor = now;
+  const segs = rows
+    .map(function (r, i) {
+      const left = cursor;
+      cursor += r.pts;
+      return (
+        '<span class="cvz-seg" style="left:' +
+        at(left) +
+        ";width:" +
+        at(r.pts) +
+        ";background:" +
+        GREENS[i] +
+        '" title="' +
+        octaText(r.dept) +
+        ": +" +
+        octaPpText(r.pts) +
+        " at " +
+        octaPctText(bm) +
+        ' capture">' +
+        (r.pts >= 6 ? "+" + octaFixed(r.pts, 1) + "%" : "") +
+        "</span>"
+      );
+    })
+    .join("");
   const tailSeg =
     tail > 0.05
-      ? '<rect x="' +
-        octaFixed(x(cursor), 1) +
-        '" y="' +
-        barY +
-        '" width="' +
-        octaFixed(Math.max(1.5, x(bm) - x(cursor)), 1) +
-        '" height="' +
-        barH +
-        '" fill="#E8EAEF"><title>Long tail: +' +
+      ? '<span class="cvz-seg cvz-tail" style="left:' +
+        at(cursor) +
+        ";width:" +
+        at(Math.max(0, bm - cursor)) +
+        '" title="Long tail: +' +
         octaPpText(tail) +
-        " across every other department</title></rect>"
+        ' across every other department"></span>'
       : "";
-  const rule = (v, col, dash) =>
-    '<line x1="' +
-    x(v) +
-    '" y1="' +
-    (barY - 8) +
-    '" x2="' +
-    x(v) +
-    '" y2="' +
-    (barY + barH + 8) +
-    '" stroke="' +
-    col +
-    '" stroke-width="1.5"' +
-    (dash ? ' stroke-dasharray="3 3"' : "") +
-    "/>";
-
   const c1 =
-    '<svg viewBox="0 0 ' +
-    W +
-    ' 92" xmlns="http://www.w3.org/2000/svg" font-family="Outfit, Segoe UI, Arial, sans-serif">' +
-    '<rect x="' +
-    x(0) +
-    '" y="' +
-    barY +
-    '" width="' +
-    (x(now) - x(0)) +
-    '" height="' +
-    barH +
-    '" fill="var(--navy)" rx="2"/>' +
-    '<text x="' +
-    (x(0) + 10) +
-    '" y="' +
-    (barY + barH / 2 + 4) +
-    '" font-size="12" font-weight="700" fill="#fff">Today ' +
-    now +
-    "%</text>" +
-    seg +
-    tailSeg +
-    rule(tgt, "var(--amber2)", true) +
-    rule(bm, "var(--navy3)", false) +
-    '<text x="' +
-    x(bm) +
-    '" y="' +
-    (barY - 13) +
-    '" text-anchor="end" font-size="10" font-weight="700" fill="var(--navy3)">Benchmark ' +
+    '<div class="cvz-bridge">' +
+    '<div class="cvz-marks"><span class="cvz-mark-bm" style="left:' +
+    at(bm) +
+    '">Benchmark ' +
     bm +
-    "%</text>" +
-    '<text x="' +
-    x(tgt) +
-    '" y="' +
-    (barY + barH + 20) +
-    '" text-anchor="middle" font-size="10" font-weight="700" fill="var(--amber2)">Target ' +
+    "%</span></div>" +
+    '<div class="cvz-track">' +
+    '<span class="cvz-seg cvz-now" style="left:0;width:' +
+    at(now) +
+    '">Today ' +
+    now +
+    "%</span>" +
+    segs +
+    tailSeg +
+    '<i class="cvz-rule cvz-rule-tgt" style="left:' +
+    at(tgt) +
+    '"></i><i class="cvz-rule cvz-rule-bm" style="left:' +
+    at(bm) +
+    '"></i></div>' +
+    '<div class="cvz-marks cvz-marks-under"><span class="cvz-mark-tgt" style="left:' +
+    at(tgt) +
+    '">Target ' +
     tgt +
-    "%</text>" +
-    '<text x="' +
-    x(0) +
-    '" y="' +
-    (barY + barH + 20) +
-    '" font-size="10" fill="var(--slate2)">Named departments +' +
+    "%</span></div>" +
+    '<div class="cvz-named">Named departments +' +
     octaPpText(named) +
     (tail > 0.05 ? "  \u00b7  long tail +" + octaPpText(tail) : "") +
-    "</text>" +
-    "</svg>";
+    "</div></div>";
 
   // legend, so the thin segments are readable without hovering
   const legend =
@@ -11204,137 +11342,69 @@ function complianceVisual(d) {
     "</div>";
 
   // ---------- chart 2: departments against the benchmark ----------
-  const RH = 30,
-    H2 = rows.length * RH + 22;
-  const labW = 168,
-    ptsW = 96;
-  const tx0 = labW,
-    tx1 = W - ptsW;
-  const tw = tx1 - tx0;
-  const px = (v) => tx0 + (tw * v) / 100;
-  let r2 = "";
-  rows.forEach(function (r, i) {
-    const y = 18 + i * RH,
-      h = 15;
-    r2 +=
-      '<g class="cvz-row" onclick="drillComplianceDept(\'' +
-      octaText(octaArg(r.name || r.dept || "")) +
-      "')\">" +
-      '<rect class="cvz-hit" x="0" y="' +
-      (y - 6) +
-      '" width="' +
-      W +
-      '" height="' +
-      (RH - 3) +
-      '" fill="transparent" rx="4"/>' +
-      '<text x="0" y="' +
-      (y + 11) +
-      '" font-size="11.5" font-weight="600" fill="var(--ink)">' +
-      r.dept +
-      "</text>" +
-      '<text x="0" y="' +
-      (y + 22) +
-      '" font-size="9.5" fill="var(--slate2)">' +
-      octaFixed(r.share, 1) +
-      "% of OPD Billed \u00b7 " +
-      fmtIN(r.billed) +
-      " consults</text>" +
-      '<rect x="' +
-      px(0) +
-      '" y="' +
-      y +
-      '" width="' +
-      (px(100) - px(0)) +
-      '" height="' +
-      h +
-      '" fill="#f6f7f9" rx="2"/>' +
-      '<rect x="' +
-      px(0) +
-      '" y="' +
-      y +
-      '" width="' +
-      (px(r.cap) - px(0)) +
-      '" height="' +
-      h +
-      '" fill="' +
-      ({
-        on: "var(--green)",
-        watch: "var(--amber2)",
-        off: "var(--red)",
-      }[kpiStatusOf(r.cap, bm, "up").key] || "var(--slate2)") +
-      '" rx="2">' +
-      "<title>" +
-      r.dept +
-      ": captured " +
-      fmtIN(r.captured) +
-      " of " +
-      fmtIN(r.billed) +
-      " (" +
-      octaPctText(r.cap) +
-      ")</title></rect>" +
-      '<rect x="' +
-      px(r.cap) +
-      '" y="' +
-      y +
-      '" width="' +
-      Math.max(1, px(bm) - px(r.cap)) +
-      '" height="' +
-      h +
-      '" fill="url(#cvzHatch)"><title>' +
-      fmtIN(r.add) +
-      " capturable prescriptions to reach " +
-      octaPctText(bm) +
-      "</title></rect>" +
-      '<text x="' +
-      (px(r.cap) - 5) +
-      '" y="' +
-      (y + 11) +
-      '" text-anchor="end" font-size="10" font-weight="700" fill="#fff">' +
-      r.cap +
-      "%</text>" +
-      '<line x1="' +
-      px(bm) +
-      '" y1="' +
-      (y - 3) +
-      '" x2="' +
-      px(bm) +
-      '" y2="' +
-      (y + h + 3) +
-      '" stroke="var(--navy3)" stroke-width="1.5"/>' +
-      '<text x="' +
-      W +
-      '" y="' +
-      (y + 8) +
-      '" text-anchor="end" font-size="12" font-weight="700" fill="var(--navy3)">+' +
-      octaPpText(r.pts) +
-      "</text>" +
-      '<text x="' +
-      W +
-      '" y="' +
-      (y + 20) +
-      '" text-anchor="end" font-size="9.5" fill="var(--slate2)">' +
-      fmtIN(r.add) +
-      " Rx to capture</text>" +
-      "</g>";
-  });
+  const fill = (cap) =>
+    ({
+      on: "var(--green)",
+      watch: "var(--amber2)",
+      off: "var(--red)",
+    })[kpiStatusOf(cap, bm, "up").key] || "var(--slate2)";
   const c2 =
-    '<svg viewBox="0 0 ' +
-    W +
-    " " +
-    H2 +
-    '" xmlns="http://www.w3.org/2000/svg" font-family="Outfit, Segoe UI, Arial, sans-serif">' +
-    '<defs><pattern id="cvzHatch" width="5" height="5" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">' +
-    '<rect width="5" height="5" fill="#f6f7f9"/><line x1="0" y1="0" x2="0" y2="5" stroke="#D8DCE4" stroke-width="2"/></pattern></defs>' +
-    '<text x="' +
-    px(0) +
-    '" y="9" font-size="9" fill="var(--slate2)">0%</text>' +
-    '<text x="' +
-    px(bm) +
-    '" y="9" text-anchor="middle" font-size="9" font-weight="700" fill="var(--navy3)">' +
+    '<div class="cvz-rows">' +
+    '<div class="cvz-row cvz-axis" aria-hidden="true"><span></span><span class="cvz-bar-axis"><span style="left:0">0%</span><span class="cvz-axis-bm" style="left:' +
+    at(bm) +
+    '">' +
     bm +
-    "% benchmark</text>" +
-    r2 +
-    "</svg>";
+    "% benchmark</span></span><span></span></div>" +
+    rows
+      .map(
+        (r) =>
+          '<div class="cvz-row" role="button" tabindex="0" onclick="drillComplianceDept(\'' +
+          octaText(octaArg(r.name || r.dept || "")) +
+          "')\" onkeydown=\"if(event.key==='Enter')this.click()\">" +
+          '<span class="cvz-lbl"><b>' +
+          r.dept +
+          "</b><small>" +
+          octaFixed(r.share, 1) +
+          "% of OPD Billed \u00b7 " +
+          fmtIN(r.billed) +
+          " consults</small></span>" +
+          '<span class="cvz-bar"><span class="cvz-fill" style="width:' +
+          at(r.cap) +
+          ";background:" +
+          fill(r.cap) +
+          '" title="' +
+          octaText(r.dept) +
+          ": captured " +
+          fmtIN(r.captured) +
+          " of " +
+          fmtIN(r.billed) +
+          " (" +
+          octaPctText(r.cap) +
+          ')"></span><span class="cvz-hatch" style="left:' +
+          at(r.cap) +
+          ";width:" +
+          at(Math.max(0, bm - r.cap)) +
+          '" title="' +
+          fmtIN(r.add) +
+          " capturable prescriptions to reach " +
+          octaPctText(bm) +
+          '"></span><i class="cvz-rule cvz-rule-bm" style="left:' +
+          at(bm) +
+          '"></i><span class="cvz-cap-v' +
+          (r.cap < 12 ? " out" : "") +
+          '" style="left:' +
+          at(r.cap) +
+          '">' +
+          r.cap +
+          "%</span></span>" +
+          '<span class="cvz-val"><b>+' +
+          octaPpText(r.pts) +
+          "</b><small>" +
+          fmtIN(r.add) +
+          " Rx to capture</small></span></div>",
+      )
+      .join("") +
+    "</div>";
 
   const lead = rows[0];
   return (
@@ -11508,6 +11578,15 @@ function goService(key) {
   if (key === "opip") return goAdmissionService();
   if (key === "opp") return goOppService();
   if (key === "linac") return goLinacService();
+  if (key === "usg") {
+    // USG has no Advised card; its conversion lives on the Conversion page's USG tab.
+    go("conversion");
+    const t = [...document.querySelectorAll("#svc-tabs button")].find((b) =>
+      /USG$/.test(b.textContent),
+    );
+    if (t) svcTab(t, "USG");
+    return;
+  }
   return goAdvisedService(key);
 }
 /* OP to IP belongs on Conversion – Admission, not the Advised page */
@@ -11940,6 +12019,7 @@ const MATRIX_TO_SERVICE = {
   oplinac: "linac",
   oppharm: "pharm",
   oplab: "lab",
+  opusg: "usg",
 };
 function setActiveUnit(name) {
   renderPayload.selectedUnit = name;
@@ -12687,6 +12767,11 @@ Object.assign(window, {
   tickAllConvDepts,
   octaLeadSourceRows: () => LEAD_SOURCE_SHOWN,
   applyConvDeptsPanel,
+  // Compliance: several departments for the whole page (inline handlers).
+  toggleCompDepts,
+  clearCompDepts,
+  tickAllCompDepts,
+  applyCompDeptsPanel,
   pickConvView,
   saveConvView,
   deleteConvView,

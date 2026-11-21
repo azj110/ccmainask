@@ -220,7 +220,7 @@ it("pins reviewed formatted older-open rules, native-hidden CSS/body and unchang
     createHash("sha256").update(read("octa/octa-rules.js")).digest("hex"),
   ).toBe("c9180cb6b8871f3e83dcd5179f204550111fc6e7d546ea6dd6397582f1cb7aa8");
   expect(createHash("sha256").update(read("octa/octa.css")).digest("hex")).toBe(
-    "522a618a99c7e6db1ba2bde954743b20a84b6051b06bdc8d33b7d88c5e7c6820",
+    "2a2aeb0cafd8cef0523fd96225a8a23167d3ba2342e56969d0063f56a8f6204b",
   );
   expect(
     createHash("sha256").update(read("octa/body.html")).digest("hex"),

@@ -176,7 +176,8 @@ export function latePatch(
       ? {
           matrix: someKeys(
             card.matrix as Record<string, unknown> | undefined,
-            cards.map((key) => MATRIX_KEY[key]!),
+            // USG's rate (the league's USG tab) comes from the same flags read as OPP and LINAC.
+            [...cards.map((key) => MATRIX_KEY[key]!), "opusg"],
           ),
         }
       : {

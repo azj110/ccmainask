@@ -800,6 +800,13 @@ export function buildPayload(
         ];
       }),
     );
+    // USG is not one of the ten cards, but the league's USG tab ranks units on it: the same pooled
+    // facts.usgPct the Advised page's USG figure reads, never a new formula.
+    const usgPct = current.facts.usgPct ?? null;
+    matrix.opusg = {
+      op: filter.base === "op" && usgPct !== null ? usgPct / 100 : null,
+      adv: filter.base === "advised" && usgPct !== null ? usgPct / 100 : null,
+    };
     return {
       cmdKpis,
       admissionVolume,
@@ -1274,7 +1281,9 @@ export function buildPayload(
         },
         // Units left out of the revenue total, or a billing feed that stops short of the dates.
         revenueNote:
-          typeof home.metrics.U9?.note === "string" ? home.metrics.U9.note : null,
+          typeof home.metrics.U9?.note === "string"
+            ? home.metrics.U9.note
+            : null,
         opdRevenueL: null,
         // A unit with no billing feed has only its leads' revenue, so the page says so.
         revenueFromLeads: filter.unitKeys.some(

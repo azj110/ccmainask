@@ -3597,7 +3597,11 @@
     },
   };
   let staffRequest = 0;
-  async function staffDirectory() {
+  // Returns the accounts it drew, so a caller can tell whether one is there. { highlight } marks
+  // the account just added and brings it into view.
+  async function staffDirectory(options) {
+    const highlight =
+      typeof options?.highlight === "string" ? options.highlight : null;
     const root = document.getElementById("staff-directory");
     if (!root || !me?.profile.admin || !permitted("settings")) return;
     const requestId = ++staffRequest;
@@ -3605,7 +3609,7 @@
     const status = element("p", "Loading staff directory…", root);
     status.setAttribute("role", "status");
     try {
-      const { users } = await request(api + "/users");
+      const { users } = await request(api + "/users", { cache: "no-store" });
       if (
         !root.isConnected ||
         requestId !== staffRequest ||
@@ -3616,7 +3620,7 @@
       status.textContent = users.length ? "" : "No staff accounts found.";
       element("button", "Refresh directory", root, {
         type: "button",
-        onclick: staffDirectory,
+        onclick: () => staffDirectory(),
       });
       const table = element("table", null, root);
       const header = element("tr", null, element("thead", null, table));
@@ -3637,13 +3641,21 @@
           type: "button",
           onclick: () => editStaff(record, status),
         });
+        if (record.userId === highlight) {
+          row.className = "row-new";
+          row.setAttribute("aria-current", "true");
+          status.textContent =
+            "Added " + record.displayName + " (" + record.userId + ").";
+          row.scrollIntoView?.({ block: "nearest" });
+        }
       });
+      return users;
     } catch (e) {
       if (requestId !== staffRequest) return;
       status.textContent = e.message;
       element("button", "Retry", root, {
         type: "button",
-        onclick: staffDirectory,
+        onclick: () => staffDirectory(),
       });
     }
   }

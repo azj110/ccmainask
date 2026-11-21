@@ -419,6 +419,25 @@ it("keeps COPC rolled into Banjara and requires COPC in the selection", async ()
   expect(both.units[1].metrics.C3.value).toBe(3);
   const alone = await load({ ...filter, unitKeys: ["banjara"] });
   expect(alone.units[0].metrics.G1.status).toBe("rolled-up");
+  // COPC on its own (a cluster head picking it) keeps its own OPD figures: billed, captured and
+  // compliance over its own billed. Conversion still rolls into Banjara.
+  const copcRow = lead("B", "12");
+  copcRow[0] = "banjaracopc";
+  f.insert("opd_captured_ultimate", [copcRow]);
+  const copc = await createMetricsLoader(f.source)({
+    ...filter,
+    unitKeys: ["copc"],
+  });
+  expect(copc.units[0].metrics.G1.status).toBe("rolled-up");
+  expect(copc.units[0].metrics.U5.status).toBe("rolled-up");
+  expect(copc.units[0].metrics.C3.value).toBe(3);
+  expect(copc.units[0].metrics.U4).toMatchObject({
+    status: "available",
+    numerator: copc.units[0].facts.captured,
+    denominator: 3,
+  });
+  expect(copc.units[0].facts.captured).toBe(1);
+  expect(copc.units[0].facts.advised).toBeNull();
 });
 
 it("keeps COPC's OPD billed in Banjara's K20 OP to IP denominator", async () => {

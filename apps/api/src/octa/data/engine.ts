@@ -1750,7 +1750,8 @@ export function createMetricsLoader(source: AggregateSource) {
             // two behind, or starts inside it) keeps the rate, with the gap named; only a window the
             // feed doesn't reach at all, or a service the unit never billed, leaves it blank.
             const partialBilling =
-              !!billingWhy && /does not cover all the selected dates/.test(billingWhy);
+              !!billingWhy &&
+              /does not cover all the selected dates/.test(billingWhy);
             const noBilling =
               (partialBilling ? null : billingWhy) ??
               serviceGap(billing?.rows ?? [], name, {
@@ -1918,11 +1919,28 @@ export function createMetricsLoader(source: AggregateSource) {
         const reason = unit.conversionInto
           ? "Conversion metrics rolled into Banjara; OPD volume remains separate"
           : "Banjara conversion requires COPC in the authorized selection";
+        // COPC selected on its own keeps its own OPD figures: billed, captured and compliance
+        // (captured / its own billed). Only conversion rolls into Banjara. Pools never double count:
+        // poolMetrics leaves COPC out whenever Banjara is in the same selection.
+        const ownOpd = !!unit.conversionInto;
         for (const id of METRIC_IDS.filter(
-          (id) => !["F1", "F2", "F3", "C3", "U3", "D1"].includes(id),
+          (id) =>
+            ![
+              "F1",
+              "F2",
+              "F3",
+              "C3",
+              "U3",
+              "D1",
+              ...(ownOpd ? ["C4", "U4"] : []),
+            ].includes(id),
         ))
           metrics[id] = unavailable(reason, "rolled-up");
-        for (const k of Object.keys(facts).filter((k) => k !== "billed"))
+        for (const k of Object.keys(facts).filter(
+          (k) =>
+            k !== "billed" &&
+            !(ownOpd && ["captured", "conversionBilled"].includes(k)),
+        ))
           facts[k] = null;
       }
       units.push({
