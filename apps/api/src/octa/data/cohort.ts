@@ -303,15 +303,22 @@ export const MAPPED_DOCTORS = `mapped_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,
 /** A row joined to mapped_doc (alias mv or ml) counts toward billed and captured. */
 export const countedDoctor = (alias: string) =>
   `(${alias}.k IS NULL OR ${alias}.counted=1)`;
+// Redshift rejects correlated EXISTS / NOT EXISTS here ("correlated subquery pattern is not supported"),
+// so both tests match a unit|doctor key against uncorrelated care.doc key sets instead. Same result:
+// counted when the key is listed with a department_bi, or not listed at all.
+const docKeySet = (column: string, withDepartment: boolean) =>
+  `(SELECT LOWER(TRIM(unit))||'|'||LOWER(RTRIM(${column})) FROM care.doc WHERE unit IS NOT NULL AND ${column} IS NOT NULL${withDepartment ? " AND department_bi IS NOT NULL" : ""})`;
+const countedKey = (key: string, column: string) =>
+  `(COALESCE(${key},'') IN ${docKeySet(column, true)} OR COALESCE(${key},'') NOT IN ${docKeySet(column, false)})`;
 /** The same test for a captured lead in a list: listed with a department_bi, or not listed at all. */
 export const countedLeadDoctor = (docUnit: string, doctor: string) =>
-  `(EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=${docUnit} AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.octa_doc))=LOWER(RTRIM(${doctor}))) OR NOT EXISTS (SELECT 1 FROM care.doc dn WHERE LOWER(TRIM(dn.unit))=${docUnit} AND LOWER(RTRIM(dn.octa_doc))=LOWER(RTRIM(${doctor}))))`;
+  countedKey(`${docUnit}||'|'||LOWER(RTRIM(${doctor}))`, "octa_doc");
 /**
  * The same test for an OPD-billed visit in a list (sections.ts MAPPED_VISIT, keyed by op_doc):
  * its HIS doctor is listed with a department_bi, or not listed at all.
  */
 export const countedVisitDoctor = (docUnit: string, doctor: string) =>
-  `(EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=${docUnit} AND dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.op_doc))=${opDoctor(doctor)}) OR NOT EXISTS (SELECT 1 FROM care.doc dn WHERE LOWER(TRIM(dn.unit))=${docUnit} AND LOWER(RTRIM(dn.op_doc))=${opDoctor(doctor)}))`;
+  countedKey(`${docUnit}||'|'||${opDoctor(doctor)}`, "op_doc");
 /**
  * A capture entered in the EMR rather than through OCTA. The PBIP reads a blank "captured by" as EMR
  * (opd_captured.tmdl:1106), but the source writes the literal 'EMR .' instead: no captured row since

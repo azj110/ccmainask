@@ -36,9 +36,10 @@ describe("QA NQ1: the Flash OP Billed list counts as the cell does", () => {
     expect(sql).toContain("registrationno IS NOT NULL");
     // (a) MAPPED_VISIT: listed with a department_bi, or not listed at all, on the op_doc key.
     expect(sql).toContain(
-      "dm.department_bi IS NOT NULL AND LOWER(RTRIM(dm.op_doc))=",
+      "LOWER(RTRIM(op_doc)) FROM care.doc WHERE unit IS NOT NULL AND op_doc IS NOT NULL AND department_bi IS NOT NULL)",
     );
-    expect(sql).toContain("NOT EXISTS (SELECT 1 FROM care.doc dn");
+    expect(sql).toContain(") NOT IN (SELECT LOWER(TRIM(unit))");
+    expect(sql).not.toContain("EXISTS (");
     // (c) labels through op_doc (visit_map), not the lead label keyed by octa_doc.
     expect(sql).toContain("COALESCE(c.visit_department,'(unmapped)')=");
     expect(sql).toContain("COALESCE(c.visit_doctor,'(unmapped)')=");

@@ -616,7 +616,8 @@ describe("Recon lists (owner decision 2026-11-17)", () => {
     expect(result.status).toBe("available");
     expect(sql).toContain("AND b.uhid IS NULL");
     expect(sql).toContain("b.d=c0.cons_date::date");
-    expect(sql).toContain("dm.department_bi IS NOT NULL");
+    expect(sql).toContain("AND department_bi IS NOT NULL)");
+    expect(sql).not.toContain("EXISTS (");
   });
   it("admission recon: HIS admissions against converted advised leads, both ways", async () => {
     const { result, sql } = await read("recon");

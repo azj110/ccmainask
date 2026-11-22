@@ -1025,10 +1025,15 @@ describe("#10 #11 list and section reads", () => {
   it("lists funnel stages from the cards' own population", async () => {
     // Captured keeps the doctors the captured tile counts: listed with a department_bi, or not
     // listed in care.doc at all (the unmapped row, owner decision).
-    expect((await read("captured")).sql).toContain(
-      "AND (EXISTS (SELECT 1 FROM care.doc dm WHERE LOWER(TRIM(dm.unit))=pu.doc_unit AND dm.department_bi IS NOT NULL",
+    // Uncorrelated key sets: Redshift rejects the correlated EXISTS form.
+    const captured = (await read("captured")).sql;
+    expect(captured).toContain(
+      "AND (COALESCE(pu.doc_unit||'|'||LOWER(RTRIM(c.doctor)),'') IN (SELECT LOWER(TRIM(unit))||'|'||LOWER(RTRIM(octa_doc)) FROM care.doc WHERE unit IS NOT NULL AND octa_doc IS NOT NULL AND department_bi IS NOT NULL)",
     );
-    expect((await read("captured")).sql).toContain("OR NOT EXISTS");
+    expect(captured).toContain(
+      "OR COALESCE(pu.doc_unit||'|'||LOWER(RTRIM(c.doctor)),'') NOT IN (SELECT",
+    );
+    expect(captured).not.toContain("EXISTS (");
     expect((await read("advised")).sql).toContain("AND c.admission=1");
     expect((await read("admitted")).sql).toContain(
       'c.admission=1 AND c."admission converted"=1',
