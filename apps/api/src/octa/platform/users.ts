@@ -31,12 +31,26 @@ const clusterKey = z.enum(CLUSTERS.map((c) => c.key) as [string, ...string[]]);
 export const NO_CLUSTER = "none";
 export const userIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 
+/**
+ * An Indian mobile number as 10 digits, or null. Accepts +91, 91 or 0 in front and spaces or dashes
+ * between digits; anything else is not a phone number.
+ */
+export const normalizePhone = (value: string): string | null =>
+  /^(?:\+91|91|0)?([6-9]\d{9})$/.exec(value.replace(/[\s-]/g, ""))?.[1] ??
+  null;
+const phoneSchema = z.preprocess(
+  (v) => (typeof v === "string" ? (normalizePhone(v) ?? v) : v),
+  z.string().regex(/^[6-9]\d{9}$/),
+);
+
 /** OCTA access record (config table). Auth-layer principal stays nonclinical-viewer/admin. */
 export const OctaUserSchema = z
   .object({
     role: z.enum(ROLES),
     displayName: z.string().trim().min(1).max(128),
     email: z.string().email().max(254).optional(),
+    /** Sign-in alternative to the user ID; stored as 10 digits. No SMS: resets go to email only. */
+    phone: phoneSchema.optional(),
     unitKeys: z.array(unitKey).max(UNITS.length).optional(),
     clusterKey: clusterKey.optional(),
     doctorName: z.string().trim().min(1).max(128).optional(),
@@ -103,6 +117,23 @@ export async function listUsers(): Promise<
     cursor = page.cursor;
   } while (cursor);
   return out;
+}
+
+/**
+ * Email (any case) and phone each belong to one account, so either can stand for the user ID at
+ * sign-in. The error code for the first clash, or null.
+ */
+export async function contactConflict(
+  user: Pick<OctaUser, "email" | "phone">,
+  exceptUserId?: string,
+): Promise<"email_in_use" | "phone_in_use" | null> {
+  const others = (await listUsers()).filter((u) => u.userId !== exceptUserId);
+  const email = user.email?.toLowerCase();
+  if (email && others.some((u) => u.email?.toLowerCase() === email))
+    return "email_in_use";
+  if (user.phone && others.some((u) => u.phone === user.phone))
+    return "phone_in_use";
+  return null;
 }
 
 /** Unit -> cluster, honouring the admin "clusters" setting ({unitKey: clusterKey}) when present. */

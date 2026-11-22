@@ -12,6 +12,7 @@ import {
   type HttpApiV2Response,
 } from "./nonclinical-lambda.js";
 import { adaptAlb } from "./nonclinical-alb.js";
+import { octaAccountHooks } from "./octa/platform/accounts.js";
 
 const unavailable = (): HttpApiV2Response => ({
   statusCode: 503,
@@ -39,7 +40,13 @@ export function createNonclinicalEntry(
         const config = validateNonclinicalApiEnv(env);
         const dependencies = await resolveDependencies({ env });
         return createNonclinicalLambdaHandler(
-          () => createNonclinicalApp(config, dependencies),
+          () =>
+            createNonclinicalApp(
+              config,
+              dependencies,
+              undefined,
+              octaAccountHooks,
+            ),
           {
             allowedHost: config.allowedHost,
             apiGatewayHost: config.apiGatewayHost,
@@ -85,7 +92,13 @@ export function createNonclinicalAlbEntry(
         const dependencies = await resolveDependencies({ env });
         return {
           invoke: createNonclinicalLambdaHandler(
-            () => createNonclinicalApp(config, dependencies),
+            () =>
+              createNonclinicalApp(
+                config,
+                dependencies,
+                undefined,
+                octaAccountHooks,
+              ),
             { allowedHost: config.albOriginHost },
           ),
           host: config.albOriginHost,

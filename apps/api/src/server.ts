@@ -8,6 +8,7 @@ import {
   validateNonclinicalApiEnv,
 } from "./nonclinical-app.js";
 import { pathToFileURL } from "node:url";
+import { octaAccountHooks } from "./octa/platform/accounts.js";
 
 export const APP_SHUTDOWN_FORCE_TIMEOUT_MS = 65_000;
 
@@ -23,7 +24,12 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
   if (env.ASTER_RUNTIME_PROFILE === "nonclinical") {
     const config = validateNonclinicalApiEnv(env);
     const dependencies = await createNonclinicalRuntimeDependencies({ env });
-    app = createNonclinicalApp(config, dependencies);
+    app = createNonclinicalApp(
+      config,
+      dependencies,
+      undefined,
+      octaAccountHooks,
+    );
     port = config.port;
   } else {
     const config = validateEnv(env);

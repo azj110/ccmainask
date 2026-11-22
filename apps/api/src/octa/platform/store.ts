@@ -18,6 +18,10 @@ export type Put = {
   item: Item;
   ifNew?: boolean;
   ifVersion?: number;
+  /** The item must already exist (attribute_exists). */
+  ifExists?: boolean;
+  /** Delete the item at item.pk/item.sk instead of writing it; the conditions still apply. */
+  remove?: boolean;
 };
 /** Semantic Dynamo surface the platform lane needs; tests swap in an in-memory version. */
 export type Db = {
@@ -42,14 +46,16 @@ export type Db = {
 };
 
 const condition = (p: Put) =>
-  p.ifNew || p.ifVersion === 0
-    ? { ConditionExpression: "attribute_not_exists(pk)" }
-    : p.ifVersion !== undefined
-      ? {
-          ConditionExpression: "version = :v",
-          ExpressionAttributeValues: { ":v": p.ifVersion },
-        }
-      : {};
+  p.ifExists && p.ifVersion === undefined
+    ? { ConditionExpression: "attribute_exists(pk)" }
+    : p.ifNew || p.ifVersion === 0
+      ? { ConditionExpression: "attribute_not_exists(pk)" }
+      : p.ifVersion !== undefined
+        ? {
+            ConditionExpression: "version = :v",
+            ExpressionAttributeValues: { ":v": p.ifVersion },
+          }
+        : {};
 const conditionFailed = (e: unknown) =>
   e instanceof Error &&
   (e.name === "ConditionalCheckFailedException" ||
@@ -107,7 +113,15 @@ export function dynamoDb(
     },
     async transact(puts) {
       try {
-        if (puts.length === 1) {
+        if (puts.length === 1 && puts[0]!.remove) {
+          await send(
+            new DeleteCommand({
+              TableName: puts[0]!.table,
+              Key: { pk: puts[0]!.item.pk, sk: puts[0]!.item.sk },
+              ...condition(puts[0]!),
+            }),
+          );
+        } else if (puts.length === 1) {
           await send(
             new PutCommand({
               TableName: puts[0]!.table,
@@ -118,9 +132,23 @@ export function dynamoDb(
         } else {
           await send(
             new TransactWriteCommand({
-              TransactItems: puts.map((p) => ({
-                Put: { TableName: p.table, Item: p.item, ...condition(p) },
-              })),
+              TransactItems: puts.map((p) =>
+                p.remove
+                  ? {
+                      Delete: {
+                        TableName: p.table,
+                        Key: { pk: p.item.pk, sk: p.item.sk },
+                        ...condition(p),
+                      },
+                    }
+                  : {
+                      Put: {
+                        TableName: p.table,
+                        Item: p.item,
+                        ...condition(p),
+                      },
+                    },
+              ),
             }),
           );
         }

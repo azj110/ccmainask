@@ -13,6 +13,7 @@ import { createNonclinicalApp } from "./nonclinical-app.js";
 import { createNonclinicalLambdaHandler } from "./nonclinical-lambda.js";
 import { adaptRest, checkedAssets } from "./nonclinical-rest.js";
 import { invocationDeadline } from "./octa/context.js";
+import { octaAccountHooks } from "./octa/platform/accounts.js";
 
 // Leave time for source teardown and serialization in the configured 15s runtime.
 const RESPONSE_MARGIN_MS = 1000;
@@ -83,7 +84,13 @@ export function createRestEntry(
             check();
             initialized = {
               invoke: createNonclinicalLambdaHandler(
-                () => createNonclinicalApp(config, dependencies),
+                () =>
+                  createNonclinicalApp(
+                    config,
+                    dependencies,
+                    undefined,
+                    octaAccountHooks,
+                  ),
                 {
                   allowedHost: config.allowedHost,
                   apiGatewayHost: config.apiGatewayHost,

@@ -6825,3 +6825,38 @@ table.form-tbl {
     margin-top: 6px;
   }
 }
+
+/* ---- Accounts: Forgot password, Set a new password, staff Reset password and Delete ---- */
+.signin-card .si-link {
+  display: inline-block;
+  margin: 12px 16px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--navy3, #080f1a);
+  font: inherit;
+  font-size: 12.5px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+td.staff-act {
+  white-space: nowrap;
+}
+td.staff-act button + button {
+  margin-left: 6px;
+}
+dialog.octa-modal form button[type="submit"].danger {
+  background: var(--red);
+}
+dialog.octa-modal form input[readonly] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+}
+@media (max-width: 640px) {
+  td.staff-act {
+    white-space: normal;
+  }
+  td.staff-act button {
+    margin: 2px 0 2px 6px;
+  }
+}

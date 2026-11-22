@@ -8338,6 +8338,7 @@ function addUserForm() {
       ["au-id", "User ID * (lowercase, used to sign in)", "text"],
       ["au-name", "Display name *", "text"],
       ["au-mail", "Email", "email"],
+      ["au-phone", "Phone (mobile; can be used to sign in)", "tel"],
       ["au-pass", "Temporary password * (12+ characters)", "password"],
     ]
       .map(
@@ -8797,6 +8798,13 @@ async function submitAddUser(input) {
   if (!input.password || input.password.length < 12)
     throw new Error("Password needs at least 12 characters");
   if (!input.displayName) throw new Error("Display name is required");
+  const phone = input.phone
+    ? (window.OCTA.phoneDigits?.(input.phone) ?? input.phone)
+    : "";
+  if (input.phone && !phone)
+    throw new Error(
+      "Phone: a 10-digit mobile number (+91, spaces and dashes are fine).",
+    );
   if (input.role === "cluster-head" && !input.clusterKey)
     throw new Error("A Cluster Head needs a cluster");
   if (input.role === "doctor" && !input.doctorName)
@@ -8813,6 +8821,7 @@ async function submitAddUser(input) {
         role: input.role,
         displayName: input.displayName,
         ...(input.email ? { email: input.email } : {}),
+        ...(phone ? { phone } : {}),
         ...(input.unitKey && !scopeless ? { unitKeys: [input.unitKey] } : {}),
         ...(input.role === "cluster-head"
           ? { clusterKey: input.clusterKey }
@@ -8837,6 +8846,7 @@ function addUserFromForm() {
         password: document.getElementById("au-pass")?.value || "",
         displayName: value("au-name"),
         email: value("au-mail"),
+        phone: value("au-phone"),
         role: value("au-role"),
         unitKey: value("au-unit"),
         clusterKey: value("au-cluster"),
@@ -8847,6 +8857,9 @@ function addUserFromForm() {
         ),
       });
     } catch (e) {
+      // Email and phone each belong to one account: say which one clashed.
+      const clash = window.OCTA.contactClash?.(e);
+      if (clash) throw new Error(clash, { cause: e });
       if (e.status === 409)
         throw new Error(
           "User ID " + added + " already exists. Choose another User ID.",
@@ -8869,12 +8882,18 @@ function addUserFromForm() {
 }
 /* After a user is added the form starts empty again, ready for the next one. */
 function resetAddUserForm() {
-  ["au-id", "au-name", "au-mail", "au-pass", "au-doctor", "au-slm"].forEach(
-    (id) => {
-      const el = document.getElementById(id);
-      if (el) el.value = "";
-    },
-  );
+  [
+    "au-id",
+    "au-name",
+    "au-mail",
+    "au-phone",
+    "au-pass",
+    "au-doctor",
+    "au-slm",
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
   ["au-role", "au-cluster", "au-unit"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.selectedIndex = 0;

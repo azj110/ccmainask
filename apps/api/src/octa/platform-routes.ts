@@ -25,6 +25,7 @@ import {
   type Mail,
 } from "./platform/smtp.js";
 import { buildXlsx, XLSX_CONTENT_TYPE } from "./platform/xlsx.js";
+import { mountOctaAccounts } from "./platform/accounts.js";
 import { randomBytes } from "node:crypto";
 import express from "express";
 import { z } from "zod";
@@ -41,6 +42,7 @@ import {
 } from "./platform/store.js";
 import {
   clusterAssignments,
+  contactConflict,
   authorizedRecipients,
   NO_CLUSTER,
   typedAddressRefusal,
@@ -1272,6 +1274,8 @@ export function mountOctaPlatform(
       if (!w) return;
       const input = parse(createUserSchema, req.body, res);
       if (!input) return;
+      const clash = await contactConflict(input.user);
+      if (clash) return void res.status(409).json({ error: clash });
       if (
         !(await createOctaUser(
           input,
@@ -1320,6 +1324,8 @@ export function mountOctaPlatform(
       // Auth-layer roleId is fixed at creation; crossing the admin boundary needs re-creation.
       if ((existing.user.role === "admin") !== (user.data.role === "admin"))
         return bad(res, "admin_role_change_requires_recreate");
+      const clash = await contactConflict(user.data, userId.data);
+      if (clash) return void res.status(409).json({ error: clash });
       const ok = await deps.db.transact([
         auditWrite({
           actor: w.userId,
@@ -1349,6 +1355,8 @@ export function mountOctaPlatform(
       });
     }),
   );
+
+  mountOctaAccounts(app, ctx, { who, body, auditWrite });
 
   app.post(
     "/api/octa/actions/email",

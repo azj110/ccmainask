@@ -319,7 +319,8 @@
       .filter(Boolean)
       .join(" · ");
   }
-  function login(message) {
+  // The signed-out card: sign in, Forgot password and Set a new password share it.
+  function signinCard(title, text) {
     page.hidden = true;
     document.getElementById("octa-signin")?.remove();
     const veil = element("div", null, document.body, {
@@ -330,31 +331,149 @@
       id: "octa-login",
       className: "signin-card",
     });
-    element("h2", "OCTA Command Center", f);
-    element(
-      "p",
-      message ||
-        "Your role and scope come from this sign-in. They cannot be switched inside the product.",
-      f,
-    );
-    const field = (label, type, name) => {
-      const l = element("label", label, f);
-      const i = element("input", null, l, {
+    element("h2", title, f);
+    const lead = element("p", text, f);
+    const field = (label, type, name, autocomplete) =>
+      element("input", null, element("label", label, f), {
         type,
         name,
         required: true,
-        autocomplete: name === "username" ? "username" : "current-password",
+        autocomplete,
       });
-      return i;
+    return { f, lead, field };
+  }
+  function signinLink(text, f, onclick) {
+    return element("button", text, f, {
+      type: "button",
+      className: "si-link",
+      onclick,
+    });
+  }
+  function forgotPassword(typed) {
+    const { f, lead, field } = signinCard(
+      "Forgot password",
+      "Enter your user ID, email or phone. If the account has an email, we'll send a link to set a new password.",
+    );
+    const identifier = field(
+      "User ID, email or phone",
+      "text",
+      "username",
+      "username",
+    );
+    identifier.value = typed || "";
+    const b = element("button", "Send reset link", f, {
+      type: "submit",
+      className: "si-go",
+    });
+    const error = element("p", "", f, { className: "si-error" });
+    error.setAttribute("role", "alert");
+    signinLink("Back to sign in", f, () => login());
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      b.disabled = true;
+      error.textContent = "";
+      try {
+        const r = await request(api + "/account/forgot", {
+          method: "POST",
+          body: JSON.stringify({ identifier: identifier.value.trim() }),
+        });
+        lead.textContent =
+          r?.message ||
+          "If an account matches and has an email, a reset link has been sent.";
+        identifier.closest?.("label")?.remove?.();
+        b.remove();
+      } catch (e) {
+        error.textContent =
+          e.status === 400
+            ? "Enter your user ID, email or phone."
+            : "This can't be sent right now. Please try again shortly.";
+      } finally {
+        b.disabled = false;
+      }
     };
-    const username = field("Username", "text", "username"),
-      password = field("Password", "password", "password");
+    identifier.focus?.();
+  }
+  function resetPassword(token) {
+    const { f, lead, field } = signinCard(
+      "Set a new password",
+      "Choose a new password of 12 or more characters. You'll sign in with it next.",
+    );
+    const expired = () => {
+      lead.textContent =
+        "This reset link has expired or was already used. Ask for a new one.";
+      f.replaceChildren(f.firstChild, lead);
+      signinLink("Forgot password?", f, () => forgotPassword());
+      signinLink("Back to sign in", f, () => login());
+    };
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token || "")) return expired();
+    const password = field(
+        "New password",
+        "password",
+        "new-password",
+        "new-password",
+      ),
+      confirm = field(
+        "Confirm new password",
+        "password",
+        "confirm-password",
+        "new-password",
+      );
+    password.minLength = 12;
+    const b = element("button", "Set password", f, {
+      type: "submit",
+      className: "si-go",
+    });
+    const error = element("p", "", f, { className: "si-error" });
+    error.setAttribute("role", "alert");
+    signinLink("Back to sign in", f, () => login());
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (password.value.length < 12)
+        return void (error.textContent =
+          "Use 12 or more characters for the new password.");
+      if (password.value !== confirm.value)
+        return void (error.textContent = "The two passwords don't match.");
+      b.disabled = true;
+      error.textContent = "";
+      try {
+        await request(api + "/account/reset", {
+          method: "POST",
+          body: JSON.stringify({ token, password: password.value }),
+        });
+        password.value = confirm.value = "";
+        login("Password set. Sign in with your new password.");
+      } catch (e) {
+        if (e.body?.error === "reset_link_invalid") expired();
+        else
+          error.textContent =
+            "The password can't be set right now. Please try again shortly.";
+      } finally {
+        b.disabled = false;
+      }
+    };
+  }
+  function login(message) {
+    const { f, field } = signinCard(
+      "OCTA Command Center",
+      message ||
+        "Your role and scope come from this sign-in. They cannot be switched inside the product.",
+    );
+    const username = field(
+        "User ID, email or phone",
+        "text",
+        "username",
+        "username",
+      ),
+      password = field("Password", "password", "password", "current-password");
     const b = element("button", "Sign in", f, {
       type: "submit",
       className: "si-go",
     });
     const error = element("p", "", f, { className: "si-error" });
     error.setAttribute("role", "alert");
+    signinLink("Forgot password?", f, () =>
+      forgotPassword(username.value.trim()),
+    );
     f.onsubmit = async (e) => {
       e.preventDefault();
       b.disabled = true;
@@ -4065,7 +4184,28 @@
       },
     });
   }
+  // A reset link opens the site with ?reset=<token>: read it once, then take it out of the address.
+  function resetTokenFromAddress() {
+    const where = window.location;
+    if (!where?.search) return null;
+    const params = new URLSearchParams(where.search);
+    if (!params.has("reset")) return null;
+    const token = params.get("reset");
+    params.delete("reset");
+    const rest = params.toString();
+    window.history?.replaceState?.(
+      window.history.state,
+      "",
+      where.pathname + (rest ? "?" + rest : "") + where.hash,
+    );
+    return token;
+  }
   async function boot() {
+    const resetToken = resetTokenFromAddress();
+    if (resetToken !== null) {
+      resetPassword(resetToken);
+      return;
+    }
     try {
       show("Loading session…");
       const session = await request("/auth/session");
@@ -4224,10 +4364,23 @@
           record.pages?.join(", ") || "Role default",
           record.disabled ? "Disabled" : "Enabled",
         ].forEach((value) => element("td", value, row));
-        element("button", "Edit", element("td", null, row), {
+        const actions = element("td", null, row, { className: "staff-act" });
+        element("button", "Edit", actions, {
           type: "button",
           onclick: () => editStaff(record, status),
         });
+        // Not on your own row: deleting yourself is refused, and a reset would sign you out
+        // mid-way (use Forgot password on the sign-in page for your own).
+        if (record.userId !== window.OCTA_PRINCIPAL?.userId) {
+          element("button", "Reset password", actions, {
+            type: "button",
+            onclick: () => resetStaffPassword(record, status),
+          });
+          element("button", "Delete", actions, {
+            type: "button",
+            onclick: () => deleteStaff(record, status),
+          });
+        }
         if (record.userId === highlight) {
           row.className = "row-new";
           row.setAttribute("aria-current", "true");
@@ -4335,6 +4488,7 @@
     const name = field("Display name", record.displayName);
     name.required = true;
     const email = field("Email", record.email, "email");
+    const phone = field("Phone (mobile, for sign-in)", record.phone, "tel");
     const roleLabel = element("label", "Role ", form);
     const role = element("select", null, roleLabel);
     const roles = [
@@ -4417,6 +4571,13 @@
         disabled: disabled.checked,
       };
       if (email.value.trim()) user.email = email.value.trim();
+      if (phone.value.trim()) {
+        if (!phoneDigits(phone.value)) {
+          message.textContent = PHONE_RULE;
+          return;
+        }
+        user.phone = phoneDigits(phone.value);
+      }
       const chosenUnits = units
         .filter(([, input]) => input.checked)
         .map(([key]) => key);
@@ -4450,14 +4611,198 @@
         await staffDirectory();
       } catch (e) {
         message.textContent =
-          e.status === 409
+          contactClash(e) ||
+          (e.status === 409
             ? "Version stale: another admin changed this account. Close and reload the directory before editing."
-            : e.message;
+            : e.message);
       } finally {
         save.disabled = false;
       }
     };
     dialog.showModal();
+  }
+  // Same rule as the API: an Indian mobile, with +91, 91 or 0 in front, spaces or dashes allowed.
+  const PHONE_RULE =
+    "Phone: a 10-digit mobile number (+91, spaces and dashes are fine).";
+  function phoneDigits(value) {
+    return (
+      /^(?:\+91|91|0)?([6-9]\d{9})$/.exec(
+        String(value).replace(/[\s-]/g, ""),
+      )?.[1] || ""
+    );
+  }
+  window.OCTA.phoneDigits = phoneDigits;
+  // Email and phone each belong to one account, since either can be typed to sign in.
+  function contactClash(e) {
+    return e?.body?.error === "email_in_use"
+      ? "Another account already has this email. Each email can belong to one account."
+      : e?.body?.error === "phone_in_use"
+        ? "Another account already has this phone number. Each number can belong to one account."
+        : "";
+  }
+  window.OCTA.contactClash = contactClash;
+  function resetStaffPassword(record, status) {
+    if (!me?.profile.admin || !permitted("settings")) return;
+    const dialog = modal(
+      "Reset password",
+      record.displayName + " · " + record.userId,
+    );
+    const form = element("form", null, dialog);
+    element(
+      "p",
+      "Their current sign-ins end once the new password is set.",
+      form,
+    );
+    let mode = "temporary";
+    if (record.email && !record.disabled)
+      element("button", "Email a reset link", form, {
+        type: "submit",
+        onclick: () => (mode = "email"),
+      });
+    else
+      element(
+        "p",
+        record.disabled
+          ? "This account is disabled, so no reset link is sent. You can still set a temporary password."
+          : "No email on this account, so a reset link can't be sent. Add one with Edit, or set a temporary password.",
+        form,
+      );
+    element("button", "Set a temporary password", form, {
+      type: "submit",
+      onclick: () => (mode = "temporary"),
+    });
+    const message = element("p", "", form);
+    message.setAttribute("role", "status");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const buttons = [...form.querySelectorAll("button")];
+      if (buttons.some((b) => b.disabled)) return;
+      buttons.forEach((b) => (b.disabled = true));
+      message.textContent = mode === "email" ? "Sending…" : "Setting…";
+      try {
+        const r = await request(
+          api + "/users/" + encodeURIComponent(record.userId) + "/password",
+          { method: "POST", body: JSON.stringify({ mode }) },
+        );
+        if (mode === "email") {
+          form.replaceChildren(
+            element(
+              "p",
+              "Reset link sent to " +
+                r.emailed +
+                ". It works once and expires in 30 minutes.",
+            ),
+          );
+        } else {
+          form.replaceChildren();
+          element(
+            "p",
+            "Temporary password for " +
+              record.userId +
+              ". Copy it now: it won't be shown again. They sign in with it, and can set their own with Forgot password.",
+            form,
+          );
+          const shown = element(
+            "input",
+            null,
+            element("label", "Temporary password", form),
+            {
+              type: "text",
+              value: r.temporaryPassword,
+              readOnly: true,
+              autocomplete: "off",
+            },
+          );
+          shown.setAttribute("aria-label", "Temporary password");
+          const copied = element("p", "", form);
+          copied.setAttribute("role", "status");
+          element("button", "Copy", form, {
+            type: "submit",
+          });
+          form.onsubmit = async (e) => {
+            e.preventDefault();
+            try {
+              await navigator.clipboard.writeText(shown.value);
+              copied.textContent = "Copied.";
+            } catch {
+              shown.select?.();
+              copied.textContent = "Select the password and copy it.";
+            }
+          };
+        }
+        status.textContent = "";
+        // The record's version moved on; a fresh directory keeps Edit from going stale.
+        void staffDirectory();
+      } catch (e) {
+        buttons.forEach((b) => (b.disabled = false));
+        message.textContent =
+          e.body?.error === "no_email"
+            ? "No email on this account. Add one with Edit, or set a temporary password."
+            : e.body?.error === "no_site_address"
+              ? "The site address isn't configured, so a link can't be made. Set a temporary password instead."
+              : e.status === 409
+                ? "This account changed meanwhile. Close, refresh the directory and try again."
+                : e.status === 404
+                  ? "This account no longer exists."
+                  : e.status === 503 && mode === "email"
+                    ? "The email couldn't be sent. Please try again shortly."
+                    : "This can't be done right now. Please try again shortly.";
+      }
+    };
+  }
+  function deleteStaff(record, status) {
+    if (!me?.profile.admin || !permitted("settings")) return;
+    const dialog = modal(
+      "Delete account",
+      record.displayName + " · " + record.userId,
+    );
+    const form = element("form", null, dialog);
+    element(
+      "p",
+      "This removes the account and its sign-in for good. It can't be undone; the change log keeps a record. To stop access but keep the account, use Edit and tick Disabled.",
+      form,
+    );
+    const typed = element(
+      "input",
+      null,
+      element("label", "Type " + record.userId + " to confirm", form),
+      { type: "text", autocomplete: "off" },
+    );
+    const go = element("button", "Delete account", form, {
+      type: "submit",
+      className: "danger",
+      disabled: true,
+    });
+    typed.oninput = () => (go.disabled = typed.value.trim() !== record.userId);
+    const message = element("p", "", form);
+    message.setAttribute("role", "status");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (go.disabled || typed.value.trim() !== record.userId) return;
+      go.disabled = true;
+      message.textContent = "Deleting…";
+      try {
+        await request(api + "/users/" + encodeURIComponent(record.userId), {
+          method: "DELETE",
+        });
+        dialog.close();
+        status.textContent = "Deleted " + record.userId + ".";
+        await staffDirectory();
+      } catch (e) {
+        go.disabled = false;
+        message.textContent =
+          e.body?.error === "cannot_delete_self"
+            ? "You can't delete your own account."
+            : e.body?.error === "last_admin"
+              ? "This is the last active admin. Add another admin before deleting this one."
+              : e.status === 409
+                ? "This account changed meanwhile. Close, refresh the directory and try again."
+                : e.status === 404
+                  ? "This account no longer exists."
+                  : "This can't be done right now. Please try again shortly.";
+      }
+    };
+    typed.focus?.();
   }
   // The follow-ups this user asked for: delivery, reminder, escalation and close, with Close.
   async function myFollowups() {

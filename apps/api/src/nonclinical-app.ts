@@ -65,6 +65,19 @@ const windowSchema = z
       .optional(),
   })
   .strict();
+/**
+ * Optional account hooks the composing entry supplies (OCTA: octaAccountHooks).
+ * resolveLoginName maps what was typed at sign-in (user ID, email or phone) to the user ID to
+ * authenticate; an unmatched name comes back unchanged and fails like a wrong password.
+ * sessionStillValid ends a restored session that predates the account's last password change.
+ */
+export type NonclinicalAccountHooks = {
+  resolveLoginName?: (typed: string) => Promise<string>;
+  sessionStillValid?: (
+    userId: string,
+    sessionCreatedAt: string,
+  ) => Promise<boolean>;
+};
 const cookieName = "aster_sid";
 const windowPath = "/api/v1/settings/service-window/:unitId";
 const summaryPath = "/api/units/:unitId/operational-summary";
@@ -74,6 +87,7 @@ export function createNonclinicalApp(
   config: NonclinicalApiConfig,
   dependencies: NonclinicalRuntimeDependencies,
   summarySource?: OperationalSummarySource,
+  hooks: NonclinicalAccountHooks = {},
 ): express.Express {
   if (
     dependencies.profile !== "nonclinical" ||
@@ -193,9 +207,20 @@ export function createNonclinicalApp(
     request: express.Request,
     response: express.Response,
   ) => {
-    const restored = await requestWait(() =>
+    let restored = await requestWait(() =>
       restoreSession(cookie(request), auth),
     );
+    if (
+      restored &&
+      hooks.sessionStillValid &&
+      !(await hooks.sessionStillValid(
+        restored.principal.userId,
+        restored.session.createdAt,
+      ))
+    ) {
+      await revokeSession(cookie(request), auth);
+      restored = null;
+    }
     if (!restored) response.status(401).json({ error: "unauthenticated" });
     return restored;
   };
@@ -389,16 +414,26 @@ export function createNonclinicalApp(
         response.status(400).json({ error: "invalid_request" });
         return;
       }
+      // User ID, email or phone: the limit and the check below use the resolved user ID, so all
+      // three spellings share one limit. An unmatched name stays as typed and fails as usual.
+      const username = hooks.resolveLoginName
+        ? (await hooks.resolveLoginName(body.data.username)).trim() ||
+          body.data.username
+        : body.data.username;
       // ponytail: per-username limits isolate users; edge cost/bot protection needs independent review.
       const loginSourceId = createHmac("sha256", auth.sessionSecret)
         .update("aster-login-username:v1\0")
-        .update(body.data.username.toLowerCase())
+        .update(username.toLowerCase())
         .digest("hex");
       if (!(await dependencies.limitLogin(loginSourceId, auth.clock.now()))) {
         response.status(423).json({ error: "login_unavailable" });
         return;
       }
-      const result = await authenticate(body.data, auth, { loginSourceId });
+      const result = await authenticate(
+        { username, password: body.data.password },
+        auth,
+        { loginSourceId },
+      );
       if (result.status === "invalid_credentials") {
         response.status(401).json({ error: "invalid_credentials" });
         return;
