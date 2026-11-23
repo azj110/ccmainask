@@ -522,6 +522,12 @@ describe("nonclinical runtime boundary", () => {
       ].sort(),
     );
     expect(deps.auth.sessionSecret).toBe("ab".repeat(32));
+    // Owner decision 2026-11-23: a sign-in lasts 8 hours with no separate inactivity limit, as its cookie.
+    expect(deps.auth.session).toEqual({
+      absoluteTtlSeconds: 8 * 60 * 60,
+      idleTtlSeconds: 8 * 60 * 60,
+    });
+    expect(deps.auth.cookie.maxAgeSeconds).toBe(8 * 60 * 60);
     expect(
       await deps.governanceRateLimiter.consume({
         principal: { userId: "person-1" },

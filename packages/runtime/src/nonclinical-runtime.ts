@@ -301,7 +301,8 @@ export async function createNonclinicalRuntimeDependencies(input: {
     }),
     sessionSecret: secret,
     roleIds: ["nonclinical-admin", "nonclinical-viewer"],
-    session: { absoluteTtlSeconds: 28_800, idleTtlSeconds: 1_800 },
+    // Owner decision 2026-11-23: no separate inactivity sign-out. A sign-in lasts 8 hours, as its cookie does.
+    session: { absoluteTtlSeconds: 28_800, idleTtlSeconds: 28_800 },
   });
   const repository = new DynamoGovernanceConfigRepository({
     client: document,
