@@ -23,6 +23,7 @@ import {
   MAPPED_DOCTORS,
   countedDoctor,
   BILL_PAYOR,
+  CENSUS_PAYOR_JOIN,
   mappedLeadJoin,
   mappedVisitJoin,
   payorIs,
@@ -222,7 +223,7 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
   const payorJoin =
     payor === "All"
       ? ""
-      : "LEFT JOIN visit_payor vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date";
+      : `LEFT JOIN visit_payor vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date${filter.payorBasis === "bill" ? ` ${CENSUS_PAYOR_JOIN}` : ""}`;
   const payorWhere =
     payor === "All"
       ? ""

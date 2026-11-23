@@ -10,6 +10,7 @@ import {
   LEAD_LABEL_SELECT,
   LEAD_PAYOR,
   BILL_PAYOR,
+  CENSUS_PAYOR_JOIN,
   LEAD_PRICE_DOC_SELECT,
   leadAdmissionType,
   leadChallenge,
@@ -746,7 +747,8 @@ function listStatement(
     filter.payor === "All"
       ? ""
       : `
-      LEFT JOIN (${visitPayorSelect(`(${visitUnits})`, visitWithin)}) vp ON ${visitPayorOn("pu")}`;
+      LEFT JOIN (${visitPayorSelect(`(${visitUnits})`, visitWithin)}) vp ON ${visitPayorOn("pu")}
+      ${CENSUS_PAYOR_JOIN}`;
   const payor =
     filter.payor === "All"
       ? ""

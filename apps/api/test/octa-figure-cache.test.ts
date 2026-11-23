@@ -43,6 +43,9 @@ import {
   LIST_LEADS_PROCEDURE_SQL,
   LIST_LEADS_REFRESH_SQL,
   LIST_LEADS_SQL,
+  CENSUS_PAYOR_EXISTS_SQL,
+  CENSUS_PAYOR_PROCEDURE_SQL,
+  CENSUS_PAYOR_REFRESH_SQL,
   CONSULT_FEE_EXISTS_SQL,
   CONSULT_FEE_PROCEDURE_SQL,
   CONSULT_FEE_REFRESH_SQL,
@@ -1421,6 +1424,7 @@ describe("the warmer", () => {
       [LIST_LEADS_EXISTS_SQL]: [{ present: 1 }],
       [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:31:00Z" }],
       [CONSULT_FEE_PROCEDURE_SQL]: [{ present: 1 }],
+      [CENSUS_PAYOR_PROCEDURE_SQL]: [{ present: 1 }],
     };
     h.query = async (sql) => {
       sent.push(sql);
@@ -1432,7 +1436,10 @@ describe("the warmer", () => {
       h.query = real;
     }
     expect(sent).toContain(CONSULT_FEE_EXISTS_SQL);
-    expect(sent.at(-1)).toBe(CONSULT_FEE_REFRESH_SQL);
+    expect(sent).toContain(CONSULT_FEE_REFRESH_SQL);
+    // The census payor table follows the same rule.
+    expect(sent).toContain(CENSUS_PAYOR_EXISTS_SQL);
+    expect(sent.at(-1)).toBe(CENSUS_PAYOR_REFRESH_SQL);
   });
 
   it("the list-leads job rebuilds the lists' table and its stored fees, nothing else", async () => {
@@ -1452,6 +1459,7 @@ describe("the warmer", () => {
         LIST_LEADS_PROCEDURE_SQL,
         LIST_LEADS_REFRESH_SQL,
         CONSULT_FEE_PROCEDURE_SQL,
+        CENSUS_PAYOR_PROCEDURE_SQL,
       ]);
     } finally {
       h.query = real;

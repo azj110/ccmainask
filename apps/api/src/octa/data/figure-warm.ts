@@ -32,6 +32,9 @@ import {
   lastListLeadsSlot,
   LIST_LEADS_PROCEDURE_SQL,
   LIST_LEADS_REFRESH_SQL,
+  CENSUS_PAYOR_EXISTS_SQL,
+  CENSUS_PAYOR_PROCEDURE_SQL,
+  CENSUS_PAYOR_REFRESH_SQL,
   CONSULT_FEE_EXISTS_SQL,
   CONSULT_FEE_PROCEDURE_SQL,
   CONSULT_FEE_REFRESH_SQL,
@@ -412,7 +415,10 @@ export async function refreshListLeads(
         }),
       );
     // Only where the lists' copy is in use: without it, lists read live and the fees wait.
-    if (outcome !== "absent") await refreshConsultFee(outcome === "refreshed");
+    if (outcome !== "absent") {
+      await refreshConsultFee(outcome === "refreshed");
+      await refreshCensusPayor(outcome === "refreshed");
+    }
     return outcome;
   } catch (error) {
     console.error(
@@ -426,21 +432,22 @@ export async function refreshListLeads(
 }
 
 /**
- * K06's stored fees, rebuilt with each lists rebuild, or whenever the table is missing. Its own
- * connection and budget: the rebuild reads six months of billing (about a minute). A failure is
- * logged and leaves the last copy in place; it never fails the lists' rebuild.
+ * A stored table rebuilt with each lists rebuild, or whenever it is missing. Its own connection and
+ * budget: each rebuild reads months of billing (about a minute). A failure is logged and leaves the
+ * last copy in place; it never fails the lists' rebuild.
  */
-export async function refreshConsultFee(
+async function refreshStored(
+  name: string,
+  sql: { procedure: string; exists: string; refresh: string },
   listsRebuilt: boolean,
 ): Promise<"refreshed" | "fresh" | "absent" | "failed"> {
   const started = Date.now();
   try {
     const outcome = await warmSource.connect(
       async (query) => {
-        if (!(await query(CONSULT_FEE_PROCEDURE_SQL, []))[0]) return "absent";
-        if (!listsRebuilt && (await query(CONSULT_FEE_EXISTS_SQL, []))[0])
-          return "fresh";
-        await query(CONSULT_FEE_REFRESH_SQL, []);
+        if (!(await query(sql.procedure, []))[0]) return "absent";
+        if (!listsRebuilt && (await query(sql.exists, []))[0]) return "fresh";
+        await query(sql.refresh, []);
         return "refreshed";
       },
       { budgetMs: TASK_BUDGET_MS, statementMs: TASK_BUDGET_MS - 5_000 },
@@ -448,7 +455,7 @@ export async function refreshConsultFee(
     if (outcome === "refreshed")
       console.log(
         JSON.stringify({
-          event: "octa_consult_fee_refreshed",
+          event: `octa_${name}_refreshed`,
           ms: Date.now() - started,
         }),
       );
@@ -456,13 +463,37 @@ export async function refreshConsultFee(
   } catch (error) {
     console.error(
       JSON.stringify({
-        event: "octa_consult_fee_refresh_failed",
+        event: `octa_${name}_refresh_failed`,
         message: String((error as Error)?.message ?? error).slice(0, 200),
       }),
     );
     return "failed";
   }
 }
+
+/** K06's stored fees (docs/sql/octa-consult-fee.sql). */
+export const refreshConsultFee = (listsRebuilt: boolean) =>
+  refreshStored(
+    "consult_fee",
+    {
+      procedure: CONSULT_FEE_PROCEDURE_SQL,
+      exists: CONSULT_FEE_EXISTS_SQL,
+      refresh: CONSULT_FEE_REFRESH_SQL,
+    },
+    listsRebuilt,
+  );
+
+/** The payor filter's census payor types (docs/sql/octa-census-payor.sql). */
+export const refreshCensusPayor = (listsRebuilt: boolean) =>
+  refreshStored(
+    "census_payor",
+    {
+      procedure: CENSUS_PAYOR_PROCEDURE_SQL,
+      exists: CENSUS_PAYOR_EXISTS_SQL,
+      refresh: CENSUS_PAYOR_REFRESH_SQL,
+    },
+    listsRebuilt,
+  );
 
 async function logFeedAges(now: Date) {
   try {
@@ -592,16 +623,16 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
           task.list.patientDetail,
         )
       : task.section
-      ? sectionRead(task.section, task.filter, {
-          inputs,
-          targets: ANY_TARGETS,
-        })
-      : metricsRead(
-          task.filter,
-          task.metrics!.periods,
-          task.metrics!.part,
-          inputs,
-        );
+        ? sectionRead(task.section, task.filter, {
+            inputs,
+            targets: ANY_TARGETS,
+          })
+        : metricsRead(
+            task.filter,
+            task.metrics!.periods,
+            task.metrics!.part,
+            inputs,
+          );
     if (await readFromStamp(store, stamp, FRESH_MS, run)) {
       result.alreadyWarm++;
       continue;
@@ -615,7 +646,10 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
             try {
               return await query(sql, values);
             } catch (error) {
-              failure = String((error as Error)?.message ?? error).slice(0, 160);
+              failure = String((error as Error)?.message ?? error).slice(
+                0,
+                160,
+              );
               throw error;
             }
           };

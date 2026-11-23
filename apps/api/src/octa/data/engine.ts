@@ -20,6 +20,7 @@ import {
   LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
   BILL_PAYOR,
+  CENSUS_PAYOR_JOIN,
   lostReasonGroup,
   lostLead,
   agedOutWithinLost,
@@ -541,7 +542,7 @@ class StatementContext {
       ? { cte: "", join: "" }
       : {
           cte: `visit_payor AS (${visitPayorSelect("scope")}),`,
-          join: `LEFT JOIN visit_payor vp ON ${visitPayorOn("s")}`,
+          join: `LEFT JOIN visit_payor vp ON ${visitPayorOn("s")} ${CENSUS_PAYOR_JOIN}`,
         };
   }
 }
@@ -679,9 +680,9 @@ function leadsSql(
   const cohort = ctx.leadCohort();
   const gap = filter.payor !== "All";
   // Owner decision (approved build): under CTI or Non-CTI, captured counts each capture by its bill's
-  // payor (the OPD visit's type, BILL_PAYOR), as OPD billed does, on rows of their own kind. A capture
-  // with no single-typed bill is Non-CTI, so CTI + Non-CTI still equals All. Other lead figures keep
-  // LEAD_PAYOR.
+  // payor (the OPD visit's type, then BILL_PAYOR's fallbacks), as OPD billed does, on rows of their own
+  // kind. Each capture is in exactly one group, so CTI + Non-CTI still equals All. Other lead figures
+  // keep LEAD_PAYOR.
   const captureKind = gap ? "bill" : "report";
   // With a filter on, no cohort rows does not mean no rows loaded, and counting the whole feed here
   // would double this statement's rows. Those reads use the feed's start date instead (see below).

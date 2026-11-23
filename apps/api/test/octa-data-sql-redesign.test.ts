@@ -239,6 +239,33 @@ it("filters every leg by the owner's payor groups, and the groups partition the 
   }
 });
 
+it("gives a capture with no bill that day its patient's census payor, in either spelling of the ID", async () => {
+  // Billing writes many registration numbers with a stray ".0"; both spellings are the same patient.
+  for (const [id, type, group] of [
+    ["9", "CASH PATIENT", "CTI"],
+    ["9.0", "CASH PATIENT", "CTI"],
+    ["9.0", "STAFF", "Non-CTI"],
+  ] as const) {
+    const f = seed();
+    try {
+      f.insert("octa_census_payor", [[id, type, "2026-03-31"]]);
+      const load = createMetricsLoader(f.source);
+      const [all, cti, non] = await Promise.all(
+        (["All", "CTI", "Non-CTI"] as const).map(
+          async (payor) => (await load({ ...filter, payor })).units[0]!,
+        ),
+      );
+      const captured = (u: { facts: Record<string, number | null> }) =>
+        u.facts.captured!;
+      // Lead 9 is the only capture with no bill and no admission payor: it moves with its census type.
+      expect(captured(cti!)).toBe(group === "CTI" ? 3 : 2);
+      expect(captured(cti!) + captured(non!)).toBe(all!.facts.captured);
+    } finally {
+      f.close();
+    }
+  }
+});
+
 it("does not read the payor sources when no payor is selected", async () => {
   const f = seed();
   try {

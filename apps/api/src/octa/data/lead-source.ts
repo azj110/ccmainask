@@ -44,6 +44,10 @@ export const LIST_LEADS_REFRESH_SQL = "CALL care.refresh_octa_list_leads()";
 export const CONSULT_FEE_PROCEDURE_SQL = `SELECT 1 present FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='care' AND p.proname='refresh_octa_consult_fee'`;
 export const CONSULT_FEE_EXISTS_SQL = `SELECT 1 present FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='octa_consult_fee'`;
 export const CONSULT_FEE_REFRESH_SQL = "CALL care.refresh_octa_consult_fee()";
+/** The census payor types (docs/sql/octa-census-payor.sql), rebuilt with the lists. */
+export const CENSUS_PAYOR_PROCEDURE_SQL = `SELECT 1 present FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='care' AND p.proname='refresh_octa_census_payor'`;
+export const CENSUS_PAYOR_EXISTS_SQL = `SELECT 1 present FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='octa_census_payor'`;
+export const CENSUS_PAYOR_REFRESH_SQL = "CALL care.refresh_octa_census_payor()";
 /**
  * When the lists' table is rebuilt, in India time (owner decision 2026-11-11): 9 am, noon, 3 pm, 6 pm
  * and 9 pm. A schedule calls the rebuild at each; the warm-up only catches up on a missed one.

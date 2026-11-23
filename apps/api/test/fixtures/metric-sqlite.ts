@@ -64,6 +64,7 @@ export function metricFixture(today?: string) {
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab,admission_payor,name,challenge,estimate,estimate_payors,last_activity_date,note,followupdate,usg,opp,"opp converted",servicename);
     CREATE VIEW care.octa_list_leads AS SELECT * FROM care.opd_captured_ultimate;
     CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname,comptype);
+    CREATE TABLE care.octa_census_payor(r,t,refreshed_at);
     CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality,companyname);
     CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name","company name","company type");`);
   const insert = (table: string, rows: SqlRow[]) => {

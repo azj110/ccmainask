@@ -84,9 +84,26 @@ export const payorIs = (group: "CTI" | "Non-CTI", type: string) =>
   `COALESCE(LOWER(TRIM(${type})),'') ${group === "CTI" ? "IN" : "NOT IN"} (${CTI_LIST})`;
 /** A lead's payor type on captured row c: admission_payor, then vp, the visit on the same UHID and date. */
 export const LEAD_PAYOR = "COALESCE(c.admission_payor,vp.t)";
-/** The payor of the bill a capture belongs to: vp, its OPD visit on the same UHID and date. Compliance
- * counts captures by it (owner decision), so captured and OPD billed split on one basis. */
-export const BILL_PAYOR = "vp.t";
+/**
+ * Compliance's payor on captured row c (owner decisions 2026-11-21 and 2026-11-23): the bill's, vp, its
+ * OPD visit on the same UHID and date, so captured and OPD billed split on one basis. A capture with no
+ * single-typed visit that day takes its own admission payor, then cp, the patient's type in the service
+ * census; only a capture with none of the three is Non-CTI. Compliance reads only.
+ */
+export const BILL_PAYOR = "COALESCE(vp.t,c.admission_payor,cp.t,cp0.t)";
+/**
+ * The service census (care.master, the revenue report) as the last payor source: each patient's
+ * company type over the last 365 days of billing, the latest invoice's where the patient had two.
+ * Grouping 13 M census rows takes about 12 s, the app's whole limit, so a procedure stores it
+ * (docs/sql/octa-census-payor.sql).
+ */
+export const CENSUS_PAYOR_TABLE = "care.octa_census_payor";
+/**
+ * Matches the census to captured row c. Most hospitals' billing writes the registration number with a
+ * stray ".0" (102,002 of the table's 341,215 patients, 2026-11-23), so cp0 matches that spelling. One
+ * row per patient in each spelling, so neither join duplicates a lead.
+ */
+export const CENSUS_PAYOR_JOIN = `LEFT JOIN ${CENSUS_PAYOR_TABLE} cp ON cp.r=TRIM(c.uhid::varchar) LEFT JOIN ${CENSUS_PAYOR_TABLE} cp0 ON cp0.r=TRIM(c.uhid::varchar)||'.0'`;
 /**
  * Visit types per unit, patient and date, where a visit with two types stays NULL rather than picking
  * one. scope is a relation with unit_key and lower-cased op. Metrics and the drill both read this.
