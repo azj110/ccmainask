@@ -319,6 +319,8 @@ function comparable(units: MetricsUnit[]) {
           "headlineConflicts",
           "unknownPayorLeads",
           "unknownPayorAdvised",
+          // The EMR share of captures is new (review 2026-11-25).
+          "complianceEmr",
           // OPP, LINAC and USG facts are new since build/formulas, which had no source for them.
           "oppAdvised",
           "oppConverted",

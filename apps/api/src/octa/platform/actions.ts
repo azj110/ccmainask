@@ -15,6 +15,7 @@ import {
   type OctaProfile,
 } from "../platform-routes.js";
 import { UNIT_BY_KEY } from "../units.js";
+import { SPECIALTIES } from "../data/specialty.js";
 import {
   DATASET_KEYS,
   DATASETS,
@@ -66,6 +67,7 @@ export const selectionFiltersSchema = z
     payor: z.enum(["All", "CTI", "Non-CTI"]).default("All"),
     casemix: z.enum(["All", "Medical", "Surgical"]).default("All"),
     base: z.enum(["op", "advised"]).default("op"),
+    specialty: z.enum(SPECIALTIES).optional(),
     doctor: z.string().trim().min(1).max(200).optional(),
     department: departmentSchema.optional(),
     ageSubset: ageSubsetSchema.optional(),
@@ -137,6 +139,7 @@ const drillFilter = (unitKey: string, selection: Selection): DrillFilter => {
     payor: f.payor,
     casemix: f.casemix,
     base: f.base,
+    ...(f.specialty && f.specialty !== "All" ? { specialty: f.specialty } : {}),
     ...(f.doctor ? { doctor: f.doctor } : {}),
     ...(f.department !== undefined ? { department: f.department } : {}),
     ...(f.ageSubset ? { ageSubset: f.ageSubset } : {}),
@@ -499,39 +502,39 @@ const DEFAULT_TEMPLATES: Partial<
   followup: DRAFT_TEMPLATES.followup,
   sendLeads: {
     subject: "Pipeline leads — {segment} ({count} open)",
-    body: "Hi Ops Head,\n\nPlease action the {count} open {segment} leads for {unit}. Assign SLM follow-up on the never-called and stale items first, and confirm coverage by EOD.\n\n{summary}\n\n— OCTA Command Center",
+    body: "Hi Ops Head,\n\nPlease action the {count} open {segment} leads for {unit}. Assign SLM follow-up on the never-called and stale items first, and confirm coverage by EOD.\n\n{summary}\n\n— CarePro Command Center",
   },
   workNow: {
     subject: "Work now — stale pipeline ({unit})",
-    body: "Hi {recipient},\n\nThese leads have been stale for more than 14 days and need to be worked on priority today. Please call the leads, log an estimate and update the challenge status by EOD:\n\n{summary}\n\n— OCTA Command Center",
+    body: "Hi {recipient},\n\nThese leads have been stale for more than 14 days and need to be worked on priority today. Please call the leads, log an estimate and update the challenge status by EOD:\n\n{summary}\n\n— CarePro Command Center",
   },
   lostList: {
     subject: "Lost leads to recover — {unit} ({count} leads)",
-    body: "The following advised leads were lost and are worth a recovery attempt.\n\n{summary}\n\n— OCTA Command Center",
+    body: "The following advised leads were lost and are worth a recovery attempt.\n\n{summary}\n\n— CarePro Command Center",
   },
   reconList: {
     subject: "Admitted without OPD advice — {unit} ({count} cases)",
-    body: "These HIS admissions have no matching OPD advice in OCTA. Please investigate how these admissions are occurring without an advice being logged.\n\n{summary}\n\n— OCTA Command Center",
+    body: "These HIS admissions have no matching OPD advice in CarePro. Please investigate how these admissions are occurring without an advice being logged.\n\n{summary}\n\n— CarePro Command Center",
   },
   alertDepartment: {
     subject: "Compliance action — {department}",
-    body: "Hi {recipient},\n\nOCTA shows capture compliance at {unit}:\n\n{context}\n\nPlease ensure a coordinator covers every OPD session and that prescriptions are digitised on OCTA at the point of consult. Share a recovery plan by EOD.\n\n— OCTA Command Center",
+    body: "Hi {recipient},\n\nCarePro shows capture compliance at {unit}:\n\n{context}\n\nPlease ensure a coordinator covers every OPD session and that prescriptions are digitised on CarePro at the point of consult. Share a recovery plan by EOD.\n\n— CarePro Command Center",
   },
   alertCoordinator: {
     subject: "Compliance action — coordinators, {department}",
-    body: "Hi {recipient},\n\nOCTA shows these coordinators' capture at {unit}:\n\n{context}\n\nPlease review the desk workflow and lift capture to target. Confirm by EOD.\n\n— OCTA Command Center",
+    body: "Hi {recipient},\n\nCarePro shows these coordinators' capture at {unit}:\n\n{context}\n\nPlease review the desk workflow and lift capture to target. Confirm by EOD.\n\n— CarePro Command Center",
   },
   rowEmail: {
-    subject: "OCTA action — {unit}",
-    body: "Hi {recipient},\n\n{context}\n\nPlease review and confirm by EOD.\n\n— OCTA Command Center",
+    subject: "CarePro action — {unit}",
+    body: "Hi {recipient},\n\n{context}\n\nPlease review and confirm by EOD.\n\n— CarePro Command Center",
   },
   hco: {
     subject: "Performance gaps — {unit}",
-    body: "Hi {recipient},\n\nPlease review your unit's OCTA performance: capture, advisory marking, OP to IP and stale pipeline. Recovery plans requested by EOD.\n\n{context}\n\n— OCTA Command Center",
+    body: "Hi {recipient},\n\nPlease review your unit's CarePro performance: capture, advisory marking, OP to IP and stale pipeline. Recovery plans requested by EOD.\n\n{context}\n\n— CarePro Command Center",
   },
   metricOwner: {
-    subject: "[OCTA] Action needed — {metric} metric",
-    body: "Hi {recipient},\n\n— OCTA Command Center",
+    subject: "[CarePro] Action needed — {metric} metric",
+    body: "Hi {recipient},\n\n— CarePro Command Center",
   },
 };
 

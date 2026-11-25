@@ -24,6 +24,7 @@ import {
   uhidsSchema,
 } from "../data/drill-filter.js";
 import { UNIT_BY_KEY } from "../units.js";
+import { SPECIALTIES } from "../data/specialty.js";
 import {
   CUSTOM_REPORT,
   CUSTOM_SOURCES,
@@ -52,6 +53,7 @@ const inputSchema = z
     payor: z.enum(["All", "CTI", "Non-CTI"]).default("All"),
     casemix: z.enum(["All", "Medical", "Surgical"]).default("All"),
     base: z.enum(["op", "advised"]).default("op"),
+    specialty: z.enum(SPECIALTIES).optional(),
     doctor: z.string().trim().min(1).max(200).optional(),
     ageSubset: ageSubsetSchema.optional(),
     department: departmentSchema.optional(),
@@ -273,6 +275,9 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           payor: q.payor,
           casemix: q.casemix,
           base: q.base,
+          ...(q.specialty && q.specialty !== "All"
+            ? { specialty: q.specialty }
+            : {}),
           ...(q.doctor ? { doctor: q.doctor } : {}),
           ...(q.department !== undefined ? { department: q.department } : {}),
           ...(q.ageSubset ? { ageSubset: q.ageSubset } : {}),

@@ -93,5 +93,5 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Re-pinned 2026-11-21 (QA UI-05): an empty Stale & valuable table says so and its Work now waits.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("5fe35a2f42875146d649f0bd6c8b69584ad5ea8dec4e2d6f849cabf94ccfe1f3");
+  ).toBe("cc106693f53c24f6d5334200eb5af30cf0b0e4615b738ad9fa4f91cc3e8db8da");
 });

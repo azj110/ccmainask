@@ -110,9 +110,14 @@ function selections(): string[][] {
   ];
 }
 
+/** No page reads Command's old section any more (review 2026-11-25): the next two replace it. */
+const WARM_SECTIONS = SECTION_PAGES.filter((s) => s !== "command");
+/** Read for this month; last month's are read when someone picks it. */
+const THIS_MONTH_SECTIONS: readonly SectionPage[] = ["overview", "insights"];
 function tasksFor(
   unitKeys: string[],
   window: { from: string; to: string },
+  sections: readonly SectionPage[] = WARM_SECTIONS,
 ): WarmTask[] {
   const tag = `${unitKeys.length > 2 ? "all" : unitKeys[0]} ${window.from}`;
   const filter = (base: "op" | "advised"): DataFilter => ({
@@ -148,7 +153,7 @@ function tasksFor(
     }
   }
   // Sections' statements do not read the base.
-  for (const section of SECTION_PAGES)
+  for (const section of sections)
     tasks.push({
       name: `${tag} ${section}`,
       filter: filter("advised"),
@@ -250,7 +255,14 @@ export function warmPlan(
   const later: WarmTask[] = [];
   for (let i = 0; i < Math.max(shared.length, lastLists.length); i++) {
     if (shared[i]) later.push(...tasksFor(shared[i]!, current));
-    if (lastLists[i]) later.push(...tasksFor(lastLists[i]!, last));
+    if (lastLists[i])
+      later.push(
+        ...tasksFor(
+          lastLists[i]!,
+          last,
+          WARM_SECTIONS.filter((x) => !THIS_MONTH_SECTIONS.includes(x)),
+        ),
+      );
   }
   // List summaries people opened this week, most recent first, replayed with today's window: after
   // the pages' own reads, as a list opens from a page.

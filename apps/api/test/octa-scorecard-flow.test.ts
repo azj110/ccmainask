@@ -144,7 +144,6 @@ it("takes injected authoritative aggregates through pooled payload and the actua
   expect(html).toContain("▲ 20.00% vs last quarter");
   expect(html).toContain('title="Compared with 2025-11-01 – 2025-12-15"');
   expect(html).not.toContain(" pts");
-  expect(html).toContain("<td>40.00%</td>");
   expect(html).toContain("No target");
   expect(html).not.toContain("NaN");
   expect(document.getElementById("view-cluster").innerHTML).toContain(
@@ -245,13 +244,14 @@ it("projects scoped history only onto authorized command consumers, not hidden p
   expect(detail.db.conversion.trend.advIP).toEqual(Array(13).fill(20));
   expect(detail.advised.detail.opip.trend).toEqual(Array(13).fill(20));
   const { context } = render(p);
-  // Row 0 is Compliance on every service; row 1 is that service's own conversion.
-  expect(runInContext("cmdMomRows('MRI')[1][1]", context)).toEqual(
-    Array(13).fill(null),
-  );
-  expect(runInContext("cmdMomRows('LAB')[1][1]", context)).toEqual(
-    Array(13).fill(null),
-  );
+  // A service with no billing source has no monthly rate in the KPI table either.
+  for (const key of ["mri", "lab"])
+    expect(
+      runInContext(
+        `BASIS='adv'; ovServiceRates(P.scope.units[0], { key: "svcRate" }, "${key}").months`,
+        context,
+      ),
+    ).toEqual(Array(12).fill(null));
 });
 it("does not turn an absent source into confirmed empty matrix/reasons, but preserves successful zero", async () => {
   const missing = await createMetricsLoader(async () => [])(filter);

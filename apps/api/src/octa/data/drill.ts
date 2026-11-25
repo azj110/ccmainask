@@ -32,6 +32,7 @@ import {
 import { withRedshift } from "../../redshift-source.js";
 import { resolveDoctor, type AggregateSource } from "./engine.js";
 import { withLeadSource, type LeadSource } from "./lead-source.js";
+import { withSpecialty } from "./specialty.js";
 import {
   arpdCte,
   savedInputs,
@@ -239,7 +240,7 @@ const billedNotCaptured = (filter: DrillFilter, bind: (v: unknown) => string) =>
 /** Every OPD visit billed in HIS: the Flash report's Billed cells, by doctor. */
 const billedVisits = (filter: DrillFilter, bind: (v: unknown) => string) =>
   billedVisitRows(filter, bind, false);
-/** OCTA captures with no OPD bill in HIS on the same key. */
+/** Captures with no OPD bill in HIS on the same key. */
 /**
  * Median billed first-consultation charge per OCTA doctor and captured location (K06 fallback). Too
  * slow to read on every list open (six months of care.master), so care.refresh_octa_consult_fee()
@@ -309,7 +310,7 @@ const ADVICE_DAYS = 45;
 const RECON_REMARK = `CASE WHEN c.his=0 THEN 'Converted in CRM, no HIS admission'
   WHEN UPPER(TRIM(c.admission_from))='EMERGENCY' THEN 'ER-route admission'
   WHEN c.leads=0 AND UPPER(TRIM(c.admission_from)) IN ('ELECTIVE','DIALYSIS','CHEMOTHERAPY','DAY CARE') THEN 'Direct / planned admission'
-  WHEN c.leads=0 THEN 'Not captured on OCTA'
+  WHEN c.leads=0 THEN 'Not captured on CarePro'
   WHEN c.advised=0 THEN 'Captured · never marked advised'
   ELSE 'Advised but not logged in CRM' END`;
 /**
@@ -1321,7 +1322,10 @@ async function fromListSource<R extends SourceRows | DrillResult>(
           const named = filter.doctor
             ? await resolveDoctor(query, filter)
             : null;
-          const result = await read(list.query, named?.filter ?? filter);
+          const result = await read(
+            withSpecialty(list.query, filter.specialty),
+            named?.filter ?? filter,
+          );
           return {
             ...result,
             leadSource: list.info,

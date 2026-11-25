@@ -1153,9 +1153,18 @@ describe("the warmer", () => {
       "service",
       "leads",
       "headline",
-      ...SECTION_PAGES,
+      // Command's old section has no page left to read it (review 2026-11-25).
+      ...SECTION_PAGES.filter((x) => x !== "command"),
     ])
       expect(parts.has(part as never)).toBe(true);
+    expect(parts.has("command" as never)).toBe(false);
+    // The Command Center's tables and Insights, for this month alone.
+    for (const section of ["overview", "insights"])
+      expect(
+        new Set(
+          plan.filter((t) => t.section === section).map((t) => t.filter.from),
+        ),
+      ).toEqual(new Set(["2026-11-01"]));
     // The Reports section reads the month-on-month grid, so no engine "mom" read is warmed.
     expect(parts.has("mom" as never)).toBe(false);
     // Current month first.

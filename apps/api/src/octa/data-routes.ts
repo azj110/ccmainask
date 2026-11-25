@@ -46,6 +46,8 @@ import {
   type LateRequest,
 } from "./data/late.js";
 import { figuresLine, type Figures } from "./data/figure-cache.js";
+import { SPECIALTIES } from "./data/specialty.js";
+import type { KpiCounts } from "./data/payload.js";
 import {
   loadSection,
   SECTION_PAGES,
@@ -69,6 +71,7 @@ const fields = {
   payor: z.enum(["All", "CTI", "Non-CTI"]).default("All"),
   casemix: z.enum(["All", "Medical", "Surgical"]).default("All"),
   base: z.enum(["op", "advised"]).default("op"),
+  specialty: z.enum(SPECIALTIES).default("All"),
   period: z.enum(["MoM", "QoQ", "YoY", "off"]).default("MoM"),
 };
 const common = z.object(fields).strict();
@@ -208,11 +211,22 @@ function hideCombinedOpdVolume(
     payload,
     ...Object.values(payload.units),
     ...Object.values(payload.scopes),
-  ])
+  ]) {
     for (const card of scorecard.cmdKpis ?? []) {
       card.numerator = null;
       card.denominator = null;
+      card.previousNumerator = null;
+      card.previousDenominator = null;
+      if ("emrNow" in card)
+        Object.assign(card, { emrNow: null, emrPrevious: null });
     }
+    const counts = (scorecard as { kpiCounts?: KpiCounts }).kpiCounts ?? {};
+    for (const c of Object.values(counts)) {
+      c.n = c.n.map(() => null);
+      c.d = c.d.map(() => null);
+      c.lm = { n: null, d: null };
+    }
+  }
   for (const unit of Object.values(payload.units))
     if (unit.ruleInput) {
       unit.ruleInput.billed = null;
@@ -426,7 +440,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             : mode === "drill"
               ? drillPage[kind]!
               : mode === "section"
-                ? section === "command"
+                ? ["command", "overview", "insights"].includes(section)
                   ? "command-center"
                   : // The Conversion page's service tabs read the Advised section's service rows.
                     section === "advised" && !pages.includes("advised")
@@ -512,6 +526,8 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           payor: q.payor,
           casemix: q.casemix,
           base: q.base,
+          // All is left out, so an unfiltered read keeps the shape (and cache entries) it always had.
+          ...(q.specialty === "All" ? {} : { specialty: q.specialty }),
           ...(typeof doctor === "string" ? { doctor } : {}),
           ...(slmScope ? { slmScope } : {}),
           // How you compare: peers only from units this viewer may see.
@@ -589,7 +605,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               : null;
           };
           const sectionTargets: SectionOptions["targets"] = {};
-          if (["compliance", "command"].includes(section)) {
+          if (["compliance", "command", "insights"].includes(section)) {
             try {
               const rows = [];
               for (const unitKey of selected)
@@ -598,7 +614,8 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                     resolveEffectiveConfiguration({
                       actor: session.principal,
                       unitKey,
-                      page: section === "command" ? "command-center" : section,
+                      page:
+                        section === "compliance" ? section : "command-center",
                     }),
                   ),
                 );

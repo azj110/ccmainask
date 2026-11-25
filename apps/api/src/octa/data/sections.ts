@@ -11,6 +11,7 @@ import {
 import { UNIT_BY_KEY, UNITS } from "../units.js";
 import {
   capturedImport,
+  COMPANY_TYPE,
   CONVERSION_BILLS,
   CONVERSION_SERVICES,
   emrCapture,
@@ -30,7 +31,21 @@ import {
 } from "./cohort.js";
 import { serviceCoverage } from "./saved-inputs.js";
 import { LIST_LEADS, LIVE_LEADS, withLeadSource } from "./lead-source.js";
-import type { AggregateSource, DataFilter } from "./engine.js";
+import { withSpecialty } from "./specialty.js";
+import {
+  admissionInsight,
+  adviceInsight,
+  complianceInsight,
+  INSIGHT_BENCHMARK,
+  type InsightCount,
+} from "./insights.js";
+import {
+  OVERVIEW_LINES,
+  overviewLineOf,
+  overviewPriorMonth,
+  SHEET_NON_ADMITTING,
+} from "./overview.js";
+import { shiftMonth, type AggregateSource, type DataFilter } from "./engine.js";
 
 /**
  * Page tables the engine has no aggregate for. Each statement groups every
@@ -54,6 +69,8 @@ export const SECTION_PAGES = [
   "slm",
   "reports",
   "command",
+  "overview",
+  "insights",
 ] as const;
 export type SectionPage = (typeof SECTION_PAGES)[number];
 export type SectionResult = {
@@ -904,6 +921,230 @@ function oppProcedureSql(filter: DataFilter) {
   };
 }
 
+export function levelSelections(unitKeys: string[]): string[][] {
+  const keys = canonicalUnits(unitKeys);
+  const parents = keys.filter((k) => {
+    const into = UNIT_BY_KEY.get(k)?.conversionInto;
+    return !into || !keys.includes(into);
+  });
+  if (parents.length <= 1) return [keys];
+  return parents.map((k) => [
+    k,
+    ...keys.filter((c) => UNIT_BY_KEY.get(c)?.conversionInto === k),
+  ]);
+}
+/**
+ * Home › Overview, unit × specialty: the department table's counts (matrixSql, the same joins and the
+ * same rules) for the specialty lines only, per hospital and window, in one statement so a many-hospital
+ * scope costs one read. A hospital is the unit its rows pool under: COPC is Banjara's when both are in
+ * scope. The windows may overlap, so each is a row of win and a row counts once in every window.
+ */
+export function overviewSql(
+  filter: DataFilter,
+  windows: { key: string; from: string; to: string }[],
+) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const hospitals = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : key;
+      return `SELECT ${bind(unit.doc)}::varchar doc_unit,${bind(unit.admission)}::varchar adm,${bind(fam)}::varchar fam`;
+    })
+    .join(" UNION ALL ");
+  const win = windows
+    .map(
+      (w) =>
+        `SELECT ${bind(w.key)}::varchar p,${bind(w.from)}::date f,${bind(w.to)}::date t`,
+    )
+    .join(" UNION ALL ");
+  const lo = bind(windows.map((w) => w.from).sort()[0]),
+    hi = bind(
+      windows
+        .map((w) => w.to)
+        .sort()
+        .at(-1),
+    );
+  const wanted = OVERVIEW_LINES.flatMap((l) => l.labels)
+    .map((x) => bind(x))
+    .map((x) => `${x}::varchar`)
+    .join(",");
+  const on = `LOWER(TRIM(${DEPARTMENT})) IN (${wanted})`;
+  const admissions = filter.casemix === "All";
+  return {
+    values,
+    sql: `${ctes},
+ win AS (${win}),
+ hospital AS (${hospitals}),
+ b AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2,3),
+ c AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on} GROUP BY 1,2,3),
+ a AS (${
+   admissions
+     ? `SELECT h.fam,${DEPARTMENT} department,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on} GROUP BY 1,2,3`
+     : "SELECT NULL::varchar fam,NULL::varchar department,NULL::varchar p,0 his_adm WHERE 1=0"
+ }),
+ u AS (SELECT fam,department,p,billed,0 captured,0 advised,0 admitted,0 his_adm FROM b
+  UNION ALL SELECT fam,department,p,0,captured,advised,admitted,0 FROM c
+  UNION ALL SELECT fam,department,p,0,0,0,0,his_adm FROM a)
+ SELECT fam,department,p,SUM(billed) billed,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+/**
+ * Home › Overview, prescription capture by hospital, each on its own OPD bills and captures (the bill's
+ * payor group, as the Compliance card): Banjara Hills and COPC, which every other read pools, stand
+ * apart. The windows are the trend's, in its two parts (overviewTrendWindows).
+ */
+export function ownCaptureSql(
+  filter: DataFilter,
+  unitKeys: string[],
+  windows: { key: string; from: string; to: string }[],
+) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes({ ...filter, payorBasis: "bill" }, values);
+  const own = unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      return `SELECT ${bind(key)}::varchar unit_key,${bind(unit.opvisit)}::varchar op`;
+    })
+    .join(" UNION ALL ");
+  const win = windows
+    .map(
+      (w) =>
+        `SELECT ${bind(w.key)}::varchar p,${bind(w.from)}::date f,${bind(w.to)}::date t`,
+    )
+    .join(" UNION ALL ");
+  const lo = bind(windows.map((w) => w.from).sort()[0]),
+    hi = bind(
+      windows
+        .map((w) => w.to)
+        .sort()
+        .at(-1),
+    );
+  return {
+    values,
+    sql: `${ctes},
+ own AS (${own}),
+ win AS (${win}),
+ b AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN own n ON n.op=s.op JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ c AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured FROM leads l JOIN own n ON n.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2)
+ SELECT b.unit_key,b.p,b.billed,COALESCE(c.captured,0) captured FROM b LEFT JOIN c ON c.unit_key=b.unit_key AND c.p=b.p ORDER BY 1,2`,
+  };
+}
+/**
+ * Home › Overview, advice, conversion and OP to IP by hospital. Advised, admitted and captured are the
+ * leads' (advice = advised ÷ captured, conversion = admitted ÷ advised, whatever the Base). With ER is
+ * the cards' K20: HIS admissions (dialysis excluded) ÷ OPD billed. Both OP to IP figures count a hospital only from the first day it has OPD bills and
+ * admissions: a feed that starts late in its first month (Bhubaneswar: admissions 7 Aug, OPD 29 Aug
+ * 2026) otherwise reads over 100%. Without ER is as the CARE sheet counts it (owner decision
+ * 2026-11-23): admissions with no ER number, dialysis and OPP left out, ÷ OPD billed less the non-admitting
+ * specialties (by the HIS doctor's department, care.doc). Every admission counts, whatever its
+ * department. Per hospital and trend window; COPC is Banjara's when both are in scope. The app's own
+ * without-ER figure (K21, engine headline) is a different rule and is not read here.
+ */
+export function overviewRatesSql(
+  filter: DataFilter,
+  windows: { key: string; from: string; to: string }[],
+) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const hospitals = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : key;
+      return `SELECT ${bind(unit.admission)}::varchar adm,${bind(fam)}::varchar fam`;
+    })
+    .join(" UNION ALL ");
+  const win = windows
+    .map(
+      (w) =>
+        `SELECT ${bind(w.key)}::varchar p,${bind(w.from)}::date f,${bind(w.to)}::date t`,
+    )
+    .join(" UNION ALL ");
+  const lo = bind(windows.map((w) => w.from).sort()[0]),
+    hi = bind(
+      windows
+        .map((w) => w.to)
+        .sort()
+        .at(-1),
+    );
+  const out = SHEET_NON_ADMITTING.map((x) => `${bind(x)}::varchar`).join(",");
+  const payor = filter.payor;
+  return {
+    values,
+    sql: `${ctes},
+ win AS (${win}),
+ hospital AS (${hospitals}),
+ op_start AS (SELECT s.fam,MIN(o.d) d FROM (SELECT unitname,MIN(date::date) d FROM care.opvisit GROUP BY 1) o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY 1),
+ adm_start AS (SELECT h.fam,MIN(x.d) d FROM (SELECT facility,MIN(admissiondate::date) d FROM care.admission_report GROUP BY 1) x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) GROUP BY 1),
+ live AS (SELECT p.fam,CASE WHEN q.d>p.d THEN q.d ELSE p.d END d FROM op_start p JOIN adm_start q ON q.fam=p.fam),${
+   payor === "All"
+     ? ""
+     : `
+ ${COMPANY_TYPE},`
+ }
+ b AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND LOWER(TRIM(${DEPARTMENT})) NOT IN (${out}) THEN o.registrationno END) admitting FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN live v ON v.fam=s.fam JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date>=v.d AND o.date::date BETWEEN ${lo}::date AND ${hi}::date${payor === "All" ? "" : ` AND ${payorIs(payor, "o.comptype")}`} GROUP BY 1,2),
+ a AS (SELECT h.fam,w.p,COUNT(*) his,COUNT(CASE WHEN NULLIF(TRIM(x.ernumber),'') IS NULL AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'OPP' THEN 1 END) no_er FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN live v ON v.fam=h.fam JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t${payor === "All" ? "" : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))"} WHERE x.admissiondate::date>=v.d AND x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`} GROUP BY 1,2),
+ c AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2),
+ u AS (SELECT fam,p,billed,admitting,NULL::bigint his,NULL::bigint no_er,NULL::bigint captured,NULL::bigint advised,NULL::bigint admitted FROM b
+  UNION ALL SELECT fam,p,NULL,NULL,his,no_er,NULL,NULL,NULL FROM a
+  UNION ALL SELECT fam,p,NULL,NULL,NULL,NULL,captured,advised,admitted FROM c)
+ SELECT fam,p,SUM(billed) billed,SUM(admitting) admitting,SUM(his) his,SUM(no_er) no_er,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted FROM u GROUP BY 1,2 ORDER BY 1,2`,
+  };
+}
+/**
+ * Insights, the organization's average advice: captured and advised by hospital and specialty, every
+ * hospital, in the window. Only a specialty's pooled rate and the viewer's own hospitals' counts are
+ * used; no other hospital's figure leaves the server.
+ */
+export function adviceAverageSql(filter: DataFilter) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(
+    {
+      from: filter.from,
+      to: filter.to,
+      unitKeys: canonicalUnits(UNITS.map((u) => u.key)),
+      payor: filter.payor,
+      casemix: "All",
+      base: "advised",
+    },
+    values,
+  );
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  return {
+    values,
+    sql: `${ctes}
+ SELECT s.fam,${DEPARTMENT} department,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised FROM leads l JOIN scope s ON s.op=l.op ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2 ORDER BY 1,2`,
+  };
+}
+/**
+ * The trend's windows: cur, lm (the same dates a month before), then m0..m11, the newest full month first.
+ * Read in two parts, cur with lm and the months: the months' statement is one for every date picked in
+ * a month, so a date nobody has read yet only costs its own few days.
+ */
+export function overviewTrendWindows(filter: { from: string; to: string }) {
+  const month = filter.to.slice(0, 8) + "01";
+  const windows = [
+    { key: "cur", from: filter.from, to: filter.to },
+    {
+      key: "lm",
+      from: shiftMonth(filter.from, -1),
+      to: shiftMonth(filter.to, -1),
+    },
+  ];
+  for (let i = 0; i < 12; i++) {
+    const from = shiftMonth(month, -(i + 1), false);
+    windows.push({
+      key: "m" + i,
+      from,
+      to: overviewPriorMonth(shiftMonth(month, -i, false)).to,
+    });
+  }
+  return windows;
+}
+
 /** Previous month, same day-of-month, clamped; the Flash report's LMTD window. */
 function previousMonth(value: string): string {
   const date = new Date(`${value}T00:00:00Z`);
@@ -1068,7 +1309,7 @@ export type SectionOptions = {
 /** Why a month-on-month column is blank on every row: no source, or a rule that withholds it. */
 export const MOM_NO_SOURCE = {
   wayforward:
-    "Not available: the tracker's way-forward cases are marked by hand outside OCTA, and no source field records them",
+    "Not available: the tracker's way-forward cases are marked by hand outside CarePro, and no source field records them",
   revenue:
     "Admission revenue of the doctor's converted leads (the leads' admission revenue, ₹). Blank where none of them has revenue recorded: the source has left it empty on most leads since October 2026",
   remarks:
@@ -1268,8 +1509,10 @@ export function createSectionLoader(source: AggregateSource) {
       slm: ["slmReport", "slmCallCoverage", "slmConverted"],
       reports: ["reportsFlash", "reportsMom"],
       command: ["focus", "diagCompliance", "pipelineCaseMix"],
+      overview: ["overviewSpecialties", "overviewRates", "overviewCapture"],
+      insights: ["insightCompliance", "insightAdvice", "insightAdmission"],
     };
-    if (section !== "compliance" && section !== "command") {
+    if (!["compliance", "command", "overview", "insights"].includes(section)) {
       const gap = conversionGap(filter);
       if (gap) return blocked(tables[section], gap);
     }
@@ -1304,6 +1547,208 @@ export function createSectionLoader(source: AggregateSource) {
       };
     };
     const NO_TARGET = "No approved target";
+    if (section === "overview") {
+      // Home › Overview's two tables (owner request 2026-11-23). Every read runs for the picked dates
+      // first, then for the full months, whose statements every date in the month shares.
+      const gap = conversionGap(filter);
+      const patch: Record<string, unknown> = {};
+      const trend = overviewTrendWindows(filter);
+      const parts = [trend.slice(0, 2), trend.slice(2)];
+      const windows = [
+        { key: "prev", ...overviewPriorMonth(filter.to) },
+        { key: "cur", from: filter.from, to: filter.to },
+      ];
+      const rows: Record<"specialties" | "rates" | "capture", Row[]> = {
+        specialties: [],
+        rates: [],
+        capture: [],
+      };
+      const failed = new Set<string>();
+      const take = async (
+        name: keyof typeof rows,
+        query: { sql: string; values: unknown[] },
+      ) => {
+        const got = await read(query);
+        if (got) rows[name].push(...got);
+        else failed.add(name);
+      };
+      for (const [i, part] of parts.entries()) {
+        if (!gap) {
+          await take("specialties", overviewSql(filter, [windows[1 - i]!]));
+          await take("rates", overviewRatesSql(filter, part));
+        }
+        await take("capture", ownCaptureSql(filter, filter.unitKeys, part));
+      }
+      const done = (name: string, table: string) => {
+        if (failed.has(name)) unavailable[table] = FAILED;
+        else available.push(table);
+      };
+      if (gap) {
+        unavailable.overviewSpecialties = gap;
+        unavailable.overviewRates = gap;
+      } else {
+        done("specialties", "overviewSpecialties");
+        done("rates", "overviewRates");
+      }
+      done("capture", "overviewCapture");
+      // Half of the comparison is no comparison: the specialty table needs both windows.
+      if (!gap && !failed.has("specialties")) {
+        // Under the COPC mask no OPD volume shows, as on the level pages: billed and captured.
+        const cells = (r: Row) => [
+          maskOpdVolume ? null : (num(r, "billed") ?? 0),
+          maskOpdVolume ? null : (num(r, "captured") ?? 0),
+          num(r, "advised") ?? 0,
+          num(r, "admitted") ?? 0,
+          num(r, "his_adm"),
+        ];
+        patch.specialties = {
+          windows,
+          units: levelSelections(filter.unitKeys).map((keys) => ({
+            key: keys[0],
+            label: UNIT_BY_KEY.get(keys[0]!)!.label,
+          })),
+          lines: OVERVIEW_LINES.map(({ key, label, group, by }) => ({
+            key,
+            label,
+            group,
+            by,
+          })),
+          rows: rows.specialties.flatMap((r) => {
+            const department = text(r, "department");
+            const line = overviewLineOf(department);
+            return line
+              ? [[text(r, "fam"), line, department, text(r, "p"), ...cells(r)]]
+              : [];
+          }),
+        };
+      }
+      // Rates only: no OPD volume leaves in this table. Nothing to divide, or no row at all, is no
+      // figure, never 0%. A part that failed leaves its own columns out and the reason is given.
+      const rates: Record<
+        string,
+        Record<string, Record<string, number | null>>
+      > = {};
+      const put = (metric: string, unit: string, p: string, v: number | null) =>
+        (((rates[metric] ??= {})[unit] ??= {})[p] = v);
+      for (const r of rows.rates) {
+        const fam = text(r, "fam"),
+          p = text(r, "p");
+        put("advice", fam, p, pct(num(r, "advised"), num(r, "captured")));
+        put("conversion", fam, p, pct(num(r, "admitted"), num(r, "advised")));
+        put("opipEr", fam, p, pct(num(r, "his"), num(r, "billed")));
+        put("opipNoEr", fam, p, pct(num(r, "no_er"), num(r, "admitting")));
+      }
+      const copcKey = UNITS.find((u) => u.conversionInto)?.key;
+      for (const r of rows.capture) {
+        const key = text(r, "unit_key");
+        // The COPC mask: the viewer holds only Banjara's OPD volume.
+        if (!(maskOpdVolume && key === copcKey))
+          put(
+            "compliance",
+            key,
+            text(r, "p"),
+            pct(num(r, "captured"), num(r, "billed")),
+          );
+      }
+      if (Object.keys(rates).length) patch.rates = rates;
+      return finish({ overview: patch });
+    }
+    if (section === "insights") {
+      // Insights: top 3 specialties by compliance, advice and admission (review meeting 2026-11-25).
+      const gap = conversionGap(filter);
+      const insights: Record<string, unknown> = {};
+      const count = (rows: Row[], base: string, out: string): InsightCount[] =>
+        rows.map((r) => ({
+          dept: text(r, "department"),
+          doctor: text(r, "doctor"),
+          base: num(r, base) ?? 0,
+          out: num(r, out) ?? 0,
+        }));
+      const target = (
+        approved: number | null | undefined,
+        benchmark: number,
+      ) => ({
+        value: typeof approved === "number" ? approved : benchmark,
+        approved: typeof approved === "number",
+      });
+      const goal = {
+        compliance: target(targets.compliance, INSIGHT_BENCHMARK.compliance),
+        admission: target(targets.advisedToIp, INSIGHT_BENCHMARK.admission),
+      };
+      const rows = await read(
+        matrixSql({ ...filter, payorBasis: "bill" }, filter.from, filter.to),
+      );
+      const leads =
+        filter.payor === "All" || !rows
+          ? rows
+          : await read(matrixSql(filter, filter.from, filter.to));
+      const econRows = gap ? null : await read(deptEconSql(filter, inputs));
+      const econ = econRows ? deptEconomics(econRows) : {};
+      const rate = (list: InsightCount[]) => {
+        const base = list.reduce((n, r) => n + r.base, 0);
+        return pct(
+          list.reduce((n, r) => n + r.out, 0),
+          base,
+        );
+      };
+      if (maskOpdVolume)
+        unavailable.insightCompliance =
+          "OPD volume is not shown for this selection";
+      else if (!rows) unavailable.insightCompliance = FAILED;
+      else {
+        const list = count(rows, "billed", "captured");
+        insights.compliance = {
+          now: rate(list),
+          target: goal.compliance.value * 100,
+          approved: goal.compliance.approved,
+          rows: complianceInsight(list, goal.compliance.value, econ),
+        };
+        available.push("insightCompliance");
+      }
+      const organization = gap ? null : await read(adviceAverageSql(filter));
+      if (gap) unavailable.insightAdvice = gap;
+      else if (!leads || !organization) unavailable.insightAdvice = FAILED;
+      else {
+        const list = count(leads, "captured", "advised");
+        insights.advice = {
+          now: rate(list),
+          rows: adviceInsight(
+            list,
+            organization.map((r) => ({
+              unit: text(r, "fam"),
+              dept: text(r, "department"),
+              captured: num(r, "captured") ?? 0,
+              advised: num(r, "advised") ?? 0,
+            })),
+            filter.unitKeys,
+            econ,
+          ),
+        };
+        available.push("insightAdvice");
+      }
+      const surgical = gap
+        ? null
+        : await read(
+            matrixSql(
+              { ...filter, casemix: "Surgical" },
+              filter.from,
+              filter.to,
+            ),
+          );
+      if (gap) unavailable.insightAdmission = gap;
+      else if (!surgical) unavailable.insightAdmission = FAILED;
+      else {
+        const list = count(surgical, "advised", "admitted");
+        insights.admission = {
+          now: rate(list),
+          target: goal.admission.value * 100,
+          approved: goal.admission.approved,
+          rows: admissionInsight(list, goal.admission.value),
+        };
+        available.push("insightAdmission");
+      }
+      return finish({ insights });
+    }
     if (section === "command") {
       const gap = conversionGap(filter);
       const current = await read(matrixSql(filter, filter.from, filter.to));
@@ -2301,7 +2746,9 @@ export function createSectionLoader(source: AggregateSource) {
 export const sectionRead =
   (section: SectionPage, filter: DataFilter, options: SectionOptions) =>
   (query: AggregateSource): Promise<SectionResult> =>
-    createSectionLoader(withLeadSource(query).query)(section, filter, options);
+    createSectionLoader(
+      withSpecialty(withLeadSource(query).query, filter.specialty),
+    )(section, filter, options);
 
 /** Lazy source: one connection and one database budget for the page's statements. */
 export const loadSection = async (

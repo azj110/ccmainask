@@ -125,15 +125,6 @@ describe("owner-approved minor UI items", () => {
     expect(run("dpEarliest()")).toBe("2025-10-01");
   });
 
-  it("opens a diagnostic insight's department expanded (item 9)", () => {
-    const { run } = bootApp();
-    run(
-      "activeKpis = () => [{ key: 'compliance', label: 'Compliance %', nav: \"go('compliance')\", currentValue: 50 }]; diagFindings = () => [{ short: 'x', dept: 'Cardiology' }]",
-    );
-    const html = run("cmdInsightRows()") as string;
-    expect(html).toContain("octaOpenDepartment('compliance','Cardiology')");
-  });
-
   it("has a status line beside Share view with unit (item 10)", () => {
     expect(appSource).toMatch(
       /Share view with unit<\/button><span id="conv-tpl-note" class="note" role="status"/,
@@ -207,25 +198,5 @@ describe("owner-approved minor UI items", () => {
     expect(appSource).toMatch(
       /<input type="number" min="0"\$\{isPct \? ' max="100"' : ""\} step="any" oninput="octaCheckThreshold\(this\)" id="thr-/,
     );
-  });
-
-  it("adds the inline Send pockets to SLMs on the stale item for users who may email (item 14)", () => {
-    const { run } = bootApp();
-    const rule =
-      "({ actions: [{ label: 'Review rescue list →', kind: 'modal', target: 'stalehot' }] })";
-    run("window.OCTA_PROFILE = { role: 'slm-head', exportAndEmail: true }");
-    expect(run(`ruleActionLinks(${rule})`)).toContain(
-      'octaWorkNow()">⚡ Send pockets to SLMs',
-    );
-    run("window.OCTA_PROFILE = { role: 'doctor' }");
-    expect(run(`ruleActionLinks(${rule})`)).not.toContain("octaWorkNow");
-    run("window.OCTA_PROFILE = { role: 'unit-head', exportAndEmail: false }");
-    expect(run(`ruleActionLinks(${rule})`)).not.toContain("octaWorkNow");
-    run("window.OCTA_PROFILE = { role: 'unit-head' }");
-    expect(
-      run(
-        "ruleActionLinks({ actions: [{ label: 'x', kind: 'modal', target: 'lost' }] })",
-      ),
-    ).not.toContain("octaWorkNow");
   });
 });

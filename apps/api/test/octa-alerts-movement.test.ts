@@ -534,7 +534,7 @@ describe("scheduled alerts", () => {
     expect(first.sent).toBe(SETTLED_UNITS);
     expect(mail[0]).toMatchObject({
       to: ["owner@example.test"],
-      subject: "OCTA alert: Compliance at Hitech City",
+      subject: "CarePro alert: Compliance at Hitech City",
     });
     expect(mail[0]!.html).toMatch(
       /Compliance fell 30(\.\d)? points against its usual 12-week range: 50% at Hitech/,

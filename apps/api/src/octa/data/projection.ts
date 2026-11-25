@@ -22,9 +22,13 @@ export function payloadPages(profile: OctaProfile): string[] {
       : profile.role === "slm" && !profile.slmUnitTotals
         ? SLM_OWN_PAGES
         : [
-            ...(["admin", "cxo", "cluster-head", "unit-head"].includes(
-              profile.role,
-            )
+            ...([
+              "admin",
+              "cxo",
+              "cluster-head",
+              "unit-head",
+              "ops-head",
+            ].includes(profile.role)
               ? ["command-center"]
               : []),
             ...core,
@@ -251,6 +255,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
     if (!pages.includes("command-center")) {
       Reflect.deleteProperty(target, "cmdKpis");
       Reflect.deleteProperty(target, "kpiSeries");
+      Reflect.deleteProperty(target, "kpiCounts");
       Reflect.deleteProperty(target, "momRows");
       target.matrix = {};
       Reflect.deleteProperty(target, "totals");
@@ -320,13 +325,32 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
         "previousValue",
         "numerator",
         "denominator",
+        "previousNumerator",
+        "previousDenominator",
       ])
         available = copyNumber(original, card, key) || available;
+      if (card.key === "compliance")
+        for (const key of ["emrNow", "emrPrevious"])
+          available = copyNumber(original, card, key) || available;
       card.series = (source.kpiSeries[card.key] ?? []).map((n) =>
         typeof n === "number" && Number.isFinite(n) ? n : null,
       );
       target.kpiSeries[card.key] = card.series;
     }
+    const counted = (values: (number | null)[]) =>
+      values.map((n) =>
+        typeof n === "number" && Number.isFinite(n) ? n : null,
+      );
+    target.kpiCounts = Object.fromEntries(
+      Object.entries(source.kpiCounts).map(([key, c]) => [
+        key,
+        {
+          n: counted(c.n),
+          d: counted(c.d),
+          lm: { n: counted([c.lm.n])[0]!, d: counted([c.lm.d])[0]! },
+        },
+      ]),
+    );
     // Labels and numeric series only, generated above.
     target.momRows = Object.fromEntries(
       Object.entries(source.momRows).map(([service, rows]) => [

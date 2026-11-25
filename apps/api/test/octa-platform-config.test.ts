@@ -185,7 +185,7 @@ function renderPayload(p: unknown) {
     ),
     context,
   );
-  runInContext("renderCommand();buildPriorities();", context);
+  runInContext("renderCommand();", context);
   return { document, context, evaluate };
 }
 it("takes persisted configuration through the scoped payload to the actual renderer without operational approval", async () => {
@@ -236,10 +236,7 @@ it("takes persisted configuration through the scoped payload to the actual rende
     updated.config.effective.hitech["command-center"].targets.COMPLIANCE_TARGET,
   ).toMatchObject({ value: 0.9, version: 2 });
   await context.OCTA_RENDER(updated, { render: false });
-  runInContext(
-    "renderCommand();renderGroup();renderCluster();buildPriorities();",
-    context,
-  );
+  runInContext("renderCommand();renderGroup();renderCluster();", context);
   for (const id of ["view-command", "view-group", "view-cluster"])
     expect(document.getElementById(id).innerHTML).toContain("0.9 fraction");
   expect(document.getElementById("view-command").innerHTML).not.toContain(
@@ -738,37 +735,6 @@ it("persisted threshold changes alter the existing evaluator with synthetic inpu
   ).toBe("WARN");
 });
 
-it("the existing priority consumer suppresses unapproved settings before invoking illustrative defaults", async () => {
-  const source = readFileSync(
-    new URL("../../web/public/octa/octa-app.js", import.meta.url),
-    "utf8",
-  );
-  const functionSource = source.match(
-    /function buildPriorities\(\)\s*\{[\s\S]*?\n\}/,
-  )![0];
-  const element = { textContent: "" };
-  const evaluate = vi.fn(() => {
-    throw new Error("unapproved evaluator call");
-  });
-  for (const stored of [false, true]) {
-    if (stored) {
-      await put("targets", { COMPLIANCE_TARGET: 0.85 }).expect(200);
-      delete rows.get("OCTA#SETTING#targetsCURRENT")!.approval;
-    }
-    const config = (await read().expect(200)).body;
-    runInContext(
-      functionSource + ";buildPriorities();",
-      createContext({
-        document: { getElementById: () => element },
-        P: { config },
-        OCTARules: { evaluate },
-      }),
-    );
-    expect(element.textContent).toContain("targets have not been saved");
-    expect(evaluate).not.toHaveBeenCalled();
-  }
-});
-
 it("rejects corrupt storage envelopes and reevaluates a revoked profile on every read", async () => {
   await put("targets", { COMPLIANCE_TARGET: 0.85 }).expect(200);
   const key = "OCTA#SETTING#targetsCURRENT";
@@ -844,8 +810,6 @@ it("Admin PUT reload changes approved-only rules and colours without enabling ot
     ),
     rendered.context,
   );
-  // Restore a real evaluator, rather than the renderer fixture's fail-fast stub.
-  runInContext("buildPriorities()", rendered.context);
   expect(runInContext("kpiStatusOf(80,70,'up').key", rendered.context)).toBe(
     "on",
   );
@@ -875,10 +839,7 @@ it("Admin PUT reload changes approved-only rules and colours without enabling ot
   expect(runInContext("kpiStatusOf(80,90,'up').key", rendered.context)).toBe(
     "off",
   );
-  runInContext("renderCommand();buildPriorities()", rendered.context);
-  expect(rendered.document.getElementById("pri-queue").innerHTML).toContain(
-    "vs approved target 90%",
-  );
+  runInContext("renderCommand()", rendered.context);
   expect(rendered.document.getElementById("view-command").innerHTML).toContain(
     "s-off",
   );
@@ -1036,7 +997,7 @@ it("refuses to approve stale displayed targets even when the settings cache has 
   ).toMatchObject({ value: 0.75, version: 3, approval: "approved" });
 });
 
-it("uses each selected card's current value and scoped bands for insight severity", async () => {
+it("uses each selected card's current value and scoped bands for its status", async () => {
   source();
   await put("targets", { COMPLIANCE_TARGET: 0.9 }).expect(200);
   await put("octaStatusBands", { on: 100, watch: 90 }).expect(200);
@@ -1044,9 +1005,9 @@ it("uses each selected card's current value and scoped bands for insight severit
   const card = p.units["Hitech City"].cmdKpis[0];
   card.series = [100]; // Monthly history is not the selected range actual (80).
   card.statusBands = { on: 0.9, watch: 0.85 };
-  const { context } = renderPayload(p);
-  expect(runInContext("cmdInsightRows()", context)).toContain(
-    'class="cmd-ins-row warn"',
+  const { document } = renderPayload(p);
+  expect(document.getElementById("view-command").innerHTML).toContain(
+    'class="k-status s-watch"',
   );
 });
 

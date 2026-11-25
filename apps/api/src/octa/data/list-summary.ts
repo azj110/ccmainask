@@ -17,6 +17,7 @@ import {
   type HotList,
 } from "./figure-cache.js";
 import { withLeadSource } from "./lead-source.js";
+import { withSpecialty } from "./specialty.js";
 
 /*
  * List summaries (a list's count, tiles and value) through the figure cache. Aggregates only: the
@@ -32,11 +33,9 @@ export const listSummaryRead =
   async (query: AggregateSource): Promise<DrillResult> => {
     const list = withLeadSource(query, { needsListColumns: true });
     const named = filter.doctor ? await resolveDoctor(query, filter) : null;
-    const result = await createListSummaryLoader(list.query)(
-      named?.filter ?? filter,
-      kind,
-      patientDetail,
-    );
+    const result = await createListSummaryLoader(
+      withSpecialty(list.query, filter.specialty),
+    )(named?.filter ?? filter, kind, patientDetail);
     return {
       ...result,
       leadSource: list.info,
@@ -69,7 +68,11 @@ export function hotListOf(
       : filter.from === `${today.slice(0, 8)}01`
         ? "mtd"
         : "upToToday";
-  const { sortBy: _sortBy, sortDir: _sortDir, ...rest } = filter as DrillFilter & {
+  const {
+    sortBy: _sortBy,
+    sortDir: _sortDir,
+    ...rest
+  } = filter as DrillFilter & {
     sortBy?: unknown;
     sortDir?: unknown;
   };
@@ -166,4 +169,3 @@ export async function loadListSummary(
     } as unknown as DrillResult;
   }
 }
-

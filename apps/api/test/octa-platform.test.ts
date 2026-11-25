@@ -789,6 +789,13 @@ describe("octa platform", () => {
       tabRow: true,
     });
     expect(ceo.body.clusters).toHaveLength(4);
+    // An Admin opens on the Command Center too, not on Settings (review 2026-11-25).
+    const boss = await request(app())
+      .get("/api/octa/me")
+      .set(as("boss"))
+      .expect(200);
+    expect(boss.body.landing).toBe("command-center");
+    expect(boss.body.pages).toContain("settings");
   });
 
   it("403s, 401s and csrf", async () => {
@@ -926,7 +933,7 @@ describe("octa platform", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({
       to: ["ceo@care.test"],
-      subject: "OCTA target change notice",
+      subject: "CarePro target change notice",
     });
     expect(sent[0]!.html).toContain("compliance");
     await request(a)
@@ -1345,7 +1352,7 @@ describe("octa platform", () => {
     expect(
       await runScheduledWork(new Date("2026-11-04T03:00:00Z")),
     ).toMatchObject({ reports: 2 }); // Wed: daily + weekly
-    expect(sent.at(-1)!.subject).toMatch(/^OCTA report: /);
+    expect(sent.at(-1)!.subject).toMatch(/^CarePro report: /);
     await request(a)
       .delete(`/api/octa/reports/${daily.body.report.id}`)
       .set(as("uh"))
@@ -1557,9 +1564,44 @@ describe("A user's own saved Conversion department views", () => {
       .set(as("uh3"))
       .expect(200);
     expect(other.body.views).toEqual([]);
-    // Only the Conversion page, and a non-empty department list.
+    // A filter view (review 2026-11-25) sits apart from the department views of the same name.
+    const filters = { payor: "CTI", specialty: "CONGO", base: "adv" };
     await request(app())
-      .get(`${path}?page=pipeline`)
+      .put(path)
+      .set(as("uh2"))
+      .send({ page: "compliance", kind: "filters", name: "Alpha", filters })
+      .expect(204);
+    const kept = await request(app())
+      .get(`${path}?page=compliance&kind=filters`)
+      .set(as("uh2"))
+      .expect(200);
+    expect(kept.body.views).toEqual([{ name: "Alpha", filters }]);
+    await request(app())
+      .get(`${path}?page=compliance`)
+      .set(as("uh2"))
+      .expect(200)
+      .then((r) => expect(r.body.views).toEqual([]));
+    for (const bad of [
+      { ...filters, specialty: "Everything" },
+      { ...filters, from: "2026-11-01" },
+    ])
+      await request(app())
+        .put(path)
+        .set(as("uh2"))
+        .send({
+          page: "compliance",
+          kind: "filters",
+          name: "Bad",
+          filters: bad,
+        })
+        .expect(400);
+    await request(app())
+      .delete(`${path}?page=compliance&kind=filters&name=Alpha`)
+      .set(as("uh2"))
+      .expect(204);
+    // A page with no filters has no views, and a department view needs a department.
+    await request(app())
+      .get(`${path}?page=settings`)
       .set(as("uh2"))
       .expect(400);
     await request(app())
@@ -1575,7 +1617,7 @@ describe("A user's own saved Conversion department views", () => {
       .expect(403);
     expect(
       mem.items(deps.tables.config).filter((i) => i.action === "my_view.save"),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     // Deleting another user's name touches only that user's own views.
     await request(app())
       .delete(`${path}?page=conversion&name=Alpha`)

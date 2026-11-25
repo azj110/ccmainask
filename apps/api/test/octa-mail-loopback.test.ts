@@ -480,7 +480,9 @@ describe("mail path over a loopback socket", () => {
     expect(result).toMatchObject({ reports: 1, failures: 0 });
     expect(received).toHaveLength(1);
     const { headers, parts } = parseMessage(received[0]!.data);
-    expect(header(headers, "Subject")).toBe("OCTA report: 'Synthetic weekly'");
+    expect(header(headers, "Subject")).toBe(
+      "CarePro report: 'Synthetic weekly'",
+    );
     expect(parts[1]!.headers).toContain("octa-report-1-2026-11-02.xlsx");
     expect(readSheet(parts[1]!.content).rows.flat()).toContain("SYN-0001");
   });

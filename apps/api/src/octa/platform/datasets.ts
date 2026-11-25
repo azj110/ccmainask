@@ -388,6 +388,9 @@ export function exportMeta(input: {
     `Payor=${f.payor}`,
     `Case mix=${f.casemix}`,
     `Base=${f.base}`,
+    ...(f.specialty && f.specialty !== "All"
+      ? [`Specialty=${f.specialty}`]
+      : []),
     ...(f.doctor !== undefined ? [`Doctor=${f.doctor}`] : []),
     ...(f.department !== undefined ? [`Department=${f.department}`] : []),
     ...(f.ageSubset !== undefined ? [`Age=${f.ageSubset}`] : []),

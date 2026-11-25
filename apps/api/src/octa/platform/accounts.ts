@@ -208,8 +208,8 @@ async function sendResetLink(
     html:
       `<p>Hello ${name},</p>` +
       (byAdmin
-        ? `<p>Your administrator sent you a link to set a new password for your OCTA Command Center account (user ID <b>${escapeHtml(found.userId)}</b>).</p>`
-        : `<p>Someone asked to reset the password for your OCTA Command Center account (user ID <b>${escapeHtml(found.userId)}</b>).</p>`) +
+        ? `<p>Your administrator sent you a link to set a new password for your CarePro Command Center account (user ID <b>${escapeHtml(found.userId)}</b>).</p>`
+        : `<p>Someone asked to reset the password for your CarePro Command Center account (user ID <b>${escapeHtml(found.userId)}</b>).</p>`) +
       `<p><a href="${escapeHtml(link)}">Set a new password</a></p>` +
       `<p>The link works once and expires in 30 minutes. If you didn't ask for this, ignore this email: your password stays the same.</p>`,
   });

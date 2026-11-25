@@ -109,18 +109,21 @@ describe("Performance Matrix", () => {
     ) as string;
     expect(html).toMatch(/id="mrow-compliance" style="display:"/);
   });
-  it("shows no extra summary block on Group or Cluster", () => {
+  it("opens the metric's own page from a tile, on every level", () => {
     const { run, node } = bootApp(three);
     run("ACTIVE_CLUSTER='East'; renderGroup(); renderCluster()");
-    expect(node("view-group").innerHTML).not.toContain("HIS admissions");
-    expect(node("view-cluster").innerHTML).not.toContain("HIS admissions");
+    for (const view of ["view-group", "view-cluster"]) {
+      expect(node(view).innerHTML).not.toContain("openClusterRank(");
+      expect(node(view).innerHTML).not.toContain("openMatrixKpi(");
+    }
   });
-  it("routes a Group tile to clusters and a Cluster tile to units", () => {
+  it("keeps the matrix and the unit table for leaders, on Insights", () => {
     const { run, node } = bootApp(three);
-    run("ACTIVE_CLUSTER='East'; renderGroup(); renderCluster()");
-    expect(node("view-group").innerHTML).toContain("openClusterRank(");
-    expect(node("view-cluster").innerHTML).toContain("openMatrixKpi(");
-    expect(node("view-cluster").innerHTML).not.toContain("openClusterRank(");
+    run("gstate.persona='group'; renderInsights()");
+    expect(node("view-insights").innerHTML).toContain("Performance Matrix");
+    expect(node("view-insights").innerHTML).toContain("Unit wise performance");
+    run("gstate.persona='unit'; renderInsights()");
+    expect(node("view-insights").innerHTML).not.toContain("Performance Matrix");
   });
 });
 
@@ -135,15 +138,6 @@ describe("Missing values", () => {
     const { run } = bootApp();
     expect(run("movementLine('x (range -2.5% to 104%)')")).toBe(
       "x (range 0% to 100%)",
-    );
-  });
-  it("names diagnostics needs in words", () => {
-    const { run } = bootApp();
-    expect(run("rulesNeedLabel('ADVISED_NORM_LOW')")).toBe(
-      "IP advised norm — lower bound",
-    );
-    expect(run("rulesNeedLabel('STALE_WARN')")).toBe(
-      "Stale lead bands (amber)",
     );
   });
 });

@@ -554,11 +554,10 @@ describe("load order and degraded boot (items 8, 9)", () => {
     expect(cards(ui).compliance!.currentValue).toBe(55);
     expect(cards(ui).compliance!.series).toEqual([null]);
   });
-  it("shows the billing date on screen", async () => {
+  it("shows no data line above the page (review 2026-11-25)", async () => {
     const ui = await boot({ ...leader, fetch: lateFetch() });
-    expect(ui.page.children[1]!.textContent).toBe(
-      "Billing last landed 31 Oct 2026.",
-    );
+    expect(ui.page.children).toHaveLength(1);
+    expect(ui.page.children[0]!.textContent).not.toContain("Billing last");
   });
   it("still boots, including Settings, when the payload request fails outright", async () => {
     const ui = await boot({

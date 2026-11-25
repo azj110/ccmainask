@@ -102,22 +102,19 @@ it("renders server-scoped cards, selected-unit series and basis-specific matrix 
   const group = document.getElementById("view-group").innerHTML;
   expect(group).toContain("Group pooled");
   expect(group).toContain('class="k-val">37.00%');
-  expect(group).toContain("<td>37.00%</td>");
   const cluster = document.getElementById("view-cluster").innerHTML;
   expect(cluster).toContain("East pooled");
   expect(cluster).toContain('class="k-val">67.00%');
-  expect(cluster).toContain("<td>67.00%</td>");
   expect(group).not.toContain('class="k-k">Target');
   expect(group).toContain("No target");
   runInContext("BASIS='adv'; renderGroup(); renderCluster();", context);
   expect(document.getElementById("view-group").innerHTML).toContain(
     'class="k-val">32.00%',
   );
-  expect(document.getElementById("view-group").innerHTML).toContain(
+  // The matrix stays on Insights, on the basis picked.
+  runInContext("gstate.persona='group'; renderInsights();", context);
+  expect(document.getElementById("view-insights").innerHTML).toContain(
     "<td>47.00%</td>",
-  );
-  expect(document.getElementById("view-cluster").innerHTML).toContain(
-    "<td>77.00%</td>",
   );
 });
 
@@ -133,7 +130,6 @@ it("keeps unavailable scope data unavailable and zero distinct, never falling ba
   runInContext("renderCluster()", context);
   html = document.getElementById("view-cluster").innerHTML;
   expect(html).toContain('class="k-val">0.00%');
-  expect(html).toContain("<td>0.00%</td>");
   delete p.scopes.West;
   runInContext("renderCluster()", context);
   expect(document.getElementById("view-cluster").innerHTML).not.toContain(
@@ -153,7 +149,11 @@ it("does not use historical points as missing matrix actuals or share another cl
   p.scope.units[2].services = ["PET-CT"];
   runInContext("BASIS='op'; renderCluster()", context);
   const html = document.getElementById("view-cluster").innerHTML;
-  const row = html.split('id="cx-opip"')[1]!.split("</tr>")[0]!;
+  runInContext("gstate.persona='cluster'; renderInsights()", context);
+  const row = document
+    .getElementById("view-insights")
+    .innerHTML.split('id="cx-opip"')[1]!
+    .split("</tr>")[0]!;
   expect(row).not.toContain("<td>67.00%</td>");
   expect(html).toContain('class="k-val">67.00%');
   expect(html).not.toContain("PET scoped");

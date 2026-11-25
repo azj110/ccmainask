@@ -354,7 +354,12 @@ const SCORECARDS: Card[] = [
     id: "U4",
     matrix: "compliance",
   },
-  { key: "advrate", label: () => "Advised %", id: "U5", matrix: "advised" },
+  {
+    key: "advrate",
+    label: () => "Admission advice %",
+    id: "U5",
+    matrix: "advised",
+  },
   { key: "opip", label: opOr("IP"), id: "U1", matrix: "opip" },
   {
     key: "opp",
@@ -381,6 +386,26 @@ const SCORECARDS: Card[] = [
   { key: "pharm", label: opOr("Pharmacy"), id: "U14", matrix: "oppharm" },
   { key: "lab", label: opOr("Lab"), fact: "labPct", matrix: "oplab" },
 ];
+/** The count behind a card's rate: what converted, of what. */
+const cardCount = (u: Result["units"][number], card: Card) =>
+  card.fact
+    ? {
+        n: u.facts?.[`${card.key}Numerator`] ?? null,
+        d: u.facts?.[`${card.key}Denominator`] ?? null,
+      }
+    : {
+        n: card.id ? (u.metrics[card.id]?.numerator ?? null) : null,
+        d: card.id ? (u.metrics[card.id]?.denominator ?? null) : null,
+      };
+type KpiCount = { n: number | null; d: number | null };
+/**
+ * Monthly counts by card, for the cards' Number view and the KPI table's service view; lm is the same
+ * dates a month before. emr is the Compliance card's EMR captures; usg has no card.
+ */
+export type KpiCounts = Record<
+  string,
+  { n: (number | null)[]; d: (number | null)[]; lm: KpiCount }
+>;
 const cardValue = (u: Result["units"][number], card: Card) =>
   card.fact ? (u.facts?.[card.fact] ?? null) : card.id ? val(u, card.id) : null;
 
@@ -613,6 +638,40 @@ export function buildPayload(
         ),
       ]),
     );
+    const monthCounts = (
+      read: (u: Result["units"][number]) => {
+        n: number | null;
+        d: number | null;
+      },
+      keysOf: string[] = keys,
+    ) => {
+      const points = monthly.map((units) =>
+        units.length ? read(aggregate(units, keysOf)) : { n: null, d: null },
+      );
+      const lastMonth = result.periods?.previous.MoM?.units;
+      return {
+        n: points.map((p) => p.n),
+        d: points.map((p) => p.d),
+        lm: lastMonth?.length
+          ? read(aggregate(lastMonth, keysOf))
+          : { n: null, d: null },
+      };
+    };
+    const kpiCounts: KpiCounts = Object.fromEntries(
+      SCORECARDS.map((card) => [
+        card.key,
+        monthCounts((u) => cardCount(u, card), eligible(card)),
+      ]),
+    );
+    const emrOf = (u: Result["units"][number]) => ({
+      n: u.facts.complianceEmr ?? null,
+      d: u.facts.conversionBilled ?? null,
+    });
+    kpiCounts.emr = monthCounts(emrOf);
+    kpiCounts.usg = monthCounts((u) => ({
+      n: u.facts.usgNumerator ?? null,
+      d: u.facts.usgDenominator ?? null,
+    }));
     // Trend history, one point per month, from the same pooled monthly units as the KPI series.
     const factSeries = (
       read: (unit: Result["units"][number]) => number | null,
@@ -700,6 +759,20 @@ export function buildPayload(
         previousValue: previous
           ? cardValue(aggregate(previous.units, eligible(card)), card)
           : null,
+        ...(() => {
+          const before = previous
+            ? cardCount(aggregate(previous.units, eligible(card)), card)
+            : { n: null, d: null };
+          return { previousNumerator: before.n, previousDenominator: before.d };
+        })(),
+        ...(card.key === "compliance"
+          ? {
+              emrNow: emrOf(now).n,
+              emrPrevious: previous
+                ? emrOf(aggregate(previous.units, eligible(card))).n
+                : null,
+            }
+          : {}),
         comparisonLabel: previous ? `${previous.from} – ${previous.to}` : null,
         target:
           card.key === "compliance" && approvedTarget(keys) !== null
@@ -814,6 +887,7 @@ export function buildPayload(
       admissionVolume,
       matrix,
       kpiSeries,
+      kpiCounts,
       history,
       momRows,
       metrics: current.metrics,

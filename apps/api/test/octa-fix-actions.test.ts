@@ -618,7 +618,7 @@ describe("automatic emails switch (owner decision)", () => {
     setSetting("automaticEmails", { enabled: true });
     const r = await due();
     deps.sendMail = async (m) => {
-      if (m.subject.startsWith("OCTA report")) throw new Error("uncertain");
+      if (m.subject.startsWith("CarePro report")) throw new Error("uncertain");
       sent.push(m);
     };
     await handleScheduledEvent({ octaScheduled: true });
@@ -2100,29 +2100,6 @@ describe("#9 charts and tables name what has no source", () => {
     expect(page).toContain("trend-panel");
     expect(page).toContain('id="adv-t-ct"');
     expect(page).toContain('id="adv-t-advrate"');
-  });
-  it("reads LAB from history and says Not available for USG on the MoM table", () => {
-    const ui = bootWith(((p: {
-      units: Record<string, { momRows?: object }>;
-    }) => {
-      const name = Object.keys(p.units)[0]!;
-      p.units[name]!.momRows = {
-        LAB: [["Advised To LAB Conversion", [1, 2], "pct"]],
-        USG: [
-          [
-            "Advised To USG Conversion",
-            null,
-            "Not available: no USG billing source is mapped",
-          ],
-        ],
-      };
-    }) as never);
-    ui.run("CMD_MOM_SERVICE='LAB'");
-    expect(ui.run("cmdMomBody()")).toContain("2.00%");
-    ui.run("CMD_MOM_SERVICE='USG'");
-    const usg = ui.run("cmdMomBody()");
-    expect(usg).toContain("no USG billing source");
-    expect(usg).toContain("Not available");
   });
 });
 

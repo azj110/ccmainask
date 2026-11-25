@@ -1,10 +1,10 @@
 <div class="page">
   <header class="masthead">
     <div class="mh-top">
-      <div class="mh-brand">CARE · OCTA <span></span></div>
-      <div class="mh-meta">
-        <b id="foot-stamp"></b><span class="mh-sep"> · </span>Powered by Prodigy
-        Health
+      <div class="mh-brand" id="brand" data-logo="">
+        <img class="brand-logo" id="brand-logo" alt="CARE Hospitals" hidden />
+        <b id="brand-name">CARE Hospitals</b>
+        <span>Powered by Prodigy Health</span>
       </div>
     </div>
     <div class="mh-title-row">
@@ -36,6 +36,9 @@
         onclick="navTo('command')"
       >
         Command Center
+      </button>
+      <button class="nav-btn" data-view="insights" onclick="navTo('insights')">
+        Insights
       </button>
       <button
         class="nav-btn"
@@ -103,6 +106,23 @@
           ><button onclick="setSeg('payor','Non-CTI',this)">Non-CTI</button>
         </div>
       </div>
+      <div class="gfilter" id="gf-specialty">
+        <span class="gf-lbl">Specialty</span>
+        <div class="seg" id="seg-specialty">
+          <button class="on" onclick="setSeg('specialty','All',this)">
+            All</button
+          ><button
+            onclick="setSeg('specialty','CONGO',this)"
+            title="Cardiac, oncology, neuro, gastro and ortho specialties"
+          >
+            CONGO</button
+          ><button onclick="setSeg('specialty','Admitting',this)">
+            Admitting</button
+          ><button onclick="setSeg('specialty','Non-admitting',this)">
+            Non-admitting
+          </button>
+        </div>
+      </div>
       <div class="gfilter" id="gf-casemix">
         <span class="gf-lbl">Case Mix</span>
         <div class="seg" id="seg-casemix">
@@ -134,6 +154,25 @@
         </div>
       </div>
       <span id="page-filters-slot" class="gfilter-slot"></span>
+      <div class="gfilter fv-wrap" id="gf-views">
+        <button
+          type="button"
+          class="gf-sel"
+          id="fv-btn"
+          onclick="toggleFilterViews()"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+        >
+          My views ▾
+        </button>
+        <div
+          id="fv-panel"
+          class="dept-panel fv-panel"
+          role="dialog"
+          aria-label="My views"
+          style="display: none"
+        ></div>
+      </div>
       <button
         type="button"
         class="mx-action"
@@ -151,6 +190,7 @@
     </div>
     <!-- views injected here -->
     <section class="view on" id="view-command"></section>
+    <section class="view" id="view-insights"></section>
     <section class="view" id="view-compliance"></section>
     <section class="view" id="view-conversion"></section>
     <section class="view" id="view-pipeline"></section>

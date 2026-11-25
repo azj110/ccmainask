@@ -35,7 +35,7 @@ const octaCell = (value) =>
     : octaText(value);
 function octaAction(value) {
   const text = String(value || "");
-  return /^(?:go|goService|goAdvisedService|openMatrixKpi|openClusterRank|goAdmissionService|goOppService|goLinacService|openModal)\((?:'[a-zA-Z0-9_-]*')?\);?$/.test(
+  return /^(?:go|goService|goAdvisedService|goAdmissionService|goOppService|goLinacService|openModal)\((?:'[a-zA-Z0-9_-]*')?\);?$/.test(
     text,
   )
     ? octaText(text)
@@ -141,9 +141,15 @@ const VIEWMETA = {
     w: "",
     toggle: false,
   },
+  insights: {
+    t: "Insights",
+    c: "Top specialties to focus on",
+    w: "",
+    toggle: false,
+  },
   compliance: {
     t: "Prescription Capture Compliance",
-    c: "OCTA App · OPD Digitisation",
+    c: "Vision AI and EMR · OPD digitisation",
     w: "",
     toggle: true,
   },
@@ -308,7 +314,9 @@ function navTo(v) {
   // The Command Center tab is each leader's own level: the cluster or the group.
   if (v === "command") {
     const role = window.OCTA_PROFILE?.role;
-    const home = { "cluster-head": "cluster", cxo: "group" }[role];
+    const home = { "cluster-head": "cluster", cxo: "group", admin: "group" }[
+      role
+    ];
     if (home) {
       gstate.persona = home;
       v = home;
@@ -377,26 +385,7 @@ async function goBack() {
           b.textContent.trim().toUpperCase() === gstate.period.toUpperCase(),
         ),
       );
-    for (const group of ["payor", "casemix"])
-      document
-        .querySelectorAll("#seg-" + group + " button")
-        .forEach((b) =>
-          b.classList.toggle(
-            "on",
-            b.textContent.trim() === gstate[group] ||
-              (group === "casemix" &&
-                b.textContent.trim().startsWith(gstate[group])),
-          ),
-        );
-    document
-      .querySelectorAll("#seg-basis button")
-      .forEach((b) =>
-        b.classList.toggle(
-          "on",
-          b.textContent.trim().toLowerCase() ===
-            (BASIS === "adv" ? "advised" : "op"),
-        ),
-      );
+    syncFilterButtons();
     document
       .getElementById("mode-pit")
       ?.classList.toggle("on", state.mode === "pit");
@@ -454,7 +443,7 @@ function syncBackBtn() {
           )
           .join("") +
         '<span aria-current="page">' +
-        octaText(titleOf(state.view)) +
+        octaText(state.view === "command" ? ACTIVE_UNIT : titleOf(state.view)) +
         "</span>"
       : octaText(VIEWMETA[state.view]?.c || "");
   }
@@ -538,7 +527,6 @@ function selectView(v, opts) {
    (settings, contacts, launch-excluded OPP and LINAC) never reach a hospital user. */
 const UNAVAILABLE_SECTIONS = {
   trends: ["Trend history", ["command", "compliance", "conversion", "advised"]],
-  cmdMom: ["Month-on-month table", ["command"]],
   reconciliation: [
     "Capture and billing reconciliation",
     ["compliance", "conversion"],
@@ -546,15 +534,12 @@ const UNAVAILABLE_SECTIONS = {
   pipelineAgeBuckets: ["Lead age breakdown", ["pipeline"]],
   slmCallCoverage: ["Call coverage", ["slm"]],
   slmConverted: ["Organic and inorganic conversions", ["slm"]],
-  focus: ["Top specialties to focus on", ["command"]],
-  diag: ["Metric diagnostics", ["command"]],
-  deptEcon: ["Capacity gap", ["command"]],
   reportsMom: ["Month-on-month report", ["reports"]],
   reportsFlash: ["Flash report", ["reports"]],
 };
 /* These fill in after first paint. The late flow speaks for them: while they load nothing is
    wrong yet, and a failed read has its own notice with Retry. */
-const LATE_SECTIONS = ["trends", "cmdMom", "reportsMom"];
+const LATE_SECTIONS = ["trends", "reportsMom"];
 function unavailableSentence(view) {
   const lateOwned = P.meta.late?.length && P.meta.lateSettled !== true;
   const keys = Object.keys(P.meta.unavailable || {}).filter(
@@ -637,7 +622,16 @@ function octaGoCore(v, opts = {}) {
     if (dp)
       dp.style.display = v === "reports" || v === "pipeline" ? "none" : "";
     const period = document.getElementById("seg-period")?.closest?.(".gfilter");
-    if (period) period.style.display = v === "pipeline" ? "none" : "";
+    // Compliance: capture has no Base, and Period only means something on its trend (review 2026-11-25).
+    const compliance = v === "compliance";
+    if (period)
+      period.style.display =
+        v === "pipeline" || (compliance && state.mode !== "trend")
+          ? "none"
+          : "";
+    const basis = document.getElementById("gf-basis");
+    if (basis) basis.style.display = compliance ? "none" : "";
+    syncFilterViews(v);
     const gu = document.getElementById("gf-unit");
     if (gu && v === "reports") gu.style.display = "none";
   }
@@ -954,56 +948,18 @@ function configurationReferences(units) {
 /* ---------------- COMMAND CENTER ---------------- */
 function renderCommand() {
   clearPageFilters();
-  // KPI cards: trendline (hover a point for that month's value) + prev-month arrow + target + BIC @ group level
-  const G = getGroup();
-  const cards = activeKpis()
-    .map((k) => ({ ...k, best: scopeBest(k, G.units) }))
-    .map((k) =>
-      kpiCard({
-        label: k.label,
-        unit: "%",
-        series: k.series,
-        currentValue: k.currentValue,
-        previousValue: k.previousValue,
-        comparisonLabel: k.comparisonLabel,
-        goodDir: "up",
-        statusBands: k.statusBands,
-        targetApproved: k.targetApproved,
-        target: k.target,
-        targetLabel: k.targetLabel,
-        illustrative: illustrativeTarget(k.key),
-        bestName: k.best.name,
-        bestValue: k.best.val,
-        accent: k.accent,
-        onclick: k.nav,
-        info: k.info,
-        ownerKey: OWNER_OF_CARD[k.key],
-        note: k.note,
-        reason: k.reason,
-      }),
-    )
-    .join("");
-  document.getElementById("view-command").innerHTML = `
-  <div class="sec-title" style="margin-top:16px"><h2><span class="unit-scope-name">${ACTIVE_UNIT}</span> — unit vitals</h2><div class="rule"></div><span class="mtd-tag" title="Unless a different date range is selected, all figures are Month-to-Date">MTD by default</span></div>
-  ${rolledUpNote()}<div class="kgrid kgrid-4">${cards}${admissionVolumeCard(P.units[ACTIVE_UNIT], "command")}${olderOpenCard(P.units[ACTIVE_UNIT]?.ruleInput?.olderOpenN)}${configurationReferences(P.scope.units.filter((u) => u.name === ACTIVE_UNIT))}</div>
-
-  <div class="cmd-mom-wrap" style="margin-top:22px">${cmdMomTabs()}<div id="cmd-mom-body">${cmdMomBody()}</div></div>
-
-  <div class="sec-title" style="margin-top:22px"><h2>Top 3 specialties to focus on</h2><div class="rule"></div><span class="note">\u25B8 ranked by unit impact \u00B7 open a specialty for its two biggest doctors</span></div>
-  <div id="cmd-focus">${focusSection()}</div>
-
-  ${cmdBlock("priorities", "Priorities", "live \u00B7 clears itself as the number moves", '<div class="card queue" id="pri-queue"></div>')}
-  ${cmdBlock("insights", "Insights", "", '<div id="cmd-insights"></div>')}
-  ${cmdBlock("diagnostics", "Diagnostics", "each check reads against its saved target", '<div id="cmd-diag"></div>')}
-  ${cmdBlock("compliance", "Compliance", "", `<div id="cmd-compliance-visual">${diagPanel("compliance")}</div>`)}
-  ${cmdBlock("capacity", "Capacity gap", "priced against the approved capture target only", '<div class="insight-grid" id="insight-grid"></div>')}
-  ${cmdBlock("doctors", "Top 5 Problem Doctors", "ranked by shortfall against the approved Advised to IP target", `<div id="cmd-problem-doctors">${problemDoctorsSection()}</div>`)}
-
-  <div class="cmd-routes" style="margin-top:22px;display:flex;flex-wrap:wrap;gap:8px">${commandRoutes()}</div>`;
-  buildPriorities();
-  buildDiagnostics();
-  buildInsightCharts();
-  watchCmdBlocks();
+  VIEWMETA.command.c = ACTIVE_UNIT;
+  document.getElementById("view-command").innerHTML =
+    homeCardBar() +
+    rolledUpNote() +
+    '<div class="kgrid kgrid-4">' +
+    scopedKpiCards(
+      "unit",
+      ACTIVE_UNIT,
+      P.scope.units.filter((u) => u.name === ACTIVE_UNIT),
+    ) +
+    "</div>" +
+    homeOverviewTables("command");
 }
 /* A unit whose conversion rolls into another (COPC into Banjara) says so above its cards, and offers
    the unit that holds those figures when the viewer may open it. */
@@ -1027,165 +983,6 @@ function rolledUpNote() {
     "</div></div>"
   );
 }
-/* Owner decision 2026-11-07: v21's Command first; each block only the PRD has stays on the page under its
-   own expander, closed until opened, with a count or short summary when closed, remembered per user. */
-const CMD_BLOCK_KEY = () =>
-  "octaCommandBlocks:" + (window.OCTA?.userId?.() || "signed-in");
-function cmdBlocksOpen() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(CMD_BLOCK_KEY()) || "[]");
-    return new Set(Array.isArray(saved) ? saved : []);
-  } catch {
-    return new Set();
-  }
-}
-function cmdBlock(key, title, note, body) {
-  return (
-    '<details class="cmd-block" id="cmdx-' +
-    key +
-    '" data-block="' +
-    key +
-    '"' +
-    (cmdBlocksOpen().has(key) ? " open" : "") +
-    '><summary class="sec-title" style="margin-top:22px;cursor:pointer"><h2><span class="cmdx-caret" aria-hidden="true"></span>' +
-    title +
-    ' <span class="cmdx-count"></span></h2><div class="rule"></div>' +
-    (note ? '<span class="note">' + note + "</span>" : "") +
-    "</summary>" +
-    body +
-    "</details>"
-  );
-}
-function cmdBlockSummaries() {
-  const count = (selector) => document.querySelectorAll?.(selector).length ?? 0;
-  const say = (key, text) => {
-    const el = document.querySelector?.("#cmdx-" + key + " .cmdx-count");
-    if (el) el.textContent = text;
-  };
-  const noTargets = P.config.targetApproved !== true;
-  say(
-    "priorities",
-    noTargets ? "(targets not saved)" : "(" + count("#pri-queue .q-item") + ")",
-  );
-  say(
-    "insights",
-    noTargets
-      ? "(targets not saved)"
-      : "(" +
-          count(
-            "#cmd-insights .q-item, #cmd-insights .ins-row, #cmd-insights .insight",
-          ) +
-          ")",
-  );
-  say("diagnostics", "(" + count("#cmd-diag tbody tr") + " checks)");
-  const compliance = activeKpis().find((k) => k.key === "compliance");
-  say(
-    "compliance",
-    compliance?.currentValue == null
-      ? "(Not available)"
-      : "(" + octaPctText(compliance.currentValue) + ")",
-  );
-  say("capacity", "(" + count("#insight-grid .ins-card") + ")");
-  say(
-    "doctors",
-    P.units[ACTIVE_UNIT]?.problemDoctors?.status === "available"
-      ? "(" + count("#cmd-problem-doctors tbody tr") + ")"
-      : "(Not available)",
-  );
-}
-function watchCmdBlocks() {
-  if (document.head && !document.getElementById("cmd-block-style")) {
-    const style = document.createElement("style");
-    style.id = "cmd-block-style";
-    style.textContent =
-      ".cmd-block>summary{list-style:none}.cmd-block>summary::-webkit-details-marker{display:none}" +
-      '.cmdx-caret::before{content:"\\25B8";display:inline-block;margin-right:6px;transition:transform .15s}' +
-      ".cmd-block[open] .cmdx-caret::before{transform:rotate(90deg)}" +
-      ".cmdx-count{font-weight:400;color:var(--slate2)}" +
-      ".cmd-block>summary:focus-visible{outline:2px solid var(--teal,#0566ff);outline-offset:2px}" +
-      "@media print{#view-command{zoom:.6}}";
-    document.head.append(style);
-  }
-  document.querySelectorAll?.("#view-command .cmd-block").forEach((block) =>
-    block.addEventListener("toggle", () => {
-      const open = cmdBlocksOpen();
-      if (block.open) open.add(block.dataset.block);
-      else open.delete(block.dataset.block);
-      try {
-        localStorage.setItem(CMD_BLOCK_KEY(), JSON.stringify([...open]));
-      } catch {
-        // Private browsing: it simply won't be remembered.
-      }
-      // A chart drawn while closed has no size until it can be seen.
-      if (block.open) window.dispatchEvent(new Event("resize"));
-    }),
-  );
-  cmdBlockSummaries();
-  const linked =
-    /^#(?:cmdx-)?(priorities|insights|diagnostics|compliance|capacity|doctors)$/.exec(
-      globalThis.location?.hash || "",
-    );
-  if (linked) openCmdBlock(linked[1]);
-}
-/* A deep link or drill into a closed block opens it. */
-function openCmdBlock(key) {
-  const block = document.getElementById("cmdx-" + key);
-  if (!block) return false;
-  block.open = true;
-  block.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  return true;
-}
-/* U13 is ranked on the server from the approved Advised to IP target. Rows carry
-   rank, advised, converted, rate, target, shortfall and a band status. */
-function problemDoctorPill(row) {
-  const cls =
-    { on: "green", watch: "amber", off: "red" }[row.status] || "neutral";
-  return (
-    '<span class="pill ' +
-    cls +
-    '">' +
-    (row.rate == null ? "Not available" : octaFixed(row.rate, 2) + "%") +
-    "</span>"
-  );
-}
-function problemDoctorsSection() {
-  const data = P.units[ACTIVE_UNIT]?.problemDoctors;
-  if (data?.status !== "available")
-    return (
-      '<div class="note">Not available' +
-      (data?.reason ? " — " + octaText(data.reason) : "") +
-      "</div>"
-    );
-  if (!data.rows.length)
-    return '<div class="note">No doctor is short of the approved target on the current data.</div>';
-  const na = (v, text) => (v == null ? "Not available" : text);
-  return (
-    '<div class="tbl-wrap"><table><thead><tr><th>Rank</th><th style="text-align:left">Doctor</th><th style="text-align:left">Department</th><th>Advised</th><th>Converted</th><th>Rate</th><th>Target</th><th>Shortfall</th></tr></thead><tbody>' +
-    data.rows
-      .map(
-        (r) =>
-          "<tr><td>" +
-          (r.rank == null ? "—" : r.rank) +
-          '</td><td style="text-align:left">' +
-          octaDoctorLink(r.doctor) +
-          '</td><td style="text-align:left">' +
-          octaText(r.department) +
-          "</td><td>" +
-          na(r.advised, fmtIN(r.advised)) +
-          "</td><td>" +
-          na(r.converted, fmtIN(r.converted)) +
-          "</td><td>" +
-          problemDoctorPill(r) +
-          "</td><td>" +
-          octaFixed(r.target, 1) +
-          "%</td><td>" +
-          na(r.shortfall, octaFixed(r.shortfall, 1)) +
-          "</td></tr>",
-      )
-      .join("") +
-    "</tbody></table></div>"
-  );
-}
 /* A doctor's name anywhere opens the Doctor page for roles that may see it. */
 function openDoctor(name) {
   return go("doctor", { name });
@@ -1201,25 +998,6 @@ function octaDoctorLink(name) {
     "</span>"
   );
 }
-/* Leadership has no tab row (PRD): these are its routes to the core pages. */
-function commandRoutes() {
-  return [
-    ["pipeline", "Pipeline"],
-    ["slm", "SLM Performance"],
-    ["reports", "Reports"],
-  ]
-    .filter(([view]) => window.OCTA?.permitted?.(view) !== false)
-    .map(
-      ([view, label]) =>
-        '<button type="button" class="mx-action" onclick="' +
-        octaAction("go('" + view + "')") +
-        '">' +
-        label +
-        " \u2192</button>",
-    )
-    .join("");
-}
-
 /* ===== INSIGHT CHARTS (chart-forward, minimal text) ===== */
 
 /* ---- Metric ownership: who tracks each Command Center metric ---- */
@@ -1315,648 +1093,15 @@ function emailOwner(metric) {
   return window.OCTA.composeAction("metricOwner", { metric });
 }
 
-/* ---- Card 1: biggest billed volume still below capture target ---- */
-/* ================= Compliance opportunity model =================
-   The unit head cares about the OUTPUT metric (admissions → revenue), not raw
-   capture %. So we rank specialties by the downstream revenue a compliance lift
-   would unlock, and only surface those meaningfully below the benchmark.
-   Opportunity = Δcompliance × 3-mo OPD volume × advised ratio × conversion
-                 ratio × avg revenue per admission (department-specific).
-   Non-admitting specialties (low advised/conversion) fall out automatically. */
-// The only capture benchmark is the approved compliance target; none means no model.
-function oppBenchmark() {
-  const card = CMD_KPIS.find((k) => k.key === "compliance");
-  return P.config.targetApproved === true &&
-    card?.targetApproved === true &&
-    Number.isFinite(card.target)
-    ? card.target
-    : null;
-}
-const OPP_SIG_GAP = 5; // "significantly below" = at least this many pts under benchmark
-// modelled compliance improvement (2 pts)
-const OPP_FORMULA_TIP =
-  "How potential opportunity is calculated, per department: Opportunity (₹) = (approved capture target % − the department’s capture compliance % in the selected window) × its OPD billed in the 90 days to the window’s end × its advised rate (advised ÷ captured, same 90 days) × its conversion rate (admitted from advised ÷ advised, same 90 days) × its ARPD (average revenue per admission from care.arpd, or the value saved in Settings; OPD-weighted across units). Rx/day = the extra captures ÷ 90. A department with no ARPD shows its counts and “value not available (no ARPD)”, never a sample value. Non-admitting departments (very low advised or conversion) stay near zero even when compliance is low.";
+// "significantly below" = at least this many pts under benchmark
+
 /* Per-department economics from the Command Center section read (sections.ts deptEconomics):
    opd3mo, captured, advised, admitted over 90 days; adv and conv as fractions; arpd in ₹ or null. */
-let DEPT_ECON = P.deptEcon;
-let CAPGAP_VIEW = "bars";
-const OPP_NO_ARPD = "value not available (no ARPD)";
 
-function sevColor() {
-  return "var(--slate2)";
-}
-/* One department's capture-gap figures. opp is null when a rate or the ARPD is missing: the counts
-   still show, the value says why it is absent. */
-function oppEcon(name, billed, cap, e) {
-  const pct = billed ? Math.round((cap / billed) * 100) : 0;
-  const gap = Math.max(0, oppBenchmark() - pct);
-  const delta = gap / 100; // full capturable gap to the approved target
-  const capturesAdded = delta * e.opd3mo;
-  const advisedAdded = e.adv == null ? null : capturesAdded * e.adv;
-  const admits =
-    advisedAdded == null || e.conv == null ? null : advisedAdded * e.conv;
-  const opp = admits == null || e.arpd == null ? null : admits * e.arpd; // ₹ recoverable at benchmark
-  return {
-    name,
-    pct,
-    gap,
-    opd3mo: e.opd3mo,
-    adv: e.adv,
-    conv: e.conv,
-    arpd: e.arpd,
-    delta,
-    capturesAdded,
-    advisedAdded,
-    admits,
-    opp,
-    noValue:
-      opp != null
-        ? null
-        : e.arpd == null
-          ? OPP_NO_ARPD
-          : "value not available (no advised or conversion rate)",
-    rxPerDay: Math.round(capturesAdded / 90), // extra prescriptions/day over the 90 days
-    oppL: opp == null ? null : +octaFixed(opp / 100000, 2),
-    oppCr: opp == null ? null : +octaFixed(opp / 1e7, 2),
-  };
-}
-/* Valued departments first, by opportunity; unpriced ones after, by the captures they would add. */
-function oppSort(a, b) {
-  if ((a.opp == null) !== (b.opp == null)) return a.opp == null ? 1 : -1;
-  return a.opp != null ? b.opp - a.opp : b.capturesAdded - a.capturesAdded;
-}
-function oppRows(all) {
-  if (oppBenchmark() == null) return [];
-  const rows = [];
-  DB.compliance.depts.forEach(([name, billed, cap]) => {
-    const e = DEPT_ECON[name];
-    if (!e) return; // no economics read → skip
-    const x = oppEcon(name, billed, cap, e);
-    if (x.pct > oppBenchmark() - OPP_SIG_GAP) return; // not significantly below benchmark
-    rows.push(x);
-  });
-  rows.sort(oppSort);
-  return all ? rows : rows.slice(0, 5);
-}
-/* Every department with economics ranked by opportunity — incl. at-benchmark ones (gap 0) */
-function allDeptsOpp() {
-  if (oppBenchmark() == null) return [];
-  const rows = [];
-  DB.compliance.depts.forEach(([name, billed, cap]) => {
-    const e = DEPT_ECON[name];
-    if (!e) return;
-    rows.push(oppEcon(name, billed, cap, e));
-  });
-  return rows.sort(oppSort);
-}
-/* Doctors within a dept ranked by contribution to non-compliance (missed captures) */
-function deptNonComplianceDoctors(dept) {
-  const list =
-    (DB.compliance.deptDoctors && DB.compliance.deptDoctors[dept]) || [];
-  return list
-    .map(([name, billed, cap]) => ({
-      name,
-      billed,
-      cap,
-      missed: Math.max(0, billed - cap),
-      ratio: billed ? Math.round((1 - cap / billed) * 100) : 0,
-    }))
-    .filter((d) => d.missed > 0)
-    .sort((a, b) => b.missed - a.missed);
-}
-let CAPGAP_OPEN = {};
-function toggleOppDept(name) {
-  CAPGAP_OPEN[name] = !CAPGAP_OPEN[name];
-  renderCapGapBody();
-}
-let ALLDEPT_OPEN = {};
-function toggleAllDept(name) {
-  ALLDEPT_OPEN[name] = !ALLDEPT_OPEN[name];
-  renderAllDeptsModal();
-}
-function renderAllDeptsModal() {
-  const B = document.getElementById("m-body");
-  if (!B) return;
-  const rows = allDeptsOpp();
-  let html =
-    '<table class="ad-tbl"><thead><tr><th>Department</th><th>Compliance %</th><th>Gap to ' +
-    (oppBenchmark() == null ? "target" : oppBenchmark() + "%") +
-    "</th><th>Incr. Rx/day</th><th>Opportunity</th></tr></thead><tbody>";
-  rows.forEach((x) => {
-    const docs = deptNonComplianceDoctors(x.name);
-    const canOpen = docs.length > 0,
-      open = !!ALLDEPT_OPEN[x.name];
-    const nm = octaArg(x.name);
-    html +=
-      '<tr class="ad-row' +
-      (canOpen ? " ad-click" : "") +
-      (open ? " open" : "") +
-      '"' +
-      (canOpen ? " onclick=\"toggleAllDept('" + nm + "')\"" : "") +
-      ">" +
-      '<td><span class="ad-caret"' +
-      (canOpen ? "" : ' style="opacity:.2"') +
-      ">" +
-      (canOpen ? (open ? "▾" : "▸") : "·") +
-      "</span>" +
-      x.name +
-      "</td>" +
-      "<td>" +
-      x.pct +
-      "%</td>" +
-      "<td>" +
-      (x.gap ? x.gap + "%" : "—") +
-      "</td>" +
-      "<td>" +
-      (x.gap ? fmtIN(x.rxPerDay) : "—") +
-      "</td>" +
-      '<td class="ad-opp">' +
-      (x.oppCr == null
-        ? x.gap
-          ? '<span class="note">' + octaText(x.noValue) + "</span>"
-          : "—"
-        : x.oppCr > 0
-          ? fmtOppCr(x.oppCr)
-          : "—") +
-      "</td></tr>";
-    if (open && canOpen) {
-      html +=
-        '<tr class="ad-docrow"><td colspan="5"><div class="oc-docs" style="margin:2px 0">' +
-        '<div class="oc-docs-hd">Doctors driving non-compliance — highest missed captures &amp; their non-compliance %</div>' +
-        docs
-          .map(
-            (d) =>
-              '<div class="oc-doc"><span class="oc-doc-name">' +
-              d.name +
-              '</span><span class="oc-doc-bar"><i style="width:' +
-              d.ratio +
-              '%"></i></span><span class="oc-doc-val">' +
-              d.ratio +
-              "%<small> · " +
-              fmtIN(d.missed) +
-              " missed</small></span></div>",
-          )
-          .join("") +
-        "</div></td></tr>";
-    }
-  });
-  html += "</tbody></table>";
-  B.innerHTML = html;
-}
-function openAllDeptsOpp() {
-  ALLDEPT_OPEN = {};
-  const rows = allDeptsOpp();
-  const T = document.getElementById("m-title"),
-    S = document.getElementById("m-sub");
-  T.textContent = "Compliance opportunity — all departments";
-  S.textContent =
-    rows.length +
-    " departments · click a department to see the doctors driving its non-compliance";
-  renderAllDeptsModal();
-  document.getElementById("modal-veil").classList.add("on");
-}
-function oppTip(x) {
-  const pctText = (f) =>
-    f == null ? "not available" : octaFixed(f * 100, 1) + "%";
-  if (x.opp == null)
-    return [
-      x.name +
-        ": " +
-        x.noValue +
-        "  ·  compliance " +
-        x.pct +
-        "% (−" +
-        x.gap +
-        " vs " +
-        oppBenchmark() +
-        "%)",
-      "Closing the gap on 90-day OPD (" +
-        fmtIN(x.opd3mo) +
-        ") → +" +
-        Math.round(x.capturesAdded) +
-        " captured",
-      "Advised rate " +
-        pctText(x.adv) +
-        " · conversion " +
-        pctText(x.conv) +
-        " · ARPD " +
-        (x.arpd == null
-          ? "not loaded"
-          : "₹" + octaFixed(x.arpd / 100000, 2) + "L"),
-    ];
-  return [
-    "Potential: ₹" +
-      x.oppL +
-      " L  ·  compliance " +
-      x.pct +
-      "% (−" +
-      octaPpText(x.gap) +
-      " vs " +
-      oppBenchmark() +
-      "%)",
-    "Closing the " +
-      octaPpText(x.gap) +
-      " gap to " +
-      oppBenchmark() +
-      "% on 90-day OPD (" +
-      fmtIN(x.opd3mo) +
-      ")",
-    "→ +" +
-      Math.round(x.capturesAdded) +
-      " captured → " +
-      Math.round(x.advisedAdded) +
-      " advised (" +
-      octaFixed(x.adv * 100, 1) +
-      "%)",
-    "→ " +
-      octaFixed(x.admits, 1) +
-      " admissions (" +
-      octaFixed(x.conv * 100, 0) +
-      "%) × ₹" +
-      octaFixed(x.arpd / 100000, 2) +
-      "L avg = ₹" +
-      x.oppL +
-      "L",
-  ];
-}
 function fmtOppCr(v) {
   return v >= 1
     ? "₹" + octaFixed(v, v >= 10 ? 0 : 1) + " Cr"
     : "₹" + octaFixed(v * 100, 0) + " L";
-}
-function renderCapGapBody() {
-  const cap = document.getElementById("capgap-cap");
-  const host = document.getElementById("capgap-host");
-  const chartWrap = document.getElementById("capgap-chartwrap");
-  const rows = oppRows();
-  if (!rows.length) {
-    if (host)
-      host.innerHTML =
-        oppBenchmark() != null &&
-        DB.compliance.depts.length &&
-        Object.keys(DEPT_ECON || {}).length
-          ? '<div class="cg-empty">No admitting specialty is significantly below the ' +
-            oppBenchmark() +
-            "% target.</div>"
-          : '<div class="cg-empty">Not available: the department figures behind this have not been supplied yet.</div>';
-    if (cap) cap.innerHTML = "";
-    return;
-  }
-  const totOppCr = +octaFixed(
-    rows.reduce((a, x) => a + (x.oppCr ?? 0), 0),
-    2,
-  );
-  const unpriced = rows.filter((x) => x.opp == null).length;
-
-  if (CAPGAP_VIEW === "bars") {
-    if (chartWrap) chartWrap.style.display = "none";
-    if (host) {
-      host.style.display = "";
-    }
-    const maxBench = oppBenchmark(); // bar spans 0..benchmark; blue=current, orange=gap
-    host.innerHTML =
-      '<div class="oc-legend"><span class="oc-lg"><i class="oc-sw blue"></i>Current compliance</span><span class="oc-lg"><i class="oc-sw orange"></i>Gap to ' +
-      oppBenchmark() +
-      "% benchmark</span></div>" +
-      '<div class="oc-tbl">' +
-      rows
-        .map((x) => {
-          const bluePct = (x.pct / maxBench) * 100,
-            orangePct = (x.gap / maxBench) * 100;
-          const open = !!CAPGAP_OPEN[x.name];
-          const nm = octaArg(x.name);
-          let row =
-            '<div class="oc-row' +
-            (open ? " open" : "") +
-            '">' +
-            '<div class="oc-top oc-toggle" onclick="toggleOppDept(\'' +
-            nm +
-            '\')" title="' +
-            octaText(oppTip(x).join(" ")) +
-            '"><span class="oc-name"><span class="oc-caret">' +
-            (open ? "▾" : "▸") +
-            "</span>" +
-            x.name +
-            '</span><span class="oc-opp">' +
-            (x.oppCr == null
-              ? '<small class="note">' + octaText(x.noValue) + "</small>"
-              : fmtOppCr(x.oppCr)) +
-            "</span></div>" +
-            '<div class="oc-bottom"><span class="oc-bar"><span class="oc-blue" style="width:' +
-            octaFixed(bluePct, 1) +
-            '%">' +
-            x.pct +
-            '%</span><span class="oc-orange" style="width:' +
-            octaFixed(orangePct, 1) +
-            '%"></span></span>' +
-            '<span class="oc-meta">gap ' +
-            x.gap +
-            "% · " +
-            fmtIN(x.rxPerDay) +
-            " Rx/day</span></div>";
-          if (open) {
-            const docs = deptNonComplianceDoctors(x.name);
-            row += '<div class="oc-docs">';
-            if (docs.length) {
-              row +=
-                '<div class="oc-docs-hd">Doctors driving non-compliance — highest missed captures &amp; their non-compliance %</div>' +
-                docs
-                  .map(
-                    (d) =>
-                      '<div class="oc-doc"><span class="oc-doc-name">' +
-                      d.name +
-                      '</span><span class="oc-doc-bar"><i style="width:' +
-                      d.ratio +
-                      '%"></i></span><span class="oc-doc-val">' +
-                      d.ratio +
-                      "%<small> · " +
-                      fmtIN(d.missed) +
-                      " missed</small></span></div>",
-                  )
-                  .join("");
-            } else {
-              row +=
-                '<div class="oc-docs-empty">Doctor-level capture not yet available for this specialty.</div>';
-            }
-            row += "</div>";
-          }
-          row += "</div>";
-          return row;
-        })
-        .join("") +
-      "</div>";
-    if (cap)
-      cap.innerHTML =
-        "Bar shows current capture (blue) vs the gap to " +
-        oppBenchmark() +
-        "% (orange). <b>₹</b> = revenue that closing the gap unlocks; <b>Rx/day</b> = extra prescriptions captured. Click a department to see the doctors driving its non-compliance. Total \u2248 <b>" +
-        fmtOppCr(totOppCr) +
-        "</b>" +
-        (unpriced
-          ? " for the priced departments; " +
-            unpriced +
-            " shown without a value (no ARPD or no rate)"
-          : "") +
-        ".";
-    return;
-  }
-
-  // matrix (alternate view) — Chart.js bubble
-  if (host) host.style.display = "none";
-  if (chartWrap) chartWrap.style.display = "";
-  if (!document.getElementById("capgap-chart")) return;
-  // A bubble needs a value: unpriced departments stay in the bars view and the all-departments list.
-  const pts = rows
-    .filter((x) => x.oppCr != null)
-    .map((x) => ({
-      x: x.pct,
-      y: x.oppCr,
-      r: 7 + Math.sqrt(x.opd3mo) / 7,
-      _c: sevColor(x.pct),
-      _row: x,
-    }));
-  if (!pts.length) {
-    if (chartWrap) chartWrap.style.display = "none";
-    if (host) {
-      host.style.display = "";
-      host.innerHTML =
-        '<div class="cg-empty">Not available: no department below the target has an ARPD to price it. Switch to the bars view for the counts.</div>';
-    }
-    if (cap) cap.innerHTML = "";
-    return;
-  }
-  const maxY = Math.max.apply(
-    null,
-    pts.map((p) => p.y),
-  );
-  const minX = Math.max(
-    0,
-    Math.floor(
-      (Math.min.apply(
-        null,
-        pts.map((p) => p.x),
-      ) -
-        6) /
-        5,
-    ) * 5,
-  );
-  const bmk = {
-    type: "line",
-    label: "benchmark",
-    data: [
-      { x: oppBenchmark(), y: 0 },
-      { x: oppBenchmark(), y: maxY * 1.15 },
-    ],
-    borderColor: "#08a742",
-    borderDash: [5, 4],
-    borderWidth: 1.4,
-    pointRadius: 0,
-    fill: false,
-  };
-  makeChart("capgap-chart", {
-    type: "bubble",
-    data: {
-      datasets: [
-        {
-          data: pts,
-          backgroundColor: pts.map((p) => p._c + "99"),
-          borderColor: pts.map((p) => p._c),
-          borderWidth: 1.5,
-        },
-        bmk,
-      ],
-    },
-    options: {
-      onClick: () => openMissedDrill(),
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: {
-            title: (c) => (c[0].raw._row ? c[0].raw._row.name : ""),
-            label: (c) => (c.raw._row ? oppTip(c.raw._row) : ""),
-          },
-        },
-      },
-      scales: {
-        x: {
-          title: {
-            display: true,
-            text: "Compliance % (further left = bigger gap)",
-            color: "#647491",
-            font: { size: 9 },
-          },
-          min: minX,
-          max: Math.min(100, oppBenchmark() + 3),
-          ticks: { font: { size: 9 }, callback: (v) => v + "%" },
-        },
-        y: {
-          title: {
-            display: true,
-            text: "Opportunity ₹Cr →",
-            color: "#647491",
-            font: { size: 9 },
-          },
-          min: 0,
-          max: maxY * 1.15,
-          ticks: { font: { size: 9 }, callback: (v) => "₹" + v + "Cr" },
-        },
-      },
-      maintainAspectRatio: false,
-    },
-  });
-  if (cap)
-    cap.innerHTML =
-      '<div class="cg-lg">' +
-      pts
-        .map(
-          (p) =>
-            '<span><i style="background:' +
-            p._c +
-            '"></i>' +
-            p._row.name +
-            "</span>",
-        )
-        .join("") +
-      "</div>" +
-      "Bubble size = 90-day OPD volume · dashed line = " +
-      oppBenchmark() +
-      "% benchmark. Top-left (low compliance, high opportunity) = fix first · hover for the calculation.";
-}
-
-/* ---- Card 2: doctors with the poorest advised ratio vs BIC & org average ---- */
-function adviseGapData() {
-  const list =
-    (typeof ADV_DOCTOR_DIRECTORY !== "undefined" &&
-      ADV_DOCTOR_DIRECTORY.unit) ||
-    [];
-  const rows = list.map((d) => ({
-    name: (d.name || "").split(" · ")[0],
-    dept: d.dept,
-    pct: d.cap ? +octaFixed((d.adv / d.cap) * 100, 1) : 0,
-  }));
-  const totAdv = list.reduce((a, d) => a + d.adv, 0),
-    totCap = list.reduce((a, d) => a + d.cap, 0);
-  const orgAvg = totCap ? +octaFixed((totAdv / totCap) * 100, 1) : null;
-  const best = rows.slice().sort((a, b) => b.pct - a.pct)[0];
-  const worst = rows
-    .slice()
-    .sort((a, b) => a.pct - b.pct)
-    .slice(0, 5);
-  return { worst, orgAvg, best };
-}
-
-function sendLeadsItem(kind, label) {
-  const count = DB.pipeline.caseMix?.[kind]?.leads;
-  return (
-    '<div class="pl-item"><div class="pl-left"><div class="pl-tag">' +
-    label +
-    '</div><div class="pl-big">' +
-    fmtIN(count) +
-    '</div><div class="pl-sub">as on today</div></div><button class="pl-btn" onclick="sendLeads(\'' +
-    kind +
-    "')\">Send to Ops Head →</button></div>"
-  );
-}
-function buildInsightCharts() {
-  const el = document.getElementById("insight-grid");
-  if (!el) return;
-  // 1. Capture — bottom 5 by billed contribution still below target (interactive dept/doctor toggle)
-  const compCard =
-    '<div class="ins-card"><div class="ins-hd"><div class="ins-title">Compliance opportunity <span class="info" tabindex="0" data-tip="' +
-    OPP_FORMULA_TIP +
-    '">i</span></div>' +
-    '<div class="ins-hd-right col"><div class="ins-hd-tags"><span class="ins-tag">Benchmark comparison</span>' +
-    ownerTag("capture") +
-    "</div>" +
-    '<button class="oc-allbtn sm" onclick="openAllDeptsOpp()">View All Departments</button></div></div>' +
-    '<div class="ins-sub">Department opportunity · selected reporting window</div>' +
-    '<div class="oc-host" id="capgap-host"></div>' +
-    '<div class="cg-cap" id="capgap-cap"></div>' +
-    '<div class="ins-action"><button class="take-action" onclick="openMissedDrill()">⚑ Take action — view &amp; email missed captures to Ops Head</button></div>' +
-    "</div>";
-  // 2. Advisory — 5 poorest doctor advised ratios vs BIC and org average
-  const ag = adviseGapData();
-  const advCard =
-    '<div class="ins-card"><div class="ins-hd"><div class="ins-title">Poorest advised ratio — doctor level</div>' +
-    '<div class="ins-hd-right"><span class="ins-tag">Benchmark comparison</span>' +
-    ownerTag("advisory") +
-    "</div></div>" +
-    '<div class="ins-sub">Lowest advised ratios · selected reporting window</div>' +
-    '<div class="ins-body" style="grid-template-columns:1fr 148px;align-items:stretch">' +
-    '<div class="ins-chart" style="height:186px"><canvas id="ins-advgap"></canvas></div>' +
-    '<div class="bic-panel">' +
-    '<div class="bic-lbl">BIC · No. 1</div>' +
-    '<div class="bic-val">' +
-    (ag.best ? ag.best.pct + "%" : "Not available") +
-    "</div>" +
-    '<div class="bic-name">' +
-    (ag.best ? ag.best.name : "—") +
-    "</div>" +
-    '<div class="bic-dept">' +
-    (ag.best ? ag.best.dept : "") +
-    "</div>" +
-    '<div class="bic-div"></div>' +
-    '<div class="bic-lbl">Organisation average</div>' +
-    '<div class="bic-avg">' +
-    octaPctText(ag.orgAvg) +
-    "</div>" +
-    "</div></div>" +
-    '<div class="ins-action"><button class="take-action" onclick="goAdvisedDeptTable()">↳ Details — dept &amp; doctor advices</button></div>' +
-    "</div>";
-  // 3. Pipeline — split into surgical & medical lead cards, each with its own send action
-  const pipeCard =
-    '<div class="ins-card"><div class="ins-hd"><div class="ins-title">Pipeline Health</div>' +
-    '<div class="ins-hd-right"><span class="ins-tag">As on today</span>' +
-    ownerTag("pipeline") +
-    "</div></div>" +
-    '<div class="ins-sub">Pipeline as on ' +
-    octaDay(P.meta.today) +
-    " · " +
-    fmtIN(DB.pipeline.vol) +
-    " leads</div>" +
-    '<div class="pl-list">' +
-    sendLeadsItem("surgical", "Surgical leads") +
-    sendLeadsItem("medical", "Medical leads") +
-    '<div class="pl-item never"><div class="pl-left"><div class="pl-tag">Never called</div><div class="pl-big">' +
-    fmtIN(DB.pipeline.caseMix?.neverCalled?.leads) +
-    '</div><div class="pl-sub">no first-touch yet · highest urgency</div></div><button class="pl-btn ghost" onclick="openNeverCalledDrill()">View &amp; Send list to Ops Head →</button></div>' +
-    "</div></div>";
-  el.innerHTML = compCard + advCard + pipeCard;
-  el.classList.add("insight-stack");
-  renderCapGapBody();
-  const labels = ag.worst.map((w) => w.name).concat(["Unit average", "BIC"]);
-  const data = ag.worst
-    .map((w) => w.pct)
-    .concat([ag.orgAvg, ag.best ? ag.best.pct : null]);
-  const cols = ag.worst.map(() => "#0566ff").concat(["#354869", "#354869"]);
-  makeChart("ins-advgap", {
-    type: "bar",
-    data: {
-      labels: labels,
-      datasets: [
-        {
-          data: data,
-          backgroundColor: cols,
-          borderRadius: 4,
-          barPercentage: 0.8,
-        },
-      ],
-    },
-    options: {
-      indexAxis: "y",
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: { label: (c) => octaPctText(c.raw) + " advised" },
-        },
-      },
-      scales: {
-        x: { ticks: { font: { size: 9 }, callback: (v) => v + "%" } },
-        y: { grid: { display: false }, ticks: { font: { size: 9.5 } } },
-      },
-      maintainAspectRatio: false,
-    },
-  });
 }
 
 /* Approved thresholds for a unit. A pooled view needs the same approved value in
@@ -1997,13 +1142,7 @@ function unitRuleResult(unitName) {
     approvedRuleConfig(unitName),
   );
 }
-/* Where a family's numbers live, and the department a drill opens: the one furthest off on the page's own figures. */
-const FAMILY_MATRIX = {
-  compliance: "compliance",
-  advisory: "advised",
-  conversion: "opip",
-  opipBand: "opip",
-};
+
 function worstDepartment(view) {
   const biggest = (rows, gap) =>
     rows
@@ -2098,218 +1237,6 @@ function pageInsightBlock(title, families) {
       .join("") +
     "</div></div>"
   );
-}
-function ruleActionLinks(rule) {
-  return (rule.actions || [])
-    .map((a) => {
-      const handler =
-        a.kind === "view"
-          ? "octaOpenDepartment(&#39;" +
-            octaArg(a.target) +
-            "&#39;,&#39;" +
-            octaArg(rule.dept || worstDepartment(a.target) || "") +
-            "&#39;)"
-          : octaAction("openModal('" + a.target + "')");
-      return handler
-        ? '<span class="q-link" onclick="event.stopPropagation();' +
-            handler +
-            '">' +
-            octaText(a.label) +
-            "</span>"
-        : "";
-    })
-    .concat(staleWorkNowLink(rule))
-    .filter(Boolean)
-    .join(" &nbsp; ");
-}
-/* Spec v2 Pipeline "Work now ×2" (v21): the stale-pockets item carries its own send to SLMs,
-   beside the "Stale & valuable" header button, for users who may email. */
-function staleWorkNowLink(rule) {
-  const p = window.OCTA_PROFILE;
-  if (p?.exportAndEmail === false || p?.role === "doctor") return "";
-  if (!(rule.actions || []).some((a) => a.target === "stalehot")) return "";
-  return '<span class="q-link" onclick="event.stopPropagation();octaWorkNow()">⚡ Send pockets to SLMs</span>';
-}
-const RULE_ROW_SEV = { RED: "bad", AMBER: "warn", GOOD: "good", OK: "good" };
-function ruleInsightRows(res) {
-  const queued = new Set(res.priorities);
-  return res.fired
-    .filter((r) => !queued.has(r))
-    .map(
-      (r) =>
-        '<div class="cmd-ins-row ' +
-        (RULE_ROW_SEV[r.severity] || "neutral") +
-        '"' +
-        ruleRowAttrs(r) +
-        '><div class="cmd-ins-k">' +
-        octaText(r.severity === "DQ" ? "Data" : r.family) +
-        '</div><div class="cmd-ins-t">' +
-        octaText(r.headline) +
-        (r.detail ? "<small>" + octaText(r.detail) + "</small>" : "") +
-        '</div><div class="cmd-ins-go">' +
-        ruleActionLinks(r) +
-        "</div></div>",
-    )
-    .join("");
-}
-function ruleBandLabel(state) {
-  if (!state || ["NEUTRAL", "UNAVAILABLE"].includes(state.band))
-    return state?.data === "MISSING" && !state.missing?.length
-      ? "Not available"
-      : "No target set";
-  if (state.band === "MISSING") return "Not available";
-  return RULE_BAND_WORDS[state.band] || "Not available";
-}
-const RULE_BAND_WORDS = {
-  CRITICAL: "Well off target",
-  BELOW_BAND: "Below the band",
-  WARN: "Off target",
-  LOW_END: "Low end of the band",
-  OK: "On target",
-  WITHIN: "Within the band",
-  DIFFUSE: "Spread evenly",
-  EXCELLENT: "Ahead of target",
-  GOOD: "On target",
-  CLEAN: "Clean",
-  EVEN: "Even",
-  ABOVE_BAND: "Above the band",
-  COMBO: "Combined",
-};
-const RULE_TREND_WORDS = {
-  UP: "Rising",
-  DOWN: "Falling",
-  FLAT: "Steady",
-  IMPROVING: "Improving",
-  WORSENING: "Worsening",
-};
-const RULE_NEED_WORDS = {
-  ADVISED_NORM: "IP advised norm",
-  CONVM: "Advised to IP bands",
-  ATTRIB: "Attribution bands",
-  OPIP_BAND: "OP to IP band",
-  STALE: "Stale lead bands",
-  EST: "Estimate coverage bands",
-  TAG: "Lead tagging bands",
-  NA: "Never called bands",
-  LEAK: "Leakage limit",
-  MISSED: "Missed capture limit",
-  COACH: "SLM coaching bands",
-  LOSTC: "Lost reason concentration bands",
-  ORG: "Organic conversion bands",
-  SVC_TARGET: "Service target",
-};
-const RULE_NEED_LEVELS = {
-  LOW: "low",
-  HIGH: "high",
-  RED: "red",
-  WARN: "amber",
-  OK: "green",
-  EXCELLENT: "best",
-  EVEN: "even",
-  L: "",
-  N: "",
-};
-/* The Needs column names a setting in words, never its stored key. */
-function rulesNeedLabel(key) {
-  if (SETTINGS_TARGET_LABELS[key]) return SETTINGS_TARGET_LABELS[key];
-  const stem = Object.keys(RULE_NEED_WORDS)
-    .sort((a, b) => b.length - a.length)
-    .find((k) => key.startsWith(k + "_"));
-  if (!stem) return key.replace(/_/g, " ").toLowerCase();
-  const rest = key.slice(stem.length + 1);
-  const words = RULE_NEED_LEVELS[rest] ?? rest.replace(/_/g, " ");
-  return RULE_NEED_WORDS[stem] + (words ? " (" + words + ")" : "");
-}
-function ruleDiagnostics(res) {
-  if (typeof OCTARules === "undefined") return "";
-  return (
-    '<div class="tbl-wrap"><table><thead><tr><th style="text-align:left">Check</th><th>State</th><th>Trend</th><th style="text-align:left">Needs</th></tr></thead><tbody>' +
-    (OCTARules.FAMILIES || [])
-      .map((f) => {
-        const state = res?.states?.[f.id];
-        return (
-          '<tr><td style="text-align:left">' +
-          octaText(f.label) +
-          "</td><td>" +
-          octaText(ruleBandLabel(state)) +
-          "</td><td>" +
-          octaText(
-            !state?.trend || state.trend === "NO_HISTORY"
-              ? "—"
-              : RULE_TREND_WORDS[state.trend] || "—",
-          ) +
-          '</td><td style="text-align:left">' +
-          octaText(
-            (state?.missing || []).map(rulesNeedLabel).join(", ") || "—",
-          ) +
-          "</td></tr>"
-        );
-      })
-      .join("") +
-    "</tbody></table></div>"
-  );
-}
-function buildDiagnostics() {
-  const el = document.getElementById("cmd-diag");
-  if (!el) return;
-  el.innerHTML =
-    ruleDiagnostics(
-      P.config.targetApproved === true ? unitRuleResult(ACTIVE_UNIT) : null,
-    ) + (Object.keys(DIAG_DATA || {}).length ? diagPanel("opip") : "");
-}
-function buildPriorities() {
-  const el = document.getElementById("pri-queue");
-  if (!el) return;
-  const insights = document.getElementById("cmd-insights");
-  // Without approval the engine is never invoked: nothing to evaluate against.
-  if (P.config.targetApproved !== true) {
-    el.textContent =
-      "No priorities yet: targets have not been saved in Settings.";
-    if (insights)
-      insights.innerHTML =
-        '<div class="note">No insights yet: targets have not been saved in Settings.</div>';
-    return;
-  }
-  if (typeof OCTARules === "undefined") {
-    el.innerHTML =
-      '<div class="q-d">Not available right now. Reload the page to try again.</div>';
-    return;
-  }
-  const res = unitRuleResult(ACTIVE_UNIT);
-  let out = res.priorities.length
-    ? ""
-    : '<div class="q-d">Nothing is breaching an approved target.</div>';
-  res.priorities.forEach((p, i) => {
-    const sev = p.severity === "RED" ? "sev-red" : "sev-amber";
-    out +=
-      '<div class="q-item ' +
-      sev +
-      '"' +
-      ruleRowAttrs(p) +
-      '><div class="q-num">' +
-      (i + 1) +
-      '</div><div class="q-body"><div class="q-t">' +
-      octaText(p.headline) +
-      '</div><div class="q-d">' +
-      octaText(p.detail) +
-      "</div>" +
-      ruleActionLinks(p) +
-      "</div></div>";
-  });
-  out +=
-    '<div style="margin-top:12px;padding-top:10px;border-top:1px dotted var(--hairline);font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:var(--slate2)">OCTA Rule Engine v' +
-    octaText(OCTARules.version) +
-    " · " +
-    res.fired.length +
-    (res.fired.length === 1 ? " rule fired</div>" : " rules fired</div>");
-  el.innerHTML = out;
-  if (insights) {
-    const rows =
-      ruleInsightRows(res) +
-      (Object.keys(DIAG_DATA || {}).length ? cmdInsightRows() : "");
-    insights.innerHTML =
-      rows || '<div class="note">No further insight on the current data.</div>';
-  }
 }
 
 /* ---------------- COMPLIANCE ---------------- */
@@ -2496,29 +1423,29 @@ function renderCompliance() {
   <div class="pit-panel">
   <div class="grid g-kpi" style="margin-top:16px">
     <div class="ucard"><div class="u-lbl">OPD Billed <span class="info" tabindex="0" data-tip="OPD consults billed in HIS during the window.">i</span></div><div class="u-val">${fmtIN(r.billed)}</div><div class="u-sub">HIS · ${octaText(octaWindowText(P.meta.window.label))}</div></div>
-    <div class="ucard teal"><div class="u-lbl">OPD Captured <span class="info" tabindex="0" data-tip="Prescriptions digitised through OCTA.">i</span></div><div class="u-val">${fmtIN(r.captured)}</div><div class="u-sub">via OCTA Vision AI</div></div>
+    <div class="ucard teal"><div class="u-lbl">OPD Captured <span class="info" tabindex="0" data-tip="Prescriptions captured via Vision AI plus EMR.">i</span></div><div class="u-val">${fmtIN(r.captured)}</div><div class="u-sub">via Vision AI and EMR</div></div>
     <div class="ucard amber"><div class="u-lbl">Compliance Rate <span class="info" tabindex="0" data-tip="Compliance % = OPD Captured ÷ OPD Billed × 100: billed OPD consults whose prescription was captured, over all billed OPD consults in the window.">i</span></div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")}</div><div class="u-sub">${complianceVsLast(r)}</div></div>
-    <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">EMR vs OCTA Captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: OCTA Vision AI vs direct EMR entry.">i</span></div>
-      ${octaPct == null || emrPct == null ? '<div class="u-val">Not available</div>' : `<div class="split-kpi" aria-hidden="true"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%"></div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%"></div></div><div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i>OCTA · ${fmtIN(r.emrOctaSplit.octa)}</span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></div><div class="u-val split-val" data-source="OCTA">${fmtIN(octaPct, "<small>% OCTA</small>")}</div><div class="u-sub" data-source="EMR">EMR ${octaPctText(emrPct)}</div>`}
+    <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">EMR vs Vision AI captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: Vision AI vs direct EMR entry.">i</span></div>
+      ${octaPct == null || emrPct == null ? '<div class="u-val">Not available</div>' : `<div class="split-kpi" aria-hidden="true"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%"></div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%"></div></div><div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i>Vision AI · ${fmtIN(r.emrOctaSplit.octa)}</span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></div><div class="u-val split-val" data-source="OCTA">${fmtIN(octaPct, "<small>% Vision AI</small>")}</div><div class="u-sub" data-source="EMR">EMR ${octaPctText(emrPct)}</div>`}
       <div class="note" id="split-note" role="status"></div></div>
-    <div class="ucard red" style="cursor:pointer" onclick="openModal('capnotbilled')"><div class="u-lbl">Capture, not billed <span class="info" tabindex="0" data-tip="Patients captured on OCTA but never billed in HIS — recoverable revenue.">i</span></div><div class="u-val" id="recon-capnotbilled">…</div><div class="u-val2" id="recon-leakage">…</div></div>
-    <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured <span class="info" tabindex="0" data-tip="Billed, not captured = OPD consults billed in HIS with no prescription captured on OCTA in the window: missed digitisation.">i</span></div><div class="u-val" id="recon-billednotcap">…</div><div class="u-sub">missed digitisation →</div></div>
+    <div class="ucard red" style="cursor:pointer" onclick="openModal('capnotbilled')"><div class="u-lbl">Capture, not billed <span class="info" tabindex="0" data-tip="Patients captured on CarePro but never billed in HIS — recoverable revenue.">i</span></div><div class="u-val" id="recon-capnotbilled">…</div><div class="u-val2" id="recon-leakage">…</div></div>
+    <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured <span class="info" tabindex="0" data-tip="Billed, not captured = OPD consults billed in HIS with no prescription captured on CarePro in the window: missed digitisation.">i</span></div><div class="u-val" id="recon-billednotcap">…</div><div class="u-sub">missed digitisation →</div></div>
   </div>
   </div>
 
   <div class="ct-span trend-panel" id="ct-span" style="display:none"></div>
   <div class="comp-trend-grid trend-panel" style="display:none">
     <div class="ucard"><div class="u-lbl">OPD Billed</div><div class="tcard-box"><canvas id="ct-billed"></canvas></div><div class="u-sub">${octaText(octaWindowText(P.meta.window.label))}</div></div>
-    <div class="ucard teal"><div class="u-lbl">OPD Captured</div><div class="tcard-box"><canvas id="ct-captured"></canvas></div><div class="u-sub">via OCTA Vision AI</div></div>
+    <div class="ucard teal"><div class="u-lbl">OPD Captured</div><div class="tcard-box"><canvas id="ct-captured"></canvas></div><div class="u-sub">via Vision AI and EMR</div></div>
     <div class="ucard amber"><div class="u-lbl">Compliance Rate %</div><div class="tcard-box"><canvas id="ct-rate"></canvas></div><div class="u-sub">captured ÷ billed</div></div>
-    <div class="ucard teal"><div class="u-lbl">OCTA Share of Captured %</div><div class="tcard-box"><canvas id="ct-octa"></canvas></div><div class="u-sub">OCTA vs EMR source</div></div>
+    <div class="ucard teal"><div class="u-lbl">Vision AI share of captured %</div><div class="tcard-box"><canvas id="ct-octa"></canvas></div><div class="u-sub">Vision AI vs EMR source</div></div>
     <div class="ucard red"><div class="u-lbl">Capture, not billed</div><div class="tcard-box"><canvas id="ct-cnb"></canvas></div><div class="u-sub">recoverable leakage</div></div>
     <div class="ucard"><div class="u-lbl">Billed, not captured</div><div class="tcard-box"><canvas id="ct-bnc"></canvas></div><div class="u-sub">missed digitisation</div></div>
   </div>
 
   <div class="sec-title"><h2>Detailed Compliance Report</h2><div class="rule"></div><span class="note">▸ click a department to drill to doctors</span></div>
   <div class="tbl-actionbar"><button class="mx-action lg" onclick="openComplianceAction('dept')">✉ Action — alert a department's SLM</button></div>
-  <div class="kpi-matrix-wrap"><table class="matrix-tbl comp-tbl" id="tbl-comp-dept"><thead><tr><th style="text-align:left">Department</th><th>Billed</th><th>Captured</th><th>Compliance %</th><th>OCTA / EMR split</th><th>Share of OPD</th></tr></thead><tbody></tbody></table></div>
+  <div class="kpi-matrix-wrap"><table class="matrix-tbl comp-tbl" id="tbl-comp-dept"><thead><tr><th style="text-align:left">Department</th><th>Billed</th><th>Captured</th><th>Compliance %</th><th>Vision AI / EMR split</th><th>Share of OPD</th></tr></thead><tbody></tbody></table></div>
 
   <div class="sec-title"><h2>Coordinator Compliance Report</h2><div class="rule"></div></div>
   <div class="tbl-actionbar"><button class="mx-action lg" onclick="openComplianceAction('coord')">✉ Action — alert a coordinator's SLM</button></div>
@@ -2709,7 +1636,11 @@ function toggleCompDept(dept) {
 /* OCTA/EMR split-only cell (no bar) */
 function splitOnlyCell(captured, name, emr) {
   return Number.isFinite(emr) && Number.isFinite(captured)
-    ? "<span>EMR " + fmtIN(emr) + " · OCTA " + fmtIN(captured - emr) + "</span>"
+    ? "<span>EMR " +
+        fmtIN(emr) +
+        " · Vision AI " +
+        fmtIN(captured - emr) +
+        "</span>"
     : '<span class="note">Not available</span>';
 }
 /* compliance % as coloured text (no bar) */
@@ -4398,119 +3329,6 @@ function convValueTotal(v) {
 }
 /* Owner decision 2026-11-19: no separate card for leads open 90 days or more. Kept as a function so
    every page that placed it renders nothing in its place. */
-function olderOpenCard() {
-  return "";
-}
-/* Spec v2 D-33 Admission Volume: the scope's HIS admissions (the Actual Admissions figure), beside the
-   KPI cards, compared with the previous period or the approved monthly target through a toggle. */
-let ADM_VOL_COMPARE = "previous";
-const ADM_VOL_CARDS = {};
-// slot: the view the card sits on, so a re-render replaces its entry rather than adding one.
-function admissionVolumeCard(scorecard, slot) {
-  const a = scorecard?.admissionVolume;
-  if (!a) return "";
-  const id = "admvol-" + slot;
-  ADM_VOL_CARDS[id] = a;
-  return admissionVolumeHtml(id, a);
-}
-function admissionVolumeHtml(id, a) {
-  const vsTarget = ADM_VOL_COMPARE === "target";
-  const curr = Number.isFinite(a.currentValue) ? a.currentValue : null;
-  const delta = (base, against, title) => {
-    const d = curr - base;
-    const cls = d === 0 ? "" : d > 0 ? "up-good" : "down-bad";
-    const arrow = d === 0 ? "→" : d > 0 ? "▲" : "▼";
-    return (
-      '<span class="k-delta ' +
-      cls +
-      '"' +
-      (title ? ' title="' + octaText(title) + '"' : "") +
-      ">" +
-      arrow +
-      " " +
-      fmtIN(Math.abs(d)) +
-      (base ? " (" + octaFixed((Math.abs(d) / base) * 100, 2) + "%)" : "") +
-      " " +
-      octaText(against) +
-      "</span>"
-    );
-  };
-  const plain = (text) => '<span class="k-delta">' + octaText(text) + "</span>";
-  const target = a.target;
-  const compare =
-    curr == null
-      ? ""
-      : vsTarget
-        ? target && Number.isFinite(target.window)
-          ? delta(target.window, "vs target for these dates")
-          : plain(a.targetReason || "Target not set")
-        : Number.isFinite(a.previousValue)
-          ? delta(
-              a.previousValue,
-              "vs " + octaCompareWord(),
-              a.comparisonLabel ? "Compared with " + a.comparisonLabel : "",
-            )
-          : plain("Previous period: Not available");
-  const t = kpiTrend(a.series || []);
-  const toggle = (mode, text) =>
-    '<button type="button" class="' +
-    (ADM_VOL_COMPARE === mode ? "on" : "") +
-    '" aria-pressed="' +
-    (ADM_VOL_COMPARE === mode) +
-    '" onclick="event.stopPropagation();setAdmVolCompare(\'' +
-    mode +
-    "')\">" +
-    text +
-    "</button>";
-  return (
-    '<div class="kcard neutral" id="' +
-    id +
-    '" style="cursor:pointer" onclick="' +
-    octaAction(a.nav || "goAdmissionService()") +
-    '"><div class="k-top"><div class="k-lbl">' +
-    octaText(a.label || "Admission Volume") +
-    ' <span class="info" tabindex="0" data-tip="HIS admissions in the selected dates, dialysis excluded (the Actual Admissions figure). Compared with the previous period or the approved monthly target, pro-rated to these dates.">i</span></div>' +
-    '<div class="seg" role="group" aria-label="Compare Admission Volume with">' +
-    toggle("previous", "vs last period") +
-    toggle("target", "vs target") +
-    "</div></div>" +
-    '<div class="k-val">' +
-    (curr == null ? "Not available" : fmtIN(curr)) +
-    "</div>" +
-    (curr == null && a.reason ? octaCaveat(a.reason) : "") +
-    compare +
-    sparkline(t.points, {
-      color: "var(--navy3)",
-      labels: t.labels,
-      suffix: "",
-    }) +
-    (t.points.some((v) => v != null)
-      ? '<div class="k-months">' +
-        t.labels.map((l) => "<span>" + l + "</span>").join("") +
-        "</div>"
-      : "") +
-    '<div class="k-foot">' +
-    (vsTarget && target && Number.isFinite(target.monthly)
-      ? '<div class="k-line"><span class="k-k">Target</span><span class="k-v">' +
-        fmtIN(target.monthly) +
-        " / month</span></div>" +
-        '<div class="k-line"><span class="k-k">For these dates</span><span class="k-v">' +
-        fmtIN(target.window) +
-        "</span></div>"
-      : "") +
-    "</div></div>"
-  );
-}
-function setAdmVolCompare(mode) {
-  ADM_VOL_COMPARE = mode === "target" ? "target" : "previous";
-  Object.entries(ADM_VOL_CARDS).forEach(([id, a]) => {
-    const el = document.getElementById(id);
-    if (el) el.outerHTML = admissionVolumeHtml(id, a);
-  });
-}
-window.setAdmVolCompare = setAdmVolCompare;
-/* ---------------- PIPELINE ---------------- */
-/* Owner-approved age bands of the 0–89 day pipeline (90+ is Lost). */
 const CUBE_AGE_BANDS = {
   "0–7 days": ["0-7"],
   "8–14 days": ["8-13", "14"],
@@ -4630,7 +3448,6 @@ function renderPipeline() {
   document.getElementById("view-pipeline").innerHTML = `
   <div style="margin-top:12px"><span class="asof-note" style="margin-left:0">${octaText(pipelineAsOn())} · open leads under 90 days</span></div>
   <div class="grid g-kpi" style="margin-top:16px">
-    ${olderOpenCard(p.olderOpen)}
     <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Source-open advised leads aged 0–89 days. Snapshot as of today. On day 91 a lead counts as Lost, reason Aged out.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value${p.valueNote && !p.filtered ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '" onclick="event.stopPropagation()">i</span>' : ""}</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub">${p.valueNote && !p.filtered ? "Priced leads only · " : ""}view UHID detail →</div></div>
     <div class="ucard amber"><div class="u-lbl">Average Lead Age</div><div class="u-val">${octaDays(p.avgAge, "<small> days</small>")}</div><div class="u-sub">volume-weighted</div></div>
@@ -5168,7 +3985,7 @@ function openPipeDetail(preset) {
 }
 /* Stale & valuable: send each pocket to its SLM to work on priority */
 function workNowStale() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 /* --- SLM call coverage full detail (filterable, mirrors source drill page) --- */
 function fillSlmCalls() {
@@ -5302,14 +4119,14 @@ function renderReconModal() {
     "</select></label>";
   // Waterfall of reconcile-audit reasons: 199 HIS admits → minus each audit reason → 26 via advised funnel
   const order = [
-    "Not captured on OCTA",
+    "Not captured on CarePro",
     "Captured · never marked advised",
     "ER-route admission",
     "Direct / planned admission",
     "Advised but not logged in CRM",
   ];
   const shortLbl = {
-    "Not captured on OCTA": "Not captured",
+    "Not captured on CarePro": "Not captured",
     "Captured · never marked advised": "Never marked",
     "ER-route admission": "ER-route",
     "Direct / planned admission": "Direct/planned",
@@ -5419,7 +4236,7 @@ function renderReconModal() {
   });
 }
 function emailReconList() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 
 /* ---- Lost-lead rich dataset (UHID level) ---- */
@@ -5562,7 +4379,7 @@ function renderLostModal() {
     "L in view.</div>";
 }
 function emailLostList() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 function downloadLostList() {
   return window.OCTA.exportView("lost");
@@ -5610,7 +4427,7 @@ function openModal(key) {
   } else if (key === "billednotcap") {
     T.textContent = "Recon — billed but not captured";
     S.textContent =
-      "OPDs billed in HIS with no OCTA digitisation — the compliance gap, patient by patient";
+      "OPDs billed in HIS with no CarePro digitisation — the compliance gap, patient by patient";
     B.innerHTML =
       `<div class="m-kpis"><div class="mk"><div class="v">Not available</div><div class="l">Patients</div></div></div>` +
       tableHTML(
@@ -6117,7 +4934,11 @@ function sparkline(series, opts) {
             '" style="left:' +
             lx +
             '%">' +
-            (sfxL.includes("%") ? pct2(series[i]) : octaFixed(series[i], dec)) +
+            (sfxL.includes("%")
+              ? pct2(series[i])
+              : series[i].toLocaleString("en-IN", {
+                  maximumFractionDigits: dec,
+                })) +
             sfxL +
             "</span>"
           );
@@ -6279,18 +5100,16 @@ function kpiCard(cfg) {
   const t = kpiTrend(cfg.series || []);
   const s = t.points;
   const explicit = cfg.currentValue !== undefined;
-  const prev = explicit
-    ? cfg.previousValue
-    : s.length >= 2
-      ? s[s.length - 2]
-      : null;
-  const curr = explicit ? cfg.currentValue : s.length ? s[s.length - 1] : null;
+  // The trend leaves the running month out; the figure itself is the dates'.
+  const all = cfg.series || [];
+  const prev = explicit ? cfg.previousValue : (all.at(-2) ?? null);
+  const curr = explicit ? cfg.currentValue : (all.at(-1) ?? null);
   const u = cfg.unit || "";
   let deltaHTML = "";
   if (prev != null && curr != null) {
     const d = curr - prev;
     const up = d > 0,
-      flat = Math.abs(d) < 0.05;
+      flat = cfg.count ? d === 0 : Math.abs(d) < 0.05;
     const good = cfg.goodDir === "down" ? d < 0 : d > 0;
     const arrow = flat ? "\u2192" : up ? "\u25B2" : "\u25BC";
     const cls = flat
@@ -6314,7 +5133,11 @@ function kpiCard(cfg) {
       arrow +
       " " +
       // A change in a rate reads as % (owner: never "pts"); other units keep their own suffix.
-      (u === "%" ? octaPpText(Math.abs(d)) : octaFixed(Math.abs(d), 2) + u) +
+      (u === "%"
+        ? octaPpText(Math.abs(d))
+        : cfg.count
+          ? fmtIN(Math.abs(d))
+          : octaFixed(Math.abs(d), 2) + u) +
       " vs " +
       // Without the server's same-days comparison, the card compares its monthly series' last
       // two points, so the previous one is last month whatever the Period.
@@ -6364,14 +5187,14 @@ function kpiCard(cfg) {
       '<div class="k-line"><span class="k-k">' +
       (cfg.targetLabel || "Target") +
       '</span><span class="k-v">' +
-      (u === "%" ? pct2(Number(cfg.target)) : cfg.target) +
+      (u === "%" ? pct2(Number(cfg.target)) : fmtIN(cfg.target)) +
       u +
       "</span></div>";
   else if (cfg.illustrative != null)
     // D-31: shown for discussion until an Admin saves it; never drives colour. Worded as v21.
     foot +=
       '<div class="k-line"><span class="k-k">Benchmark</span><span class="k-v">' +
-      (u === "%" ? pct2(Number(cfg.illustrative)) : cfg.illustrative) +
+      (u === "%" ? pct2(Number(cfg.illustrative)) : fmtIN(cfg.illustrative)) +
       u +
       "</span></div>";
   if (cfg.bestName != null)
@@ -6429,6 +5252,7 @@ function kpiCard(cfg) {
             : "Not available") +
     "</div>" +
     octaCaveat(cfg.note) +
+    (cfg.extra || "") +
     deltaHTML +
     sparkline(s, {
       color: accentCol,
@@ -6452,14 +5276,31 @@ function kpiCard(cfg) {
    Default = last 3 months (MoM). Switching QoQ/YoY re-windows + relabels.
    Labels are short — month abbreviations with no year. */
 
+/* The dates' last month is still running: its figures are no whole month's. */
+function monthRunning() {
+  const to = P.meta.window?.to || P.meta.today;
+  const d = dpParse(to);
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  return d.getDate() < last || to === P.meta.today;
+}
 function kpiTrend(series) {
-  // v21 draws the last three months on a card.
-  const n = Math.min(3, (series || []).length);
-  const points = n ? series.slice(-n) : [];
-  const labels = (P.meta.monthLabels || [])
-    .slice(-points.length)
-    .map((l) => String(l).split(" ")[0]);
-  return { points, labels: n ? labels : [], unit: "period" };
+  // The last three completed months (review 2026-11-25): a running month is no point on a trend.
+  const drop = monthRunning() ? 1 : 0;
+  const all = (series || []).slice(0, drop ? -1 : undefined);
+  const n = Math.min(3, all.length);
+  let points = n ? all.slice(-n) : [];
+  // A service whose billing began inside the window has no first month: draw the months it has
+  // (two or more) rather than calling the whole trend unavailable.
+  while (
+    points.length > 2 &&
+    (points[0] == null || !Number.isFinite(points[0]))
+  )
+    points = points.slice(1);
+  const months = (P.meta.monthLabels || []).slice(0, drop ? -1 : undefined);
+  const labels = points.length
+    ? months.slice(-points.length).map((l) => String(l).split(" ")[0])
+    : [];
+  return { points, labels, unit: "period" };
 }
 
 /* ---------------- GLOBAL FILTERS + PERSONA (v2.1) ---------------- */
@@ -6468,6 +5309,7 @@ let gstate = {
   period: "MoM",
   payor: "All",
   casemix: "All",
+  specialty: "All",
   dateFrom: P.meta.window.from,
   dateTo: P.meta.window.to,
   datePreset: "Custom range",
@@ -6519,6 +5361,7 @@ async function resetFilters() {
   for (const [group, val] of [
     ["casemix", "All"],
     ["payor", "All"],
+    ["specialty", "All"],
   ]) {
     const btn = click(`[onclick="setSeg('${group}','${val}',this)"]`);
     if (btn) {
@@ -6838,14 +5681,7 @@ let UNIT_SPOC = Object.fromEntries(P.scope.units.map((u) => [u.name, u.spoc]));
 function emailSpoc(unit, subject, body) {
   return window.OCTA.compose(UNIT_SPOC[unit] || "", subject, body);
 }
-/* A row's ✉ to that unit's HCO, carrying what the row said. */
-function emailBtn(unit, headline, detail) {
-  return hcoButton(
-    "✉ Email",
-    unit,
-    [headline, detail].filter(Boolean).join(": "),
-  );
-}
+
 function hcoButton(label, unit, line) {
   return (
     '<button class="email-hco" onclick="event.stopPropagation();emailHcoDirect(\'' +
@@ -6863,19 +5699,15 @@ function hcoButton(label, unit, line) {
 function sendMail(to, subject, body) {
   return window.OCTA.compose(to, subject, body);
 }
-function currentUnit() {
-  const el = document.getElementById("f-unit");
-  return el && el.value ? el.value : ACTIVE_UNIT;
-}
 
 /* --- 1. Missed-capture list to Ops Head --- */
 function emailMissedCaptures() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 
 /* --- 2. Per-doctor advising performance email --- */
 function emailAdvDoctor() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 
 /* --- 3. Never-called pipeline list to Ops Head --- */
@@ -6892,15 +5724,7 @@ function ncPayor(uhid) {
   );
 }
 function emailNeverCalled() {
-  return window.OCTA.compose("", "OCTA action", "");
-}
-
-/* --- Missed captures: the server's billed-not-captured list (every row, filters, Download, Email) --- */
-function openMissedDrill() {
-  return window.octaList?.("billedNotCap", {
-    title: "Missed OPD captures — " + currentUnit(),
-    sub: "Billed in HIS · no prescription captured on OCTA",
-  });
+  return window.OCTA.compose("", "CarePro action", "");
 }
 
 /* --- Never-called UHID drill modal (view + action) --- */
@@ -6922,14 +5746,7 @@ function ncAgeBucket(age) {
 }
 const NC_AGE_BUCKETS = PIPE_AGE_BUCKETS;
 let NC_DRILL = { filters: { payor: "", age: "" } };
-/* The server's never-called list: open pipeline leads with no call attempted, every row, with its
-   own payor and lead-age filters, Download and Email. */
-function openNeverCalledDrill() {
-  return window.octaList?.("neverCalled", {
-    title: "Never-called leads — " + currentUnit(),
-    sub: "Advised leads in the pipeline with no call attempted",
-  });
-}
+
 function renderNeverCalledModal() {
   const B = document.getElementById("m-body");
   const all = neverCalledRows(),
@@ -7088,78 +5905,12 @@ function achBar(pct) {
 
 function renderGroup() {
   clearPageFilters();
-  const G = getGroup();
-  const gv = document.getElementById("view-group");
-
-  let queue =
-    P.config.targetApproved === true
-      ? G.priorities.length
-        ? ""
-        : "<p>Nothing is breaching an approved target.</p>"
-      : "<p>No priorities yet: targets have not been saved in Settings.</p>";
-  G.priorities.forEach((p, i) => {
-    const sev = p.severity === "RED" ? "sev-red" : "sev-amber";
-    const unit = p.unit || "GROUP";
-    const isGroup = unit === "GROUP";
-    queue +=
-      '<div class="q-item ' +
-      sev +
-      '" style="cursor:pointer" onclick="openGroupPriority(' +
-      i +
-      ')"><div class="q-num">' +
-      (i + 1) +
-      '</div><div class="q-body"><div class="q-t">' +
-      (isGroup
-        ? '<span class="pill navy">GROUP</span> '
-        : '<span class="pill navy">' + unit + "</span> ") +
-      p.headline +
-      '</div><div class="q-d">' +
-      (p.detail || "") +
-      "</div>" +
-      (isGroup ? "" : emailBtn(unit, p.headline, p.detail || "")) +
-      "</div></div>";
-  });
-
-  // ---- header KPI cards: the same eight, rolled up to the group ----
-  const cards = scopedKpiCards("group", "Group", G.units);
-
-  gv.innerHTML =
-    "" +
-    '<div class="sec-title" style="margin-top:16px"><h2>Group Vitals</h2><div class="rule"></div><span class="note">' +
-    (P.meta.period === "off"
-      ? "Selected range · comparison off"
-      : octaText(P.meta.period) + " · selected range vs previous period") +
-    "</span></div>" +
+  document.getElementById("view-group").innerHTML =
+    homeCardBar() +
     '<div class="kgrid kgrid-4">' +
-    cards +
+    scopedKpiCards("group", "Group", getGroup().units) +
     "</div>" +
-    '<div class="sec-title" style="margin-top:22px"><h2>Performance Matrix</h2><div class="rule"></div><span class="note">▸ click any metric row to drill to unit level</span></div>' +
-    buildKpiMatrix(G.units, "Group") +
-    '<div class="sec-title" style="margin-top:22px"><h2>Unit wise performance</h2><div class="rule"></div></div>' +
-    buildLeagueMatrix(G.units, "Group") +
-    '<div class="sec-title" style="margin-top:22px"><h2>Group priorities</h2><div class="rule"></div></div>' +
-    '<div class="card queue">' +
-    queue +
-    (G.version === "unavailable"
-      ? ""
-      : '<div style="margin-top:12px;padding-top:10px;border-top:1px dotted var(--hairline);font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:var(--slate2)">OCTA Rule Engine v' +
-        (OCTARules?.version ?? G.version) +
-        " · " +
-        G.groupFired.length +
-        " group rules · max 2 per unit</div>") +
-    "</div>";
-}
-/* A unit's row opens that unit on the page it names; a group row opens the clusters ranked for it. */
-async function openGroupPriority(i) {
-  const p = getGroup().priorities[i];
-  if (!p) return;
-  if (!p.unit || p.unit === "GROUP")
-    return openClusterRank(FAMILY_MATRIX[p.family] || "compliance");
-  await drillUnit(p.unit);
-  const depth = NAV_STACK.length;
-  ruleDrill(p);
-  NAV_STACK.length = depth;
-  syncBackBtn();
+    homeOverviewTables("group");
 }
 
 async function drillUnit(name) {
@@ -8151,7 +6902,7 @@ async function saveExceptions() {
 }
 
 function testException() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 function renderOwnerRows() {
   const tb = document.getElementById("owner-body");
@@ -8214,11 +6965,6 @@ async function saveMetricOwners() {
   METRIC_OWNERS = { ...METRIC_OWNERS, [unitId]: saved };
   P.metricOwners = METRIC_OWNERS;
   if (typeof rendered !== "undefined") rendered.command = false; // force Command Center to pick up new tags
-  if (
-    typeof buildInsightCharts === "function" &&
-    document.getElementById("insight-grid")
-  )
-    buildInsightCharts();
   say("✓ Saved — owner tags updated across the Command Center.");
   if (note) setTimeout(() => (note.style.display = "none"), 3500);
 }
@@ -9142,7 +7888,7 @@ function renderSettings() {
   <div class="sec-title"><h2>Add user</h2><div class="rule"></div><span class="note">role, unit and per-page ticks · every change is logged</span></div>
   <div id="add-user-host">${addUserForm()}</div>
 
-  <div class="sec-title"><h2>Rule Engine</h2><div class="rule"></div><span class="note">thresholds that drive the OCTA insight & priority engine</span></div>
+  <div class="sec-title"><h2>Rule Engine</h2><div class="rule"></div><span class="note">thresholds that drive the CarePro insight & priority engine</span></div>
   <div class="tbl-wrap"><table class="form-tbl form-tbl-cards"><thead><tr><th>Config key</th><th>Description</th><th>Unit</th><th>Value</th><th></th></tr></thead><tbody id="thr-body"></tbody></table></div>
   <button class="btn" style="margin-top:10px" onclick="applyThresholds()">Save & approve targets</button>
   <span id="thr-applied" style="margin-left:12px;font-size:12px;color:var(--green);font-weight:600;display:none">✓ Applied — priorities recomputed across all views.</span>
@@ -10100,10 +8846,10 @@ function setStaleFilter(k, v) {
   renderStaleModal();
 }
 function emailStaleList() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 function emailAllHco() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 /* One personalised draft per unit in this league, each to its own HCO. */
 function octaEmailAllHcos() {
@@ -10150,36 +8896,17 @@ function renderCluster() {
     ).join("") +
     "</div>";
 
-  // ---- header KPI cards: the same eight the Unit Head sees, rolled up to the cluster ----
-  const kcards = scopedKpiCards("cluster", ACTIVE_CLUSTER, units);
-  // One unit picked in the Unit filter: the page is about that unit, and says so.
-  const picked = renderPayload.selectedUnit;
-  const oneUnit =
-    picked && !["All", "All units"].includes(picked) ? picked : null;
-
-  const html2 =
-    "" +
-    '<div class="sec-title"><h2>' +
-    octaText(oneUnit || ACTIVE_CLUSTER) +
-    (oneUnit ? " — unit performance" : " — cluster performance") +
-    '</h2><div class="rule"></div><span class="note">' +
-    (oneUnit
-      ? octaText(ACTIVE_CLUSTER) + " cluster"
-      : units.length + " units") +
-    "</span></div>" +
-    picker +
-    '<div class="kgrid kgrid-4" style="margin-top:12px">' +
-    kcards +
+  document.getElementById("view-cluster").innerHTML =
+    (CLUSTER_DEFS.length > 1 ? picker : "") +
+    homeCardBar() +
+    '<div class="kgrid kgrid-4">' +
+    scopedKpiCards("cluster", ACTIVE_CLUSTER, units) +
     "</div>" +
-    '<div class="sec-title" style="margin-top:24px"><h2>Performance Matrix</h2><div class="rule"></div><span class="note">▸ click any metric row to drill to unit level</span></div>' +
-    buildKpiMatrix(units, ACTIVE_CLUSTER) +
-    '<div class="sec-title" style="margin-top:22px"><h2>Unit wise performance</h2><div class="rule"></div></div>' +
-    buildLeagueMatrix(units, ACTIVE_CLUSTER);
-  document.getElementById("view-cluster").innerHTML = html2;
+    homeOverviewTables("cluster");
 }
 /* quick HCO flag from cluster low-unit card */
 function emailHcoDirect() {
-  return window.OCTA.compose("", "OCTA action", "");
+  return window.OCTA.compose("", "CarePro action", "");
 }
 
 /* ================= ADVISED PAGE ================= */
@@ -10216,7 +8943,6 @@ let ADV_DEPT_BEST_UNIT = P.advised.deptBestUnit;
    Each doctor: {name, dept, billed (OPD billed vol), cap (OPD captured),
    adv (IP advised count), adm (admitted-from-advised %), rx (pharmacy capture %)}.
    Advised % is computed on OPD BILLED volume: adv / billed. */
-let ADV_DOCTOR_DIRECTORY = P.advised.doctorDirectory;
 
 function advTopList(rows, accent, unitLbl, clickable, emptyReason) {
   if (!rows?.length)
@@ -10774,7 +9500,7 @@ function oppTopFive() {
   return (
     '<div class="sec-title"><h2>Top 5 Opportunities — Advised vs Converted</h2><div class="rule"></div><span class="note">by procedure · tap a row for its patients</span></div>' +
     '<div class="tbl-actionbar"><button class="mx-action lg" onclick="downloadOppReport()">⬇ Download report</button>' +
-    '<span class="note" style="margin-left:6px">The procedure is the OCTA service ID on the prescription: no catalogue names it in the source yet.</span></div>' +
+    '<span class="note" style="margin-left:6px">The procedure is the CarePro service ID on the prescription: no catalogue names it in the source yet.</span></div>' +
     '<div class="tbl-wrap"><table id="tbl-opp-top5"><thead><tr><th style="text-align:left">Opportunity</th><th>Advised</th><th>Converted</th><th>Conversion %</th></tr></thead><tbody id="opp-top5-body"></tbody></table></div>'
   );
 }
@@ -11721,175 +10447,6 @@ function goAdvisedService(id) {
   go("advised");
 }
 
-/* --- output metrics, month on month, with the all-services switcher --- */
-const CMD_MOM_SERVICES = [
-  "Admission",
-  "PET-CT",
-  "CT",
-  "MRI",
-  "USG",
-  "LAB",
-  "Pharmacy",
-];
-let CMD_MOM_SERVICE = "Admission";
-let CMD_MOM_COLS = P.meta.momCols;
-function setCmdMomService(sv) {
-  CMD_MOM_SERVICE = sv;
-  document
-    .querySelectorAll("#cmd-mom-tabs button")
-    .forEach((b) => b.classList.toggle("on", b.textContent === sv));
-  const b = document.getElementById("cmd-mom-body");
-  if (b) b.innerHTML = cmdMomBody();
-}
-function cmdMomTabs() {
-  return (
-    '<div class="league-tabs" id="cmd-mom-tabs">' +
-    CMD_MOM_SERVICES.map(
-      (sv) =>
-        '<button class="' +
-        (sv === CMD_MOM_SERVICE ? "on" : "") +
-        '" onclick="setCmdMomService(\'' +
-        sv +
-        "')\">" +
-        sv +
-        "</button>",
-    ).join("") +
-    "</div>"
-  );
-}
-function cmdMomRows(sv) {
-  const served = P.units[ACTIVE_UNIT]?.momRows?.[sv];
-  if (served)
-    return served.map(([label, values, kind]) => [
-      kind === "pct"
-        ? label
-        : label + ' <span class="note">' + octaText(kind) + "</span>",
-      values || P.meta.monthLabels.map(() => null),
-      (v) => (v == null ? "Not available" : octaFixed(v, 2) + "%"),
-      true,
-    ]);
-  const series = P.units[ACTIVE_UNIT]?.kpiSeries;
-  const key = {
-    Admission: "opip",
-    "PET-CT": "pet",
-    CT: "ct",
-    MRI: "mri",
-    Pharmacy: "pharm",
-    LAB: "lab",
-  }[sv];
-  const rows = series
-    ? [[sv + " conversion", key ? series[key] || [] : []]]
-    : P.cmdMom[sv] || [];
-  return rows.map((r) => [r[0], r[1], (v) => octaPctText(v), true]);
-}
-function cmdMomBody() {
-  const rev = (a) => a.slice().reverse();
-  const arrow = (cur, prev, hb) => {
-    if (prev == null || cur == null) return "";
-    if (Math.abs(cur - prev) < 0.01)
-      return ' <span style="color:var(--slate2)">\u2192</span>';
-    const up = cur > prev,
-      good = up === hb;
-    return (
-      ' <span style="color:' +
-      (good ? "var(--green)" : "var(--red)") +
-      '">' +
-      (up ? "\u25B2" : "\u25BC") +
-      "</span>"
-    );
-  };
-  const rows = cmdMomRows(CMD_MOM_SERVICE)
-    .map(function (row) {
-      const label = row[0],
-        r = rev(row[1]),
-        fmt = row[2],
-        hb = row[3];
-      return (
-        "<tr><td>" +
-        label +
-        "</td>" +
-        CMD_MOM_COLS.slice(0, 8)
-          .map(function (c, i) {
-            return i < r.length
-              ? "<td>" + fmt(r[i]) + arrow(r[i], r[i + 1], hb) + "</td>"
-              : "<td>--</td>";
-          })
-          .join("") +
-        "</tr>"
-      );
-    })
-    .join("");
-  return (
-    '<div class="tbl-wrap" style="margin-top:0"><table class="metric-tbl"><thead><tr><th>Metrics \u00B7 ' +
-    CMD_MOM_SERVICE +
-    "</th>" +
-    CMD_MOM_COLS.slice(0, 8)
-      .map((c, i) => "<th>" + (i ? c : "MTD") + "</th>")
-      .join("") +
-    "</tr></thead><tbody>" +
-    rows +
-    "</tbody></table></div>"
-  );
-}
-
-/* --- one insight per KPI card above, click through to that service page --- */
-/* The page whose department table a finding's department opens on (octaOpenDepartment). */
-const DIAG_DEPT_VIEW = {
-  compliance: "compliance",
-  opip: "conversion",
-  advrate: "advised",
-};
-function cmdInsightRows() {
-  return activeKpis()
-    .map(function (k) {
-      const f = diagFindings(k.diag || k.key);
-      const st = kpiStatusOf(
-        k.currentValue,
-        k.targetApproved === true ? k.target : null,
-        "up",
-        k.statusBands,
-      );
-      const sev =
-        st.key === "neutral"
-          ? "neutral"
-          : st.key === "off"
-            ? "bad"
-            : st.key === "watch"
-              ? "warn"
-              : "good";
-      const top = f.length ? f[0] : null;
-      const head = top ? top.short : "No diagnostic evidence available.";
-      const act = top ? top.cta || top.act : "";
-      const more =
-        f.length > 1
-          ? '<span class="cmd-ins-more">+' + (f.length - 1) + " more</span>"
-          : "";
-      // A finding about one department opens its page with that department expanded.
-      const deptView = top && top.dept ? DIAG_DEPT_VIEW[k.diag || k.key] : null;
-      const click = deptView
-        ? "octaOpenDepartment('" + deptView + "','" + octaArg(top.dept) + "')"
-        : octaAction(k.nav);
-      return (
-        '<div class="cmd-ins-row ' +
-        sev +
-        '" onclick="' +
-        click +
-        '">' +
-        '<div class="cmd-ins-k">' +
-        k.label.replace(/\s*%$/, "") +
-        "</div>" +
-        '<div class="cmd-ins-t">' +
-        head +
-        (act ? "<small>" + act + "</small>" : "") +
-        "</div>" +
-        '<div class="cmd-ins-go">' +
-        more +
-        "Open \u2192</div></div>"
-      );
-    })
-    .join("");
-}
-
 /* ---------------------------------------------------------------------------
    The same eight KPI cards, rolled up for whichever scope is being viewed.
    Unit Head sees their unit, Cluster Head the cluster, Group CEO the group.
@@ -11918,80 +10475,49 @@ const SERVICE_TO_MATRIX = {
   lab: "oplab",
   opp: "opopp",
 };
-/* cluster / group card click — open that KPI's row in the performance matrix */
-function openMatrixKpi(key, view = "units") {
-  // OPP has no matrix row in v21; its tile opens the Advised row there.
-  const mk = key === "opp" ? "advised" : SERVICE_TO_MATRIX[key] || key;
-  const row = document.getElementById("mrow-" + mk);
-  if (!row) return;
-  if (row.style.display === "none" || MX_OPEN[mk] !== view)
-    toggleMatrixDrill(mk, view);
-  const anchor = document.getElementById("cx-" + mk);
-  if (anchor && anchor.scrollIntoView)
-    anchor.scrollIntoView({ behavior: "smooth", block: "center" });
-}
-function openClusterRank(key) {
-  return openMatrixKpi(key, "clusters");
-}
+
 /* scope: 'unit' | 'cluster' | 'group' · label: what the scope is called · units: units in scope */
 function scopedKpiCards(scope, label, units) {
-  const all = typeof getGroup === "function" ? getGroup().units : [];
+  const all = getGroup().units;
   const scorecard = scope === "unit" ? P.units[ACTIVE_UNIT] : P.scopes[label];
   const definitions = P.scope.units.filter((u) =>
     units.some((unit) => unit.name === u.name),
   );
+  // One card per KPI, the metric's own page behind it, on every level.
   return (
-    activeKpis(scorecard || {}, definitions)
-      .map(function (k) {
-        const series = k.series;
-        const b = scopeBest(k, all);
-        // Unit and cluster cards open the metric's own page; the group's ranks its clusters.
-        const nav =
-          scope === "unit"
-            ? k.nav
-            : scope === "cluster"
-              ? k.nav || "openMatrixKpi('" + k.key + "')"
-              : "openClusterRank('" + k.key + "')";
-        return kpiCard({
-          label: k.label,
-          unit: "%",
-          series: series,
-          currentValue: k.currentValue,
-          previousValue: k.previousValue,
-          comparisonLabel: k.comparisonLabel,
-          goodDir: "up",
-          statusBands: k.statusBands,
-          targetApproved: k.targetApproved,
-          target: k.target,
-          targetLabel: k.targetLabel,
-          illustrative: illustrativeTarget(k.key),
-          bestName: b.name,
-          bestValue: b.val,
-          accent: k.accent,
-          onclick: nav,
-          info: k.info,
-          note: k.note,
-          reason: k.reason,
-        });
+    activeKpis(scope === "unit" ? scorecard : scorecard || {}, definitions)
+      .map((k) => {
+        const best = scopeBest(k, all);
+        return kpiCard(
+          homeCardView(
+            {
+              label: k.label,
+              unit: "%",
+              series: k.series,
+              currentValue: k.currentValue,
+              previousValue: k.previousValue,
+              comparisonLabel: k.comparisonLabel,
+              goodDir: "up",
+              statusBands: k.statusBands,
+              targetApproved: k.targetApproved,
+              target: k.target,
+              targetLabel: k.targetLabel,
+              illustrative: illustrativeTarget(k.key),
+              bestName: best.name,
+              bestValue: best.val,
+              accent: k.accent,
+              onclick: k.nav,
+              info: k.info,
+              ownerKey: scope === "unit" ? OWNER_OF_CARD[k.key] : undefined,
+              note: k.note,
+              reason: k.reason,
+            },
+            k,
+            scorecard,
+          ),
+        );
       })
-      .join("") +
-    admissionVolumeCard(scorecard, scope) +
-    // Older open leads belong to the Pipeline page; the cluster view leaves them out.
-    (scope === "cluster"
-      ? ""
-      : olderOpenCard(
-          scorecard?.totals
-            ? scorecard.totals.olderOpen
-            : units.length &&
-                units.every(
-                  (u) =>
-                    Number.isFinite(u.data?.olderOpenN) &&
-                    u.data.olderOpenN >= 0,
-                )
-              ? units.reduce((n, u) => n + u.data.olderOpenN, 0)
-              : null,
-        )) +
-    configurationReferences(definitions)
+      .join("") + configurationReferences(definitions)
   );
 }
 
@@ -12052,9 +10578,11 @@ const CARD_DONE = {
 };
 function cardInfo(key) {
   if (key === "compliance")
-    return "OPD prescriptions captured on OCTA \u00F7 OPD billed in HIS. Benchmark 95%.";
+    return "OPD prescriptions captured via Vision AI plus EMR \u00F7 OPD billed in HIS. Benchmark 95%.";
   if (key === "advrate")
-    return "Captured prescriptions carrying at least one service advice \u00F7 captured. Benchmark 9%.";
+    return BASIS === "adv"
+      ? "Prescriptions with admission advised \u00F7 OPD captured. Benchmark 9%."
+      : "Prescriptions with admission advised \u00F7 OPD billed.";
   if (key === "opip")
     return BASIS === "adv"
       ? "HIS admissions \u00F7 IP-advised patients. Benchmark 80%."
@@ -12212,8 +10740,9 @@ async function onUnitFilterChange(v) {
    It is the role's, not the view's: drilling into a unit does not change it. */
 function octaLeaderHome() {
   return (
-    { "cluster-head": "cluster", cxo: "group" }[window.OCTA_PROFILE?.role] ||
-    null
+    { "cluster-head": "cluster", cxo: "group", admin: "group" }[
+      window.OCTA_PROFILE?.role
+    ] || null
   );
 }
 /* clicking a metric inside the drill opens that unit, on that metric's own page */
@@ -12240,141 +10769,6 @@ async function drillUnitMetric(unit, kpiKey, ev) {
    Ranked by unit points on offer \u2014 share of the base x distance from benchmark.
    --------------------------------------------------------------------------- */
 
-let FOCUS_DATA = P.focus;
-let FOCUS_TAB = "compliance";
-function setFocusTab(k) {
-  FOCUS_TAB = k;
-  document
-    .querySelectorAll("#focus-tabs button")
-    .forEach((b) => b.classList.toggle("on", b.dataset.k === k));
-  const b = document.getElementById("focus-body");
-  if (b) b.innerHTML = focusBody();
-}
-function toggleFocusDocs(k, i) {
-  const el = document.getElementById("fdocs-" + k + "-" + i),
-    cx = document.getElementById("fcx-" + k + "-" + i);
-  if (!el) return;
-  const open = el.style.display === "none";
-  el.style.display = open ? "" : "none";
-  if (cx) cx.textContent = open ? "\u25be" : "\u25b8";
-}
-function focusBody() {
-  const F = FOCUS_DATA[FOCUS_TAB],
-    k = FOCUS_TAB;
-  if (!F?.rows?.length) return "<div class=note>Not available</div>";
-  return F.rows
-    .map(function (r, i) {
-      const gap = F.bench - r.val;
-      const w = Math.max(4, Math.min(100, (r.val / F.bench) * 100));
-      const docs = r.docs
-        .map(
-          (dc) =>
-            '<div class="fdoc"><span class="fdoc-n">' +
-            dc.name +
-            "</span>" +
-            '<span class="fdoc-v">' +
-            dc.val +
-            F.unit +
-            "</span>" +
-            '<span class="fdoc-b">' +
-            fmtIN(dc.base) +
-            " " +
-            F.base +
-            "</span>" +
-            '<span class="fdoc-g">short by ' +
-            fmtIN(dc.gapN) +
-            " " +
-            F.short +
-            "</span></div>",
-        )
-        .join("");
-      return (
-        '<div class="fitem">' +
-        '<div class="frow" onclick="toggleFocusDocs(\'' +
-        k +
-        "'," +
-        i +
-        ')">' +
-        '<div class="fdept"><span class="mx-caret" id="fcx-' +
-        k +
-        "-" +
-        i +
-        '">\u25b8</span> ' +
-        r.dept +
-        "<small>" +
-        octaFixed(r.share, 1) +
-        "% of " +
-        F.base +
-        " \u00b7 " +
-        fmtIN(r.base) +
-        "</small></div>" +
-        '<div class="fbar"><i style="width:' +
-        octaFixed(w, 0) +
-        '%" class="' +
-        "neutral" +
-        '"></i>' +
-        "<b>" +
-        r.val +
-        F.unit +
-        "</b><em>" +
-        octaFixed(gap, 2) +
-        F.unit +
-        " below the " +
-        F.bench +
-        F.unit +
-        " benchmark</em></div>" +
-        '<div class="fpts"><small class="fpts-h">Unit impact</small>+' +
-        octaFixed(r.pts, 2) +
-        F.unit +
-        "<small>short by " +
-        fmtIN(r.gapN) +
-        " " +
-        F.short +
-        "</small></div>" +
-        "</div>" +
-        '<div class="fdocs" id="fdocs-' +
-        k +
-        "-" +
-        i +
-        '" style="display:none">' +
-        '<div class="fdocs-h">Top 2 doctors carrying the gap</div>' +
-        docs +
-        "</div>" +
-        "</div>"
-      );
-    })
-    .join("");
-}
-function focusSection() {
-  if (P.config.targetApproved !== true || P.meta.unavailable?.focus)
-    return "<div class=note>Not available yet</div>";
-  const tabs = [
-    ["compliance", "Compliance"],
-    ["admission", "Admission"],
-    ["advise", "Advise"],
-  ];
-  return (
-    '<div class="league-tabs" id="focus-tabs">' +
-    tabs
-      .map(
-        (t) =>
-          '<button data-k="' +
-          t[0] +
-          '" class="' +
-          (t[0] === FOCUS_TAB ? "on" : "") +
-          '" onclick="setFocusTab(\'' +
-          t[0] +
-          "')\">" +
-          t[1] +
-          "</button>",
-      )
-      .join("") +
-    '</div><div id="focus-body">' +
-    focusBody() +
-    "</div>"
-  );
-}
-
 /* keep the Unit filter out of the Unit-Head view — that user only ever sees their own unit */
 function syncPersonaFilters() {
   const gu = document.getElementById("gf-unit");
@@ -12389,9 +10783,1374 @@ function syncPersonaFilters() {
   populateUnitFilter();
 }
 
+/* ===================== COMMAND CENTER (review 2026-11-25) =====================
+   The hero cards, then the KPI table and the CONGO tables; nothing else. The same page on every level:
+   a unit head's unit, a cluster head's cluster, the group. Everything below the cards reads the
+   overview section. */
+const HOME_UI = {
+  // The cards as numbers rather than per cent; the Compliance card's source; the KPI table's service;
+  // the group page's cluster.
+  num: false,
+  src: "all",
+  service: "admission",
+  cluster: "",
+};
+function homeCard(title, sub, body, opts) {
+  opts = opts || {};
+  return (
+    '<div class="hcard' +
+    (opts.cls ? " " + opts.cls : "") +
+    '"><div class="hcard-hd"><div class="hcard-t"><h3>' +
+    title +
+    "</h3>" +
+    (sub ? '<div class="hsub">' + sub + "</div>" : "") +
+    "</div>" +
+    (opts.right ? '<div class="hcard-r">' + opts.right + "</div>" : "") +
+    "</div>" +
+    body +
+    (opts.how
+      ? '<details class="hm-how"><summary>How this is calculated</summary><p>' +
+        opts.how +
+        "</p></details>"
+      : "") +
+    "</div>"
+  );
+}
+/* The hero cards' own controls: per cent or numbers, and, on Compliance, the source: all captures,
+   Vision AI's or EMR's. Both read the counts behind the same rates. */
+function homeCardBar() {
+  const b = (on, num, label) =>
+    '<button type="button" class="' +
+    (on ? "on" : "") +
+    '" aria-pressed="' +
+    on +
+    '" onclick="setHomeNumbers(' +
+    num +
+    ')">' +
+    label +
+    "</button>";
+  return (
+    '<div class="home-bar"><span class="mtd-tag" title="Unless a different date range is selected, all figures are Month-to-Date">MTD by default</span><span class="gf-lbl">Show</span><div class="seg" role="group" aria-label="Cards show">' +
+    b(!HOME_UI.num, false, "%") +
+    b(HOME_UI.num, true, "Numbers") +
+    "</div></div>"
+  );
+}
+function redrawHome() {
+  rendered[state.view] = false;
+  go(state.view, { noPush: true, keepScroll: true });
+}
+function setHomeNumbers(on) {
+  HOME_UI.num = !!on;
+  redrawHome();
+}
+function setHomeSource(src, event) {
+  event?.stopPropagation?.();
+  HOME_UI.src = ["emr", "vision"].includes(src) ? src : "all";
+  redrawHome();
+}
+function homeSourceSeg() {
+  return (
+    '<div class="seg k-src" role="group" aria-label="Captured by">' +
+    [
+      ["all", "All"],
+      ["vision", "Vision AI"],
+      ["emr", "EMR"],
+    ]
+      .map(
+        ([key, label]) =>
+          '<button type="button" class="' +
+          (HOME_UI.src === key ? "on" : "") +
+          '" aria-pressed="' +
+          (HOME_UI.src === key) +
+          '" onclick="setHomeSource(\'' +
+          key +
+          "',event)\">" +
+          label +
+          "</button>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+/* A card as the controls ask for it: cfg is its per cent form, k its data, scorecard its scope's. */
+function homeCardView(cfg, k, scorecard) {
+  const counts = scorecard?.kpiCounts || {};
+  const own = counts[k.key] || {};
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  let n = num(k.numerator),
+    d = num(k.denominator),
+    pn = num(k.previousNumerator),
+    pd = num(k.previousDenominator),
+    sn = (own.n || []).map(num);
+  const sd = (own.d || []).map(num);
+  let out = { ...cfg };
+  if (k.key === "compliance") {
+    out.extra = homeSourceSeg();
+    if (HOME_UI.src !== "all") {
+      const pick = (all, emr) =>
+        all == null || emr == null
+          ? null
+          : HOME_UI.src === "emr"
+            ? emr
+            : all - emr;
+      const emr = (counts.emr?.n || []).map(num);
+      n = pick(n, num(k.emrNow));
+      pn = pick(pn, num(k.emrPrevious));
+      sn = sn.map((v, i) => pick(v, emr[i]));
+      const rate = (a, b) => (a == null ? null : ratioPct(a, b));
+      out = {
+        ...out,
+        label: cfg.label + (HOME_UI.src === "emr" ? " · EMR" : " · Vision AI"),
+        currentValue: rate(n, d),
+        previousValue: rate(pn, pd),
+        series: sn.map((v, i) => rate(v, sd[i])),
+        // The target and the best hospital are the whole rate's, not one source's.
+        targetApproved: false,
+        target: null,
+        illustrative: null,
+        bestName: null,
+        bestValue: null,
+      };
+    }
+  }
+  if (!HOME_UI.num) return out;
+  // Numbers: the count, of what it is a share of; a target becomes the count it asks for.
+  const goal = (rate) =>
+    Number.isFinite(rate) && d != null ? Math.round((rate / 100) * d) : null;
+  return {
+    ...out,
+    count: true,
+    unit: "",
+    label: String(out.label).replace(/ %/, ""),
+    currentValue: n,
+    previousValue: pn,
+    series: sn,
+    target: goal(out.target),
+    targetApproved: out.targetApproved === true && d != null,
+    illustrative: goal(out.illustrative),
+    bestName: null,
+    bestValue: null,
+    displayValue:
+      n == null
+        ? null
+        : fmtIN(n) +
+          (d == null ? "" : ' <small class="k-of">of ' + fmtIN(d) + "</small>"),
+  };
+}
+/* The KPI table's service: Admission's five KPIs, or one service's own. */
+const OV_SERVICES = [
+  ["admission", "Admission"],
+  ["pet", "PET-CT"],
+  ["ct", "CT"],
+  ["mri", "MRI"],
+  ["usg", "USG"],
+  ["lab", "Lab"],
+  ["pharm", "Pharmacy"],
+];
+function setOvService(key) {
+  HOME_UI.service = OV_SERVICES.some(([k]) => k === key) ? key : "admission";
+  redrawHome();
+}
+function ovServiceTabs() {
+  return (
+    '<div class="league-tabs ov-svc" role="group" aria-label="Service">' +
+    OV_SERVICES.map(
+      ([k, label]) =>
+        '<button type="button" class="' +
+        (HOME_UI.service === k ? "on" : "") +
+        '" aria-pressed="' +
+        (HOME_UI.service === k) +
+        '" onclick="setOvService(\'' +
+        k +
+        "')\">" +
+        label +
+        "</button>",
+    ).join("") +
+    "</div>"
+  );
+}
+/* A service's KPIs, from the counts behind its card: advised for it, and done after advice. They are
+   the Advised base's; on the OP base the card counts visits, so only its own rate stands. */
+function ovServiceMetrics(service) {
+  const name = OV_SERVICES.find(([k]) => k === service)?.[1] || "";
+  const capture = OV_METRICS[0];
+  const rate = {
+    key: "svcRate",
+    label: (BASIS === "op" ? "OP to " : "Advised to ") + name + " conversion",
+    how: name + (BASIS === "op" ? " done ÷ OPD billed" : " done ÷ advised"),
+    page: "conversion",
+  };
+  return BASIS === "op"
+    ? [capture, rate]
+    : [
+        capture,
+        {
+          key: "svcAdvice",
+          label: name + " advice of captured prescriptions",
+          how: name + " advised ÷ OPD captured",
+          page: "advised",
+        },
+        rate,
+        {
+          key: "svcOp",
+          label: "OP to " + name + " % (after advice)",
+          how: name + " done after advice ÷ OPD billed",
+          page: "conversion",
+        },
+      ];
+}
+function ovServiceRates(unit, metric, service) {
+  const scorecard = P.units[unit.name] || {};
+  const counts = scorecard.kpiCounts || {};
+  const card = (key) => (scorecard.cmdKpis || []).find((c) => c.key === key);
+  const own = counts[service] || {},
+    cap = counts.compliance || {};
+  const base = card("compliance");
+  // USG has no card: its month to date is the last point of its months, when the dates are one.
+  const month =
+    String(P.meta.window.from).slice(0, 8) ===
+      String(P.meta.window.to).slice(0, 8) &&
+    String(P.meta.window.from).endsWith("-01");
+  const now =
+    service === "usg"
+      ? month
+        ? { numerator: own.n?.[12], denominator: own.d?.[12] }
+        : {}
+      : card(service) || {};
+  const rate = (n, d, caps, bills) => {
+    const [a, b] =
+      metric.key === "svcAdvice"
+        ? [d, caps]
+        : metric.key === "svcOp"
+          ? [n, bills]
+          : [n, d];
+    return a == null || b == null ? null : ratioPct(a, b);
+  };
+  return {
+    now: rate(
+      now.numerator,
+      now.denominator,
+      base?.numerator,
+      base?.denominator,
+    ),
+    lm: rate(own.lm?.n, own.lm?.d, cap.lm?.n, cap.lm?.d),
+    months: Array.from({ length: 12 }, (_, i) =>
+      rate(own.n?.[11 - i], own.d?.[11 - i], cap.n?.[11 - i], cap.d?.[11 - i]),
+    ),
+  };
+}
+/* ---- Overview: the month-on-month and specialty tables (owner request 2026-11-23, from the CARE
+   weekly sheets). A cluster head, the Group CEO and the MD see every hospital in their scope; a unit
+   head only their own: the server sends no other. Every figure comes with the
+   overview section, whose full months are one read for any date picked in the month. */
+const OV_METRICS = [
+  {
+    key: "compliance",
+    label: "Prescription capture compliance",
+    how: "OPD captured ÷ OPD billed",
+    benchmark: 95,
+    target: "COMPLIANCE_TARGET",
+    page: "compliance",
+  },
+  {
+    key: "advice",
+    label: "Admission advice of captured prescriptions",
+    how: "Admission advised ÷ OPD captured",
+    benchmark: 9,
+    target: "ADVISED_TARGET",
+    page: "advised",
+  },
+  {
+    key: "conversion",
+    label: "Advice to IP conversion",
+    how: "Admitted out of advice ÷ advised",
+    benchmark: 80,
+    target: "ADVISED_TO_IP_TARGET",
+    page: "conversion",
+  },
+  {
+    key: "opipEr",
+    label: "OP to IP % with ER",
+    how: "HIS admissions (dialysis excluded) ÷ OPD billed",
+    benchmark: 11,
+    target: "OPIP_TARGET",
+    page: "conversion",
+  },
+  {
+    key: "opipNoEr",
+    label: "OP to IP % without ER",
+    how: "Admissions with no ER number ÷ OPD billed less non-admitting specialties",
+    benchmark: 8,
+    target: null,
+    page: "conversion",
+  },
+];
+const OV_PCT = (v) =>
+  v == null || !Number.isFinite(v)
+    ? '<span class="ov-na" title="Not available">—</span>'
+    : octaPctText(v);
+/* A date range as a column head: "1–22 Nov", "Oct" for a whole month; a year the page's dates are not
+   in is named. */
+function ovRange(from, to) {
+  const a = dpParse(from),
+    b = dpParse(to);
+  const year = Number(String(P.meta.window.to).slice(0, 4));
+  const month = (d) =>
+    MON3[d.getMonth()] +
+    (d.getFullYear() === year ? "" : " " + String(d.getFullYear()).slice(2));
+  const last = new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate();
+  if (from === to) return b.getDate() + " " + month(b);
+  if (a.getMonth() !== b.getMonth() || a.getFullYear() !== b.getFullYear())
+    return a.getDate() + " " + month(a) + " – " + b.getDate() + " " + month(b);
+  return a.getDate() === 1 && b.getDate() === last
+    ? month(b)
+    : a.getDate() + "–" + b.getDate() + " " + month(b);
+}
+/* The same date a month before, as the server shifts it (engine.ts shiftMonth). */
+function ovMonthBefore(iso) {
+  const d = dpParse(iso);
+  const end = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  const t = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+  const tEnd = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  const day = d.getDate() === end ? tEnd : Math.min(d.getDate(), tEnd);
+  const two = (n) => String(n).padStart(2, "0");
+  return t.getFullYear() + "-" + two(t.getMonth() + 1) + "-" + two(day);
+}
+/* The hospitals a Home level shows: the hospital, the cluster's (or the one picked), or every one the
+   user holds, narrowed by the group page's cluster choice. */
+function ovUnits(view) {
+  const all = P.scope.units;
+  if (view === "command") {
+    const own = all.filter((u) => u.name === ACTIVE_UNIT);
+    return own.length ? own : all;
+  }
+  const cluster = view === "cluster" ? ACTIVE_CLUSTER : HOME_UI.cluster;
+  if (!cluster) return all;
+  const def = (CLUSTER_DEFS || []).find((c) => c.name === cluster);
+  const inCluster = all.filter((u) => def?.units?.includes(u.name));
+  return inCluster.length || view === "cluster" ? inCluster : all;
+}
+/* COPC's admissions are Banjara Hills': only its own prescription capture is a row of its own. */
+const OV_PARENT = { copc: "banjara" };
+function ovKeys(units) {
+  return new Set(units.map((u) => u.unitId));
+}
+function ovRolled(unit, keys) {
+  return !!OV_PARENT[unit.unitId] && keys.has(OV_PARENT[unit.unitId]);
+}
+/* Capture's rows: Banjara Hills' own page shows COPC beside it, when its own capture may be read. */
+function ovCaptureUnits(units, keys) {
+  const own = P.overview?.rates?.compliance || {};
+  return units.flatMap((u) => [
+    u,
+    ...Object.entries(OV_PARENT)
+      .filter(
+        ([kid, parent]) => parent === u.unitId && !keys.has(kid) && own[kid],
+      )
+      .map(([kid]) => ({ unitId: kid, name: "COPC Banjara" })),
+  ]);
+}
+function ovTarget(metric, units) {
+  const saved = metric.target
+    ? approvedRuleConfig("", units)[metric.target]
+    : null;
+  return Number.isFinite(saved)
+    ? { value: saved * 100, approved: true }
+    : { value: metric.benchmark, approved: false };
+}
+/* A hospital's rates for one metric: now, the same days last month, then 12 months newest first. COPC
+   has its own capture; everything else of it is Banjara Hills'. Without ER is the CARE sheet's formula
+   on this table alone. */
+function ovRates(unit, metric) {
+  const r = P.overview?.rates?.[metric.key]?.[unit.unitId] || {};
+  return {
+    now: r.cur ?? null,
+    lm: r.lm ?? null,
+    months: Array.from({ length: 12 }, (_, i) => r["m" + i] ?? null),
+  };
+}
+const OV_READS = {
+  specialties: "overviewSpecialties",
+  rates: "overviewRates",
+  capture: "overviewCapture",
+};
+function ovState(key) {
+  const u = P.meta.unavailable || {};
+  const why = u[OV_READS[key]];
+  if (P.overview && !why && (key !== "specialties" || P.overview.specialties))
+    return { ready: true };
+  if (P.meta.sourceStatus === "source_unavailable")
+    return { reason: "The figures could not be read." };
+  if (why?.reason && why.reason !== "Not available")
+    return { reason: why.reason };
+  if (
+    why ||
+    u["section:overview"] ||
+    window.OCTA?.hasProblem?.("section:overview")
+  )
+    return { reason: "did not load", retry: true };
+  return { loading: true };
+}
+function ovRetry() {
+  for (const key of ["section:overview", ...Object.values(OV_READS)])
+    if (P.meta.unavailable) delete P.meta.unavailable[key];
+  if (!window.OCTA?.retryProblem?.("section:overview"))
+    window.OCTA?.loadSection?.("overview");
+  redrawHome();
+}
+function setOvCluster(name) {
+  HOME_UI.cluster = name;
+  redrawHome();
+}
+/* The group page's cluster choice, over both tables. */
+function ovClusterPick(view) {
+  if (view !== "group" || (CLUSTER_DEFS || []).length < 2) return "";
+  const on = HOME_UI.cluster || "";
+  const btn = (name, label) =>
+    '<button type="button" class="' +
+    (on === name ? "on" : "") +
+    '" aria-pressed="' +
+    (on === name) +
+    '" onclick="setOvCluster(\'' +
+    octaText(octaArg(name)) +
+    "')\">" +
+    octaText(label) +
+    "</button>";
+  return (
+    '<div class="seg ov-cl" role="group" aria-label="Cluster">' +
+    btn("", "All hospitals") +
+    CLUSTER_DEFS.map((c) => btn(c.name, c.name)).join("") +
+    "</div>"
+  );
+}
+/* A hospital's name opens its own scorecard where the page holds several. */
+function ovUnitName(unit, many) {
+  return many && window.OCTA?.permitted?.("command") !== false
+    ? '<button type="button" class="lnk" onclick="drillUnit(\'' +
+        octaText(octaArg(unit.name)) +
+        "')\">" +
+        octaText(unit.name) +
+        "</button>"
+    : octaText(unit.name);
+}
+/* Table 1: each main KPI by hospital, month on month. */
+function homeMomCard(view) {
+  const units = ovUnits(view);
+  const keys = ovKeys(units);
+  const many = units.length > 1;
+  const link = many || view !== "command";
+  const w = P.meta.window;
+  const labels = (P.meta.monthLabels || []).slice(0, 12).reverse();
+  const heads = [
+    ovRange(w.from, w.to),
+    ovRange(ovMonthBefore(w.from), ovMonthBefore(w.to)),
+    ...labels,
+  ];
+  const service = HOME_UI.service;
+  const metrics =
+    service === "admission" ? OV_METRICS : ovServiceMetrics(service);
+  const body = metrics
+    .map((m) => {
+      // COPC is a hospital row only where it stands alone: capture.
+      const rows =
+        m.key === "compliance"
+          ? ovCaptureUnits(units, keys)
+          : units.filter((u) => !ovRolled(u, keys));
+      const t = m.benchmark == null ? { value: null } : ovTarget(m, units);
+      return rows
+        .map((u, i) => {
+          const r = m.key.startsWith("svc")
+            ? ovServiceRates(u, m, service)
+            : ovRates(u, m);
+          const name =
+            m.key !== "compliance" &&
+            Object.values(OV_PARENT).includes(u.unitId)
+              ? ovUnitName(u, link) + " & COPC"
+              : ovUnitName(u, link && keys.has(u.unitId));
+          const cell = (v, cls) =>
+            '<td class="num' +
+            (cls || "") +
+            (v != null && Number.isFinite(v) && t.value != null && v >= t.value
+              ? " ov-ok"
+              : "") +
+            '">' +
+            OV_PCT(v) +
+            "</td>";
+          return (
+            "<tr" +
+            (i === 0 ? ' class="ov-first"' : "") +
+            ">" +
+            (i === 0
+              ? '<th scope="rowgroup" class="ov-m" rowspan="' +
+                rows.length +
+                '"><button type="button" class="lnk" onclick="navTo(\'' +
+                m.page +
+                "')\">" +
+                octaText(m.label) +
+                "</button>" +
+                (t.value == null
+                  ? ""
+                  : '<span class="ov-t">' +
+                    (t.approved ? "Target " : "Benchmark ") +
+                    octaPctText(t.value) +
+                    " and above</span>") +
+                '<span class="hsub">' +
+                octaText(m.how) +
+                "</span></th>"
+              : "") +
+            '<th scope="row" class="ov-u">' +
+            name +
+            "</th>" +
+            cell(r.now, " ov-now") +
+            cell(r.lm, " ov-lm") +
+            r.months.map((v) => cell(v)).join("") +
+            "</tr>"
+          );
+        })
+        .join("");
+    })
+    .join("");
+  const states = [
+    ["Advice, conversion and OP to IP", ovState("rates")],
+    ["Prescription capture", ovState("capture")],
+  ];
+  const loading = states.every(([, st]) => st.loading);
+  // A read that is not in yet, or failed, says so under the table, never as a figure.
+  const waiting = loading
+    ? '<div class="hm-empty">Loading the figures…</div>'
+    : states
+        .filter(([, st]) => !st.ready)
+        .map(
+          ([name, st]) =>
+            '<div class="hm-empty">' +
+            name +
+            (st.retry
+              ? ': some figures did not load. <button type="button" class="lnk" onclick="ovRetry()">Retry</button>'
+              : ": " + (st.loading ? "loading…" : octaText(st.reason))) +
+            "</div>",
+        )
+        .join("");
+  const hasPair = units.some((u) =>
+    Object.values(OV_PARENT).includes(u.unitId),
+  );
+  return homeCard(
+    many
+      ? "Main KPIs by hospital, month on month"
+      : "Main KPIs, month on month",
+    "green = at or above target · earlier months as on today",
+    '<div class="tbl-wrap ov-wrap"><table class="tbl no-sort ov-mom"><thead><tr><th scope="col">Metric</th><th scope="col">Unit</th>' +
+      heads
+        .map(
+          (h, i) =>
+            '<th scope="col" class="num' +
+            (i === 0 ? " ov-now" : i === 1 ? " ov-lm" : "") +
+            '">' +
+            octaText(h) +
+            "</th>",
+        )
+        .join("") +
+      "</tr></thead><tbody>" +
+      body +
+      "</tbody></table></div>" +
+      waiting,
+    {
+      cls: "ov-card",
+      right: ovClusterPick(view),
+      how:
+        (service === "admission"
+          ? ""
+          : "A service's advice and conversion are patients advised it on a captured prescription, and billed for it inside the saved window. ") +
+        "The first column is the dates picked at the top; the second the same dates a month before; then each full month. Rates are counted as on today, so a recent month's conversion still rises as advised patients are admitted. A target approved in Settings is used; until one is, the benchmark on the CARE sheet." +
+        (hasPair
+          ? " COPC's admissions are counted at Banjara Hills, so COPC has its own row for capture only."
+          : "") +
+        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. Without ER here is the CARE sheet's formula: admissions with no ER number (dialysis and OPP left out) ÷ OPD billed less anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry. Other pages' without-ER figure follows the app's 45-day rule instead, which also counts an ER admission the doctor had seen in OPD, so it reads higher.",
+    },
+  );
+}
+/* Table 2: OP billed to admission by specialty and hospital, the last full month against the dates picked. */
+const OV_LISTS = {
+  billed: ["billedVisits", "OPD billed", {}],
+  captured: ["captured", "OPD captured", { pageCohort: "all" }],
+  advised: ["advised", "Advised", { pageCohort: "all" }],
+  admitted: ["admitted", "Admitted out of advice", {}],
+};
+let OV_SCOPES = [];
+function ovOpen(i) {
+  const s = OV_SCOPES[i];
+  if (!s) return;
+  const [kind, title, extra] = OV_LISTS[s.what];
+  return window.octaList?.(kind, {
+    ...extra,
+    ...s.scope,
+    title: title + " · " + s.scope.deptLabel + " · " + s.scope.unit,
+    sub: ovRange(s.scope.from, s.scope.to),
+  });
+}
+const OV_COUNTS = ["billed", "captured", "advised", "admitted", "his"];
+const ovBlank = () => ({
+  billed: 0,
+  captured: 0,
+  advised: 0,
+  admitted: 0,
+  his: 0,
+});
+function ovAdd(a, b) {
+  for (const k of OV_COUNTS)
+    a[k] = a[k] == null || b[k] == null ? null : a[k] + b[k];
+  return a;
+}
+/* unit key → line key → {prev, cur} counts and the source department names each came from. */
+function ovIndex() {
+  const out = {};
+  for (const r of P.overview.specialties.rows || []) {
+    const [
+      unit,
+      line,
+      department,
+      p,
+      billed,
+      captured,
+      advised,
+      admitted,
+      his,
+    ] = r;
+    const cell = ((out[unit] = out[unit] || {})[line] = out[unit][line] || {
+      prev: ovBlank(),
+      cur: ovBlank(),
+      departments: [],
+    });
+    ovAdd(cell[p], { billed, captured, advised, admitted, his });
+    if (!cell.departments.includes(department))
+      cell.departments.push(department);
+  }
+  return out;
+}
+/* One table row's cells: each measure for the last full month, then for the dates picked. */
+function ovCells(v, scope) {
+  const wins = P.overview.specialties.windows;
+  const win = (p) => wins.find((x) => x.key === p) || {};
+  const count = (k, p) => {
+    const n = v[p][k];
+    const cls = '<td class="num' + (p === "cur" ? " ov-now" : "") + '">';
+    if (n == null) return cls + OV_PCT(null) + "</td>";
+    if (
+      !n ||
+      !scope ||
+      !OV_LISTS[k] ||
+      window.OCTA_PROFILE?.patientDetail === false
+    )
+      return cls + fmtIN(n) + "</td>";
+    OV_SCOPES.push({
+      what: k,
+      scope: { ...scope, from: win(p).from, to: win(p).to },
+    });
+    return (
+      cls +
+      '<button type="button" class="lv-num" onclick="ovOpen(' +
+      (OV_SCOPES.length - 1) +
+      ')" title="Open the patients behind this figure">' +
+      fmtIN(n) +
+      "</button></td>"
+    );
+  };
+  const rate = (a, b, p) =>
+    '<td class="num ov-r' +
+    (p === "cur" ? " ov-now" : "") +
+    '">' +
+    OV_PCT(ratioPct(v[p][a], v[p][b])) +
+    "</td>";
+  const both = (f) => f("prev") + f("cur");
+  return (
+    both((p) => count("billed", p)) +
+    both((p) => count("captured", p)) +
+    both((p) => rate("captured", "billed", p)) +
+    both((p) => count("advised", p)) +
+    both((p) => rate("advised", "captured", p)) +
+    both((p) => count("admitted", p)) +
+    both((p) => rate("admitted", "advised", p)) +
+    both((p) => count("his", p)) +
+    both((p) => rate("his", "billed", p))
+  );
+}
+const OV_HEADS = [
+  "OP billed",
+  "OP captured",
+  "Capture %",
+  "Advice",
+  "Advice %",
+  "Admitted out of advice",
+  "Converted %",
+  "Admitted in HIS",
+  "OP to IP %",
+];
+function ovTable(first, second, body) {
+  const wins = P.overview.specialties.windows;
+  const name = (p) => {
+    const x = wins.find((y) => y.key === p);
+    return x ? ovRange(x.from, x.to) : "";
+  };
+  return (
+    '<div class="tbl-wrap ov-wrap"><table class="tbl no-sort ov-spec"><thead><tr><th scope="col" rowspan="2">' +
+    first +
+    '</th><th scope="col" rowspan="2">' +
+    second +
+    "</th>" +
+    OV_HEADS.map(
+      (h) => '<th scope="colgroup" colspan="2" class="ov-g">' + h + "</th>",
+    ).join("") +
+    "</tr><tr>" +
+    OV_HEADS.map(
+      () =>
+        '<th scope="col" class="num">' +
+        octaText(name("prev")) +
+        '</th><th scope="col" class="num ov-now">' +
+        octaText(name("cur")) +
+        "</th>",
+    ).join("") +
+    "</tr></thead><tbody>" +
+    body +
+    "</tbody></table></div>"
+  );
+}
+/* A block: its name over its rows, then its total when it has several rows. */
+function ovBlock(name, rows, totalLabel) {
+  const total = rows.reduce(
+    (t, r) => ({ prev: ovAdd(t.prev, r.v.prev), cur: ovAdd(t.cur, r.v.cur) }),
+    { prev: ovBlank(), cur: ovBlank() },
+  );
+  return (
+    rows
+      .map(
+        (r, i) =>
+          "<tr" +
+          (i === 0 ? ' class="ov-first"' : "") +
+          ">" +
+          (i === 0
+            ? '<th scope="rowgroup" class="ov-m" rowspan="' +
+              rows.length +
+              '">' +
+              name +
+              "</th>"
+            : "") +
+          '<th scope="row" class="ov-u">' +
+          r.name +
+          "</th>" +
+          ovCells(r.v, r.scope) +
+          "</tr>",
+      )
+      .join("") +
+    (rows.length > 1
+      ? '<tr class="ov-total"><th scope="row" colspan="2">' +
+        octaText(totalLabel || "Total") +
+        "</th>" +
+        ovCells(total, null) +
+        "</tr>"
+      : "")
+  );
+}
+function homeSpecialtyCards(view) {
+  const st = ovState("specialties");
+  const title = "CONGO specialties by hospital";
+  if (!st.ready) {
+    if (st.loading) window.OCTA?.loadSection?.("overview");
+    return homeCard(
+      title,
+      "",
+      '<div class="hm-empty">' +
+        (st.loading
+          ? "Loading the specialty figures…"
+          : st.retry
+            ? 'The specialty figures did not load. <button type="button" class="lnk" onclick="ovRetry()">Retry</button>'
+            : octaText(st.reason)) +
+        "</div>",
+      { cls: "ov-card" },
+    );
+  }
+  const sp = P.overview.specialties;
+  const index = ovIndex();
+  const scoped = ovKeys(ovUnits(view));
+  const units = sp.units
+    .filter((u) => scoped.has(u.key))
+    .map((u) => ({
+      key: u.key,
+      unitId: u.key,
+      name: P.scope.units.find((x) => x.unitId === u.key)?.name || u.label,
+    }));
+  const many = units.length > 1;
+  const none = { prev: ovBlank(), cur: ovBlank(), departments: [] };
+  const of = (u, l) => index[u.key]?.[l.key] || none;
+  const scopeOf = (u, l) => {
+    const d = of(u, l).departments;
+    // A list narrows by one source department: a line holding two names opens none.
+    return d.length === 1 ? { unit: u.name, deptLabel: d[0] } : null;
+  };
+  const row = (u, l, name) => ({ name, v: of(u, l), scope: scopeOf(u, l) });
+  const congo = sp.lines.filter((l) => l.group === "congo");
+  const other = sp.lines.filter((l) => l.group === "other");
+  const byUnit = (lines) =>
+    lines
+      .map((l) =>
+        ovBlock(
+          octaText(l.label),
+          units.map((u) => row(u, l, ovUnitName(u, true))),
+          l.label + " total",
+        ),
+      )
+      .join("");
+  const held = (u, l) =>
+    OV_COUNTS.some((k) => of(u, l).prev[k] || of(u, l).cur[k]);
+  const congoBody = many
+    ? byUnit(congo)
+    : units
+        .map((u) =>
+          ovBlock(
+            ovUnitName(u, view !== "command"),
+            congo.map((l) => row(u, l, octaText(l.label))),
+            "CONGO total",
+          ),
+        )
+        .join("");
+  // Obstetrics & gynaecology ranks hospitals as the CONGO lines do; surgery is a block per hospital,
+  // whose specialties differ. One hospital: every other specialty it has, in one block.
+  const blocks = (lines) =>
+    units
+      .map((u) => {
+        const kept = lines.filter((l) => held(u, l));
+        return kept.length
+          ? ovBlock(
+              ovUnitName(u, many || view !== "command"),
+              kept.map((l) => row(u, l, octaText(l.label))),
+              many ? u.name + " total" : "Other specialties total",
+            )
+          : "";
+      })
+      .join("");
+  const how =
+    "OP billed, captured and admitted in HIS count each doctor's department from the doctor master (care.doc), as the department tables do; dialysis admissions are left out. Capture % = captured ÷ billed. Advice % = advised ÷ captured. Converted % = admitted out of advice ÷ advised. OP to IP % = admitted in HIS ÷ OP billed. A rate can pass 100% when a patient is captured or admitted without an OPD bill in that department and window. Click a count for its patients; admitted in HIS has no patient list." +
+    (units.some((u) => Object.values(OV_PARENT).includes(u.key))
+      ? " COPC is counted with Banjara Hills."
+      : "");
+  const masked = (sp.rows || []).some((r) => r[4] === null);
+  const card = (name, sub, first, second, body, right) =>
+    body
+      ? homeCard(
+          name,
+          sub +
+            (masked
+              ? " · OP billed and captured are not shown: they include COPC, which isn't among your units"
+              : ""),
+          ovTable(first, second, body),
+          { cls: "ov-card", right, how },
+        )
+      : "";
+  const click = "click a count for its patients";
+  return many
+    ? card(title, click, "Specialty", "Unit", congoBody, ovClusterPick(view)) +
+        card(
+          "Obstetrics & gynaecology by hospital",
+          click,
+          "Specialty",
+          "Unit",
+          byUnit(other.filter((l) => l.by === "unit")),
+          "",
+        ) +
+        card(
+          "General and GI surgery by hospital",
+          click,
+          "Unit",
+          "Specialty",
+          blocks(other.filter((l) => l.by === "specialty")),
+          "",
+        )
+    : card("CONGO specialties", click, "Unit", "Specialty", congoBody, "") +
+        card(
+          "Other specialties",
+          click,
+          "Unit",
+          "Specialty",
+          blocks(other),
+          "",
+        );
+}
+/* The tables under the cards, the same on every level. */
+function homeOverviewTables(view) {
+  OV_SCOPES = [];
+  return (
+    '<div class="home-tables">' +
+    ovServiceTabs() +
+    homeMomCard(view) +
+    homeSpecialtyCards(view) +
+    "</div>"
+  );
+}
+/* ===================== INSIGHTS (review 2026-11-25) =====================
+   Top 3 specialties to focus on, in the order a unit works: capture, advise, admit. Admitting
+   specialties only, two doctors each; the unit impact of closing the gap and what closing it is worth. */
+const INS_TABS = [
+  ["compliance", "Compliance", "insightCompliance"],
+  ["advice", "Advice", "insightAdvice"],
+  ["admission", "Admission", "insightAdmission"],
+];
+let INS_TAB = "compliance";
+function setInsightTab(key) {
+  INS_TAB = INS_TABS.some(([k]) => k === key) ? key : "compliance";
+  redrawHome();
+}
+/* The level Insights is about: the one the user's Command Center shows. */
+function insightsLevel() {
+  return gstate.persona === "group"
+    ? "group"
+    : gstate.persona === "cluster"
+      ? "cluster"
+      : "command";
+}
+function insightsRetry() {
+  for (const key of ["section:insights", ...INS_TABS.map((t) => t[2])])
+    if (P.meta.unavailable) delete P.meta.unavailable[key];
+  if (!window.OCTA?.retryProblem?.("section:insights"))
+    window.OCTA?.loadSection?.("insights");
+  redrawHome();
+}
+const insRupees = (v) =>
+  v >= 1e7 ? fmtOppCr(v / 1e7) : "₹" + octaFixed(v / 1e5, 1) + " L";
+/* The revenue opportunity's own arithmetic, in words: shown under the row's amount. */
+function insSteps(tab, x) {
+  const s = x.steps;
+  if (!s) return "";
+  const n = (v, dp = 0) =>
+    v == null ? "not available" : fmtIN(Number(Number(v).toFixed(dp)));
+  const p = (v) => (v == null ? "not available" : octaPctText(v * 100));
+  const tail =
+    " → " +
+    n(s.advised) +
+    " more advised × " +
+    p(s.conv) +
+    " conversion = " +
+    n(s.admissions, 1) +
+    " admissions × " +
+    (s.arpd == null
+      ? "no ARPD"
+      : "₹" + fmtIN(Math.round(s.arpd)) + " ARPD, over 90 days");
+  return tab === "compliance"
+    ? "Gap " +
+        p(s.gap) +
+        " × " +
+        n(s.opd) +
+        " OPD billed in 90 days = " +
+        n(s.captures) +
+        " more captured × " +
+        p(s.adv) +
+        " advised" +
+        tail
+    : "Gap " + p(s.gap) + " × " + n(s.captured) + " captured in 90 days" + tail;
+}
+const INS_TEXT = {
+  compliance: {
+    of: "OPD billed",
+    short: "prescriptions",
+    how: "Admitting specialties only: the three that cost this scope's compliance most. Unit impact = the captures short of the target ÷ the scope's OPD billed. Revenue opportunity = (target − the specialty's compliance) × its OPD billed in the 90 days to the last date × its advised rate × its conversion rate × its ARPD.",
+  },
+  advice: {
+    of: "OPD captured",
+    short: "advices",
+    how: "Admitting specialties only. Each hospital is held against the organization's average advice rate for the specialty, over every hospital in these dates; a hospital above it owes nothing. Unit impact = the advices short ÷ the scope's captured. Revenue opportunity = that gap × prescriptions captured in 90 days × the specialty's conversion rate × its ARPD. Only the pooled average is shown, never another hospital's figure.",
+  },
+  admission: {
+    of: "surgical advice",
+    short: "admissions",
+    how: "Advice for surgery or a procedure only: medical management, and specialties without procedures, are left out. Unit impact = the admissions short of the target ÷ the scope's surgical advice. How these three are chosen, and what they are worth, is still to be confirmed; until then they are ranked by unit impact.",
+  },
+};
+function insAction(tab, x, i) {
+  const profile = window.OCTA_PROFILE;
+  if (profile && profile.exportAndEmail === false) return "";
+  const label = INS_TABS.find(([k]) => k === tab)[1];
+  const line =
+    label +
+    " · " +
+    x.dept +
+    ": " +
+    octaPctText(x.val) +
+    " against " +
+    octaPctText(x.bench) +
+    ", short by " +
+    fmtIN(x.gapN) +
+    " " +
+    INS_TEXT[tab].short +
+    (x.docs.length
+      ? "; " + x.docs.map((d) => d.name + " " + fmtIN(d.gapN)).join(", ")
+      : "");
+  const units = ovUnits(insightsLevel());
+  return units.length === 1
+    ? hcoButton("✉ Inform HCO", units[0].name, line)
+    : '<button type="button" class="email-hco" onclick="informHcos(' +
+        i +
+        ')" title="One draft for each hospital, to its own HCO; you review each before it is sent">✉ Inform HCOs</button>';
+}
+/* Each hospital's own HCO hears which specialty to work on, never another hospital's figures or doctors. */
+function informHcos(i) {
+  const x = P.insights?.[INS_TAB]?.rows?.[i];
+  if (!x) return;
+  const label = INS_TABS.find(([k]) => k === INS_TAB)[1];
+  return window.emailAllHco?.(
+    ovUnits(insightsLevel()).map((u) => u.name),
+    "Focus specialty for " + label.toLowerCase() + ": " + x.dept,
+  );
+}
+function insightRow(x, i, t) {
+  const words = INS_TEXT[INS_TAB];
+  const against =
+    INS_TAB === "advice" ? "org. average" : t.approved ? "target" : "benchmark";
+  const steps = insSteps(INS_TAB, x);
+  return (
+    "<tr><td>" +
+    (i + 1) +
+    '</td><td class="ins-dept"><b>' +
+    octaText(x.dept) +
+    '</b><div class="hsub">' +
+    fmtIN(x.base) +
+    " " +
+    words.of +
+    " · " +
+    octaPctText(x.share) +
+    ' of the total</div></td><td class="num">' +
+    octaPctText(x.val) +
+    '<div class="hsub">' +
+    against +
+    " " +
+    octaPctText(x.bench) +
+    '</div></td><td class="num ins-pts">+' +
+    octaPctText(x.pts) +
+    '<div class="hsub">short by ' +
+    fmtIN(x.gapN) +
+    " " +
+    words.short +
+    '</div></td><td class="ins-opp">' +
+    (x.opp == null
+      ? '<span class="hsub">' +
+        octaText(x.oppWhy || "Not available") +
+        "</span>"
+      : "<b>" + insRupees(x.opp) + "</b>") +
+    (steps ? '<div class="hsub">' + octaText(steps) + "</div>" : "") +
+    "</td><td>" +
+    (x.docs.length
+      ? x.docs
+          .map(
+            (d) =>
+              '<div class="ins-doc"><b>' +
+              octaDoctorLink(d.name) +
+              '</b> <span class="hsub">' +
+              octaPctText(d.val) +
+              " · short by " +
+              fmtIN(d.gapN) +
+              "</span></div>",
+          )
+          .join("")
+      : '<span class="hsub">No one doctor carries it</span>') +
+    "</td><td>" +
+    insAction(INS_TAB, x, i) +
+    "</td></tr>"
+  );
+}
+function insightsTop() {
+  const t = P.insights?.[INS_TAB];
+  const u = P.meta.unavailable || {};
+  const why = u[INS_TABS.find(([k]) => k === INS_TAB)[2]];
+  const failed =
+    why ||
+    u["section:insights"] ||
+    window.OCTA?.hasProblem?.("section:insights");
+  const tabs =
+    '<div class="league-tabs ins-tabs" role="group" aria-label="Top specialties by">' +
+    INS_TABS.map(
+      ([k, label]) =>
+        '<button type="button" aria-pressed="' +
+        (k === INS_TAB) +
+        '" class="' +
+        (k === INS_TAB ? "on" : "") +
+        '" onclick="setInsightTab(\'' +
+        k +
+        "')\">" +
+        label +
+        "</button>",
+    ).join("") +
+    "</div>";
+  const body = !t
+    ? '<div class="hm-empty">' +
+      (!failed
+        ? "Loading the top specialties…"
+        : why?.reason && why.reason !== "Not available"
+          ? octaText(why.reason)
+          : 'This did not load. <button type="button" class="lnk" onclick="insightsRetry()">Retry</button>') +
+      "</div>"
+    : !t.rows.length
+      ? '<div class="hm-empty">No admitting specialty is short of the ' +
+        (INS_TAB === "advice" ? "organization's average" : "target") +
+        " in these dates.</div>"
+      : '<div class="tbl-wrap"><table class="no-sort ins-tbl"><thead><tr><th>#</th><th>Specialty</th><th class="num">Now</th><th class="num">Unit impact</th><th>Revenue opportunity</th><th>Top 2 doctors</th><th>Take action</th></tr></thead><tbody>' +
+        t.rows.map((x, i) => insightRow(x, i, t)).join("") +
+        "</tbody></table></div>";
+  return homeCard(
+    "Top 3 specialties to focus on",
+    t
+      ? "now " +
+          octaPctText(t.now) +
+          (t.target == null
+            ? " · against the organization's average, specialty by specialty"
+            : " · " +
+              (t.approved ? "target " : "benchmark ") +
+              octaPctText(t.target))
+      : "",
+    tabs + body,
+    { cls: "ins-top", how: INS_TEXT[INS_TAB].how },
+  );
+}
+function renderInsights() {
+  clearPageFilters();
+  const level = insightsLevel();
+  const units =
+    level === "group"
+      ? getGroup().units
+      : level === "cluster"
+        ? clusterUnits(ACTIVE_CLUSTER)
+        : [];
+  const label = level === "group" ? "Group" : ACTIVE_CLUSTER;
+  document.getElementById("view-insights").innerHTML =
+    '<div class="home-tables">' +
+    insightsTop() +
+    '<div class="hcard ins-next"><h3>More insights are on the way</h3><div class="hsub">Doctor impact, follow-up effort, and what hospitals doing better do differently.</div></div></div>' +
+    (units.length
+      ? '<div class="sec-title" style="margin-top:22px"><h2>Performance Matrix</h2><div class="rule"></div><span class="note">▸ click any metric row to drill to unit level</span></div>' +
+        buildKpiMatrix(units, label) +
+        '<div class="sec-title" style="margin-top:22px"><h2>Unit wise performance</h2><div class="rule"></div></div>' +
+        buildLeagueMatrix(units, label)
+      : "");
+}
+/* ===== My views: a page's filters, saved under a name (review 2026-11-25) =====
+   Everything the page's filters hold, dates apart: a page always opens on this month. Kept on the
+   server for the signed-in user alone. */
+const FILTER_VIEW_PAGES = {
+  command: "command",
+  cluster: "command",
+  group: "command",
+  insights: "insights",
+  compliance: "compliance",
+  conversion: "conversion",
+  advised: "advised",
+  pipeline: "pipeline",
+  slm: "slm",
+  reports: "reports",
+};
+const FILTER_VIEWS = {};
+const FILTER_VIEW_UI = { naming: false, note: "" };
+function syncFilterViews(v) {
+  const box = document.getElementById("gf-views");
+  if (!box?.style) return;
+  box.style.display = FILTER_VIEW_PAGES[v] ? "" : "none";
+  closeFilterViews();
+}
+function closeFilterViews() {
+  const panel = document.getElementById("fv-panel");
+  if (panel?.style) panel.style.display = "none";
+  document.getElementById("fv-btn")?.setAttribute?.("aria-expanded", "false");
+}
+async function toggleFilterViews() {
+  const panel = document.getElementById("fv-panel");
+  if (!panel) return;
+  if (panel.style.display !== "none") return closeFilterViews();
+  panel.style.display = "";
+  document.getElementById("fv-btn")?.setAttribute?.("aria-expanded", "true");
+  FILTER_VIEW_UI.naming = false;
+  FILTER_VIEW_UI.note = "";
+  renderFilterViews();
+  const page = FILTER_VIEW_PAGES[state.view];
+  if (FILTER_VIEWS[page] === undefined) {
+    await loadFilterViews(page);
+    renderFilterViews();
+  }
+}
+async function loadFilterViews(page) {
+  try {
+    const r = await window.OCTA.request(
+      "/api/octa/my-views?kind=filters&page=" + encodeURIComponent(page),
+    );
+    FILTER_VIEWS[page] = Array.isArray(r?.views) ? r.views : [];
+  } catch {
+    FILTER_VIEW_UI.note = "Saved views could not be read. Try again.";
+  }
+}
+/* What the page's filters hold now. */
+function filterViewNow() {
+  const v = state.view;
+  const selects = {};
+  document.querySelectorAll("#page-filters-slot select").forEach((el) => {
+    if (el.id && el.value) selects[el.id] = el.value;
+  });
+  const departments =
+    v === "conversion" ? CONV_DEPTS : v === "compliance" ? COMP_DEPTS : [];
+  return {
+    payor: gstate.payor,
+    specialty: gstate.specialty || "All",
+    base: BASIS === "op" ? "op" : "adv",
+    ...(["conversion", "advised", "pipeline", "slm"].includes(v)
+      ? { casemix: gstate.casemix }
+      : {}),
+    ...(departments.length ? { departments: [...departments] } : {}),
+    ...(Object.keys(selects).length ? { selects } : {}),
+  };
+}
+function filterViewText(f) {
+  return (
+    [
+      f.payor && f.payor !== "All" ? f.payor : "",
+      f.specialty && f.specialty !== "All" ? f.specialty : "",
+      f.casemix && f.casemix !== "All" ? f.casemix : "",
+      f.base === "op" ? "OP base" : "",
+      f.departments?.length
+        ? f.departments.length +
+          " department" +
+          (f.departments.length === 1 ? "" : "s")
+        : "",
+      ...Object.values(f.selects || {}),
+    ]
+      .filter(Boolean)
+      .join(" · ") || "every filter at its default"
+  );
+}
+function renderFilterViews() {
+  const panel = document.getElementById("fv-panel");
+  if (!panel) return;
+  const views = FILTER_VIEWS[FILTER_VIEW_PAGES[state.view]];
+  panel.innerHTML =
+    '<div class="fv-hd"><b>My views</b><span class="note">this page\'s filters, saved for you alone</span></div>' +
+    (views === undefined
+      ? FILTER_VIEW_UI.note
+        ? ""
+        : '<div class="note">Loading…</div>'
+      : views.length
+        ? views
+            .map(
+              (x, i) =>
+                '<div class="fv-row"><button type="button" class="fv-pick" onclick="filterViewPick(' +
+                i +
+                ')"><b>' +
+                octaText(x.name) +
+                '</b><span class="note">' +
+                octaText(filterViewText(x.filters || {})) +
+                '</span></button><button type="button" class="fv-x" onclick="filterViewDelete(' +
+                i +
+                ')" aria-label="' +
+                octaText("Delete view " + x.name) +
+                '">✕</button></div>',
+            )
+            .join("")
+        : '<div class="note">None saved on this page yet.</div>') +
+    (FILTER_VIEW_UI.naming
+      ? '<div class="fv-name"><input id="fv-name" class="gf-sel" maxlength="80" placeholder="Name this view" aria-label="View name" onkeydown="if(event.key===\'Enter\'){event.preventDefault();filterViewSave()}"><button type="button" class="btn" onclick="filterViewSave()">Save</button></div>'
+      : '<button type="button" class="mx-action" onclick="filterViewNaming()">＋ Save these filters as a view</button>') +
+    (FILTER_VIEW_UI.note
+      ? '<div class="note" role="status">' +
+        octaText(FILTER_VIEW_UI.note) +
+        "</div>"
+      : "");
+}
+function filterViewNaming() {
+  FILTER_VIEW_UI.naming = true;
+  FILTER_VIEW_UI.note = "";
+  renderFilterViews();
+  document.getElementById("fv-name")?.focus?.();
+}
+async function filterViewSave() {
+  const page = FILTER_VIEW_PAGES[state.view];
+  const name = document.getElementById("fv-name")?.value.trim() || "";
+  if (!name || name.includes("#")) {
+    FILTER_VIEW_UI.note = name
+      ? "A view name can't contain #."
+      : "Name the view first.";
+    return renderFilterViews();
+  }
+  try {
+    await window.OCTA.request("/api/octa/my-views", {
+      method: "PUT",
+      body: JSON.stringify({
+        page,
+        kind: "filters",
+        name,
+        filters: filterViewNow(),
+      }),
+    });
+    await loadFilterViews(page);
+    FILTER_VIEW_UI.naming = false;
+    FILTER_VIEW_UI.note = "Saved “" + name + "”.";
+  } catch (e) {
+    FILTER_VIEW_UI.note =
+      "Not saved: " +
+      (e.body?.error === "too_many_views"
+        ? "50 views are the most a page keeps; delete one first."
+        : "try again.");
+  }
+  renderFilterViews();
+}
+async function filterViewDelete(i) {
+  const page = FILTER_VIEW_PAGES[state.view];
+  const view = (FILTER_VIEWS[page] || [])[i];
+  if (!view) return;
+  try {
+    await window.OCTA.request(
+      "/api/octa/my-views?kind=filters&page=" +
+        encodeURIComponent(page) +
+        "&name=" +
+        encodeURIComponent(view.name),
+      { method: "DELETE" },
+    );
+    await loadFilterViews(page);
+    FILTER_VIEW_UI.note = "Deleted “" + view.name + "”.";
+  } catch {
+    FILTER_VIEW_UI.note = "Not deleted: try again.";
+  }
+  renderFilterViews();
+}
+/* Puts a saved view's filters back, then reads the page once with all of them. */
+async function filterViewPick(i) {
+  const v = state.view;
+  const f = (FILTER_VIEWS[FILTER_VIEW_PAGES[v]] || [])[i]?.filters;
+  if (!f) return;
+  closeFilterViews();
+  gstate.payor = f.payor && payorGroupsOn(v) ? f.payor : "All";
+  gstate.specialty = f.specialty || "All";
+  if (f.casemix) gstate.casemix = f.casemix;
+  BASIS = f.base === "op" ? "op" : "adv";
+  syncFilterButtons();
+  COMP_DEPTS = [];
+  CONV_DEPTS = [];
+  PAGE_FILTER_STATE[v] = { ...(f.selects || {}) };
+  if (v === "compliance") COMP_DEPTS = [...(f.departments || [])];
+  if (v === "conversion") CONV_DEPTS = [...(f.departments || [])];
+  return refreshForFilters();
+}
+/* The top filters' buttons, as the filters stand. */
+function syncFilterButtons() {
+  for (const [group, value] of [
+    ["payor", gstate.payor],
+    ["specialty", gstate.specialty || "All"],
+    ["casemix", gstate.casemix],
+    ["basis", BASIS],
+  ])
+    document
+      .querySelectorAll("#seg-" + group + " button")
+      .forEach((b) =>
+        b.classList.toggle(
+          "on",
+          (b.getAttribute?.("onclick") || "").includes("'" + value + "'"),
+        ),
+      );
+}
 /* ---------------- BOOT ---------------- */
 const RENDER = {
   command: renderCommand,
+  insights: renderInsights,
   compliance: renderCompliance,
   conversion: renderConversion,
   advised: renderAdvised,
@@ -12439,7 +12198,6 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
 
   METRIC_OWNERS = P.metricOwners;
 
-  DEPT_ECON = P.deptEcon;
   DP_TODAY = P.meta.today;
   UNIT_SPOC = Object.fromEntries(P.scope.units.map((u) => [u.name, u.spoc]));
 
@@ -12455,12 +12213,9 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   ADVISED_DETAIL = P.advised.detail;
   ADVISED_DX_CONSTANT = P.advised.dxConstant;
   ADV_DEPT_BEST_UNIT = P.advised.deptBestUnit;
-  ADV_DOCTOR_DIRECTORY = P.advised.doctorDirectory;
   DIAG_CFG = P.config.diagCfg;
   DIAG_DATA = P.diag;
   CMD_KPIS = P.cmdKpis;
-  CMD_MOM_COLS = P.meta.momCols;
-  FOCUS_DATA = P.focus;
   STATUS_BANDS = P.config.statusBands;
 
   MATRIX_KPIS_DEF = MATRIX_KPIS_DEF.map((k) => ({
@@ -12553,16 +12308,6 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   Object.keys(rendered).forEach((k) => (rendered[k] = false));
   state.dept = "";
   state.slm = "";
-  const stamp = document.getElementById("foot-stamp");
-  if (stamp) {
-    stamp.textContent = [
-      "Snapshot · " + octaDay(P.meta.asOf),
-      octaLeadStamp(P.meta.leadSource),
-      ...(P.meta.notes || []),
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
   const fromInput = document.getElementById("date-from"),
     toInput = document.getElementById("date-to");
   if (fromInput) fromInput.value = gstate.dateFrom;
@@ -12596,6 +12341,7 @@ renderPayload.refetch = async function () {
     from: gstate.dateFrom,
     to: gstate.dateTo,
     payor: gstate.payor,
+    specialty: gstate.specialty,
     casemix: ["conversion", "advised", "pipeline", "slm"].includes(state.view)
       ? gstate.casemix
       : "All",
@@ -12887,6 +12633,7 @@ if (window.history?.pushState && window.addEventListener) {
 }
 // Explicit classic-script entrypoints used by HTML, runtime hooks and renderer contracts.
 Object.assign(window, {
+  toggleMatrixDrill,
   // Conversion: several departments and the user's saved views of them (inline handlers).
   toggleConvDepts,
   clearConvDepts,
@@ -12902,7 +12649,21 @@ Object.assign(window, {
   saveConvView,
   deleteConvView,
   octaLeadStamp,
-  openCmdBlock,
+  // Command Center and Insights (inline handlers).
+  setHomeNumbers,
+  setHomeSource,
+  setOvService,
+  setOvCluster,
+  ovOpen,
+  ovRetry,
+  setInsightTab,
+  insightsRetry,
+  informHcos,
+  toggleFilterViews,
+  filterViewPick,
+  filterViewSave,
+  filterViewNaming,
+  filterViewDelete,
   openSourceSplit,
   shareConvTemplate,
   navTo,
@@ -12912,14 +12673,8 @@ Object.assign(window, {
   applyFilters,
   openOwnerModal,
   emailOwner,
-  toggleOppDept,
-  toggleAllDept,
-  openAllDeptsOpp,
-  buildPriorities,
-  openClusterRank,
   octaOpenDepartment,
   ruleRowOpen,
-  openGroupPriority,
   toggleMxCluster,
   toggleCompDept,
   emailComplianceSLM,
@@ -13001,7 +12756,6 @@ Object.assign(window, {
   emailMissedCaptures,
   emailAdvDoctor,
   emailNeverCalled,
-  openNeverCalledDrill,
   setNcFilter,
   drillUnit,
   toggleFlashCols,
@@ -13032,12 +12786,7 @@ Object.assign(window, {
   selectAdvisedService,
   downloadOppReport,
   drillComplianceDept,
-  setCmdMomService,
-  cmdInsightRows,
-  openMatrixKpi,
   setBasis,
   onUnitFilterChange,
   drillUnitMetric,
-  setFocusTab,
-  toggleFocusDocs,
 });

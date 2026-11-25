@@ -722,7 +722,7 @@ export async function runAlerts(
             return {
               to: [email],
               fromName: "Command Center",
-              subject: `OCTA alert: ${definition.label} at ${label}`,
+              subject: `CarePro alert: ${definition.label} at ${label}`,
               html: `<p>${escapeHtml(verdict.line)}</p>`,
             };
           },

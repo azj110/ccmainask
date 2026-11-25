@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import type { DataFilter } from "../src/octa/data/engine.js";
 import {
@@ -184,92 +182,5 @@ describe("Admission Volume (D-33)", () => {
       configs,
     );
     expect(other.scopes.Group).not.toHaveProperty("admissionVolume");
-  });
-});
-
-describe("Admission Volume card", () => {
-  const boot = (admissionVolume: Record<string, unknown>) => {
-    const nodes = new Map<string, Record<string, unknown>>();
-    const document = {
-      getElementById: (id: string) => {
-        if (!nodes.has(id))
-          nodes.set(id, {
-            id,
-            style: {},
-            innerHTML: "",
-            outerHTML: "",
-            value: "",
-            classList: { add() {}, remove() {}, toggle() {} },
-          });
-        return nodes.get(id)!;
-      },
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      addEventListener() {},
-      createElement: () => ({ style: {}, classList: { add() {} } }),
-      head: { append() {} },
-    };
-    const OCTA_PAYLOAD = JSON.parse(
-      readFileSync(
-        new URL("../../../scripts/octa-mock/fixture.json", import.meta.url),
-        "utf8",
-      ),
-    );
-    const context = createContext({ document, console, OCTA_PAYLOAD });
-    context.window = context;
-    runInContext(
-      readFileSync(
-        new URL("../../web/public/octa/octa-app.js", import.meta.url),
-        "utf8",
-      ),
-      context,
-    );
-    const html = (slot: string) =>
-      String(
-        runInContext(
-          `admissionVolumeCard({admissionVolume:${JSON.stringify(admissionVolume)}},${JSON.stringify(slot)})`,
-          context,
-        ),
-      );
-    return { context, html, node: (id: string) => document.getElementById(id) };
-  };
-  const card = {
-    label: "Admission Volume",
-    currentValue: 1234,
-    previousValue: 1000,
-    comparisonLabel: "2026-10-01 – 2026-10-15",
-    series: [1100, 1200, 1234],
-    target: null,
-    targetReason: "Target not set",
-    nav: "goAdmissionService()",
-  };
-  it("shows the count against last period, and Target not set on the target side", () => {
-    const { context, html, node } = boot(card);
-    const first = html("command");
-    expect(first).toContain('class="k-val">1,234<');
-    // Owner: the comparison in words, its dates kept on hover; percentages at 2 dp.
-    expect(first).toContain("▲ 234 (23.40%) vs last month");
-    expect(first).toContain('title="Compared with 2026-10-01 – 2026-10-15"');
-    expect(first).toContain("goAdmissionService()");
-    expect(first).not.toContain('class="k-k">Target');
-    node("admvol-command").outerHTML = first;
-    runInContext("setAdmVolCompare('target')", context);
-    const target = String(node("admvol-command").outerHTML);
-    expect(target).toContain("Target not set");
-    expect(target).not.toContain("vs 2026-10-01");
-  });
-  it("compares with the approved target pro-rated to the dates", () => {
-    const { context, html } = boot({
-      ...card,
-      target: { monthly: 2400, window: 1200 },
-      targetReason: null,
-    });
-    runInContext("setAdmVolCompare('target')", context);
-    const out = html("group");
-    expect(out).toContain("▲ 34 (2.83%) vs target for these dates");
-    expect(out).toContain(
-      'class="k-k">Target</span><span class="k-v">2,400 / month',
-    );
-    expect(out).toContain('For these dates</span><span class="k-v">1,200');
   });
 });

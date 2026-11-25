@@ -209,32 +209,6 @@ describe("OCTA v21 colours come from approved targets only", () => {
     };
     expect(run("getGroup().version")).toBe("unavailable");
   });
-
-  it("has no capture benchmark without an approved compliance target", () => {
-    const { node, run } = boot((payload) => {
-      payload.config.targetApproved = true;
-      payload.deptEcon = {
-        Cardiology: { opd3mo: 100, adv: 0.1, conv: 0.1, arpd: 1000 },
-      };
-      payload.db.compliance.depts = [["Cardiology", 100, 10]];
-    });
-    run(
-      "CMD_KPIS=[{key:'compliance',targetApproved:false,target:95}]; DEPT_ECON=P.deptEcon;",
-    );
-    expect(run("oppBenchmark()")).toBeNull();
-    expect(run("oppRows().length")).toBe(0);
-    run("renderCapGapBody()");
-    expect(node("capgap-host").innerHTML).toContain("Not available");
-    expect(node("capgap-host").innerHTML).not.toContain("95");
-  });
-
-  it("uses the approved target, not a fixed number, as the benchmark", () => {
-    const { run } = boot((payload) => {
-      payload.config.targetApproved = true;
-    });
-    run("CMD_KPIS=[{key:'compliance',targetApproved:true,target:80}]");
-    expect(run("oppBenchmark()")).toBe(80);
-  });
 });
 
 describe("OCTA v21 PRD navigation behaviour", () => {

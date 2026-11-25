@@ -720,8 +720,9 @@ it("does not evaluate default target rules or rank unavailable metrics", async (
 });
 
 it.each([
-  ["cxo", "view-group", "Group Vitals"],
-  ["cluster-head", "view-cluster", "Performance Matrix"],
+  ["cxo", "view-group", "Main KPIs"],
+  ["admin", "view-group", "Main KPIs"],
+  ["cluster-head", "view-cluster", "Main KPIs"],
 ])(
   "%s lands on its own Command Center in the real renderer",
   async (role, view, heading) => {
@@ -1644,25 +1645,6 @@ it("prints the unit's real stale count in the League row, with no made-up value"
   );
   expect(html).toContain("7 →");
   expect(html).not.toContain("₹Not availableL");
-});
-
-it("opens Missed captures as the server's billed-not-captured list, not a preview", async () => {
-  const { context } = await boot("admin");
-  const calls: unknown[][] = [];
-  context.octaList = (...args: unknown[]) => void calls.push(args);
-  runInContext("openMissedDrill();", context);
-  expect(calls).toHaveLength(1);
-  expect(calls[0]![0]).toBe("billedNotCap");
-  expect(JSON.stringify(calls[0])).not.toContain("null");
-});
-
-it("opens Never called as the server's never-called list, not a preview", async () => {
-  const { context } = await boot("admin");
-  const calls: unknown[][] = [];
-  context.octaList = (...args: unknown[]) => void calls.push(args);
-  runInContext("openNeverCalledDrill();", context);
-  expect(calls).toHaveLength(1);
-  expect(calls[0]![0]).toBe("neverCalled");
 });
 
 // Owner confirmed 2026-11-07: Advised to IP is won ÷ advised, the same value as Won %.

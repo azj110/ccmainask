@@ -32,6 +32,7 @@ import { z } from "zod";
 import type { OctaContext, OctaPrincipal } from "./context.js";
 import { CLUSTERS, UNITS, UNIT_BY_KEY } from "./units.js";
 import { SLM_OWN_PAGES } from "./data/projection.js";
+import { SPECIALTIES } from "./data/specialty.js";
 import {
   deps,
   escapeHtml,
@@ -91,7 +92,8 @@ export type OctaProfile = {
 };
 
 const ALL = UNITS.map((u) => u.key);
-const LEADERSHIP = ["cxo", "cluster-head", "unit-head"];
+// The operations manager runs a unit day to day: the unit head's Command Center (review 2026-11-25).
+const LEADERSHIP = ["cxo", "cluster-head", "unit-head", "ops-head"];
 const CORE = [
   "compliance",
   "conversion",
@@ -163,7 +165,10 @@ function navigation(profile: OctaProfile, ticks?: string[]) {
       : r === "doctor"
         ? ["doctor", ["doctor"]]
         : r === "admin"
-          ? ["settings", ["command-center", ...CORE, "doctor", "settings"]]
+          ? [
+              "command-center",
+              ["command-center", ...CORE, "doctor", "settings"],
+            ]
           : LEADERSHIP.includes(r)
             ? ["command-center", ["command-center", ...CORE, "doctor"]]
             : r === "slm" && !profile.slmUnitTotals
@@ -597,8 +602,8 @@ async function notifyTargetChange(
   await deps.sendMail({
     to: ceos,
     fromName: "Command Center",
-    subject: "OCTA target change notice",
-    html: `<p>${escapeHtml(actor)} changed OCTA KPI targets at ${escapeHtml(deps.now().toISOString())}.</p><table border="1" cellpadding="4"><tr><th>Metric</th><th>Before</th><th>After</th></tr>${rows}</table>`,
+    subject: "CarePro target change notice",
+    html: `<p>${escapeHtml(actor)} changed CarePro KPI targets at ${escapeHtml(deps.now().toISOString())}.</p><table border="1" cellpadding="4"><tr><th>Metric</th><th>Before</th><th>After</th></tr>${rows}</table>`,
   });
   await audit({
     actor,
@@ -917,25 +922,76 @@ export function mountOctaPlatform(
       res.json(await previewAlert(q.rule, deps.now(), hasTime));
     }),
   );
-  // A user's own saved Conversion filters: a named set of departments, so a view the user keeps
-  // (say, without the eleven specialties) is one pick instead of re-selecting each department.
-  // Labels only, no patient data; another user never reads or changes them.
+  // A user's own saved views. Conversion: a named set of departments, so a view the user keeps (say,
+  // without the eleven specialties) is one pick. Every page with filters (review 2026-11-25): all its
+  // filters under one name. Labels only, no patient data; another user never reads or changes them.
   const myViewsPk = (userId: string) => `OCTA#MYVIEWS#${userId}`;
-  const MY_VIEW_PAGES = ["conversion"] as const;
-  const myViewName = z.string().trim().min(1).max(80);
-  const myViewPage = z.enum(MY_VIEW_PAGES);
+  // Each page, and the permission it needs.
+  const MY_VIEW_PAGES = {
+    conversion: "conversion",
+    command: "command-center",
+    insights: "command-center",
+    compliance: "compliance",
+    advised: "advised",
+    pipeline: "pipeline",
+    slm: "slm",
+    reports: "reports",
+  } as const;
+  // No "#": it separates the key's parts, so a name can never reach another view's key.
+  const myViewName = z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .refine((x) => !x.includes("#"));
+  const myViewPage = z.enum(
+    Object.keys(MY_VIEW_PAGES) as [keyof typeof MY_VIEW_PAGES],
+  );
+  const myViewKind = z.enum(["departments", "filters"]).default("departments");
+  // Departments keep their original key (page#name); a filter view sits apart (page#flt#name).
+  const myViewSk = (page: string, kind: string, name: string) =>
+    kind === "filters" ? `${page}#flt#${name}` : `${page}#${name}`;
+  const isFilters = (i: Item) => !!i.filters && typeof i.filters === "object";
+  // A page's filters as the user set them: the same choices the page offers. No dates (every page
+  // opens on this month) and no patient data.
+  const viewFilters = z
+    .object({
+      payor: z.enum(["All", "CTI", "Non-CTI"]).optional(),
+      base: z.enum(["op", "adv"]).optional(),
+      casemix: z.enum(["All", "Medical", "Surgical"]).optional(),
+      specialty: z.enum(SPECIALTIES).optional(),
+      period: z.enum(["MoM", "QoQ", "YoY"]).optional(),
+      departments: z
+        .array(z.string().trim().min(1).max(200))
+        .max(100)
+        .optional(),
+      selects: z
+        .record(z.string().regex(/^[a-z0-9-]{1,40}$/), z.string().max(200))
+        .optional(),
+    })
+    .strict();
   app.get(
     "/api/octa/my-views",
     ctx.guarded(async (req, res) => {
-      const q = parse(z.object({ page: myViewPage }).strict(), req.query, res);
+      const q = parse(
+        z.object({ page: myViewPage, kind: myViewKind }).strict(),
+        req.query,
+        res,
+      );
       if (!q) return;
-      const w = await who(req, res, { page: q.page });
+      const w = await who(req, res, { page: MY_VIEW_PAGES[q.page] });
       if (!w) return;
       const items = await queryAll(myViewsPk(w.userId), `${q.page}#`);
       res.status(200).json({
         views: items
-          .filter((i) => !i.deletedAt)
-          .map((i) => ({ name: i.name, departments: i.departments ?? [] }))
+          .filter(
+            (i) => !i.deletedAt && isFilters(i) === (q.kind === "filters"),
+          )
+          .map((i) =>
+            q.kind === "filters"
+              ? { name: i.name, filters: i.filters ?? {} }
+              : { name: i.name, departments: i.departments ?? [] },
+          )
           .sort((a, b) => String(a.name).localeCompare(String(b.name))),
       });
     }),
@@ -945,26 +1001,44 @@ export function mountOctaPlatform(
     body,
     ctx.guarded(async (req, res) => {
       const input = parse(
-        z
-          .object({
-            page: myViewPage,
-            name: myViewName,
-            departments: z
-              .array(z.string().trim().min(1).max(200))
-              .min(1)
-              .max(100),
-          })
-          .strict(),
+        z.union([
+          z
+            .object({
+              page: myViewPage,
+              name: myViewName,
+              departments: z
+                .array(z.string().trim().min(1).max(200))
+                .min(1)
+                .max(100),
+            })
+            .strict(),
+          z
+            .object({
+              page: myViewPage,
+              kind: z.literal("filters"),
+              name: myViewName,
+              filters: viewFilters,
+            })
+            .strict(),
+        ]),
         req.body,
         res,
       );
       if (!input) return;
-      const w = await who(req, res, { mutation: true, page: input.page });
+      const w = await who(req, res, {
+        mutation: true,
+        page: MY_VIEW_PAGES[input.page],
+      });
       if (!w) return;
+      const kind = "filters" in input ? "filters" : "departments";
       const existing = await queryAll(myViewsPk(w.userId), `${input.page}#`);
       if (
-        existing.filter((i) => !i.deletedAt && i.name !== input.name).length >=
-        50
+        existing.filter(
+          (i) =>
+            !i.deletedAt &&
+            isFilters(i) === (kind === "filters") &&
+            i.name !== input.name,
+        ).length >= 50
       )
         return void res.status(422).json({ error: "too_many_views" });
       await deps.db.transact([
@@ -972,9 +1046,11 @@ export function mountOctaPlatform(
           table: deps.tables.config,
           item: {
             pk: myViewsPk(w.userId),
-            sk: `${input.page}#${input.name}`,
+            sk: myViewSk(input.page, kind, input.name),
             name: input.name,
-            departments: [...new Set(input.departments)],
+            ...("filters" in input
+              ? { filters: input.filters }
+              : { departments: [...new Set(input.departments)] }),
             at: deps.now().toISOString(),
           },
         },
@@ -991,17 +1067,22 @@ export function mountOctaPlatform(
     "/api/octa/my-views",
     ctx.guarded(async (req, res) => {
       const q = parse(
-        z.object({ page: myViewPage, name: myViewName }).strict(),
+        z
+          .object({ page: myViewPage, kind: myViewKind, name: myViewName })
+          .strict(),
         req.query,
         res,
       );
       if (!q) return;
-      const w = await who(req, res, { mutation: true, page: q.page });
+      const w = await who(req, res, {
+        mutation: true,
+        page: MY_VIEW_PAGES[q.page],
+      });
       if (!w) return;
       await deps.db.delete(
         deps.tables.config,
         myViewsPk(w.userId),
-        `${q.page}#${q.name}`,
+        myViewSk(q.page, q.kind, q.name),
       );
       await audit({
         actor: w.userId,

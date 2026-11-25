@@ -4,6 +4,7 @@ import {
   SERVICES,
   COMPANY_TYPE,
   docConflictsSql,
+  emrCapture,
   HEADLINE_MAPPING_BLOCKER,
   HEADLINE_SPECIALTY,
   headlineCtes,
@@ -45,6 +46,7 @@ import { checkRequest } from "@aster/runtime";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
 import { readFigures, type Figures } from "./figure-cache.js";
 import { groupMatrixSql, specialtyPeerRate } from "./sections.js";
+import { SPECIALTIES, withSpecialty, type Specialty } from "./specialty.js";
 import {
   arpdCte,
   canonicalUnits,
@@ -70,6 +72,8 @@ export type DataFilter = {
   payor: "All" | "CTI" | "Non-CTI";
   casemix: "All" | "Medical" | "Surgical";
   base: "op" | "advised";
+  /** The Specialty filter (specialty.ts). Applied to the source tables by the read, not by a statement. */
+  specialty?: Specialty;
   /**
    * An SLM's own leads: opd_captured.assigned, case-insensitive. Set only by the data route from the
    * signed-in SLM's profile, never from the query string. Visits and admissions have no SLM.
@@ -613,6 +617,7 @@ const LEAD_COLUMNS = [
   "lead_feed_rows",
   "row_count",
   "captured",
+  "emr_captured",
   "lead_captured",
   "advised",
   "admitted",
@@ -712,7 +717,7 @@ function leadsSql(
  capture_bounds AS (SELECT s.unit_key,w.period_id,MIN(admissiondate)::date-45 f,MAX(admissiondate)::date t FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${admissionDoctor.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${admissionDoctor.where} GROUP BY s.unit_key,w.period_id),
  ranges AS (SELECT DISTINCT s.unit_key,w.period_id,'report'::varchar kind,w.f,w.t FROM scope s CROSS JOIN windows w
  UNION ALL SELECT unit_key,period_id,'capture'::varchar,f,t FROM capture_bounds${gap ? `\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'payor_gap'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'bill'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w` : ""}${snapshot ? `\n UNION ALL SELECT DISTINCT unit_key,-1,'open'::varchar,${ctx.bind("1900-01-01")}::date,current_date FROM scope` : ""}),
- scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${LEAD_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND ${payorIs(filter.payor as "CTI" | "Non-CTI", BILL_PAYOR)} THEN 1 ELSE 0 END` : "0"} bill_cohort FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
+ scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${emrCapture("c.")} THEN 1 ELSE 0 END emr,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${LEAD_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND ${payorIs(filter.payor as "CTI" | "Non-CTI", BILL_PAYOR)} THEN 1 ELSE 0 END` : "0"} bill_cohort FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
  j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,CASE WHEN ${countedDoctor("ml")} THEN 1 ELSE 0 END doc_mapped,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) ${mappedLeadJoin("v.doc_unit", "v.doctor")}${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
  WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (r.kind='bill' AND v.bill_cohort=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0 AND ${pipelinePage})))),
  a AS (SELECT unit_key,period_id,kind,
@@ -725,6 +730,7 @@ function leadsSql(
  COUNT(*) row_count,
  ${filtered ? "" : "SUM(CASE WHEN kind='report' THEN 1 ELSE 0 END) lead_feed_rows,"}
  COUNT(CASE WHEN kind='${captureKind}' AND doc_mapped=1 THEN uhid END) captured,
+ COUNT(CASE WHEN kind='${captureKind}' AND doc_mapped=1 AND emr=1 THEN uhid END) emr_captured,
  COUNT(CASE WHEN ${report} THEN uhid END) lead_captured,
  SUM(CASE WHEN ${report} THEN admission ELSE 0 END) advised,
  SUM(CASE WHEN ${report} AND admission=1 THEN "admission converted" ELSE 0 END) admitted,
@@ -975,6 +981,7 @@ function validate(filter: DataFilter): void {
     !["All", "CTI", "Non-CTI"].includes(filter.payor) ||
     !["All", "Medical", "Surgical"].includes(filter.casemix) ||
     !["op", "advised"].includes(filter.base) ||
+    !SPECIALTIES.includes(filter.specialty ?? "All") ||
     (filter.doctor !== undefined &&
       (typeof filter.doctor !== "string" ||
         !filter.doctor.trim() ||
@@ -1248,6 +1255,7 @@ export function createMetricsLoader(source: AggregateSource) {
           "billed",
           "conversionBilled",
           "captured",
+          "complianceEmr",
           "leadCaptured",
           "headlineBilled",
           "advised",
@@ -1319,6 +1327,8 @@ export function createMetricsLoader(source: AggregateSource) {
         billed: "billed",
         conversionBilled: "conversion_billed",
         captured: "captured",
+        // Captures from the EMR among them, on the same payor basis.
+        complianceEmr: "emr_captured",
         leadCaptured: "lead_captured",
         headlineBilled: "headline_billed",
         advised: "advised",
@@ -1392,7 +1402,8 @@ export function createMetricsLoader(source: AggregateSource) {
           facts[k] = null;
       if (admissionFeedAbsent) facts.hisAdm = null;
       if (leadFeedAbsent)
-        for (const k of ["captured", "revenueL"]) facts[k] = null;
+        for (const k of ["captured", "complianceEmr", "revenueL"])
+          facts[k] = null;
       if (revenueWhy) facts.revenueL = null;
       // Revenue lands after discharge billing: converted leads with none of it yet have no
       // revenue figure, not a revenue of zero.
@@ -1889,7 +1900,13 @@ export function createMetricsLoader(source: AggregateSource) {
         const gone = unavailable(FEED_ABSENT_BLOCKER, "no-source");
         set(["C3", "U3", "D1", "C4", "U4"], gone);
         if (!revenueWhy) set(["C8", "U9"], gone);
-        for (const k of ["billed", "conversionBilled", "captured", "revenueL"])
+        for (const k of [
+          "billed",
+          "conversionBilled",
+          "captured",
+          "complianceEmr",
+          "revenueL",
+        ])
           facts[k] = null;
       } else {
         if (opFeedAbsent) {
@@ -1963,7 +1980,10 @@ export function createMetricsLoader(source: AggregateSource) {
             k !== "billed" &&
             // Banjara without COPC: its billed card keeps its own visits (conversionBilled = billed).
             !(!ownOpd && k === "conversionBilled") &&
-            !(ownOpd && ["captured", "conversionBilled"].includes(k)),
+            !(
+              ownOpd &&
+              ["captured", "complianceEmr", "conversionBilled"].includes(k)
+            ),
         ))
           facts[k] = null;
       }
@@ -2285,7 +2305,11 @@ export function createMetricsLoader(source: AggregateSource) {
 }
 
 /** Shift calendar dates, preserving month-end and clamping other days. */
-function shiftMonth(value: string, offset: number, preserveEnd = true): string {
+export function shiftMonth(
+  value: string,
+  offset: number,
+  preserveEnd = true,
+): string {
   const date = new Date(value);
   const day = date.getUTCDate();
   const end = new Date(date);
@@ -2413,7 +2437,11 @@ export function metricsRead(
   inputs: SavedInputs | undefined,
 ) {
   return async (query: AggregateSource): Promise<MetricsResult> => {
-    const leads = withLeadSource(query);
+    const lead = withLeadSource(query);
+    const leads = {
+      info: lead.info,
+      query: withSpecialty(lead.query, filter.specialty),
+    };
     const named = filter.doctor ? await resolveDoctor(query, filter) : null;
     const result = await createMetricsLoader(leads.query)(
       named?.filter ?? filter,

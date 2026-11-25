@@ -153,7 +153,6 @@ button {
   padding: 0 30px 70px;
 }
 .masthead {
-  border-top: 6px solid var(--navy);
   padding: 16px 0 0;
   border-bottom: 1px solid var(--hairline);
 }
@@ -172,25 +171,34 @@ button {
   letter-spacing: 0.3px;
   color: var(--ink);
 }
+.mh-brand b,
+.mh-brand span {
+  display: block;
+}
+.mh-brand b {
+  font-size: 18px;
+  line-height: 22px;
+}
+.mh-brand b[hidden] {
+  display: none;
+}
 .mh-brand span {
   font-family: var(--font-b);
   font-weight: 600;
   font-size: 11px;
-  letter-spacing: 2px;
-  text-transform: uppercase;
+  letter-spacing: 0.4px;
   color: var(--slate2);
-  margin-left: 10px;
+  margin-top: 2px;
 }
-.mh-meta {
-  font-size: 11px;
-  letter-spacing: 0.8px;
-  text-transform: uppercase;
-  color: var(--slate2);
-  font-weight: 600;
+.brand-logo {
+  display: block;
+  height: 34px;
+  width: auto;
+  max-width: 220px;
+  object-fit: contain;
 }
-.mh-meta b {
-  color: var(--ink);
-  font-weight: 700;
+.brand-logo[hidden] {
+  display: none;
 }
 .mh-title-row {
   display: flex;
@@ -5565,9 +5573,6 @@ tbody tr.drill-row td:first-child {
 }
 
 /* --- Masthead: clean, minimal accent (reference has airy header) --- */
-.masthead {
-  border-top: 4px solid var(--navy);
-}
 .nav-btn.active {
   border-bottom-color: var(--navy) !important;
   color: var(--navy) !important;
@@ -5796,14 +5801,14 @@ tbody tr.drill-row td:first-child {
   .tabs,
   #gfilters,
   .cmd-routes,
-  #view-command > :not(.kgrid):not(.cmd-mom-wrap) {
+  #view-command > :not(.kgrid):not(.home-tables) {
     display: none !important;
   }
   .kgrid-4 {
     grid-template-columns: repeat(5, 1fr);
   }
   .kcard,
-  .cmd-mom-wrap {
+  .home-tables .hcard {
     break-inside: avoid;
   }
 }
@@ -6677,11 +6682,6 @@ dialog.octa-modal:has(.data-table) {
   font-size: 12px;
 }
 /* Freshness and notices under one style; a problem reads as a warning. */
-.octa-fresh {
-  padding: 4px 14px;
-  color: var(--slate);
-  font-size: 12px;
-}
 .octa-notice.warn {
   background: #fff7e6;
   border-left: 3px solid #d97706;
@@ -6707,10 +6707,6 @@ body.octa-booting #gfilters,
 body.octa-booting #page-title,
 body.octa-booting #crumb {
   visibility: hidden;
-}
-#foot-stamp:empty,
-#foot-stamp:empty + .mh-sep {
-  display: none;
 }
 .crumb .crumb-link {
   text-transform: none;
@@ -6859,4 +6855,436 @@ dialog.octa-modal form input[readonly] {
   td.staff-act button {
     margin: 2px 0 2px 6px;
   }
+}
+
+/* ============================================================
+   Review 2026-11-25: Command Center is its cards and two sets of tables; Insights is a page; the
+   filters stay in view. Later rules, so they win over the blocks above.
+   ============================================================ */
+/* A card's title is the first thing read. */
+.kcard .k-lbl {
+  font-size: 13px;
+  line-height: 17px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+.kcard .k-of {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--slate2);
+}
+.home-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  margin: 14px 0 10px;
+}
+.home-bar .mtd-tag {
+  margin-right: auto;
+}
+.home-bar .gf-lbl {
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--slate2);
+  font-weight: 700;
+}
+.kcard .k-src {
+  align-self: flex-start;
+  margin: 2px 0 6px;
+}
+.kcard .k-src button {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+/* The filters stay in view while the page scrolls. A phone has no room to keep them there. */
+@media (min-width: 901px) {
+  .gfilters {
+    position: sticky;
+    top: 0;
+    z-index: 39;
+    background: var(--paper);
+    padding: 12px 0 10px;
+    row-gap: 8px;
+  }
+}
+.fv-wrap {
+  position: relative;
+}
+.fv-panel {
+  right: 0;
+  left: auto;
+  width: 320px;
+  max-width: 86vw;
+}
+.fv-hd {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 8px;
+}
+.fv-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.fv-pick {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 7px 4px;
+  text-align: left;
+}
+.fv-pick:hover {
+  background: #f5f8ff;
+}
+.fv-x {
+  padding: 8px;
+  color: var(--slate2);
+}
+.fv-x:hover {
+  color: var(--red);
+}
+.fv-panel > .mx-action {
+  margin-top: 10px;
+}
+.fv-name {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.fv-name input {
+  flex: 1;
+  min-width: 0;
+}
+/* Cards that hold a table. */
+.home-tables {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 22px;
+}
+.home-tables .league-tabs {
+  margin: 0;
+}
+.hcard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+.hcard-hd {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 16px 10px;
+}
+.hcard h3 {
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.hsub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--slate2);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.hcard-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hcard .tbl-wrap {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.hcard .lnk,
+.home-tables .lnk {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--navy3);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.hcard .lnk:hover,
+.hcard .lv-num:hover {
+  text-decoration: underline;
+}
+.hcard .lv-num {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.hm-empty {
+  padding: 18px 16px;
+  color: var(--slate2);
+}
+.hm-how {
+  padding: 8px 16px 12px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--slate2);
+}
+.hm-how summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.hm-how p {
+  margin: 6px 0 0;
+  max-width: 110ch;
+}
+.hcard .ins-tabs {
+  padding: 0 16px;
+}
+.gfilter-slot:empty {
+  display: none;
+}
+.ins-tbl {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ins-tbl th,
+.ins-tbl td {
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  border-bottom: 1px solid var(--line);
+}
+.ins-tbl thead th {
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--slate2);
+  background: #fafbfc;
+  min-width: 0;
+  max-width: none;
+}
+.ins-tbl .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ins-tbl .ins-pts,
+.ins-tbl .ins-opp b {
+  font-weight: 700;
+  font-size: 15px;
+}
+.ins-tbl .ins-pts {
+  color: var(--navy3);
+}
+.ins-tbl .ins-opp b {
+  color: var(--green);
+}
+.ins-tbl .ins-opp {
+  max-width: 340px;
+  min-width: 220px;
+}
+@media (max-width: 700px) {
+  .ins-tbl thead {
+    display: none;
+  }
+  .ins-tbl,
+  .ins-tbl tbody,
+  .ins-tbl tr,
+  .ins-tbl td {
+    display: block;
+    width: auto;
+    min-width: 0;
+  }
+  .ins-tbl tr {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ins-tbl td {
+    padding: 4px 0;
+    border: 0;
+    text-align: left;
+  }
+  .ins-tbl td:first-child {
+    display: none;
+  }
+  .ins-tbl .num {
+    text-align: left;
+    white-space: normal;
+  }
+}
+.ins-doc + .ins-doc {
+  margin-top: 4px;
+}
+.ins-next {
+  padding: 14px 16px;
+  border-style: dashed;
+}
+/* Main KPIs by hospital month on month, and the specialty tables by hospital. */
+.ov-wrap {
+  overflow-x: auto;
+}
+.hcard table.ov-mom,
+.hcard table.ov-spec {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+.ov-mom th,
+.ov-mom td,
+.ov-spec th,
+.ov-spec td {
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ov-mom thead th,
+.ov-spec thead th {
+  background: #fafbfc;
+  color: var(--slate2);
+  font-weight: 700;
+}
+.hcard .ov-mom thead th:not(.num),
+.hcard .ov-spec thead th:not(.num) {
+  text-align: left;
+}
+.hcard .ov-spec thead th.ov-g {
+  text-align: center;
+  white-space: normal;
+}
+.hcard .ov-spec thead .ov-g,
+.ov-spec tbody td:nth-of-type(odd) {
+  border-left: 1px solid var(--line);
+}
+.ov-mom tbody th,
+.ov-spec tbody th {
+  background: #fff;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+}
+.ov-mom .num,
+.ov-spec .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ov-mom tbody .ov-m,
+.ov-spec tbody .ov-m {
+  white-space: normal;
+  vertical-align: top;
+  border-right: 1px solid var(--line);
+}
+.ov-mom .ov-m {
+  width: 150px;
+  min-width: 150px;
+  max-width: 150px;
+}
+.ov-spec .ov-m {
+  width: 110px;
+  min-width: 100px;
+  max-width: 120px;
+}
+.ov-spec .ov-u {
+  white-space: normal;
+  min-width: 96px;
+  max-width: 130px;
+}
+.ov-m .lnk {
+  text-align: left;
+  white-space: normal;
+  font-weight: 700;
+}
+.ov-m .ov-t,
+.ov-m .hsub {
+  display: block;
+  margin-top: 4px;
+}
+.ov-t {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 700;
+  color: var(--slate2);
+}
+.ov-u .lnk {
+  font-weight: 600;
+  text-align: left;
+}
+.ov-mom tbody .ov-u,
+.ov-spec tbody .ov-u,
+.ov-mom thead th:nth-child(2) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  border-right: 1px solid var(--line);
+}
+.ov-mom tr.ov-first > *,
+.ov-spec tr.ov-first > * {
+  border-top: 1px solid #c9ced6;
+}
+.ov-mom td.ov-now,
+.ov-spec td.ov-now {
+  background: #f5f8ff;
+  font-weight: 700;
+}
+.ov-mom td.ov-ok {
+  background: #dcf3df;
+  color: #00590a;
+  font-weight: 700;
+}
+.ov-spec .ov-total > th,
+.ov-spec .ov-total > td,
+.ov-spec .ov-total > td.ov-now {
+  background: #eef1f6;
+  font-weight: 700;
+}
+.hcard .ov-spec th,
+.hcard .ov-spec td {
+  padding: 6px 4px;
+  font-size: 11.5px;
+  letter-spacing: 0;
+}
+.hcard .ov-mom th,
+.hcard .ov-mom td {
+  padding: 6px 5px;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.hcard .ov-mom th.ov-m,
+.hcard .ov-spec th.ov-m,
+.hcard .ov-spec .ov-total th,
+.hcard .ov-mom thead th:first-child,
+.hcard .ov-spec thead tr:first-child th:first-child {
+  padding-left: 12px;
+}
+/* Two lines in a narrow column head: the dates over the month. */
+.hcard .ov-mom thead th.num,
+.hcard .ov-spec thead th.num {
+  white-space: normal;
+  min-width: 0;
+}
+.ov-na {
+  color: var(--slate2);
+}
+.ov-cl {
+  flex-wrap: wrap;
 }

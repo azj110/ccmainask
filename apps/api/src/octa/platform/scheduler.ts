@@ -381,7 +381,7 @@ export async function runScheduledWork(
           to: r.schedule!.recipients,
           fromName: `${owner.displayName} via Command Center`,
           ...(owner.email ? { replyTo: owner.email } : {}),
-          subject: `OCTA report: ${r.name}`,
+          subject: `CarePro report: ${r.name}`,
           html: body.html,
           ...(body.attachments ? { attachments: body.attachments } : {}),
         };

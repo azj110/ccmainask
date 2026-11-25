@@ -13,22 +13,7 @@
   const notice = document.createElement("div");
   notice.setAttribute("role", "status");
   notice.className = "octa-notice";
-  // Dates the data reaches, and today's loading state, beside every page's figures.
   page.prepend(notice);
-  let freshness;
-  const showFreshness = (p) => {
-    const text = (p?.meta?.freshness || []).join(" ");
-    if (!freshness && !text) return;
-    if (!freshness) {
-      freshness = document.createElement("div");
-      freshness.setAttribute("role", "status");
-      freshness.className = "octa-fresh";
-      page.prepend(freshness);
-      page.prepend(notice);
-    }
-    freshness.textContent = text;
-    freshness.hidden = !text;
-  };
   // A failed load stays named on screen with its own Retry until it loads or the filters change.
   const problems = new Map();
   let noticeText = "";
@@ -454,7 +439,7 @@
   }
   function login(message) {
     const { f, field } = signinCard(
-      "OCTA Command Center",
+      "CarePro Command Center",
       message ||
         "Your role and scope come from this sign-in. They cannot be switched inside the product.",
     );
@@ -501,7 +486,7 @@
   const landingView = (v) => {
     const name = viewName(v);
     if (name !== "command") return name;
-    return me.profile.role === "cxo"
+    return ["cxo", "admin"].includes(me.profile.role)
       ? "group"
       : me.profile.role === "cluster-head"
         ? "cluster"
@@ -511,6 +496,8 @@
   // Page names for notices; internal view keys never reach the screen.
   const VIEW_NAMES = {
     command: "Command Center",
+    overview: "Command Center",
+    insights: "Insights",
     group: "Group Command Center",
     cluster: "Cluster Command Center",
     compliance: "Compliance",
@@ -525,6 +512,8 @@
   function permitted(v) {
     return (
       me?.pages?.map(viewName).includes(v) ||
+      // Insights reads the Command Center's hospitals.
+      (v === "insights" && me?.pages?.includes("command-center")) ||
       (me?.pages?.includes("command-center") &&
         ((v === "cluster" &&
           ["cluster-head", "cxo", "admin"].includes(me?.profile.role)) ||
@@ -555,8 +544,10 @@
       throw new Error("Invalid basis");
     q.set("base", basis === "op" ? "op" : "advised");
     // A custom date range leaves period empty; the server rejects an empty value.
-    for (const k of ["from", "to", "payor", "casemix", "period"])
+    for (const k of ["from", "to", "payor", "casemix", "period", "specialty"])
       if (filters[k] != null && filters[k] !== "") q.set(k, String(filters[k]));
+    // All is the server's default, so an unfiltered read keeps the address it always had.
+    if (q.get("specialty") === "All") q.delete("specialty");
     return q;
   }
   function validate(p) {
@@ -609,7 +600,8 @@
     "pipeline",
     "slm",
     "reports",
-    "command",
+    "overview",
+    "insights",
   ];
   function merge(target, patch) {
     for (const [key, value] of Object.entries(patch)) {
@@ -636,7 +628,10 @@
   // One page's tables, on demand. A failure marks only that page's section.
   // The Conversion page's service tabs read the Advised section's service rows (data-routes.ts).
   const sectionPermitted = (view) =>
-    permitted(view) || (view === "advised" && permitted("conversion"));
+    permitted(view) ||
+    (view === "advised" && permitted("conversion")) ||
+    // The tables under the Command Center's cards, on every level.
+    (view === "overview" && !!me?.pages?.includes("command-center"));
   async function loadViewSection(view) {
     const p = payload;
     if (!p || !SECTION_VIEWS.includes(view) || !sectionPermitted(view)) return;
@@ -814,7 +809,6 @@
       if (id !== generation || payload !== p) return;
       if (late?.status === "available") {
         applyLate(p, late);
-        showFreshness(p);
         if (late.figures?.stale)
           problem("age:late", "trends", late.figures.note, () =>
             loadLate(p, filters, [part]),
@@ -893,7 +887,6 @@
       if (id !== generation) throw new DOMException("Superseded", "AbortError");
       payload = p;
       pendingLate.set(p, filters);
-      showFreshness(p);
       show(
         p.meta.sourceStatus === "source_unavailable"
           ? "Not available. Figures below are not confirmed zero counts."
@@ -914,7 +907,6 @@
           if (id !== generation)
             throw new DOMException("Superseded", "AbortError");
           payload = p;
-          showFreshness(p);
           show("");
           problem(
             "core",
@@ -1098,6 +1090,7 @@
       "basis",
       "period",
       "persona",
+      "specialty",
       "datePreset",
       "label",
       "title",
@@ -1220,7 +1213,7 @@
     ],
     billedNotCap: [
       "Recon — billed but not captured",
-      "OPDs billed in HIS with no OCTA capture within a day",
+      "OPDs billed in HIS with no capture within a day",
     ],
     billedVisits: [
       "OPD billed — patient detail",
@@ -1228,7 +1221,7 @@
     ],
     capNotBilled: [
       "Recon — captured but not billed",
-      "OCTA captures with no OPD bill in HIS within a day",
+      "Captures with no OPD bill in HIS within a day",
     ],
     neverCalled: ["Never called — UHID detail", "No first-touch call yet"],
     calls: [
@@ -1242,13 +1235,13 @@
   // mappings, so they stay an extra line for Admin.
   const LIST_WHY = {
     recon:
-      "Not available right now because hospital admissions couldn't be matched to OCTA leads.",
+      "Not available right now because hospital admissions couldn't be matched to CarePro leads.",
     billedNotCap:
-      "Not available right now because OPD bills couldn't be matched to OCTA captures.",
+      "Not available right now because OPD bills couldn't be matched to captures.",
     billedVisits:
       "Not available right now because the OPD bills couldn't be read. Please try again shortly.",
     capNotBilled:
-      "Not available right now because OCTA captures couldn't be matched to OPD bills.",
+      "Not available right now because captures couldn't be matched to OPD bills.",
     neverCalled:
       "Not available yet because the SLM call records aren't mapped to leads yet.",
     calls:
@@ -1414,7 +1407,7 @@
     ],
     recon: [
       ["Differences", (s) => s.total, true],
-      ["Not captured on OCTA", byStatus("Not captured on OCTA"), true],
+      ["Not captured on CarePro", byStatus("Not captured on CarePro"), true],
       ["ER-route", byStatus("ER-route admission")],
       ["Direct / planned", byStatus("Direct / planned admission")],
       [
@@ -2599,7 +2592,9 @@
   }
   // Every level of Command Center is the one server page.
   const commandPage = (view) =>
-    ["command", "cluster", "group"].includes(view) ? "command-center" : view;
+    ["command", "cluster", "group", "insights"].includes(view)
+      ? "command-center"
+      : view;
   async function compose(to = "", subject = "", body = "", followup = false) {
     if (!me.profile.exportAndEmail)
       throw new Error("Messaging is not authorized");
@@ -2806,6 +2801,7 @@
       payor: q.get("payor") || "All",
       casemix: q.get("casemix") || "All",
       base: q.get("base"),
+      ...(q.get("specialty") ? { specialty: q.get("specialty") } : {}),
       ...(filters.doctor ? { doctor: filters.doctor } : {}),
       ...(filters.ageSubset ? { ageSubset: filters.ageSubset } : {}),
       ...(filters.department !== undefined
@@ -2932,6 +2928,7 @@
           payor: q.get("payor") || "All",
           casemix: q.get("casemix") || "All",
           base: q.get("base"),
+          ...(q.get("specialty") ? { specialty: q.get("specialty") } : {}),
           ...(filters.doctor ? { doctor: filters.doctor } : {}),
           ...(filters.department !== undefined
             ? { department: filters.department }
@@ -3266,6 +3263,7 @@
         payor: q.get("payor") || "All",
         casemix: q.get("casemix") || "All",
         base: q.get("base"),
+        ...(q.get("specialty") ? { specialty: q.get("specialty") } : {}),
         ...(scheduled
           ? {}
           : { from: q.get("from") || undefined, to: q.get("to") || undefined }),
@@ -3905,7 +3903,7 @@
       },
       billednotcap: {
         title: "Recon — billed but not captured",
-        sub: "OPDs billed in HIS with no OCTA digitisation",
+        sub: "OPDs billed in HIS with no CarePro digitisation",
       },
       notattempted: {
         title: "Leads on which call not attempted",
@@ -4038,17 +4036,18 @@
         ...(line ? { items: [{ line }] } : {}),
       }).catch(fail);
     // One personalised email per HCO, each on its own unit, in one review window.
-    window.emailAllHco = async (units = []) => {
+    window.emailAllHco = async (units = [], line = "") => {
       const list = units.length ? units : [undefined];
       let host;
       for (const unit of list)
         host = await composeAction("hco", {
           ...(unit ? { unit } : {}),
+          ...(line ? { items: [{ line }] } : {}),
           ...(host ? { host } : {}),
         }).catch(fail);
     };
     window.testException = () =>
-      compose("", "OCTA action — " + activeView(), "").catch(fail);
+      compose("", "CarePro action — " + activeView(), "").catch(fail);
     window.sendMail = (to, subject, body) =>
       compose(to, subject, body).catch(fail);
     window.emailSpoc = (unit, subject, body) =>
@@ -4090,7 +4089,7 @@
     };
   }
   function persona() {
-    return me.profile.role === "cxo"
+    return ["cxo", "admin"].includes(me.profile.role)
       ? "group"
       : me.profile.role === "cluster-head"
         ? "cluster"
@@ -4153,7 +4152,7 @@
     const detail = element("div", role, menu, { className: "om-d" });
     element(
       "div",
-      me.profile.role === "cxo"
+      ["cxo", "admin"].includes(me.profile.role)
         ? "Scope: all clusters"
         : me.profile.role === "cluster-head"
           ? "Scope: " + (me.clusters?.[0]?.label || "own cluster")
@@ -4215,7 +4214,7 @@
       }
       me = await request(api + "/me");
       if (!Array.isArray(me.pages) || !me.units?.length)
-        throw new Error("No OCTA access assigned");
+        throw new Error("No CarePro access assigned");
       window.OCTA_PRINCIPAL = session.principal;
       window.OCTA_PROFILE = me.profile;
       payload = await refetch();
@@ -4252,8 +4251,14 @@
       );
       const tabs = document.querySelector("nav.tabs");
       if (tabs) tabs.hidden = shownTabs.length < 2;
-      const brand = document.querySelector(".mh-brand span");
-      if (brand) brand.textContent = payload.scope.homeUnit;
+      // The client's own logo, once its file is beside the app: data-logo names it (body.html).
+      const brand = document.querySelector("#brand");
+      if (brand?.dataset?.logo) {
+        const logo = document.querySelector("#brand-logo");
+        logo.src = base + "/octa/" + brand.dataset.logo;
+        logo.hidden = false;
+        document.querySelector("#brand-name").hidden = true;
+      }
       mountUserMenu();
       document.body?.classList?.remove?.("octa-booting");
       show("");
@@ -4292,6 +4297,16 @@
     reports,
     // A page filter on Conversion or SLM recounts from another page's table.
     loadSection: (view) => loadOtherSection(view),
+    hasProblem: (key) => problems.has(key),
+    // The notice's own Retry, from the place on the page that failed.
+    retryProblem: (key) => {
+      const p = problems.get(key);
+      if (!p) return false;
+      problems.delete(key);
+      paintNotice();
+      void p.retry();
+      return true;
+    },
     userId: () => window.OCTA_PRINCIPAL?.userId ?? null,
     // PRD:419: the tiles under a page filter, counted by the server.
     sectionCards: async (view, pageFilter) => {

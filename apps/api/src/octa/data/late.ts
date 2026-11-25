@@ -49,12 +49,19 @@ const CURRENT_FIELDS = [
   "denominator",
 ];
 const HISTORY_FIELDS = ["series", "previousValue", "comparisonLabel"];
+/** With a card's history: the previous period's counts, for the Number view. */
+const CARD_HISTORY_FIELDS = [
+  ...HISTORY_FIELDS,
+  "previousNumerator",
+  "previousDenominator",
+];
 
 type Payload = ReturnType<typeof buildPagePayload>;
 type Card = Record<string, unknown> & { key: string };
 type Scorecard = {
   cmdKpis?: Card[];
   kpiSeries?: Record<string, unknown>;
+  kpiCounts?: Record<string, unknown>;
   matrix?: Record<string, unknown>;
   momRows?: Record<string, [string, unknown[] | null, string][]>;
   admissionVolume?: Record<string, unknown>;
@@ -170,7 +177,15 @@ export function latePatch(
 ): LateResult {
   const current = request.detail === "service";
   const cards = current ? SERVICE_CARDS : historyCards(request.part!, base);
-  const fields = current ? CURRENT_FIELDS : HISTORY_FIELDS;
+  const fields = current ? CURRENT_FIELDS : CARD_HISTORY_FIELDS;
+  // The Compliance card's EMR captures before, with the leads read as its own previous figure is.
+  const withEmr = (rows: Card[] | undefined) => {
+    const out = cardFields(rows, cards, fields);
+    const card = rows?.find((c) => c.key === "compliance");
+    if (request.part === "leads" && out.compliance && card)
+      out.compliance.emrPrevious = card.emrPrevious ?? null;
+    return out;
+  };
   const scorecardPatch = (card: Scorecard) =>
     current
       ? {
@@ -183,6 +198,15 @@ export function latePatch(
       : {
           ...(card.kpiSeries
             ? { kpiSeries: someKeys(card.kpiSeries, cards) }
+            : {}),
+          // EMR's captures are the leads read's, as the Compliance card is.
+          ...(card.kpiCounts
+            ? {
+                kpiCounts: someKeys(card.kpiCounts, [
+                  ...cards,
+                  ...(request.part === "leads" ? ["emr"] : []),
+                ]),
+              }
             : {}),
           // The Admission Volume card's previous period and trend come with the history reads, as
           // the other cards' do. Only filled fields travel, so a read without them never blanks it.
@@ -209,7 +233,7 @@ export function latePatch(
     Object.entries(group).map(([name, card]) => ({
       scope,
       name,
-      cards: cardFields(card.cmdKpis, cards, fields),
+      cards: withEmr(card.cmdKpis),
       patch: scorecardPatch(card),
       ...(request.part ? { mom: momCells(card, request.part) } : {}),
     })),
@@ -296,7 +320,7 @@ export function latePatch(
     detail: request.detail,
     ...(request.part ? { part: request.part } : {}),
     status: "available",
-    home: cardFields(payload.cmdKpis as unknown as Card[], cards, fields),
+    home: withEmr(payload.cmdKpis as unknown as Card[]),
     scorecards,
     services,
     patch,
