@@ -2,28 +2,27 @@
 -- One transaction: readers see yesterday's rows until COMMIT. DELETE, not TRUNCATE (TRUNCATE commits).
 -- Rebuilding from source every night is also how erasure works: a row removed or corrected at
 -- source is gone from ttd_raw by the next morning (DPDP s.8(7)).
--- Keys: LEFT(SHA2(salt | value), 32). The salt never leaves ttd_secure.
+-- Patient name, phone, age and address are never copied (DPDP policy, owner 27 Nov 2026).
 
 BEGIN;
 
 DELETE FROM ttd_raw.opd_visit;
 INSERT INTO ttd_raw.opd_visit
 SELECT u.unit, u.conv_unit, v."date"::date,
-       LEFT(SHA2(s.salt || '|' || TRIM(v.registrationno), 256), 32),
+       TRIM(v.registrationno),
        MAX(REGEXP_REPLACE(TRIM(REGEXP_REPLACE(REGEXP_REPLACE(UPPER(v.doctorname), '[.]', ' '), '\\s+', ' ')), '^DR ', '')),
        CASE WHEN MAX(CASE WHEN UPPER(v.companyname) SIMILAR TO '%(AROGYA|AAROGYA|EHS|EMPLOYEE HEALTH SCHEME|AYUSHMAN|PMJAY|BSKY|CGHS|ECHS|ESI)%' THEN 1 ELSE 0 END) = 1
             THEN 'Non-CTI' ELSE 'CTI' END,
        MAX(CASE WHEN UPPER(v.companyname) SIMILAR TO '%(AROGYA|AAROGYA|EHS|EMPLOYEE HEALTH SCHEME|AYUSHMAN|PMJAY|BSKY|CGHS|ECHS|ESI)%' THEN 1 ELSE 0 END)
 FROM care.opvisit v
 JOIN ttd_raw.dim_unit u ON u.source = 'opvisit' AND u.source_value = UPPER(TRIM(v.unitname))
-CROSS JOIN ttd_secure.salt s
 WHERE v.registrationno IS NOT NULL AND v."date" >= '2025-01-01'
 GROUP BY 1, 2, 3, 4;
 
 DELETE FROM ttd_raw.prescription;
 INSERT INTO ttd_raw.prescription
 SELECT u.unit, u.conv_unit, p.cons_date::date,
-       LEFT(SHA2(s.salt || '|' || TRIM(p.uhid), 256), 32),
+       TRIM(p.uhid),
        UPPER(TRIM(p.department)),
        REGEXP_REPLACE(TRIM(REGEXP_REPLACE(REGEXP_REPLACE(UPPER(p.doctor), '[.]', ' '), '\\s+', ' ')), '^DR ', ''),
        CASE WHEN p.admission = 1 THEN 1 ELSE 0 END,
@@ -37,7 +36,6 @@ SELECT u.unit, u.conv_unit, p.cons_date::date,
        p.estimate, p.admission_rev, p.rank_in_concat
 FROM care.opd_captured_ultimate p
 JOIN ttd_raw.dim_unit u ON u.source = 'prescription' AND u.source_value = LOWER(TRIM(p.location))
-CROSS JOIN ttd_secure.salt s
 WHERE p.uhid IS NOT NULL;
 
 DELETE FROM ttd_raw.admission;
@@ -48,8 +46,8 @@ WITH mm AS (
          SUM("net amount") amt
   FROM care.master WHERE opip = 'IPD' GROUP BY 1)
 SELECT u.unit, u.conv_unit, a.admissiondate::date,
-       LEFT(SHA2(s.salt || '|' || TRIM(a.registrationno::varchar), 256), 32),
-       LEFT(SHA2(s.salt || '|enc|' || TRIM(a.encounterno), 256), 32),
+       TRIM(a.registrationno::varchar),
+       TRIM(a.encounterno),
        CASE WHEN NULLIF(TRIM(a.ernumber), '') IS NULL THEN 0 ELSE 1 END,
        UPPER(TRIM(a.speciality)),
        UPPER(TRIM(a.admission_from)),
@@ -59,14 +57,13 @@ SELECT u.unit, u.conv_unit, a.admissiondate::date,
 FROM care.admission_report a
 JOIN ttd_raw.dim_unit u ON u.source = 'admission' AND u.source_value = UPPER(TRIM(a.facility))
 LEFT JOIN mm ON mm.e = TRIM(a.encounterno)
-CROSS JOIN ttd_secure.salt s
 WHERE a.registrationno IS NOT NULL;
 
 DELETE FROM ttd_raw.lead;
 INSERT INTO ttd_raw.lead
-SELECT LEFT(SHA2(s.salt || '|lead|' || t.ticket_id, 256), 32),
+SELECT t.ticket_id,
        CASE WHEN NULLIF(TRIM(t.uhid), '') IS NULL THEN NULL
-            ELSE LEFT(SHA2(s.salt || '|' || TRIM(t.uhid), 256), 32) END,
+            ELSE TRIM(t.uhid) END,
        COALESCE(u.unit, 'Unmapped: ' || LEFT(t.unit, 40)), COALESCE(u.conv_unit, 'Unmapped'),
        (t.created_utc + INTERVAL '330 minutes')::date,
        t.created_utc + INTERVAL '330 minutes',
@@ -76,21 +73,20 @@ SELECT LEFT(SHA2(s.salt || '|lead|' || t.ticket_id, 256), 32),
        NULLIF(TRIM(SPLIT_PART(t.assigned_names, ',', 1)), ''),
        t.assigned_names
 FROM octa.ticket t
-LEFT JOIN ttd_raw.dim_unit u ON u.source = 'octa' AND u.source_value = TRIM(t.unit)
-CROSS JOIN ttd_secure.salt s;
+LEFT JOIN ttd_raw.dim_unit u ON u.source = 'octa' AND u.source_value = TRIM(t.unit);
 
 DELETE FROM ttd_raw.lead_event;
 INSERT INTO ttd_raw.lead_event
-SELECT LEFT(SHA2(s.salt || '|lead|' || e.ticket_id, 256), 32),
+SELECT e.ticket_id,
        e.event_ts_utc + INTERVAL '330 minutes', e.event_date_ist, e.event_type,
        NULLIF(TRIM(e.actor), ''), e.status_to
-FROM octa.activity_event e CROSS JOIN ttd_secure.salt s;
+FROM octa.activity_event e ;
 
 DELETE FROM ttd_raw.lead_call;
 INSERT INTO ttd_raw.lead_call
-SELECT LEFT(SHA2(s.salt || '|lead|' || c.ticket_id, 256), 32),
+SELECT c.ticket_id,
        c.call_utc + INTERVAL '330 minutes', c.call_date_ist, c.total_duration_sec, c.has_recording
-FROM octa.call c CROSS JOIN ttd_secure.salt s
+FROM octa.call c 
 WHERE c.ticket_id IS NOT NULL;
 
 DELETE FROM ttd_raw.lead_note;
@@ -99,31 +95,30 @@ WITH names AS (
   SELECT rep_id, full_name FROM (
     SELECT rep_id, full_name, ROW_NUMBER() OVER (PARTITION BY rep_id ORDER BY snapshot_date DESC) rn
     FROM octa.representative_daily) WHERE rn = 1)
-SELECT LEFT(SHA2(s.salt || '|lead|' || n.ticket_id, 256), 32),
+SELECT n.ticket_id,
        COALESCE(r.full_name, 'Unknown'), (n.note_utc + INTERVAL '330 minutes')::date
 FROM octa.note n LEFT JOIN names r ON r.rep_id = n.creator_id
-CROSS JOIN ttd_secure.salt s
 WHERE n.ticket_id IS NOT NULL;
 
 DELETE FROM ttd_raw.lead_lost;
 INSERT INTO ttd_raw.lead_lost
-SELECT LEFT(SHA2(s.salt || '|lead|' || p.ticket_id, 256), 32),
+SELECT p.ticket_id,
        (p.created_utc + INTERVAL '330 minutes')::date,
        CASE WHEN p.drop_reason IS NULL OR TRIM(p.drop_reason) = '' THEN NULL
             WHEN COUNT(*) OVER (PARTITION BY TRIM(p.drop_reason)) >= 20 THEN LEFT(TRIM(p.drop_reason), 200)
             ELSE 'Other' END
-FROM octa.patient_status p CROSS JOIN ttd_secure.salt s
+FROM octa.patient_status p 
 WHERE p.ticket_id IS NOT NULL;
 
 DELETE FROM ttd_raw.lead_callback;
 INSERT INTO ttd_raw.lead_callback
-SELECT LEFT(SHA2(s.salt || '|lead|' || r.ticket_id, 256), 32),
+SELECT r.ticket_id,
        (r.scheduled_utc + INTERVAL '330 minutes')::date,
        CASE WHEN r.reason IS NULL OR TRIM(r.reason) = '' THEN NULL
             WHEN COUNT(*) OVER (PARTITION BY TRIM(r.reason)) >= 20 THEN LEFT(TRIM(r.reason), 200)
             ELSE 'Other' END,
        r.completed
-FROM octa.rescheduler r CROSS JOIN ttd_secure.salt s
+FROM octa.rescheduler r 
 WHERE r.ticket_id IS NOT NULL;
 
 DELETE FROM ttd_raw.staff_day;

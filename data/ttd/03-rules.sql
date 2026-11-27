@@ -1,5 +1,5 @@
--- ttd_rules: the November 2026 analysis rules, as views over ttd_raw. The Ask reader sees only this
--- schema. No view outputs a patient or lead key; keys are used inside the joins only.
+-- ttd_rules: the November 2026 analysis rules (the suggested starting rules), as views over ttd_raw.
+-- Analysts can follow these or write their own rules and query ttd_raw directly.
 --
 -- Rules (owner decisions 27 Nov 2026 and the analysis):
 --   R1 Conversion is checked in HIS: first non-dialysis admission at the same conversion unit
@@ -27,32 +27,32 @@ CREATE OR REPLACE VIEW ttd_rules.advice_outcome AS
 WITH adv AS (
   SELECT * FROM (
     SELECT p.*, ROW_NUMBER() OVER (
-             PARTITION BY p.conv_unit, p.patient_key, p.consult_date, p.doctor
+             PARTITION BY p.conv_unit, p.uhid, p.consult_date, p.doctor
              ORDER BY p.rank_in_concat) AS rn
     FROM ttd_raw.prescription p
     WHERE p.advised = 1 AND p.advice_type IN ('surgery', 'mm', 'dc')) x
   WHERE rn = 1),
 adm AS (SELECT * FROM ttd_raw.admission WHERE dialysis_flag = 0),
 outcome AS (
-  SELECT a.conv_unit, a.patient_key, a.consult_date, a.doctor,
+  SELECT a.conv_unit, a.uhid, a.consult_date, a.doctor,
          d.admission_date, d.er_flag, d.specialty, d.net_amount,
-         ROW_NUMBER() OVER (PARTITION BY a.conv_unit, a.patient_key, a.consult_date, a.doctor
+         ROW_NUMBER() OVER (PARTITION BY a.conv_unit, a.uhid, a.consult_date, a.doctor
                             ORDER BY d.admission_date) AS k
   FROM adv a JOIN adm d
-    ON d.conv_unit = a.conv_unit AND d.patient_key = a.patient_key
+    ON d.conv_unit = a.conv_unit AND d.uhid = a.uhid
    AND DATEDIFF(day, a.consult_date, d.admission_date) BETWEEN 0
        AND CASE WHEN d.er_flag = 1 THEN 45 ELSE 90 END),
 inhosp AS (
-  SELECT DISTINCT a.conv_unit, a.patient_key, a.consult_date
+  SELECT DISTINCT a.conv_unit, a.uhid, a.consult_date
   FROM adv a JOIN adm d
-    ON d.conv_unit = a.conv_unit AND d.patient_key = a.patient_key
+    ON d.conv_unit = a.conv_unit AND d.uhid = a.uhid
    AND DATEDIFF(day, d.admission_date, a.consult_date) BETWEEN 1 AND 15),
 asof AS (SELECT MAX(admission_date) AS last_adm FROM adm)
-SELECT a.conv_unit, a.unit, a.consult_date,
+SELECT a.uhid, a.conv_unit, a.unit, a.consult_date,
        DATE_TRUNC('month', a.consult_date)::date AS consult_month,
        a.department, a.doctor, a.advice_type, a.slm,
        COALESCE(v.payor_class, 'Unknown') AS payor_class,
-       CASE WHEN h.patient_key IS NULL THEN 0 ELSE 1 END AS in_hospital_advice,
+       CASE WHEN h.uhid IS NULL THEN 0 ELSE 1 END AS in_hospital_advice,
        a.octa_converted,
        CASE WHEN o.admission_date IS NULL THEN 0 ELSE 1 END AS admitted_90d,
        CASE WHEN o.admission_date IS NOT NULL
@@ -63,11 +63,11 @@ SELECT a.conv_unit, a.unit, a.consult_date,
        CASE WHEN a.consult_date <= DATEADD(day, -90, s.last_adm) THEN 1 ELSE 0 END AS matured_90d
 FROM adv a
 CROSS JOIN asof s
-LEFT JOIN outcome o ON o.k = 1 AND o.conv_unit = a.conv_unit AND o.patient_key = a.patient_key
+LEFT JOIN outcome o ON o.k = 1 AND o.conv_unit = a.conv_unit AND o.uhid = a.uhid
        AND o.consult_date = a.consult_date AND o.doctor = a.doctor
-LEFT JOIN inhosp h ON h.conv_unit = a.conv_unit AND h.patient_key = a.patient_key
+LEFT JOIN inhosp h ON h.conv_unit = a.conv_unit AND h.uhid = a.uhid
        AND h.consult_date = a.consult_date
-LEFT JOIN ttd_raw.opd_visit v ON v.unit = a.unit AND v.patient_key = a.patient_key
+LEFT JOIN ttd_raw.opd_visit v ON v.unit = a.unit AND v.uhid = a.uhid
        AND v.visit_date = a.consult_date;
 
 -- The funnel by conversion unit and month: OPD -> captured -> advised -> admitted (90 days).
@@ -77,7 +77,7 @@ WITH opd AS (
   FROM ttd_raw.opd_visit GROUP BY 1, 2),
 cap AS (
   SELECT conv_unit, DATE_TRUNC('month', consult_date)::date AS month,
-         COUNT(DISTINCT patient_key || consult_date::varchar) AS captured
+         COUNT(DISTINCT uhid || consult_date::varchar) AS captured
   FROM ttd_raw.prescription GROUP BY 1, 2),
 adv AS (
   SELECT conv_unit, consult_month AS month,
@@ -111,27 +111,27 @@ LEFT JOIN ip i ON i.conv_unit = COALESCE(o.conv_unit, a.conv_unit) AND i.month =
 -- One row per OCTA lead: who worked it, how fast, and whether the patient was admitted in 90 days.
 CREATE OR REPLACE VIEW ttd_rules.lead_work AS
 WITH ev AS (
-  SELECT e.lead_key,
+  SELECT e.ticket_id,
          MIN(e.event_ts_ist) AS first_action_ts,
          SUM(CASE WHEN DATEDIFF(day, l.created_date, e.event_date) BETWEEN 0 AND 3 THEN 1 ELSE 0 END) AS actions_d3,
          SUM(CASE WHEN e.event_type = 'OutboundCall'
                    AND DATEDIFF(day, l.created_date, e.event_date) BETWEEN 0 AND 3 THEN 1 ELSE 0 END) AS calls_d3,
          COUNT(*) AS actions_total
-  FROM ttd_raw.lead_event e JOIN ttd_raw.lead l ON l.lead_key = e.lead_key
+  FROM ttd_raw.lead_event e JOIN ttd_raw.lead l ON l.ticket_id = e.ticket_id
   WHERE e.event_type NOT IN ('ticketcreated', 'DuplicateUpdate')
   GROUP BY 1),
 calls AS (
-  SELECT lead_key, COUNT(*) AS calls_logged, SUM(duration_sec) AS call_seconds
+  SELECT ticket_id, COUNT(*) AS calls_logged, SUM(duration_sec) AS call_seconds
   FROM ttd_raw.lead_call GROUP BY 1),
 adm AS (
-  SELECT l.lead_key, MIN(d.admission_date) AS admission_date
+  SELECT l.ticket_id, MIN(d.admission_date) AS admission_date
   FROM ttd_raw.lead l JOIN ttd_raw.admission d
-    ON d.conv_unit = l.conv_unit AND d.patient_key = l.patient_key AND d.dialysis_flag = 0
+    ON d.conv_unit = l.conv_unit AND d.uhid = l.uhid AND d.dialysis_flag = 0
    AND DATEDIFF(day, l.created_date, d.admission_date) BETWEEN 0
        AND CASE WHEN d.er_flag = 1 THEN 45 ELSE 90 END
   GROUP BY 1),
-lost AS (SELECT lead_key, MAX(drop_reason) AS drop_reason FROM ttd_raw.lead_lost GROUP BY 1)
-SELECT l.conv_unit, l.unit, l.created_date, DATE_TRUNC('month', l.created_date)::date AS created_month,
+lost AS (SELECT ticket_id, MAX(drop_reason) AS drop_reason FROM ttd_raw.lead_lost GROUP BY 1)
+SELECT l.ticket_id, l.uhid, l.conv_unit, l.unit, l.created_date, DATE_TRUNC('month', l.created_date)::date AS created_month,
        l.doctor, l.specialty, l.admission_advice, l.stage_name, l.status, l.owner_name,
        COALESCE(ev.actions_d3, 0) AS actions_d3, COALESCE(ev.calls_d3, 0) AS calls_d3,
        COALESCE(ev.actions_total, 0) AS actions_total,
@@ -142,10 +142,10 @@ SELECT l.conv_unit, l.unit, l.created_date, DATE_TRUNC('month', l.created_date):
        DATEDIFF(day, l.created_date, a.admission_date) AS days_to_admission,
        x.drop_reason
 FROM ttd_raw.lead l
-LEFT JOIN ev ON ev.lead_key = l.lead_key
-LEFT JOIN calls c ON c.lead_key = l.lead_key
-LEFT JOIN adm a ON a.lead_key = l.lead_key
-LEFT JOIN lost x ON x.lead_key = l.lead_key;
+LEFT JOIN ev ON ev.ticket_id = l.ticket_id
+LEFT JOIN calls c ON c.ticket_id = l.ticket_id
+LEFT JOIN adm a ON a.ticket_id = l.ticket_id
+LEFT JOIN lost x ON x.ticket_id = l.ticket_id;
 
 -- What each staff member did each day. Calls log only a first name: when it is the lead owner's
 -- first name, the action is credited to the owner (analysis rule; the full resolver is in names.py).
@@ -159,8 +159,8 @@ SELECT CASE WHEN l.owner_name IS NOT NULL AND e.actor IS NOT NULL
        SUM(CASE WHEN e.event_type = 'Status' THEN 1 ELSE 0 END) AS status_changes,
        SUM(CASE WHEN e.event_type = 'note' THEN 1 ELSE 0 END) AS notes,
        SUM(CASE WHEN e.event_type = 'Rescheduler' THEN 1 ELSE 0 END) AS callbacks_set,
-       COUNT(DISTINCT e.lead_key) AS leads_touched
-FROM ttd_raw.lead_event e JOIN ttd_raw.lead l ON l.lead_key = e.lead_key
+       COUNT(DISTINCT e.ticket_id) AS leads_touched
+FROM ttd_raw.lead_event e JOIN ttd_raw.lead l ON l.ticket_id = e.ticket_id
 WHERE e.event_type NOT IN ('ticketcreated', 'DuplicateUpdate') AND e.actor IS NOT NULL
 GROUP BY 1, 2, 3;
 
@@ -175,8 +175,8 @@ FROM (SELECT s.*, ROW_NUMBER() OVER (PARTITION BY staff_name ORDER BY snapshot_d
 -- What each view means, for the Ask assistant (read with the views; small, so cheap in tokens).
 CREATE OR REPLACE VIEW ttd_rules.catalog AS
 SELECT 'funnel_unit_month' AS view_name, 'Funnel by conversion unit and month: opd_billed, captured, advised, in-hospital advice, admitted in 90 days (clean = without in-hospital advice), OCTA flag, IP per 1,000 OPD. Use matured_90d = 1 months for conversion.' AS meaning
-UNION ALL SELECT 'advice_outcome', 'One row per admission advice: unit, date, department, doctor, advice type, SLM, payor at visit, in-hospital flag, admitted in 21 / 90 days, days to admission. Aggregate it; never list rows.'
-UNION ALL SELECT 'lead_work', 'One row per OCTA lead: owner SLM, actions and calls by day 3, hours to first action, call seconds, admitted in 90 days, drop reason. Aggregate it.'
+UNION ALL SELECT 'advice_outcome', 'One row per admission advice: unit, date, department, doctor, advice type, SLM, payor at visit, in-hospital flag, admitted in 21 / 90 days, days to admission. '
+UNION ALL SELECT 'lead_work', 'One row per OCTA lead: owner SLM, actions and calls by day 3, hours to first action, call seconds, admitted in 90 days, drop reason.'
 UNION ALL SELECT 'staff_activity_day', 'Per staff member per day: actions, calls, status changes, notes, call-backs set, leads touched.'
 UNION ALL SELECT 'staff_login', 'Latest login per staff member and days since; history from 26 Nov 2026 only.'
 UNION ALL SELECT 'data_status', 'First and last date in each source, and the last refresh.';

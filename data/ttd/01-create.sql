@@ -1,21 +1,16 @@
--- Talk to your data: de-identified copy of OCTA + HIS for CARE Hospitals, in schemas of its own.
+-- Talk to your data: copy of OCTA + HIS for CARE Hospitals, in schemas of its own.
 -- Nothing in care.*, octa.* or any other existing schema is created, altered or dropped.
--- Undo: 99-undo.sql (drops ttd_secure, ttd_raw, ttd_rules and the ttd_reader user).
+-- Undo: 99-undo.sql (drops ttd_raw, ttd_rules and the ttd_reader user).
 -- Before running: take a manual snapshot (see README.md, "Run order").
 --
--- ttd_secure  salt for patient and lead keys. Build role only; never granted to a reader.
--- ttd_raw     de-identified rows: salted keys instead of UHID / registration no / ticket id;
---             no patient names, phones, notes text, call recordings, free-text descriptions.
+-- ttd_raw     OCTA + HIS rows with UHID and ticket id. Never copied: patient name, phone,
+--             age, address (DPDP policy, owner 27 Nov 2026). Notes text and free-text
+--             descriptions are also left out: they often hold names and phone numbers.
 -- ttd_rules   views that apply the analysis rules (90-day HIS conversion, ER 45 days, in-hospital
---             advice, Banjara + COPC, payor at the visit). No keys in any view's output.
---             This is the only schema the Ask reader can see.
+--             advice, Banjara + COPC, payor at the visit).
 
-CREATE SCHEMA IF NOT EXISTS ttd_secure;
 CREATE SCHEMA IF NOT EXISTS ttd_raw;
 CREATE SCHEMA IF NOT EXISTS ttd_rules;
-
--- One row. Set once at install (README) from SSM /aster/ttd/key-salt; rotating it re-keys everything.
-CREATE TABLE IF NOT EXISTS ttd_secure.salt (salt VARCHAR(128) NOT NULL);
 
 -- Source spellings of each unit -> the unit name used everywhere (COPC inside Banjara for conversion).
 CREATE TABLE IF NOT EXISTS ttd_raw.dim_unit (
@@ -31,7 +26,7 @@ CREATE TABLE IF NOT EXISTS ttd_raw.opd_visit (
   unit         VARCHAR(60),
   conv_unit    VARCHAR(60),
   visit_date   DATE,
-  patient_key  CHAR(32),
+  uhid  VARCHAR(40),
   doctor       VARCHAR(200),
   payor_class  VARCHAR(10),   -- CTI (Corporate, Cash, TPA, Insurance) | Non-CTI
   scheme_flag  SMALLINT       -- Aarogyasri, EHS, PMJAY, CGHS, ECHS, ESI, BSKY ...
@@ -43,7 +38,7 @@ CREATE TABLE IF NOT EXISTS ttd_raw.prescription (
   unit            VARCHAR(60),
   conv_unit       VARCHAR(60),
   consult_date    DATE,
-  patient_key     CHAR(32),
+  uhid     VARCHAR(40),
   department      VARCHAR(200),
   doctor          VARCHAR(200),   -- normalised: upper case, no dots, no "DR"
   advised         SMALLINT,       -- 1 = admission advised
@@ -62,8 +57,8 @@ CREATE TABLE IF NOT EXISTS ttd_raw.admission (
   unit            VARCHAR(60),
   conv_unit       VARCHAR(60),
   admission_date  DATE,
-  patient_key     CHAR(32),
-  encounter_key   CHAR(32),
+  uhid     VARCHAR(40),
+  encounter_no   VARCHAR(40),
   er_flag         SMALLINT,
   specialty       VARCHAR(200),
   admission_from  VARCHAR(100),
@@ -74,8 +69,8 @@ CREATE TABLE IF NOT EXISTS ttd_raw.admission (
 
 -- OCTA leads (octa.ticket), latest state.
 CREATE TABLE IF NOT EXISTS ttd_raw.lead (
-  lead_key         CHAR(32),
-  patient_key      CHAR(32),
+  ticket_id         VARCHAR(40),
+  uhid      VARCHAR(40),
   unit             VARCHAR(60),
   conv_unit        VARCHAR(60),
   created_date     DATE,
@@ -93,7 +88,7 @@ CREATE TABLE IF NOT EXISTS ttd_raw.lead (
 
 -- Every action on a lead (octa.activity_event) without the free-text detail.
 CREATE TABLE IF NOT EXISTS ttd_raw.lead_event (
-  lead_key      CHAR(32),
+  ticket_id      VARCHAR(40),
   event_ts_ist  TIMESTAMP,
   event_date    DATE,
   event_type    VARCHAR(40),
@@ -102,7 +97,7 @@ CREATE TABLE IF NOT EXISTS ttd_raw.lead_event (
 ) SORTKEY (event_date);
 
 CREATE TABLE IF NOT EXISTS ttd_raw.lead_call (
-  lead_key       CHAR(32),
+  ticket_id       VARCHAR(40),
   call_ts_ist    TIMESTAMP,
   call_date      DATE,
   duration_sec   FLOAT8,
@@ -111,19 +106,19 @@ CREATE TABLE IF NOT EXISTS ttd_raw.lead_call (
 
 -- Who wrote a note and when; never the text.
 CREATE TABLE IF NOT EXISTS ttd_raw.lead_note (
-  lead_key   CHAR(32),
+  ticket_id   VARCHAR(40),
   author     VARCHAR(200),
   note_date  DATE
 ) SORTKEY (note_date);
 
 CREATE TABLE IF NOT EXISTS ttd_raw.lead_lost (
-  lead_key     CHAR(32),
+  ticket_id     VARCHAR(40),
   lost_date    DATE,
   drop_reason  VARCHAR(200)   -- reasons seen fewer than 20 times become 'Other'
 ) SORTKEY (lost_date);
 
 CREATE TABLE IF NOT EXISTS ttd_raw.lead_callback (
-  lead_key        CHAR(32),
+  ticket_id        VARCHAR(40),
   scheduled_date  DATE,
   reason          VARCHAR(200),  -- reasons seen fewer than 20 times become 'Other'
   completed       BOOLEAN
