@@ -8,6 +8,8 @@ import express from "express";
 import { mountOctaData } from "./octa/data-routes.js";
 import { mountOctaPlatform } from "./octa/platform-routes.js";
 import { mountTalk } from "./talk/index.js";
+import { mountAsk } from "./talk/ask-route.js";
+import type { OctaContext } from "./octa/context.js";
 import { z } from "zod";
 import {
   authenticate,
@@ -703,6 +705,10 @@ export function createNonclinicalApp(
   };
   mountOctaData(app, octaContext);
   mountOctaPlatform(app, octaContext);
+  mountAsk(app, octaContext as OctaContext, {
+    allowedHost: config.allowedHost,
+    cookieName,
+  });
   mountTalk(app, {
     allowedOrigin: config.allowedOrigin,
     allowedHost: config.allowedHost,

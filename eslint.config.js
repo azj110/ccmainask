@@ -40,7 +40,7 @@ export default tseslint.config(
   },
   {
     // Classic scripts loaded by v21.html and the runtime's app loader.
-    files: ["apps/web/public/octa/{octa-app,octa-rules,runtime}.js"],
+    files: ["apps/web/public/octa/{octa-app,octa-rules,runtime,ask}.js"],
     languageOptions: {
       sourceType: "script",
       globals: globals.browser,

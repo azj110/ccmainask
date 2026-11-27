@@ -178,6 +178,7 @@ describe("OCTA extracted entrypoint", () => {
       '<script src="/uat/octa/chart.js" defer></script>',
       '<script src="/uat/octa/octa-rules.js" defer></script>',
       '<script src="/uat/octa/runtime.js" defer></script>',
+      '<script src="/uat/octa/ask.js" defer></script>',
     ]);
     expect(html).toContain(
       '<link rel="stylesheet" href="/uat/octa/octa.css" />',
@@ -336,7 +337,7 @@ describe("default page at the stage root", () => {
     expect(urls.length).toBeGreaterThan(0);
     for (const url of urls)
       expect(url).toMatch(
-        /^\/uat\/octa\/(?:chart\.js|octa-rules\.js|octa\.css|runtime\.js)$/,
+        /^\/uat\/octa\/(?:chart\.js|octa-rules\.js|octa\.css|runtime\.js|ask\.js)$/,
       );
   });
 });
