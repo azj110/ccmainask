@@ -7,6 +7,7 @@ import { createHmac } from "node:crypto";
 import express from "express";
 import { mountOctaData } from "./octa/data-routes.js";
 import { mountOctaPlatform } from "./octa/platform-routes.js";
+import { mountTalk } from "./talk/index.js";
 import { z } from "zod";
 import {
   authenticate,
@@ -227,6 +228,22 @@ export function createNonclinicalApp(
   const protectedMutation = (request: express.Request) =>
     request.headers.origin === config.allowedOrigin &&
     request.headers["x-aster-csrf"] === "governed-mutation";
+  /** One sign-in for the web login and the Claude connector: same name resolution and limits. */
+  const signIn = async (typed: string, password: string) => {
+    // User ID, email or phone: the limit and the check below use the resolved user ID, so all
+    // three spellings share one limit. An unmatched name stays as typed and fails as usual.
+    const username = hooks.resolveLoginName
+      ? (await hooks.resolveLoginName(typed)).trim() || typed
+      : typed;
+    // ponytail: per-username limits isolate users; edge cost/bot protection needs independent review.
+    const loginSourceId = createHmac("sha256", auth.sessionSecret)
+      .update("aster-login-username:v1\0")
+      .update(username.toLowerCase())
+      .digest("hex");
+    if (!(await dependencies.limitLogin(loginSourceId, auth.clock.now())))
+      return { status: "limited" as const };
+    return authenticate({ username, password }, auth, { loginSourceId });
+  };
   const sessionCookie = (token: string, maxAge: number) =>
     `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=${maxAge}`;
   const authorize = (
@@ -414,26 +431,11 @@ export function createNonclinicalApp(
         response.status(400).json({ error: "invalid_request" });
         return;
       }
-      // User ID, email or phone: the limit and the check below use the resolved user ID, so all
-      // three spellings share one limit. An unmatched name stays as typed and fails as usual.
-      const username = hooks.resolveLoginName
-        ? (await hooks.resolveLoginName(body.data.username)).trim() ||
-          body.data.username
-        : body.data.username;
-      // ponytail: per-username limits isolate users; edge cost/bot protection needs independent review.
-      const loginSourceId = createHmac("sha256", auth.sessionSecret)
-        .update("aster-login-username:v1\0")
-        .update(username.toLowerCase())
-        .digest("hex");
-      if (!(await dependencies.limitLogin(loginSourceId, auth.clock.now()))) {
+      const result = await signIn(body.data.username, body.data.password);
+      if (result.status === "limited") {
         response.status(423).json({ error: "login_unavailable" });
         return;
       }
-      const result = await authenticate(
-        { username, password: body.data.password },
-        auth,
-        { loginSourceId },
-      );
       if (result.status === "invalid_credentials") {
         response.status(401).json({ error: "invalid_credentials" });
         return;
@@ -701,6 +703,24 @@ export function createNonclinicalApp(
   };
   mountOctaData(app, octaContext);
   mountOctaPlatform(app, octaContext);
+  mountTalk(app, {
+    allowedOrigin: config.allowedOrigin,
+    allowedHost: config.allowedHost,
+    sessionSecret: auth.sessionSecret,
+    sessionMaxAgeSeconds: auth.cookie.maxAgeSeconds,
+    cookieName,
+    guarded,
+    signIn: async (typed, password) => {
+      const result = await signIn(typed, password);
+      if (result.status === "authenticated")
+        return { status: "authenticated", sessionToken: result.sessionToken };
+      if (result.status === "invalid_credentials")
+        return { status: "invalid_credentials" };
+      if (result.status === "locked" || result.status === "limited")
+        return { status: "locked" };
+      return { status: "unavailable" };
+    },
+  });
   app.use((_request, response) => {
     response.status(404).json({ error: "not_found" });
   });

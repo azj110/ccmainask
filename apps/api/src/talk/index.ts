@@ -1,0 +1,385 @@
+import express from "express";
+import { internalGet } from "./dispatch.js";
+import { sealer, sha256url } from "./seal.js";
+import {
+  INSTRUCTIONS,
+  SessionExpired,
+  TOOLS,
+  ToolInputError,
+  callTool,
+} from "./tools.js";
+
+/**
+ * Talk to Command Center: an MCP connector (Streamable HTTP, stateless JSON) with its own small
+ * OAuth 2.1 server, so a leader adds Command Center to Claude and signs in with their Command
+ * Center account. Tokens are sealed, not stored. Every tool reads through the dashboard routes.
+ */
+export type TalkOptions = {
+  allowedOrigin: string;
+  allowedHost: string;
+  sessionSecret: string;
+  sessionMaxAgeSeconds: number;
+  cookieName: string;
+  /** The same sign-in as /auth/login: name resolution, login limits and lockout included. */
+  signIn: (
+    typed: string,
+    password: string,
+  ) => Promise<
+    | { status: "authenticated"; sessionToken: string }
+    | { status: "invalid_credentials" | "locked" | "unavailable" }
+  >;
+  guarded: (handler: express.RequestHandler) => express.RequestHandler;
+};
+
+const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const CODE_SECONDS = 300;
+const REQUEST_SECONDS = 600;
+
+/** Claude's hosted callback, and loopback for Claude Desktop / Claude Code. */
+function allowedRedirect(uri: unknown): uri is string {
+  if (typeof uri !== "string" || uri.length > 500) return false;
+  try {
+    const u = new URL(uri);
+    if (u.hash) return false;
+    if (u.protocol === "https:")
+      return ["claude.ai", "claude.com"].includes(u.hostname);
+    return (
+      u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+const esc = (s: string) =>
+  s.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ]!,
+  );
+
+function loginPage(request: string, clientName: string, error?: string) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect to Command Center</title>
+<style>body{font-family:system-ui,sans-serif;background:#f5f6f8;color:#1c2330;margin:0;display:grid;place-items:center;min-height:100vh}
+main{background:#fff;padding:28px;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);width:min(360px,calc(100vw - 32px))}
+h1{font-size:18px;margin:0 0 6px}p{font-size:13px;color:#5b6475;margin:0 0 18px;line-height:1.45}
+label{display:block;font-size:13px;margin:12px 0 4px}input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #c9ced8;border-radius:8px;font-size:14px}
+button{margin-top:18px;width:100%;padding:11px;border:0;border-radius:8px;background:#1f4fd1;color:#fff;font-size:14px;cursor:pointer}
+.err{color:#b42318;font-size:13px;margin-top:10px}</style></head><body><main>
+<h1>Connect ${esc(clientName)} to Command Center</h1>
+<p>Sign in with your Command Center account. The assistant will see the same figures you see on the dashboard, for your units only. No patient details are shared.</p>
+<form method="post" action="/oauth/authorize">
+<input type="hidden" name="request" value="${esc(request)}">
+<label for="u">User ID, email or phone</label><input id="u" name="username" autocomplete="username" required>
+<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+${error ? `<div class="err">${esc(error)}</div>` : ""}
+<button type="submit">Sign in and connect</button></form></main></body></html>`;
+}
+
+type Client = { r: string[]; n: string; t: number };
+type AuthRequest = {
+  c: string;
+  r: string;
+  ch: string;
+  s: string | null;
+  n: string;
+  exp: number;
+};
+type Code = { sid: string; c: string; r: string; ch: string; exp: number };
+type Access = { sid: string; exp: number };
+
+export function mountTalk(app: express.Express, options: TalkOptions): void {
+  const base = options.allowedOrigin.replace(/\/$/, "");
+  const clients = sealer(options.sessionSecret, "client");
+  const requests = sealer(options.sessionSecret, "request");
+  const codes = sealer(options.sessionSecret, "code");
+  const access = sealer(options.sessionSecret, "access");
+  const now = () => Math.floor(Date.now() / 1000);
+  const form = express.urlencoded({ extended: false, limit: "8kb" });
+  const json = express.json({ limit: "16kb" });
+  const resourceMetadata = `${base}/.well-known/oauth-protected-resource`;
+
+  const protectedResource: express.RequestHandler = (_q, res) => {
+    res.json({
+      resource: `${base}/mcp`,
+      authorization_servers: [base],
+      bearer_methods_supported: ["header"],
+      scopes_supported: ["command-center"],
+      resource_name: "Command Center",
+    });
+  };
+  app.get("/.well-known/oauth-protected-resource", protectedResource);
+  app.get("/.well-known/oauth-protected-resource/mcp", protectedResource);
+  app.get("/.well-known/oauth-authorization-server", (_q, res) => {
+    res.json({
+      issuer: base,
+      authorization_endpoint: `${base}/oauth/authorize`,
+      token_endpoint: `${base}/oauth/token`,
+      registration_endpoint: `${base}/oauth/register`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code"],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      scopes_supported: ["command-center"],
+    });
+  });
+
+  // Dynamic client registration (RFC 7591): the client id is the sealed registration itself.
+  app.post("/oauth/register", json, (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
+    if (!uris.length || uris.length > 5 || !uris.every(allowedRedirect)) {
+      res.status(400).json({
+        error: "invalid_redirect_uri",
+        error_description:
+          "Only Claude's callback and loopback addresses are allowed.",
+      });
+      return;
+    }
+    const name =
+      typeof body.client_name === "string"
+        ? body.client_name.slice(0, 60)
+        : "Claude";
+    const issued = now();
+    res.status(201).json({
+      client_id: clients.seal({ r: uris, n: name, t: issued } satisfies Client),
+      client_id_issued_at: issued,
+      client_name: name,
+      redirect_uris: uris,
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+    });
+  });
+
+  app.get("/oauth/authorize", (req, res) => {
+    const q = req.query as Record<string, unknown>;
+    const client =
+      typeof q.client_id === "string"
+        ? clients.open<Client>(q.client_id)
+        : null;
+    const redirect = q.redirect_uri;
+    // Before the redirect is trusted, errors show here and never redirect.
+    if (
+      !client ||
+      typeof redirect !== "string" ||
+      !client.r.includes(redirect) ||
+      !allowedRedirect(redirect)
+    ) {
+      res
+        .status(400)
+        .type("text/plain")
+        .send("Unknown client or redirect address.");
+      return;
+    }
+    const fail = (error: string) => {
+      const u = new URL(redirect);
+      u.searchParams.set("error", error);
+      if (typeof q.state === "string") u.searchParams.set("state", q.state);
+      res.redirect(302, u.toString());
+    };
+    if (q.response_type !== "code") return fail("unsupported_response_type");
+    if (
+      q.code_challenge_method !== "S256" ||
+      typeof q.code_challenge !== "string" ||
+      !/^[A-Za-z0-9_-]{43,128}$/.test(q.code_challenge)
+    )
+      return fail("invalid_request");
+    const request = requests.seal({
+      c: sha256url(String(q.client_id)),
+      r: redirect,
+      ch: q.code_challenge,
+      s: typeof q.state === "string" ? q.state.slice(0, 500) : null,
+      n: client.n,
+      exp: now() + REQUEST_SECONDS,
+    } satisfies AuthRequest);
+    res.type("html").send(loginPage(request, client.n));
+  });
+
+  app.post(
+    "/oauth/authorize",
+    form,
+    options.guarded(async (req, res) => {
+      if (req.headers.origin && req.headers.origin !== options.allowedOrigin) {
+        res.status(403).type("text/plain").send("Forbidden");
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const token = typeof body.request === "string" ? body.request : "";
+      const pending = requests.open<AuthRequest>(token);
+      if (!pending || pending.exp < now()) {
+        res
+          .status(400)
+          .type("text/plain")
+          .send("This sign-in link has expired. Start again from Claude.");
+        return;
+      }
+      const username =
+        typeof body.username === "string" ? body.username.slice(0, 200) : "";
+      const password =
+        typeof body.password === "string" ? body.password.slice(0, 500) : "";
+      if (!username || !password) {
+        res
+          .status(400)
+          .type("html")
+          .send(
+            loginPage(token, pending.n, "Enter your user ID and password."),
+          );
+        return;
+      }
+      const result = await options.signIn(username, password);
+      if (result.status !== "authenticated") {
+        const message =
+          result.status === "invalid_credentials"
+            ? "User ID or password is wrong."
+            : result.status === "locked"
+              ? "Sign-in is unavailable for this account right now. Try later."
+              : "Command Center is unavailable. Try again shortly.";
+        res
+          .status(401)
+          .type("html")
+          .send(loginPage(token, pending.n, message));
+        return;
+      }
+      const code = codes.seal({
+        sid: result.sessionToken,
+        c: pending.c,
+        r: pending.r,
+        ch: pending.ch,
+        exp: now() + CODE_SECONDS,
+      } satisfies Code);
+      const u = new URL(pending.r);
+      u.searchParams.set("code", code);
+      if (pending.s !== null) u.searchParams.set("state", pending.s);
+      res.redirect(302, u.toString());
+    }),
+  );
+
+  app.post("/oauth/token", form, json, (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const bad = (error: string) => res.status(400).json({ error });
+    if (body.grant_type !== "authorization_code")
+      return void bad("unsupported_grant_type");
+    const code =
+      typeof body.code === "string" ? codes.open<Code>(body.code) : null;
+    if (
+      !code ||
+      code.exp < now() ||
+      body.redirect_uri !== code.r ||
+      typeof body.client_id !== "string" ||
+      sha256url(body.client_id) !== code.c ||
+      typeof body.code_verifier !== "string" ||
+      sha256url(body.code_verifier) !== code.ch
+    )
+      return void bad("invalid_grant");
+    const expiresIn = options.sessionMaxAgeSeconds;
+    res.json({
+      access_token: access.seal({
+        sid: code.sid,
+        exp: now() + expiresIn,
+      } satisfies Access),
+      token_type: "Bearer",
+      expires_in: expiresIn,
+      scope: "command-center",
+    });
+  });
+
+  const unauthorized = (res: express.Response) =>
+    res
+      .status(401)
+      .set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadata}"`)
+      .json({ error: "unauthenticated" });
+
+  app.get("/mcp", (_q, res) => {
+    res.status(405).set("Allow", "POST").json({ error: "method_not_allowed" });
+  });
+  app.delete("/mcp", (_q, res) => {
+    res.status(405).set("Allow", "POST").json({ error: "method_not_allowed" });
+  });
+  app.post(
+    "/mcp",
+    json,
+    options.guarded(async (req, res) => {
+      const header = req.headers.authorization ?? "";
+      const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(header)?.[1];
+      const grant = bearer ? access.open<Access>(bearer) : null;
+      if (!grant || grant.exp < now()) return void unauthorized(res);
+      const readAs = (path: string) =>
+        internalGet(app, path, {
+          host: options.allowedHost,
+          cookie: `${options.cookieName}=${grant.sid}`,
+        });
+      const messages = Array.isArray(req.body) ? req.body : [req.body];
+      const replies: unknown[] = [];
+      for (const raw of messages) {
+        const m = (raw ?? {}) as Record<string, unknown>;
+        const id = m.id;
+        const hasId = id !== undefined && id !== null;
+        const reply = (result: unknown) =>
+          replies.push({ jsonrpc: "2.0", id, result });
+        const error = (code: number, message: string) =>
+          replies.push({
+            jsonrpc: "2.0",
+            id: hasId ? id : null,
+            error: { code, message },
+          });
+        if (m.jsonrpc !== "2.0" || typeof m.method !== "string") {
+          error(-32600, "Invalid request");
+          continue;
+        }
+        if (!hasId) continue; // notifications need no reply
+        const params = (m.params ?? {}) as Record<string, unknown>;
+        switch (m.method) {
+          case "initialize": {
+            const asked = String(params.protocolVersion ?? "");
+            reply({
+              protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
+              capabilities: { tools: { listChanged: false } },
+              serverInfo: { name: "command-center", version: "0.1.0" },
+              instructions: INSTRUCTIONS,
+            });
+            break;
+          }
+          case "ping":
+            reply({});
+            break;
+          case "tools/list":
+            reply({ tools: TOOLS });
+            break;
+          case "tools/call": {
+            try {
+              const out = await callTool(
+                String(params.name ?? ""),
+                params.arguments,
+                readAs,
+              );
+              reply({ content: [{ type: "text", text: JSON.stringify(out) }] });
+            } catch (e) {
+              if (e instanceof SessionExpired) return void unauthorized(res);
+              reply({
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text:
+                      e instanceof ToolInputError
+                        ? e.message
+                        : "Command Center could not answer right now. Try again shortly.",
+                  },
+                ],
+              });
+            }
+            break;
+          }
+          default:
+            error(-32601, "Method not found");
+        }
+      }
+      if (!replies.length) return void res.status(202).end();
+      res.json(Array.isArray(req.body) ? replies : replies[0]);
+    }),
+  );
+}
