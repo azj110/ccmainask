@@ -8,6 +8,14 @@ import {
   ToolInputError,
   callTool,
 } from "./tools.js";
+import type { AnalysisConfig } from "./analysis.js";
+import type { AskStore } from "./ask-route.js";
+import {
+  ANALYST_TOOLS,
+  ANALYST_TOOL_NAMES,
+  RULES_TOOL,
+  callAnalystTool,
+} from "./connector-analyst.js";
 
 /**
  * Talk to Command Center: an MCP connector (Streamable HTTP, stateless JSON) with its own small
@@ -29,6 +37,9 @@ export type TalkOptions = {
     | { status: "invalid_credentials" | "locked" | "unavailable" }
   >;
   guarded: (handler: express.RequestHandler) => express.RequestHandler;
+  /** Analyst permission and rules: the same store as the Ask panel. */
+  askStore: AskStore;
+  analysis: AnalysisConfig | null;
 };
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -312,6 +323,25 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
           host: options.allowedHost,
           cookie: `${options.cookieName}=${grant.sid}`,
         });
+      // Who is calling, and whether they may use Analyst mode (admin, or ticked by an admin).
+      let who: { userId: string; analyst: boolean } | null = null;
+      const identify = async () => {
+        if (who) return who;
+        const s = await readAs("/auth/session");
+        if (s.status === 401) throw new SessionExpired();
+        const p = (
+          s.body as {
+            principal?: { userId: string; scope?: { admin?: boolean } };
+          }
+        )?.principal;
+        if (!p) throw new Error("session unavailable");
+        who = {
+          userId: p.userId,
+          analyst:
+            !!p.scope?.admin || (await options.askStore.isAnalyst(p.userId)),
+        };
+        return who;
+      };
       const messages = Array.isArray(req.body) ? req.body : [req.body];
       const replies: unknown[] = [];
       for (const raw of messages) {
@@ -346,16 +376,57 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
           case "ping":
             reply({});
             break;
-          case "tools/list":
-            reply({ tools: TOOLS });
+          case "tools/list": {
+            let me;
+            try {
+              me = await identify();
+            } catch (e) {
+              if (e instanceof SessionExpired) return void unauthorized(res);
+              throw e;
+            }
+            reply({
+              tools: [
+                ...TOOLS,
+                RULES_TOOL,
+                ...(me.analyst ? ANALYST_TOOLS : []),
+              ],
+            });
             break;
+          }
           case "tools/call": {
             try {
-              const out = await callTool(
-                String(params.name ?? ""),
-                params.arguments,
-                readAs,
-              );
+              const name = String(params.name ?? "");
+              const out = ANALYST_TOOL_NAMES.has(name)
+                ? await (async () => {
+                    const me = await identify();
+                    const result = await callAnalystTool(
+                      name,
+                      params.arguments,
+                      {
+                        ...me,
+                        store: options.askStore,
+                        analysis: options.analysis,
+                      },
+                    );
+                    if (name !== "get_rules")
+                      console.log(
+                        JSON.stringify({
+                          event: "octa_ask_connector",
+                          userId: me.userId,
+                          tool: name,
+                          ...(name === "query_data"
+                            ? {
+                                sql: String(
+                                  (params.arguments as { sql?: unknown })
+                                    ?.sql ?? "",
+                                ).slice(0, 4000),
+                              }
+                            : {}),
+                        }),
+                      );
+                    return result;
+                  })()
+                : await callTool(name, params.arguments, readAs);
               reply({ content: [{ type: "text", text: JSON.stringify(out) }] });
             } catch (e) {
               if (e instanceof SessionExpired) return void unauthorized(res);

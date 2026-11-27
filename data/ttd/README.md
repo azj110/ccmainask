@@ -15,6 +15,32 @@ No row cap and no small-number masking on analyst queries (owner decision 27 Nov
 
 Pluggable, decided later by the owner: an Aster organisation key or each user's own key. Today the server reads a key from `ANTHROPIC_API_KEY` or the SSM SecureString named in `ASK_KEY_PARAMETER`; model from `ASK_MODEL` (default `claude-sonnet-5-5`). The key never reaches the browser. No AWS account is needed by any user.
 
+## Two ways in, same data, same rules
+
+|            | Ask panel inside Command Center                       | Claude app with the Command Center connector                                                                    |
+| ---------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Paid by    | Aster's Anthropic API key (pay per use)               | each person's own Claude plan (Pro, Max, Team or Enterprise)                                                    |
+| Users need | a Command Center login                                | a Command Center login and a paid Claude plan                                                                   |
+| Modes      | Command Center; Analyst (if ticked)                   | the same: Command Center tools, `get_rules`, and for ticked analysts `query_data`, `save_rules`, `delete_rules` |
+| Rules      | Rules button; the analyst's own rules asked for first | `get_rules`; Claude asks for the analyst's rules before the first query                                         |
+
+Analyst permission and each analyst's rules are shared by both: rules set in Claude show in the Ask panel and the other way round.
+
+### Using a Claude Pro account (connector)
+
+1. In Claude (web or desktop): Settings → Connectors → Add custom connector.
+2. Name: Command Center. URL: `https://<command-center-host>/mcp`.
+3. Connect, then sign in on the Command Center page with your Command Center user ID and password.
+4. Ask in any chat, for example "Using Command Center, how is Hitech's OP to IP this month?" For Analyst mode: "Use Command Center analyst mode: show my rules."
+
+Needs the connector's addresses (`/mcp`, `/oauth/*`, `/.well-known/*`) reachable without the UAT site password (owner decision pending).
+
+### Powering the Ask panel (API key)
+
+1. In console.anthropic.com (Aster's organisation): create an API key; set a monthly spend limit.
+2. Store it as an SSM SecureString, e.g. `/aster/ask/anthropic-key`, and set `ASK_KEY_PARAMETER` to that name on the app (and allow the app role `ssm:GetParameter` on it). `ASK_MODEL` optional.
+3. Until a key is set, the panel says "Ask is not connected to Claude yet".
+
 ## Schemas (all new; nothing existing is changed)
 
 | Schema      | Holds                                                                                                                                                                                       |

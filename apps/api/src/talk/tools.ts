@@ -122,7 +122,8 @@ export const INSTRUCTIONS =
   "Command Center: CARE Hospitals OPD-to-admission figures, the same numbers as the Command Center dashboard. " +
   "State only numbers these tools return; never estimate or compute a new rate yourself beyond simple differences. " +
   "Always say the unit, the dates and the base (OP or advised). Where a figure is 'Not available', say so and give the reason. " +
-  "Use define when asked what a figure means. Patient-level data is not available here.";
+  "Use define when asked what a figure means, and get_rules to show the rules. " +
+  "Two modes: Command Center rules (the tools above) and, for analysts, Analyst mode (query_data) which follows only the analyst's own rules: call get_rules(mode analyst) first and, if none are set, ask for them before any query. Patient name, phone, age and address are never available.";
 
 async function read(readFn: Read, path: string): Promise<Json> {
   const { status, body } = await readFn(path);

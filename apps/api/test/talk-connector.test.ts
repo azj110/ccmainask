@@ -11,6 +11,36 @@ import {
   validateNonclinicalApiEnv,
 } from "../src/nonclinical-app.js";
 import { internalGet } from "../src/talk/dispatch.js";
+import { deps, type Item } from "../src/octa/platform/store.js";
+
+// In-memory platform table for the analyst permission and rules (no DynamoDB in tests).
+const items = new Map<string, Item>();
+const key = (pk: string, sk: string) => `${pk}|${sk}`;
+deps.tables.config = "test-config";
+deps.db = {
+  async get(_t, pk, sk) {
+    return items.get(key(pk, sk));
+  },
+  async query(_t, pk, opts) {
+    return {
+      items: [...items.values()].filter(
+        (i) => i.pk === pk && i.sk.startsWith(opts?.prefix ?? ""),
+      ),
+    };
+  },
+  async transact(puts) {
+    for (const p of puts)
+      if (p.remove) items.delete(key(p.item.pk, p.item.sk));
+      else items.set(key(p.item.pk, p.item.sk), p.item);
+    return true;
+  },
+  async delete(_t, pk, sk) {
+    items.delete(key(pk, sk));
+  },
+  async bump() {
+    return true;
+  },
+};
 
 const env = {
   ASTER_RUNTIME_PROFILE: "nonclinical",
@@ -255,7 +285,7 @@ describe("Claude connector", () => {
       method: "tools/list",
     }).expect(200);
     expect(list.body.result.tools.map((t: { name: string }) => t.name)).toEqual(
-      ["my_units", "get_kpis", "compare_units", "define"],
+      ["my_units", "get_kpis", "compare_units", "define", "get_rules"],
     );
     expect(JSON.stringify(list.body.result.tools).length).toBeLessThan(6000);
     const def = await rpc(app, token, {
@@ -296,5 +326,49 @@ describe("Claude connector", () => {
       host: "example.test",
     });
     expect(none.status).toBe(401);
+  });
+
+  it("gives Analyst mode to a ticked user: rules first, then edit, delete and query", async () => {
+    const app = await setup();
+    const { token } = await connect(app);
+    const call = (id: number, name: string, args: object = {}) =>
+      rpc(app, token, {
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }).expect(200);
+    const cc = await call(1, "get_rules", { mode: "command-center" });
+    expect(cc.body.result.content[0].text).toContain("OP to IP");
+    const refused = await call(2, "get_rules", { mode: "analyst" });
+    expect(refused.body.result.isError).toBe(true);
+    items.set(key("OCTA#ASK", "ANALYST#viewer"), {
+      pk: "OCTA#ASK",
+      sk: "ANALYST#viewer",
+    });
+    const list = await rpc(app, token, {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/list",
+    }).expect(200);
+    expect(
+      list.body.result.tools.map((t: { name: string }) => t.name),
+    ).toContain("query_data");
+    const first = await call(4, "query_data", {
+      sql: "SELECT COUNT(*) FROM ttd_raw.lead",
+    });
+    expect(first.body.result.isError).toBe(true);
+    expect(first.body.result.content[0].text).toContain("No analyst rules set");
+    await call(5, "save_rules", { rules: "1. 60-day window" });
+    const mine = await call(6, "get_rules", { mode: "analyst" });
+    expect(mine.body.result.content[0].text).toContain("60-day window");
+    const notYet = await call(7, "query_data", {
+      sql: "SELECT COUNT(*) FROM ttd_raw.lead",
+    });
+    expect(notYet.body.result.content[0].text).toContain("not connected");
+    await call(8, "delete_rules");
+    const gone = await call(9, "get_rules", { mode: "analyst" });
+    expect(gone.body.result.content[0].text).toContain('"rules":null');
+    items.clear();
   });
 });
