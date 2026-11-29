@@ -6,7 +6,7 @@
 -- ttd_raw     OCTA + HIS rows with UHID and ticket id. Never copied: patient name, phone,
 --             age, address (DPDP policy, owner 27 Nov 2026). Notes text and free-text
 --             descriptions are also left out: they often hold names and phone numbers.
--- ttd_rules   views that apply the analysis rules (90-day HIS conversion, ER 10 days, in-hospital
+-- ttd_rules   views that apply the analysis rules (90-day HIS conversion, ER 45 days, in-hospital
 --             advice, Banjara + COPC, payor at the visit).
 
 CREATE SCHEMA IF NOT EXISTS ttd_raw;
