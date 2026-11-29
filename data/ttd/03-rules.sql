@@ -3,7 +3,7 @@
 --
 -- Rules (owner decisions 27 Nov 2026 and the analysis):
 --   R1 Conversion is checked in HIS: first non-dialysis admission at the same conversion unit
---      0-90 days after the consult; ER admissions count 0-45 days. 21 days is the early read.
+--      0-90 days after the consult; ER admissions count 0-10 days (owner 30 Nov 2026). 21 days is the early read.
 --   R2 Banjara Hills and COPC are one conversion unit (conv_unit).
 --   R3 In-hospital advice (patient admitted at that unit 1-15 days before the consult) is reported
 --      separately and left out of the clean rate.
@@ -41,7 +41,7 @@ outcome AS (
   FROM adv a JOIN adm d
     ON d.conv_unit = a.conv_unit AND d.uhid = a.uhid
    AND DATEDIFF(day, a.consult_date, d.admission_date) BETWEEN 0
-       AND CASE WHEN d.er_flag = 1 THEN 45 ELSE 90 END),
+       AND CASE WHEN d.er_flag = 1 THEN 10 ELSE 90 END),
 inhosp AS (
   SELECT DISTINCT a.conv_unit, a.uhid, a.consult_date
   FROM adv a JOIN adm d
@@ -128,7 +128,7 @@ adm AS (
   FROM ttd_raw.lead l JOIN ttd_raw.admission d
     ON d.conv_unit = l.conv_unit AND d.uhid = l.uhid AND d.dialysis_flag = 0
    AND DATEDIFF(day, l.created_date, d.admission_date) BETWEEN 0
-       AND CASE WHEN d.er_flag = 1 THEN 45 ELSE 90 END
+       AND CASE WHEN d.er_flag = 1 THEN 10 ELSE 90 END
   GROUP BY 1),
 lost AS (SELECT ticket_id, MAX(drop_reason) AS drop_reason FROM ttd_raw.lead_lost GROUP BY 1)
 SELECT l.ticket_id, l.uhid, l.conv_unit, l.unit, l.created_date, DATE_TRUNC('month', l.created_date)::date AS created_month,

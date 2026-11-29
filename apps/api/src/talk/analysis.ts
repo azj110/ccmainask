@@ -142,7 +142,7 @@ Schema ttd_rules (views built with the suggested starting rules; use only if the
 conv_unit values: Hitech City, Nampally, Banjara + COPC, Malakpet, Musheerabad, Indore, Bhubaneswar, Raipur, Vizag Health City, Vizag Ramnagar.`;
 
 /** Offered when an analyst has no rules yet; they can accept, edit or replace every line. */
-export const SUGGESTED_RULES = `1. Conversion = a HIS admission at the same unit 0–90 days after the consult; ER admissions count 0–45 days. 21 days is the early read.
+export const SUGGESTED_RULES = `1. Conversion = a HIS admission at the same unit 0–90 days after the consult; ER admissions count 0–10 days. 21 days is the early read.
 2. Banjara Hills and COPC are one unit for conversion.
 3. Advice given to a patient admitted at that unit 1–15 days before the consult (in-hospital advice) is reported separately and left out of the headline rate.
 4. Payor is the payor at the OPD visit (CTI = Corporate, Cash, TPA, Insurance; scheme patients are Non-CTI), never OCTA's admission payor.
