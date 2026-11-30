@@ -320,6 +320,33 @@ export class OwnUatStack extends Stack {
       ],
     });
 
+    // ---- Scheduled reports, follow-up nudges and alerts (platform/scheduler.ts): hourly, on the hour.
+    new events.Rule(this, "ScheduledWorkHourly", {
+      schedule: events.Schedule.cron({ minute: "0" }),
+      targets: [
+        new targets.LambdaFunction(warmFn, {
+          event: events.RuleTargetInput.fromObject({
+            octaScheduled: true,
+            job: "scheduled",
+          }),
+          retryAttempts: 0,
+        }),
+      ],
+    });
+    // ---- WhatsApp triggers (phase 2): the engine wakes every 15 minutes and decides what is due.
+    new events.Rule(this, "WhatsAppTriggerTick", {
+      schedule: events.Schedule.cron({ minute: "*/15" }),
+      targets: [
+        new targets.LambdaFunction(warmFn, {
+          event: events.RuleTargetInput.fromObject({
+            octaScheduled: true,
+            job: "triggers",
+          }),
+          retryAttempts: 0,
+        }),
+      ],
+    });
+
     // ---- First load after every deploy: CloudFormation calls the warm Lambda once per release
     // (a new artifactSha256 is an Update). The Lambda answers CloudFormation before it warms, so
     // the stack never waits on the warm-up; the API's first page then reads a filled cache.

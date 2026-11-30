@@ -44,6 +44,8 @@ import { SLM_OWN_PAGES } from "./projection.js";
 import { canonicalUnits, savedInputs } from "./saved-inputs.js";
 import { listUsers, userUnits } from "../platform/users.js";
 import { sectionRead, SECTION_PAGES, type SectionPage } from "./sections.js";
+// WhatsApp phase 2 (lane trg-engine): "data refreshed" record for triggers. Best effort, never throws.
+import { noteDataRefresh } from "../whatsapp/triggers/engine-refresh.js";
 
 /** One read as a browser would ask for it: the same statements land under the same keys. */
 export type WarmTask = {
@@ -706,5 +708,10 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
     }
   }
   result.notReached = plan.length - index;
+  // WhatsApp phase 2 (lane trg-engine, PRD T2.2): a run that warmed this stamp's figures records
+  // "data refreshed" once per new stamp, so triggers that wait for fresh data check it once. A run
+  // that stopped busy or because new data landed under it leaves that to the next run.
+  if (result.stopped === "finished" || result.stopped === "time")
+    await noteDataRefresh(stamp, new Date());
   return finish();
 }

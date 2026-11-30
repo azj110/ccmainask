@@ -107,7 +107,7 @@ describe("own UAT stack", () => {
 
   it("warms the figure cache on a schedule with the job the entry expects", () => {
     const t = synth();
-    t.resourceCountIs("AWS::Events::Rule", 3);
+    t.resourceCountIs("AWS::Events::Rule", 5);
     t.hasResourceProperties("AWS::Events::Rule", {
       Targets: Match.arrayWith([
         Match.objectLike({
@@ -128,10 +128,32 @@ describe("own UAT stack", () => {
     });
   });
 
+  it("runs scheduled reports hourly and the WhatsApp trigger tick every 15 minutes", () => {
+    const t = synth();
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(0 * * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({ octaScheduled: true, job: "scheduled" }),
+        }),
+      ]),
+    });
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(*/15 * * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({ octaScheduled: true, job: "triggers" }),
+        }),
+      ]),
+    });
+  });
+
   it("warms the figure cache once per release, right after it deploys", () => {
     const t = synth();
     t.hasResourceProperties("Custom::OctaWarmAfterDeploy", {
-      ServiceToken: { "Fn::GetAtt": [Match.stringLikeRegexp("^WarmFunction"), "Arn"] },
+      ServiceToken: {
+        "Fn::GetAtt": [Match.stringLikeRegexp("^WarmFunction"), "Arn"],
+      },
       Release: "a".repeat(64),
     });
   });
