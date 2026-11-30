@@ -154,7 +154,7 @@ const short = (v: unknown, max = 128): string =>
   typeof v === "string" ? v.slice(0, max) : "";
 
 /** Built-in samples for a header example: no report, no patient data, just a placeholder. */
-const SAMPLE_PDF = Buffer.from(
+export const SAMPLE_PDF = Buffer.from(
   [
     "%PDF-1.4",
     "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj",

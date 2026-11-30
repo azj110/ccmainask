@@ -559,6 +559,15 @@ describe("W1.6 send", () => {
     await switchOn();
     expect((await send()).status).toBe("sent");
   });
+  it("refuses an image-header template plainly instead of letting Meta fail it", async () => {
+    await switchOn();
+    sendable = template({ header: { type: "image" } });
+    expect(await send()).toMatchObject({
+      status: "refused",
+      reasonCode: "image_header_unsupported",
+    });
+    expect(meta.sent).toEqual([]);
+  });
   it("sends an approved template with its values in order, and records it", async () => {
     await switchOn();
     const r = await send();

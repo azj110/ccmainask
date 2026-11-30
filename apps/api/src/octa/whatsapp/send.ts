@@ -245,6 +245,10 @@ export async function sendWhatsApp(request: SendRequest): Promise<SendOutcome> {
   const values = checkValues(template, request.values);
   if (!values.ok) return finish("refused", { reasonCode: values.reasonCode });
 
+  // Image headers are not sendable yet (a send carries a PDF only): refuse plainly, don't let Meta fail it.
+  if (template.header.type === "image")
+    return finish("refused", { reasonCode: "image_header_unsupported" });
+
   const wantsDocument = template.header.type === "document";
   const doc = request.document;
   if (wantsDocument !== !!doc)

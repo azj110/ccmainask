@@ -24,6 +24,7 @@ import {
   recordDelivery,
 } from "./delivery-log.js";
 import { waHooks } from "./hooks.js";
+import { SAMPLE_PDF } from "./meta-client.js";
 import type { WaTools } from "./tools.js";
 import type { SendOutcome } from "./types.js";
 
@@ -314,6 +315,15 @@ export function recipientRoutes(router: express.Router, tools: WaTools): void {
           userId,
           templateId: input.templateId,
           values: input.values,
+          // A document-header template needs a PDF: a test uses the built-in placeholder.
+          ...(version.header.type === "document"
+            ? {
+                document: {
+                  filename: "sample.pdf",
+                  bytes: new Uint8Array(SAMPLE_PDF),
+                },
+              }
+            : {}),
           reason: { kind: "test", by: userId },
           requestKey: `test-${randomUUID()}`,
         });

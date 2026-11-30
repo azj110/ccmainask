@@ -390,6 +390,23 @@ function fakeSend() {
 }
 
 describe("W3.5 test send (admin, own number only)", () => {
+  it("attaches the built-in placeholder PDF when the template has a document header", async () => {
+    const calls = fakeSend();
+    const plain = version;
+    waHooks.templates.sendable = async () => ({
+      ...plain,
+      header: { type: "document" },
+    });
+    await request(app())
+      .post("/api/octa/whatsapp/test-send")
+      .set(as("boss"))
+      .send({ templateId: "unit-alert", values: {} })
+      .expect(200);
+    expect(calls[0]!.document?.filename).toBe("sample.pdf");
+    expect(
+      Buffer.from(calls[0]!.document!.bytes).subarray(0, 5).toString(),
+    ).toBe("%PDF-");
+  });
   it("sends the chosen approved template to the caller's own record, with a test reason", async () => {
     const calls = fakeSend();
     const r = await request(app())
