@@ -48,3 +48,20 @@ Errors: `400 {error:"invalid", message, fields:{path: plain message}}`, `403`, `
 | `POST /me/alerts/:id/acknowledge` | `{reason}` (1–300 chars, one line) → `AlertRecord`                             |
 | `POST /me/alerts/:id/resolve`     | `{note?}` → `AlertRecord`                                                      |
 | `GET /me/alerts/count`            | `{open}` — for the badge                                                       |
+
+## As built (integration, 1 Dec 2026)
+
+- `GET /trigger-options`: each KPI is `{key, label, forms, levels, unavailable: {level: reason}}`; the
+  builder greys a KPI × level pair and shows `unavailable[level]`.
+- `GET /trigger-scopes?level=&units=`: `units` is `all` or a comma-separated list; for `level=doctor`
+  pick 1–3 hospitals. Doctor scope ids are `<unit>|<name>`.
+- `GET /trigger-runs?verdict=` takes `fired`, `clear` or `not_checked`; run detail also carries a
+  `limits` map per scope and `scopeKey`, `reasonCode`, `at` per message.
+- `PUT /trigger-limits` also takes optional `digestTemplateId` (an approved template for the
+  WhatsApp digest; without it the digest goes by email only).
+- `POST /triggers/:id/backtest`: on AWS the job is queued and the 15-minute trigger tick runs it
+  (the API Lambda stops once it answers); locally it runs at once. A job not finished within an
+  hour reads as `failed` / `backtest_timed_out`. Big results are trimmed to fit one table item
+  (`result.trimmed: true`): what fired is always kept.
+- Validation errors: `fields` keys are dotted schema paths (`conditions.items.0.operator.amount`).
+- High priority is never held by quiet hours or the daily cap (it still counts towards the cap).

@@ -32,4 +32,6 @@ export const TRG_KEYS = {
   limits: "OCTA#WA#TRGLIMITS",
   /** Backtest jobs: sk CURRENT {status, progress, result} (engine lane). */
   backtest: (jobId: string) => `OCTA#WA#BACKTEST#${jobId}`,
+  /** Backtests waiting for the trigger tick (the API Lambda stops when it answers): sk <at>#<jobId>. */
+  backtestQueue: "OCTA#WA#BACKTESTQ",
 } as const;
