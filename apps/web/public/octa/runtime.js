@@ -4171,6 +4171,12 @@
         type: "button",
         onclick: () => window.go("reports"),
       });
+    // WhatsApp (docs/whatsapp W3.3): every signed-in user's own consent. The dialog lives in
+    // wa-recipients.js; a missing file leaves this button doing nothing.
+    element("button", "My WhatsApp", menu, {
+      type: "button",
+      onclick: () => window.OCTA_WA_RECIPIENTS?.openMine?.(),
+    });
     element("button", "Log out", menu, {
       type: "button",
       onclick: async () => {
