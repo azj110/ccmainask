@@ -28,6 +28,7 @@ export type AlertRecord = {
   reason?: string;
   resolvedBy?: string;
   resolvedAt?: string;
+  resolveNote?: string;
   /** Escalation step reached (0 = first recipients). */
   step: number;
 };
@@ -85,6 +86,10 @@ export type TrgHooks = {
       trigger: TriggerVersion,
       runs: RunResult[],
     ): Promise<Record<string, number>>;
+    /** The 15-minute tick: releases held messages, sends due escalations and digests. */
+    tick(
+      now: Date,
+    ): Promise<{ released: number; escalated: number; digests: number }>;
   };
   alerts: {
     record(alert: AlertRecord): Promise<void>;
@@ -119,6 +124,7 @@ export const defaultTrgHooks = (): TrgHooks => ({
   actions: {
     act: async () => ({ messages: 0, alerts: 0, held: 0 }),
     wouldSend: async () => ({}),
+    tick: async () => ({ released: 0, escalated: 0, digests: 0 }),
   },
   alerts: { record: nothing, get: async () => null, escalated: nothing },
 });

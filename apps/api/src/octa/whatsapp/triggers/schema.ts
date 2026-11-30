@@ -478,6 +478,8 @@ export type ScopeRef = {
   clusterKey?: string;
   department?: string;
   doctor?: string;
+  /** Every unit a combined scope covers, so its alerts reach those units' users. */
+  unitKeys?: string[];
 };
 
 export type ConditionResult = {

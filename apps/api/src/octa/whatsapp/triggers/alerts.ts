@@ -44,6 +44,10 @@ export function alertUnits(scope: ScopeRef): string[] {
       ? [clusterPseudo(scope.clusterKey)]
       : [GROUP_PSEUDO];
   if (scope.unitKey && UNIT_KEYS.has(scope.unitKey)) return [scope.unitKey];
+  // A combined scope (e.g. Hitech + Banjara): indexed under each unit; only someone who can see
+  // every one of them sees it (canSee checks all).
+  if (scope.unitKeys?.length && scope.unitKeys.every((u) => UNIT_KEYS.has(u)))
+    return [...new Set(scope.unitKeys)];
   return [GROUP_PSEUDO];
 }
 
@@ -97,8 +101,8 @@ export function canSee(viewer: Viewer, alert: AlertRecord): boolean {
   return alertUnits(alert.scope).every((u) => viewer.keys.has(u));
 }
 
-/** `resolveNote` is ours until the contract carries it (see the lane report). */
-type Stored = AlertRecord & { version: number; resolveNote?: string };
+/** The stored row: the contract's AlertRecord plus its record version. */
+type Stored = AlertRecord & { version: number };
 
 const STATUSES: readonly AlertStatus[] = ["open", "acknowledged", "resolved"];
 
@@ -112,7 +116,7 @@ function fromItem(item: Item | undefined): Stored | null {
   if (!STATUSES.includes(out.status)) return null;
   return { ...out, version: Number(item.version ?? 0) };
 }
-const publicAlert = (s: Stored): AlertRecord & { resolveNote?: string } => {
+const publicAlert = (s: Stored): AlertRecord => {
   const { version, ...rest } = s;
   void version;
   return rest;

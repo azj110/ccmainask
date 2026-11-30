@@ -454,7 +454,13 @@ async function whatsappStep(
         plan.user,
       );
     }
-    if (!(await takeCap(plan.user.userId, ctx.now, ctx.limits.dailyCap))) {
+    // High priority goes immediately (PRD T6.3): it counts towards the cap but is never held by it.
+    const withinCap = await takeCap(
+      plan.user.userId,
+      ctx.now,
+      ctx.limits.dailyCap,
+    );
+    if (!withinCap && ctx.trigger.priority !== "high") {
       await queueDigest(ctx, plan, msgKey);
       return logMessage(
         ctx,
@@ -808,7 +814,7 @@ export async function wouldSend(
       }
       const capKey = `${id}\u0000${day}`;
       const used = perDay.get(capKey) ?? 0;
-      if (used >= limits.dailyCap) {
+      if (used >= limits.dailyCap && trigger.priority !== "high") {
         digests.add(`${id}\u0000${digestDay(now, limits)}`);
         continue;
       }

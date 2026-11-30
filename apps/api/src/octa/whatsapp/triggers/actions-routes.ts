@@ -19,7 +19,7 @@ import { GroupsSetting, loadGroups } from "./recipients.js";
  * `router` is behind the admin gate at /api/octa/whatsapp; `tools.me` is for any signed-in
  * user's own view (never admin data).
  */
-trgHooks.actions = { act, wouldSend };
+trgHooks.actions = { act, wouldSend, tick: runActionsTick };
 export { runActionsTick };
 
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);

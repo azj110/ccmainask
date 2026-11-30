@@ -590,9 +590,23 @@ describe("limits (T6)", () => {
     ).toMatchObject({ digests: 0 });
   });
 
+  it("never holds a High-priority message for the daily cap", async () => {
+    await limitsSetting({ dailyCap: 1, digestTemplateId: "t_digest" });
+    const t = quarter({
+      priority: "high",
+      recipients: { users: ["ceo"], roles: [], groups: [] },
+    });
+    const out = await act(
+      t,
+      runOf(t, "rh", T0, [verdict(HITECH), verdict(BANJARA)]),
+      {},
+    );
+    expect(out).toMatchObject({ messages: 2, held: 0 });
+  });
   it("caps messages per person per day; over the cap goes to the WhatsApp digest", async () => {
     await limitsSetting({ dailyCap: 1, digestTemplateId: "t_digest" });
     const t = quarter({
+      priority: "normal",
       recipients: { users: ["ceo"], roles: [], groups: [] },
     });
     const out = await act(
