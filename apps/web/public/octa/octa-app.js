@@ -950,6 +950,8 @@ function renderCommand() {
   clearPageFilters();
   VIEWMETA.command.c = ACTIVE_UNIT;
   document.getElementById("view-command").innerHTML =
+    // WhatsApp in-app alerts (trg-alerts): a strip for the unit on screen, filled by wa-alerts.js.
+    (window.OCTA_WA_ALERTS?.strip?.("command", [ACTIVE_UNIT]) ?? "") +
     homeCardBar() +
     rolledUpNote() +
     '<div class="kgrid kgrid-4">' +
@@ -960,6 +962,7 @@ function renderCommand() {
     ) +
     "</div>" +
     homeOverviewTables("command");
+  window.OCTA_WA_ALERTS?.afterRender?.("command");
 }
 /* A unit whose conversion rolls into another (COPC into Banjara) says so above its cards, and offers
    the unit that holds those figures when the viewer may open it. */
@@ -11922,6 +11925,11 @@ function renderInsights() {
         : [];
   const label = level === "group" ? "Group" : ACTIVE_CLUSTER;
   document.getElementById("view-insights").innerHTML =
+    // WhatsApp in-app alerts (trg-alerts): a strip for the units on screen, filled by wa-alerts.js.
+    (window.OCTA_WA_ALERTS?.strip?.(
+      "insights",
+      level === "command" ? [ACTIVE_UNIT] : units.map((u) => u.name),
+    ) ?? "") +
     '<div class="home-tables">' +
     insightsTop() +
     '<div class="hcard ins-next"><h3>More insights are on the way</h3><div class="hsub">Doctor impact, follow-up effort, and what hospitals doing better do differently.</div></div></div>' +
@@ -11931,6 +11939,7 @@ function renderInsights() {
         '<div class="sec-title" style="margin-top:22px"><h2>Unit wise performance</h2><div class="rule"></div></div>' +
         buildLeagueMatrix(units, label)
       : "");
+  window.OCTA_WA_ALERTS?.afterRender?.("insights");
 }
 /* ===== My views: a page's filters, saved under a name (review 2026-11-25) =====
    Everything the page's filters hold, dates apart: a page always opens on this month. Kept on the
