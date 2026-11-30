@@ -69,7 +69,8 @@ export function createScheduledEntry(
   return async (event: unknown, context?: LambdaClock) => {
     if (isDeployEvent(event)) {
       await answerDeploy(event, send);
-      if (event.RequestType === "Delete") return { job: "deploy", warmed: false };
+      if (event.RequestType === "Delete")
+        return { job: "deploy", warmed: false };
       event = { octaScheduled: true, job: "warm" };
     }
     if (!isScheduledEvent(event))
@@ -92,6 +93,14 @@ export function createScheduledEntry(
             await import("../data/figure-warm.js")
           ).refreshListLeads(new Date(), { force: true });
           return { job, outcome };
+        }
+        // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
+        // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
+        if (job === "triggers") {
+          await import("../whatsapp/triggers/index.js");
+          return (await import("../whatsapp/triggers/runner.js")).runTick(
+            new Date(),
+          );
         }
         return handleScheduledEvent(event, context);
       },
