@@ -5,7 +5,13 @@ import { evaluateWith, newContext, type EvalContext } from "./engine.js";
 import { trgHooks } from "./hooks.js";
 import { TRG_KEYS } from "./keys.js";
 import { addDays, istDay, isoWeekday, monthEnd } from "./periods.js";
-import { DEFAULTS, type TriggerVersion, type When } from "./schema.js";
+import type { BacktestResult } from "./hooks.js";
+import {
+  DEFAULTS,
+  type ScopeVerdict,
+  type TriggerVersion,
+  type When,
+} from "./schema.js";
 
 /**
  * Lane trg-engine: WHEN (PRD T2). The scheduled Lambda calls runTick every 15 minutes (job "triggers").
@@ -176,7 +182,98 @@ export type TickResult = {
   notChecked: number;
   failed: number;
   stopped: "finished" | "time";
+  /** Held messages released, escalations and digests sent (actions lane). */
+  actions?: { released: number; escalated: number; digests: number };
+  backtests?: number;
 };
+
+/** A backtest needs room: the warm Lambda runs up to 15 minutes; leave the tail for the rest. */
+const BACKTEST_NEEDS_MS = 5 * 60_000;
+/** DynamoDB items stop at 400 KB: keep a backtest result comfortably below. */
+const RESULT_MAX_BYTES = 300_000;
+
+/** Drops condition detail from scopes that stayed clear, then from not-checked ones, if too big. */
+export function trimBacktestResult(result: BacktestResult): BacktestResult & {
+  trimmed?: boolean;
+} {
+  const size = (r: unknown) => Buffer.byteLength(JSON.stringify(r));
+  if (size(result) <= RESULT_MAX_BYTES) return result;
+  const strip = (keep: (v: ScopeVerdict) => boolean) => ({
+    ...result,
+    trimmed: true,
+    points: result.points.map((p) => ({
+      ...p,
+      run: {
+        ...p.run,
+        verdicts: p.run.verdicts.map((v) =>
+          keep(v) ? v : { ...v, conditions: [] },
+        ),
+      },
+    })),
+  });
+  const lighter = strip((v) => v.verdict !== "clear");
+  if (size(lighter) <= RESULT_MAX_BYTES) return lighter;
+  const fired = strip((v) => v.verdict === "fired");
+  if (size(fired) <= RESULT_MAX_BYTES) return fired;
+  return {
+    ...fired,
+    points: fired.points.map((p) => ({
+      ...p,
+      run: {
+        ...p.run,
+        verdicts: p.run.verdicts.filter((v) => v.verdict === "fired"),
+      },
+    })),
+  };
+}
+
+/**
+ * Runs backtests queued by POST /triggers/:id/backtest on AWS (lifecycle lane). The queue row is
+ * removed before the run, so a crash never loops; GET /backtests reports a lost job as timed out.
+ */
+export async function runQueuedBacktests(left: () => number): Promise<number> {
+  const table = deps.tables.config;
+  let ran = 0;
+  for (const row of await queryAll(TRG_KEYS.backtestQueue, "")) {
+    if (left() < BACKTEST_NEEDS_MS) break;
+    await deps.db.delete(table, TRG_KEYS.backtestQueue, row.sk);
+    const jobId = String(row.jobId ?? "");
+    const job = await deps.db.get(table, TRG_KEYS.backtest(jobId), "CURRENT");
+    if (!job || job.status !== "running") continue;
+    const version = Number(job.version ?? 0);
+    const finish = (patch: Record<string, unknown>) =>
+      deps.db.transact([
+        {
+          table,
+          item: {
+            ...job,
+            ...patch,
+            finishedAt: deps.now().toISOString(),
+            version: version + 1,
+          },
+          ifVersion: version,
+        },
+      ]);
+    const trigger = await trgHooks.triggers.get(
+      String(job.triggerId),
+      Number(job.triggerVersion),
+    );
+    if (!trigger) {
+      await finish({ status: "failed", progress: 1, error: "trigger_missing" });
+      continue;
+    }
+    try {
+      const result = trimBacktestResult(
+        await trgHooks.engine.backtest(trigger, Number(job.days)),
+      );
+      await finish({ status: "done", progress: 1, result });
+    } catch {
+      await finish({ status: "failed", progress: 1, error: "backtest_failed" });
+    }
+    ran++;
+  }
+  return ran;
+}
 
 export async function runTick(
   now: Date = deps.now(),
@@ -243,6 +340,19 @@ export async function runTick(
       }
     }
   }
+  // Then the actions lane's tick: held messages, escalations, digests.
+  if (left() >= STOP_BEFORE_END_MS)
+    try {
+      result.actions = await trgHooks.actions.tick(now);
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "octa_trigger_actions_tick_failed",
+          message: String((error as Error)?.message ?? error).slice(0, 160),
+        }),
+      );
+    }
+  result.backtests = await runQueuedBacktests(left);
   console.log(JSON.stringify({ event: "octa_trigger_tick", ...result }));
   return result;
 }

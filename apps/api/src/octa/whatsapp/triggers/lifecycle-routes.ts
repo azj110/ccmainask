@@ -57,7 +57,7 @@ const listQuery = z
 
 const JOB_RE = /^b_[0-9a-f]{16}$/;
 /** A job still "running" after this long was lost (the Lambda ended): report it failed. */
-const JOB_STALE_MS = 15 * 60_000;
+const JOB_STALE_MS = 60 * 60_000;
 
 type Job = {
   status: "running" | "done" | "failed";
@@ -323,7 +323,23 @@ export function lifecycleRoutes(router: express.Router, tools: WaTools): void {
       // The job writes to the table it started on, even if a test swaps deps meanwhile.
       const table = deps.tables.config;
       const db = deps.db;
+      // On AWS the API Lambda stops once it answers, so a backtest is queued for the 15-minute
+      // trigger tick (runner.ts), which has up to 15 minutes. Locally it runs straight away.
+      const queued = !!process.env.AWS_LAMBDA_FUNCTION_NAME;
       const ok = await db.transact([
+        ...(queued
+          ? [
+              {
+                table,
+                item: {
+                  pk: TRG_KEYS.backtestQueue,
+                  sk: `${base.startedAt}#${jobId}`,
+                  jobId,
+                },
+                ifNew: true,
+              },
+            ]
+          : []),
         auditPut(userId, "backtest", {
           triggerId: v.triggerId,
           version: v.version,
@@ -338,6 +354,7 @@ export function lifecycleRoutes(router: express.Router, tools: WaTools): void {
       ]);
       if (!ok) return void res.status(409).json({ error: "version_conflict" });
       res.status(202).json({ jobId });
+      if (queued) return;
 
       const finish = (job: Job) =>
         db.transact([

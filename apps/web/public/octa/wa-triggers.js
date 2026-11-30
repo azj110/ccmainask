@@ -450,7 +450,10 @@
     const o = list.find((x) => x.key === kpi);
     if (!o) return { ok: false, reason: "not offered by the engine" };
     if ((o.levels || []).includes(level)) return { ok: true };
-    const why = (o.reasons && o.reasons[level]) || (o.why && o.why[level]);
+    const why =
+      (o.unavailable && o.unavailable[level]) ||
+      (o.reasons && o.reasons[level]) ||
+      (o.why && o.why[level]);
     return {
       ok: false,
       reason:
