@@ -10,6 +10,7 @@
     ["templates", "Templates"],
     ["recipients", "Recipients"],
     ["log", "Delivery log"],
+    ["triggers", "Triggers"],
   ];
   const renderers = {};
   let active = "connection";

@@ -4239,6 +4239,8 @@
         "wa-connection.js",
         "wa-templates.js",
         "wa-recipients.js",
+        "wa-triggers.js",
+        "wa-alerts.js",
       ];
       element("link", null, document.head, {
         rel: "stylesheet",

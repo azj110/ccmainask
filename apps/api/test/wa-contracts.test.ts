@@ -352,6 +352,8 @@ describe("W0.1 the WhatsApp files reach the browser", () => {
       "wa-connection.js",
       "wa-templates.js",
       "wa-recipients.js",
+      "wa-triggers.js",
+      "wa-alerts.js",
       "wa.css",
     ])
       expect(runtime).toContain(f);
@@ -359,7 +361,7 @@ describe("W0.1 the WhatsApp files reach the browser", () => {
   it("lets the REST Lambda serve them", () => {
     const rest = read("../src/nonclinical-rest.ts");
     expect(rest).toMatch(
-      /wa-\(\?:admin\|connection\|templates\|recipients\)\\\.js/,
+      /wa-\(\?:admin\|connection\|templates\|recipients\|triggers\|alerts\)\\\.js/,
     );
     expect(rest).toContain("wa\\.css");
   });

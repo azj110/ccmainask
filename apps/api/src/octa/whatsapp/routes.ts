@@ -6,6 +6,7 @@ import { versionSk, WA_KEYS } from "./keys.js";
 import { recipientRoutes } from "./recipient-routes.js";
 import { templateRoutes } from "./template-routes.js";
 import type { WaCaller, WaTools } from "./tools.js";
+import { triggerRoutes } from "./triggers/index.js";
 import { webhook } from "./webhook.js";
 
 export const WA_BASE = "/api/octa/whatsapp";
@@ -142,5 +143,7 @@ export function mountWhatsApp(
   connectorRoutes(router, laneTools);
   templateRoutes(router, laneTools);
   recipientRoutes(router, laneTools);
+  // Phase 2: triggers, firing log, groups and limits (admin) and in-app alerts (tools.me).
+  triggerRoutes(router, laneTools);
   app.use(WA_BASE, router);
 }
