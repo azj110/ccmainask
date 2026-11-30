@@ -73,7 +73,15 @@
   const req = (path, options) => window.OCTA.request(API + path, options);
   const limits = () => (s.cat && s.cat.limits) || DEFAULT_LIMITS;
   const label = (status) => STATUS[status] || status || "";
-  const when = (iso) => (iso ? String(iso).slice(0, 16).replace("T", " ") : "");
+  // Stored times are UTC; staff read IST (+5:30), as on the other WhatsApp tabs.
+  const when = (iso) => {
+    const t = Date.parse(iso);
+    if (Number.isNaN(t)) return "";
+    return (
+      new Date(t + 330 * 60_000).toISOString().slice(0, 16).replace("T", " ") +
+      " IST"
+    );
+  };
 
   function paint() {
     if (!s.panel) return;

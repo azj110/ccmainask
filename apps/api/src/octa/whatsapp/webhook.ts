@@ -148,7 +148,11 @@ async function onMessages(value: Obj): Promise<void> {
       /^[1-9]\d{6,14}$/.test(from) &&
       (keyword === "STOP" || keyword === "START")
     )
-      await waHooks.recipients.onKeyword(`+${from}`, keyword);
+      await waHooks.recipients.onKeyword(
+        `+${from}`,
+        keyword,
+        at(message.timestamp),
+      );
     else await countInbound(type);
   }
 }

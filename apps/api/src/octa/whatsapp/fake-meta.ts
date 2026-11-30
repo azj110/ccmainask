@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { deps } from "../platform/store.js";
 import { WaError, type MetaConnector, type WaErrorCode } from "./connector.js";
 import type { MetaQuality, MetaTemplateStatus, PhoneHealth } from "./types.js";
 
@@ -159,7 +160,7 @@ export function fakeMeta(
       );
     },
     /** A signed inbound text from a number (E.164). */
-    inboundText(from: string, text: string) {
+    inboundText(from: string, text: string, sentAt: Date = deps.now()) {
       return sign(
         envelope("messages", {
           messaging_product: "whatsapp",
@@ -167,7 +168,7 @@ export function fakeMeta(
             {
               from: digits(from),
               id: id("wamid.in."),
-              timestamp: "1764480000",
+              timestamp: String(Math.floor(sentAt.getTime() / 1000)),
               type: "text",
               text: { body: text },
             },

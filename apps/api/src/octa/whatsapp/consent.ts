@@ -182,14 +182,23 @@ export async function onKeyword(
   phoneE164: string,
   keyword: "STOP" | "START",
   auditWrite: Parameters<typeof writeConsent>[1],
+  /** When the user sent it (Meta's timestamp); a message older than the last change is stale. */
+  sentAt?: string,
 ): Promise<void> {
-  const phone = normalizePhone(String(phoneE164).replace(/^\+/, ""));
+  // Only an Indian mobile exactly: a foreign number whose digits look like one (+65 9123 4567 is
+  // "6591234567") must not touch an Indian user's consent.
+  const phone = /^\+91([6-9]\d{9})$/.exec(String(phoneE164))?.[1];
   if (!phone) return;
   const state = keyword === "STOP" ? "opted_out" : "opted_in";
   for (const userId of await usersByPhone(phone))
     for (let attempt = 0; attempt < 3; attempt++) {
       const current = await readConsent(userId);
       if (current.state === state) break;
+      // A retried or replayed message never undoes what the user said after it.
+      // Meta stamps whole seconds, so compare to the second of the last change.
+      if (sentAt && current.at && sentAt < current.at.slice(0, 19)) break;
+      // START only undoes a STOP; consent itself is given in the app or recorded by an admin.
+      if (keyword === "START" && current.state !== "opted_out") break;
       const written = await writeConsent(
         {
           userId,

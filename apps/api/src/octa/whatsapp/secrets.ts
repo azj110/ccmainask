@@ -70,16 +70,25 @@ const defaultLoader = async (): Promise<WaSecrets> =>
 
 let loader: () => Promise<WaSecrets> = defaultLoader;
 let cached: WaSecrets | undefined;
+/**
+ * An empty or failed read is remembered for a minute: the webhook is open to anyone, so without
+ * this every unauthenticated call would cost an SSM read while the parameter is missing.
+ */
+const MISS_MS = 60_000;
+let missUntil = 0;
 
 /** Cached like the SMTP login: only a completed read is reused. Unreadable = nothing present. */
 export async function waSecrets(): Promise<WaSecrets> {
   if (cached) return cached;
+  if (Date.now() < missUntil) return {};
   try {
     const value = checkedSecrets(await loader());
-    // An empty read is not cached, so a parameter created later is picked up.
+    // An empty read is kept only briefly, so a parameter created later is picked up.
     if (Object.keys(value).length) cached = value;
+    else missUntil = Date.now() + MISS_MS;
     return value;
   } catch {
+    missUntil = Date.now() + MISS_MS;
     console.warn(
       JSON.stringify({ event: "octa_whatsapp", reason: "secrets_unavailable" }),
     );
@@ -90,12 +99,14 @@ export async function waSecrets(): Promise<WaSecrets> {
 /** Force a fresh read next time, for example after Meta rejected the token (rotation). */
 export function forgetWaSecrets(): void {
   cached = undefined;
+  missUntil = 0;
 }
 
 /** Tests only: replace the loader (and drop the cache). `undefined` restores the default. */
 export function setWaSecretsLoader(next?: () => Promise<WaSecrets>): void {
   loader = next ?? defaultLoader;
   cached = undefined;
+  missUntil = 0;
 }
 
 /** What the screen may know: presence only. */

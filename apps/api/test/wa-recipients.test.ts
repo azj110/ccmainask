@@ -4,6 +4,7 @@ import { runInContext } from "node:vm";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deps } from "../src/octa/platform/store.js";
+import { CATALOGUE } from "../src/octa/whatsapp/catalogue.js";
 import { waHooks } from "../src/octa/whatsapp/hooks.js";
 import { WA_KEYS } from "../src/octa/whatsapp/keys.js";
 import "../src/octa/whatsapp/recipient-routes.js";
@@ -58,6 +59,9 @@ afterEach(() => {
   waHooks.templates.sendable = saved.sendable;
 });
 
+const waSamples: Record<string, string> = Object.fromEntries(
+  CATALOGUE.map((f) => [f.key, f.sample]),
+);
 const audits = (action: string) =>
   mem.items(deps.tables.config).filter((i) => i.action === action);
 const consentBody = (over: Record<string, unknown> = {}) => ({
@@ -324,7 +328,7 @@ describe("W3.4 opt-out wins; check() gates sending", () => {
   });
   it("STOP opts the user out, START opts back in, unknown numbers are ignored", async () => {
     await optIn("uh").expect(200);
-    await waHooks.recipients.onKeyword("918000011111", "STOP");
+    await waHooks.recipients.onKeyword("+918000011111", "STOP");
     expect(await waHooks.recipients.check("uh")).toEqual({
       ok: false,
       reasonCode: "opted_out",
@@ -351,6 +355,48 @@ describe("W3.4 opt-out wins; check() gates sending", () => {
     await waHooks.recipients.onKeyword("+919999999999", "STOP");
     await waHooks.recipients.onKeyword("not a number", "STOP");
     expect(mem.items(deps.tables.config).length).toBe(before);
+  });
+  it("ignores a foreign number that only looks like an Indian mobile", async () => {
+    await optIn("uh").expect(200);
+    // +65 8000 011111-style ids and bare digits are not +91 numbers.
+    await waHooks.recipients.onKeyword("+658000011111", "STOP");
+    await waHooks.recipients.onKeyword("8000011111", "STOP");
+    await waHooks.recipients.onKeyword("918000011111", "STOP");
+    expect((await waHooks.recipients.check("uh")).ok).toBe(true);
+  });
+  it("acts on a STOP sent in the same second as the opt-in (Meta stamps whole seconds)", async () => {
+    deps.now = () => new Date("2026-11-30T05:30:00.400Z");
+    await optIn("uh").expect(200);
+    await waHooks.recipients.onKeyword(
+      "+918000011111",
+      "STOP",
+      "2026-11-30T05:30:00.000Z",
+    );
+    expect(await waHooks.recipients.check("uh")).toMatchObject({
+      reasonCode: "opted_out",
+    });
+  });
+  it("never lets an older message undo a newer choice, and START only undoes a STOP", async () => {
+    // START from someone who never opted in does nothing: consent is given in the app.
+    await waHooks.recipients.onKeyword("+918000011111", "START");
+    expect(await waHooks.recipients.check("uh")).toMatchObject({
+      reasonCode: "no_consent",
+    });
+    await optIn("uh").expect(200);
+    await waHooks.recipients.onKeyword(
+      "+918000011111",
+      "STOP",
+      "2026-11-30T05:30:00.000Z",
+    );
+    // A START sent before that STOP, arriving late (retry or replay), changes nothing.
+    await waHooks.recipients.onKeyword(
+      "+918000011111",
+      "START",
+      "2026-11-30T05:00:00.000Z",
+    );
+    expect(await waHooks.recipients.check("uh")).toMatchObject({
+      reasonCode: "opted_out",
+    });
   });
   it("an in-app withdrawal also stops sending", async () => {
     await optIn("uh").expect(200);
@@ -400,7 +446,7 @@ describe("W3.5 test send (admin, own number only)", () => {
     await request(app())
       .post("/api/octa/whatsapp/test-send")
       .set(as("boss"))
-      .send({ templateId: "unit-alert", values: {} })
+      .send({ templateId: "unit-alert" })
       .expect(200);
     expect(calls[0]!.document?.filename).toBe("sample.pdf");
     expect(
@@ -412,10 +458,7 @@ describe("W3.5 test send (admin, own number only)", () => {
     const r = await request(app())
       .post("/api/octa/whatsapp/test-send")
       .set(as("boss"))
-      .send({
-        templateId: "unit-alert",
-        values: { unit: "Hitech", kpi_value: "41%" },
-      })
+      .send({ templateId: "unit-alert" })
       .expect(200);
     expect(r.body).toEqual({
       outcome: { status: "sent", messageId: "wamid.1", deliveryId: "d1" },
@@ -424,7 +467,11 @@ describe("W3.5 test send (admin, own number only)", () => {
     expect(calls[0]).toMatchObject({
       userId: "boss",
       templateId: "unit-alert",
-      values: { unit: "Hitech", kpi_value: "41%" },
+      // The catalogue's samples, never anything typed.
+      values: {
+        unit: waSamples.unit,
+        kpi_value: waSamples.kpi_value,
+      },
       reason: { kind: "test", by: "boss" },
     });
     expect(calls[0]!.requestKey).toMatch(/^test-/);
@@ -437,7 +484,7 @@ describe("W3.5 test send (admin, own number only)", () => {
       },
     });
     expect(JSON.stringify(audits("whatsapp.test_send"))).not.toContain(
-      "Hitech",
+      waSamples.unit,
     );
   });
   it("shows a refusal from the send path as it is", async () => {
@@ -449,7 +496,7 @@ describe("W3.5 test send (admin, own number only)", () => {
     const r = await request(app())
       .post("/api/octa/whatsapp/test-send")
       .set(as("boss"))
-      .send({ templateId: "unit-alert", values: {} })
+      .send({ templateId: "unit-alert" })
       .expect(200);
     expect(r.body.outcome).toEqual({
       status: "refused",
@@ -467,22 +514,22 @@ describe("W3.5 test send (admin, own number only)", () => {
       await request(app())
         .post("/api/octa/whatsapp/test-send")
         .set(as("boss"))
-        .send({ templateId: "unit-alert", values: {}, ...extra })
+        .send({ templateId: "unit-alert", ...extra })
         .expect(400);
     expect(calls).toHaveLength(0);
   });
-  it("refuses a template that is not sendable and values outside its fields", async () => {
+  it("refuses a template that is not sendable and any typed values", async () => {
     const calls = fakeSend();
     const r = await request(app())
       .post("/api/octa/whatsapp/test-send")
       .set(as("boss"))
-      .send({ templateId: "draft-one", values: {} })
+      .send({ templateId: "draft-one" })
       .expect(400);
     expect(r.body.error).toBe("template_not_sendable");
     for (const values of [
-      { patient_name: "x" },
-      { unit: "a\nb" },
-      { unit: "x".repeat(201) },
+      { patient_name: "Ravi Kumar" },
+      { unit: "Hitech" },
+      {},
     ])
       await request(app())
         .post("/api/octa/whatsapp/test-send")
@@ -496,7 +543,7 @@ describe("W3.5 test send (admin, own number only)", () => {
     await request(app())
       .post("/api/octa/whatsapp/test-send")
       .set(as("uh"))
-      .send({ templateId: "unit-alert", values: {} })
+      .send({ templateId: "unit-alert" })
       .expect(403);
     expect(calls).toHaveLength(0);
   });

@@ -52,7 +52,8 @@ let auditWrite: AuditWrite = (event) => {
 // Lane wa-recipients installs its hooks when this file loads (routes.ts imports it).
 waHooks.recipients = {
   check: checkRecipient,
-  onKeyword: (phone, keyword) => onKeyword(phone, keyword, auditWrite),
+  onKeyword: (phone, keyword, sentAt) =>
+    onKeyword(phone, keyword, auditWrite, sentAt),
 };
 waHooks.delivery = {
   record: recordDelivery,
@@ -91,12 +92,12 @@ const selfConsentBody = z
     expectedVersion: z.number().int().min(0),
   })
   .strict();
-/** No target in the body, ever: a test goes to the caller's own record. */
+/**
+ * No target and no values in the body, ever: a test goes to the caller's own record with the
+ * catalogue's sample values, so nothing typed (a patient's name, say) can reach WhatsApp.
+ */
 const testSendBody = z
-  .object({
-    templateId: z.string().min(1).max(128),
-    values: z.record(z.string().max(64), oneLine(200)),
-  })
+  .object({ templateId: z.string().min(1).max(128) })
   .strict();
 const logQuery = z
   .object({
@@ -307,14 +308,16 @@ export function recipientRoutes(router: express.Router, tools: WaTools): void {
       const version = await waHooks.templates.sendable(input.templateId);
       if (!version)
         return void res.status(400).json({ error: "template_not_sendable" });
-      if (Object.keys(input.values).some((k) => !version.fields.includes(k)))
-        return void res.status(400).json({ error: "unknown_field" });
+      const samples = await waHooks.templates.samples();
+      const values = Object.fromEntries(
+        version.fields.map((f) => [f, samples[f] ?? ""]),
+      );
       let outcome: SendOutcome;
       try {
         outcome = await waHooks.send({
           userId,
           templateId: input.templateId,
-          values: input.values,
+          values,
           // A document-header template needs a PDF: a test uses the built-in placeholder.
           ...(version.header.type === "document"
             ? {

@@ -61,7 +61,11 @@ export type WaHooks = {
     /** Can this user receive WhatsApp now: active, valid number, opted in, not opted out. */
     check(userId: string): Promise<RecipientCheck>;
     /** An inbound STOP / START from Meta's webhook; unknown numbers are ignored. */
-    onKeyword(phoneE164: string, keyword: "STOP" | "START"): Promise<void>;
+    onKeyword(
+      phoneE164: string,
+      keyword: "STOP" | "START",
+      sentAt?: string,
+    ): Promise<void>;
   };
   delivery: {
     /** Writes a new delivery record (and its message-id index when it has one). */

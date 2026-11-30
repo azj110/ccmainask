@@ -13,6 +13,7 @@
   ];
   const renderers = {};
   let active = "connection";
+  let drawing = 0;
   let sending = null;
 
   const esc = (value) =>
@@ -65,9 +66,25 @@
       if (tab?.setAttribute) tab.setAttribute("aria-selected", key === active);
     }
     const render = renderers[active];
+    const mine = ++drawing;
     if (render) {
+      // A tab whose answer arrives after the user moved on must not write over the tab now
+      // showing: the panel a renderer gets goes quiet once another drawing has started.
+      const live = () => drawing === mine;
+      const host = new Proxy(panel, {
+        get(target, key) {
+          const value = Reflect.get(target, key);
+          return typeof value === "function"
+            ? (...args) => (live() ? value.apply(target, args) : undefined)
+            : value;
+        },
+        set(target, key, value) {
+          if (live()) Reflect.set(target, key, value);
+          return true;
+        },
+      });
       try {
-        render(panel, window.OCTA);
+        render(host, window.OCTA);
       } catch {
         panel.innerHTML =
           '<p class="note">This tab could not be shown. Reload the page.</p>';

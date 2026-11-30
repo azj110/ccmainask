@@ -118,7 +118,7 @@ describe("WhatsApp phase 1, end to end", () => {
     const sent = await request(app)
       .post(W + "/test-send")
       .set(as("checker"))
-      .send({ templateId: id, values: fields.body.samples })
+      .send({ templateId: id })
       .expect(200);
     expect(sent.body.outcome.status).toBe("sent");
     const messageId = sent.body.outcome.messageId as string;
@@ -170,7 +170,7 @@ describe("WhatsApp phase 1, end to end", () => {
     const refused = await request(app)
       .post(W + "/test-send")
       .set(as("checker"))
-      .send({ templateId: id, values: fields.body.samples })
+      .send({ templateId: id })
       .expect(200);
     expect(refused.body.outcome).toMatchObject({
       status: "refused",

@@ -151,7 +151,7 @@
       '<div class="wa-rc">' +
       '<div class="wa-rc-test" id="wa-rc-test">' +
       "<h3>Test send to me</h3>" +
-      '<p class="note">Sends an approved template to your own number only, with the values you type. ' +
+      '<p class="note">Sends an approved template to your own number only, filled with the catalogue sample values. ' +
       ownLine +
       "</p>" +
       '<label>Template <select id="wa-ts-template" onchange="OCTA_WA_RECIPIENTS.pickTemplate()"><option value="">Loading approved templates…</option></select></label>' +
@@ -285,7 +285,7 @@
         esc(picked.version) +
         " · " +
         esc(picked.language) +
-        " · type sample values (totals and rates only)</p>" +
+        " · sent with these sample values; nothing typed is sent</p>" +
         (picked.fields || [])
           .map(
             (f, i) =>
@@ -293,7 +293,7 @@
               esc(f) +
               ' <input id="wa-ts-f' +
               i +
-              '" maxlength="200" value="' +
+              '" readonly value="' +
               esc(picked.samples?.[f] ?? "") +
               '"></label> ',
           )
@@ -306,19 +306,12 @@
       if (msg) msg.textContent = "Load an approved template first.";
       return;
     }
-    const values = {};
-    (picked.fields || []).forEach((f, i) => {
-      const v = String(byId("wa-ts-f" + i)?.value || "")
-        .replace(/[\r\n]+/g, " ")
-        .trim();
-      if (v) values[f] = v;
-    });
     if (msg) msg.textContent = "Sending…";
     try {
       // No recipient in the body: the server sends to the signed-in admin's own record.
       const r = await call("/test-send", {
         method: "POST",
-        body: JSON.stringify({ templateId: picked.templateId, values }),
+        body: JSON.stringify({ templateId: picked.templateId }),
       });
       const o = r?.outcome || {};
       if (msg)
@@ -362,12 +355,44 @@
         (s) => '<option value="' + esc(s) + '">' + esc(s) + "</option>",
       ).join("") +
       "</select></label> " +
-      '<label>Template id <input id="wa-log-template" maxlength="128"></label> ' +
-      '<label>User id <input id="wa-log-user" maxlength="64"></label> ' +
+      '<label>Template <select id="wa-log-template"><option value="">Any</option></select></label> ' +
+      '<label>Recipient <select id="wa-log-user"><option value="">Anyone</option></select></label> ' +
       '<button type="button" class="btn" onclick="OCTA_WA_RECIPIENTS.loadLog()">Show</button> ' +
       '<span class="note">up to 31 days</span></div>' +
       '<div id="wa-log-table"><p class="note">Loading…</p></div></div>';
-    void loadLog();
+    void loadLogChoices().then(loadLog);
+  }
+  /** Template names for the log and both filters; ids stay underneath. */
+  let templateNames = new Map();
+  async function loadLogChoices() {
+    const [templates, people] = await Promise.all([
+      call("/templates").then(
+        (r) => (Array.isArray(r?.templates) ? r.templates : []),
+        () => [],
+      ),
+      call("/recipients").then(
+        (r) => (Array.isArray(r?.recipients) ? r.recipients : []),
+        () => [],
+      ),
+    ]);
+    templateNames = new Map(templates.map((t) => [t.id, t.name]));
+    const options = (list) =>
+      list
+        .map(
+          ([value, text]) =>
+            '<option value="' + esc(value) + '">' + esc(text) + "</option>",
+        )
+        .join("");
+    const t = byId("wa-log-template");
+    if (t)
+      t.innerHTML =
+        '<option value="">Any</option>' +
+        options(templates.map((x) => [x.id, x.name]));
+    const u = byId("wa-log-user");
+    if (u)
+      u.innerHTML =
+        '<option value="">Anyone</option>' +
+        options(people.map((x) => [x.userId, x.displayName || x.userId]));
   }
   const trailText = (trail) =>
     (Array.isArray(trail) ? trail : [])
@@ -425,7 +450,7 @@
                 "<tr><td>" +
                 esc(timeIst(x.at)) +
                 "</td><td>" +
-                esc(x.templateId) +
+                esc(templateNames.get(x.templateId) || x.templateId) +
                 " v" +
                 esc(x.templateVersion) +
                 "</td><td>" +
