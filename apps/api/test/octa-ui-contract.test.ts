@@ -520,6 +520,8 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
     "wa-connection.js",
     "wa-templates.js",
     "wa-recipients.js",
+    "wa-triggers.js",
+    "wa-alerts.js",
   ];
   let loaded = 0;
   document.loadScript = (node) => {
