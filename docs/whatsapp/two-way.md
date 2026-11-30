@@ -28,4 +28,10 @@ Status: draft for joint definition, started 30 Nov 2026. Phase 1 already handles
 
 ## Owner's answers
 
-(to be filled in as we go)
+Round 1 (30 Nov 2026):
+
+- Define first: **T1 Acknowledge + T8 Resolve**, **T4/T5 Ask for a report or KPI**, **T6 Delegate to HCO/SLM**. T2 (reason) and the rest wait.
+- **Lists only**: replies are buttons and list picks; nothing typed is stored, so no patient data can come in. Typed text other than keywords (STOP, START, menu, report) gets a short "please use the buttons" answer.
+- **No reply escalates**: no acknowledgement within N hours (set per trigger) sends the alert to the next level (unit head, then cluster head, then group).
+
+Round 2 (30 Nov 2026): owner paused the two-way definition here ("build what we have for now"). Open again after phase 1.

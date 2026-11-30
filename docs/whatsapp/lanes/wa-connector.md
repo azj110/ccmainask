@@ -10,6 +10,8 @@
 - `whatsapp/health.ts` and `connector-routes.ts`: connection settings, Test connection, health panel data.
 - `wa-connection.js`: Connection tab (settings form, token present/missing, Test, master switch, health panel).
 
+- **Open exactly `/api/octa/whatsapp/webhook` on the REST path** (`apps/api/src/nonclinical-rest.ts`, `nonclinical-lambda.ts`): today REST needs Basic auth (Meta can't send it), refuses the `hub.*` query keys, and caps bodies at 16 KB. Exempt only that path, only GET with `hub.mode/hub.challenge/hub.verify_token` and POST with a valid signature; explain it in the plan before building (security change).
+
 ## Not in this lane
 
 Template building, consent screens, triggers, any real Meta call in tests.
