@@ -1,0 +1,38 @@
+/* Settings → WhatsApp. Each lane appends its own block under its heading; nothing here is pinned. */
+
+/* wa-contracts: section shell */
+.wa-admin {
+  margin-top: 8px;
+}
+.wa-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.wa-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.wa-tab {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--slate2);
+  cursor: pointer;
+}
+.wa-tab[aria-selected="true"] {
+  color: var(--navy3);
+  border-bottom-color: var(--navy3);
+}
+.wa-panel {
+  padding: 14px 0;
+  min-height: 80px;
+}

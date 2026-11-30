@@ -7758,6 +7758,7 @@ const SETTINGS_GROUPS = [
       "Email templates",
     ],
   ],
+  ["WhatsApp", ["WhatsApp"]],
   ["Units & owners", ["Metric Owners", "PET and OPP capability", "ARPD"]],
   ["Reference", ["Change log", "KPI Formula Directory"]],
 ];
@@ -7935,6 +7936,8 @@ function renderSettings() {
 
   ${settingsExtraSections()}
 
+  ${window.OCTA_WA?.settingsSection?.() ?? ""}
+
   <div class="sec-title"><h2>KPI Formula Directory</h2><div class="rule"></div><span class="note">reference only · how every KPI on this dashboard is computed</span></div>
   <div class="tbl-wrap"><table><thead><tr><th style="width:34%">KPI</th><th>Formula</th></tr></thead><tbody id="formula-body">
     ${[
@@ -7973,6 +7976,7 @@ function renderSettings() {
   renderExceptionRows();
   renderOwnerRows();
   settingsLayout(v);
+  window.OCTA_WA?.afterRender?.();
 }
 async function saveStatusBands() {
   const boxes = ["on", "watch", "share", "drop", "fuAlert", "staleJump"]
