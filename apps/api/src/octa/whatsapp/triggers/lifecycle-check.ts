@@ -148,7 +148,10 @@ function plain(issue: Issue, path: readonly Key[], input: unknown): string {
       const n = Number(issue.minimum);
       if (issue.origin === "string")
         return n <= 1 ? " can't be empty" : ` needs at least ${n} characters`;
-      if (issue.origin === "array") return ` needs at least ${n}`;
+      if (issue.origin === "array")
+        return last === "actions" && n === 1
+          ? ": choose at least one (WhatsApp, email or a report)"
+          : ` needs at least ${n}`;
       return ` must be at least ${n}`;
     }
     case "too_big": {

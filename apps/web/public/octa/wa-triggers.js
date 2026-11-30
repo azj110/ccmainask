@@ -401,6 +401,15 @@
       "templates",
       async () => (await req("/test-send/templates")).templates || [],
     );
+  /** The template's Meta name once the list has loaded (it loads on first use and repaints). */
+  function templateName(id) {
+    if (s.templates === null) {
+      void loadTemplates();
+      return "…";
+    }
+    const t = (s.templates || []).find((x) => x.templateId === id);
+    return t ? t.metaName : "(no longer approved)";
+  }
   const loadReports = () =>
     loadOnce("reports", async () => {
       // The report builder's own read (runtime.js), used read-only.
@@ -1940,6 +1949,27 @@
     if (w.kind === "every_hours") return "Every " + w.hours + " hours";
     return "When " + labelOf(EVENTS, w.event);
   }
+  /** "the same days of last quarter" reads better than "the period before" for a running period. */
+  const UNIT_OF = {
+    week_to_date: "week",
+    last_week: "week",
+    month_to_date: "month",
+    last_month: "month",
+    quarter_to_date: "quarter",
+    last_quarter: "quarter",
+  };
+  function compareText(c) {
+    const unit = UNIT_OF[c.period.kind];
+    if (c.compare.kind !== "period" || c.compare.which !== "previous" || !unit)
+      return labelOf(
+        COMPARES,
+        c.compare.kind === "period" ? c.compare.which : c.compare.kind,
+      );
+    const running = /_to_date$/.test(c.period.kind);
+    if (running && c.compare.likeForLike !== false)
+      return "the same days of last " + unit;
+    return running ? "all of last " + unit : "the " + unit + " before";
+  }
   function describeCond(c) {
     const o = c.operator || {};
     const cmp = c.compare.kind === "period" ? c.compare.which : c.compare.kind;
@@ -1948,7 +1978,7 @@
       (c.form === "count" && !COUNT_ONLY.includes(c.kpi) ? " (count)" : "") +
       ", " +
       labelOf(PERIODS, c.period.kind) +
-      (cmp === "none" ? "" : " vs " + labelOf(COMPARES, cmp)) +
+      (cmp === "none" ? "" : " vs " + compareText(c)) +
       ": " +
       labelOf(OPERATORS, o.op) +
       (o.amount !== undefined ? " " + o.amount + " " + o.unit : "") +
@@ -1976,7 +2006,7 @@
     const then = (v.actions || [])
       .map((a) =>
         a.kind === "whatsapp"
-          ? "WhatsApp (" + a.templateId + ")"
+          ? "WhatsApp template " + templateName(a.templateId)
           : a.kind === "email"
             ? a.fallbackOnly
               ? "email if WhatsApp fails"
