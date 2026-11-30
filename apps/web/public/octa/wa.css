@@ -43,6 +43,185 @@
 
 /* ===== Templates tab (wa-templates): add rules below this line ===== */
 
+.wa-tpl-bar,
+.wa-tpl-head,
+.wa-tpl-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.wa-tpl-head h3 {
+  margin: 0;
+}
+.wa-tpl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wa-tpl-table th,
+.wa-tpl-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.wa-tpl-table th {
+  color: var(--slate2);
+  font-weight: 600;
+}
+.wa-tpl-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--navy3);
+  cursor: pointer;
+}
+.wa-tpl-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.wa-tpl-approved {
+  color: var(--green);
+  border-color: var(--green);
+}
+.wa-tpl-rejected_by_admin,
+.wa-tpl-rejected_by_meta,
+.wa-tpl-disabled {
+  color: var(--red);
+  border-color: var(--red);
+}
+.wa-tpl-awaiting_admin,
+.wa-tpl-with_meta,
+.wa-tpl-paused {
+  color: var(--amber);
+  border-color: var(--amber2);
+}
+.wa-tpl-builder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: flex-start;
+}
+.wa-tpl-form {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wa-tpl-form input,
+.wa-tpl-form textarea,
+.wa-tpl-form select {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  max-width: 100%;
+}
+.wa-tpl-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.wa-tpl-inserts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wa-tpl-insert {
+  padding: 3px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+  font: inherit;
+  font-size: 12px;
+  color: var(--navy3);
+  cursor: pointer;
+}
+.wa-tpl-count {
+  font-size: 12px;
+  color: var(--slate2);
+}
+.wa-tpl-over,
+.wa-tpl-err {
+  color: var(--red);
+  font-size: 12px;
+}
+.wa-tpl-button,
+.wa-tpl-approval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.wa-tpl-approval h4 {
+  width: 100%;
+  margin: 0;
+}
+.wa-tpl-trail {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--slate);
+}
+.wa-tpl-phone {
+  flex: 0 0 280px;
+  max-width: 100%;
+  padding: 14px 10px;
+  border: 8px solid var(--ink);
+  border-radius: 28px;
+  background: #e5ddd5;
+}
+.wa-tpl-screen {
+  min-height: 220px;
+}
+.wa-tpl-bubble {
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #111;
+  word-wrap: break-word;
+}
+.wa-tpl-bh {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.wa-tpl-media {
+  background: #d9d9d9;
+  border-radius: 6px;
+  padding: 18px 8px;
+  text-align: center;
+  margin-bottom: 6px;
+  color: #555;
+}
+.wa-tpl-bf {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #777;
+}
+.wa-tpl-pbtn {
+  margin-top: 4px;
+  background: #fff;
+  border-radius: 8px;
+  padding: 7px;
+  text-align: center;
+  color: #0a7cff;
+  font-size: 13px;
+}
+
 /* ----- end Templates ----- */
 
 /* ===== Recipients, Delivery log, My WhatsApp (wa-recipients): add rules below this line ===== */
