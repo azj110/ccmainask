@@ -33,6 +33,23 @@ waHooks.templates = {
   onMetaStatus: (event) => onMetaStatus(event),
   onMetaQuality: (event) => onMetaQuality(event),
   countsByStatus,
+  async listSendable() {
+    const out = [];
+    for (const t of await listTemplates()) {
+      if (t.liveVersion === null) continue;
+      const v = await sendable(t.id);
+      if (v)
+        out.push({
+          templateId: v.templateId,
+          version: v.version,
+          metaName: v.metaName,
+          language: v.language,
+        });
+    }
+    return out;
+  },
+  samples: async () =>
+    Object.fromEntries(CATALOGUE.map((f) => [f.key, f.sample])),
 };
 
 const STATUSES: [TemplateOurStatus, ...TemplateOurStatus[]] = [

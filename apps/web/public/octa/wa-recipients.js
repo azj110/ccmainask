@@ -100,6 +100,37 @@
       return;
     }
     drawRecipients();
+    void loadSendable();
+  }
+  async function loadSendable() {
+    const select = byId("wa-ts-template");
+    if (!select || !admin()) return;
+    let list;
+    try {
+      list = (await call("/test-send/templates"))?.templates || [];
+    } catch {
+      list = [];
+    }
+    select.innerHTML =
+      '<option value="">' +
+      (list.length
+        ? "Choose an approved template"
+        : "No template is approved by an admin and Meta yet") +
+      "</option>" +
+      list
+        .map(
+          (t) =>
+            '<option value="' +
+            esc(t.templateId) +
+            '">' +
+            esc(t.metaName) +
+            " v" +
+            esc(t.version) +
+            " · " +
+            esc(t.language) +
+            "</option>",
+        )
+        .join("");
   }
   const unitsText = (r) =>
     ["admin", "cxo"].includes(r.role)
@@ -123,8 +154,7 @@
       '<p class="note">Sends an approved template to your own number only, with the values you type. ' +
       ownLine +
       "</p>" +
-      '<label>Template id <input id="wa-ts-template" maxlength="128" autocomplete="off"></label> ' +
-      '<button type="button" class="btn" onclick="OCTA_WA_RECIPIENTS.pickTemplate()">Load fields</button>' +
+      '<label>Template <select id="wa-ts-template" onchange="OCTA_WA_RECIPIENTS.pickTemplate()"><option value="">Loading approved templates…</option></select></label>' +
       '<div id="wa-ts-fields" class="wa-ts-fields"></div>' +
       '<button type="button" class="btn" id="wa-ts-send" onclick="OCTA_WA_RECIPIENTS.testSend()">Test send to me</button> ' +
       '<span id="wa-ts-msg" class="note" role="status"></span>' +
@@ -263,7 +293,9 @@
               esc(f) +
               ' <input id="wa-ts-f' +
               i +
-              '" maxlength="200"></label> ',
+              '" maxlength="200" value="' +
+              esc(picked.samples?.[f] ?? "") +
+              '"></label> ',
           )
           .join("");
   }

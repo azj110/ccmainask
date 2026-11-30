@@ -489,13 +489,15 @@ describe("W3.5 test send (admin, own number only)", () => {
       .get("/api/octa/whatsapp/test-send/template?templateId=unit-alert")
       .set(as("boss"))
       .expect(200);
-    expect(r.body).toEqual({
+    expect(r.body).toMatchObject({
       templateId: "unit-alert",
       version: 2,
       metaName: "unit_alert_v2",
       language: "en",
       fields: ["unit", "kpi_value"],
     });
+    // One sample per field, from the templates lane's catalogue.
+    expect(Object.keys(r.body.samples)).toEqual(["unit", "kpi_value"]);
     await request(app())
       .get("/api/octa/whatsapp/test-send/template?templateId=nope")
       .set(as("boss"))

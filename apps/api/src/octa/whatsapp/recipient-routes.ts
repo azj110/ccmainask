@@ -262,6 +262,14 @@ export function recipientRoutes(router: express.Router, tools: WaTools): void {
     }),
   );
 
+  // W3.5 test send: the templates the picker offers.
+  router.get(
+    "/test-send/templates",
+    ctx.guarded(async (_req, res) => {
+      res.json({ templates: await waHooks.templates.listSendable() });
+    }),
+  );
+
   // W3.5 test send: what the picker needs to know about a sendable template.
   router.get(
     "/test-send/template",
@@ -275,12 +283,14 @@ export function recipientRoutes(router: express.Router, tools: WaTools): void {
       const v = await waHooks.templates.sendable(templateId);
       if (!v)
         return void res.status(404).json({ error: "template_not_sendable" });
+      const samples = await waHooks.templates.samples();
       res.json({
         templateId: v.templateId,
         version: v.version,
         metaName: v.metaName,
         language: v.language,
         fields: v.fields,
+        samples: Object.fromEntries(v.fields.map((f) => [f, samples[f] ?? ""])),
       });
     }),
   );
