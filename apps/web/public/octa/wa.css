@@ -385,5 +385,69 @@
 /* ----- end Triggers ----- */
 
 /* ===== In-app alerts on the Command Center and Insights (trg-alerts): add rules below this line ===== */
+.wa-alerts {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--card);
+}
+.wa-alerts[hidden] {
+  display: none;
+}
+.wa-al-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.wa-al-all {
+  margin-left: auto;
+}
+.wa-al-item {
+  padding: 8px 0 8px 10px;
+  border-top: 1px solid var(--line2);
+  border-left: 3px solid var(--slate2);
+}
+.wa-al-high {
+  border-left-color: var(--red);
+}
+.wa-al-normal {
+  border-left-color: var(--amber);
+}
+.wa-al-pri {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.wa-al-high .wa-al-pri {
+  color: var(--red);
+}
+.wa-al-lines {
+  margin: 4px 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+.wa-al-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.wa-al-actions input {
+  width: min(260px, 60vw);
+}
+.wa-al-box {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+}
+.wa-al-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
 
 /* ----- end Alerts ----- */
