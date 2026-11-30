@@ -115,6 +115,18 @@ export type Resolved = {
 export type Dropped = { userId: string; reason: string };
 
 /** Recipients for one scope: who receives it, and who was named but left out (and why). */
+/** The Settings switch that lets SLMs see unit totals (same record as platform-routes.ts). */
+async function slmUnitTotals(): Promise<boolean> {
+  const item = await deps.db.get(
+    deps.tables.config,
+    "OCTA#SETTING#slmAccess",
+    "CURRENT",
+  );
+  return (
+    (item?.value as { unitTotals?: unknown } | undefined)?.unitTotals === true
+  );
+}
+
 export async function resolveRecipients(
   recipients: Recipients,
   scope: ScopeRef,
@@ -185,6 +197,24 @@ export async function resolveRecipients(
     if (!user) dropped.push({ userId, reason: "no_user" });
     else if (user.disabled) dropped.push({ userId, reason: "inactive" });
     else if (!covered.length || !covered.every((unit) => sees(user, unit)))
+      dropped.push({ userId, reason: "cannot_see_scope" });
+    // A doctor sees only their own figures, an SLM without unit totals only department figures
+    // (the same rule the app's pages and in-app alerts follow).
+    else if (
+      user.role === "doctor" &&
+      !(
+        scope.level === "doctor" &&
+        !!scope.doctor &&
+        user.doctorName?.trim().toLowerCase() ===
+          scope.doctor.trim().toLowerCase()
+      )
+    )
+      dropped.push({ userId, reason: "cannot_see_scope" });
+    else if (
+      user.role === "slm" &&
+      scope.level !== "department" &&
+      !(await slmUnitTotals())
+    )
       dropped.push({ userId, reason: "cannot_see_scope" });
     else if (
       scope.level === "doctor" &&

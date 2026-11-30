@@ -367,6 +367,13 @@ export async function checkRules(t: TriggerBody, now: Date): Promise<Fields> {
     if (!(k in fields)) fields[k] = m;
   };
 
+  // PRD T6.3: only High may send in quiet hours; Normal is held and Low goes to the digest.
+  if (t.limits.quietHours === "ignore" && t.priority !== "high")
+    put(
+      "limits.quietHours",
+      "Only a High priority trigger can send during quiet hours.",
+    );
+
   for (const [c, p] of conditionsOf(t.conditions))
     checkCondition(c, p, t.scope, put);
 

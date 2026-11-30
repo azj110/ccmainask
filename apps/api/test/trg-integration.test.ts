@@ -10,6 +10,16 @@ import {
   trimBacktestResult,
 } from "../src/octa/whatsapp/triggers/runner.js";
 import type { BacktestResult } from "../src/octa/whatsapp/triggers/hooks.js";
+import { checkRules } from "../src/octa/whatsapp/triggers/lifecycle-check.js";
+import { LimitsSetting } from "../src/octa/whatsapp/triggers/limits.js";
+import {
+  resolveRecipients,
+  type Directory,
+} from "../src/octa/whatsapp/triggers/recipients.js";
+import {
+  TriggerBody,
+  type ScopeRef,
+} from "../src/octa/whatsapp/triggers/schema.js";
 import { activeVersion, SAMPLES } from "./trg-fixtures.js";
 import { freshStore } from "./wa-harness.js";
 
@@ -158,5 +168,96 @@ describe("phase 2 integration", () => {
     expect(fired[0]!.conditions).toHaveLength(1);
     // A small result is left as it is.
     expect(trimBacktestResult(bigResult(2, 2))).not.toHaveProperty("trimmed");
+  });
+});
+
+describe("phase 2 security review fixes", () => {
+  const dir = (): Directory => ({
+    users: [
+      {
+        userId: "uh",
+        role: "unit-head",
+        displayName: "UH",
+        unitKeys: ["hitech"],
+      },
+      {
+        userId: "doc",
+        role: "doctor",
+        displayName: "Dr Rao",
+        unitKeys: ["hitech"],
+        doctorName: "Dr Rao",
+      },
+      { userId: "slm1", role: "slm", displayName: "SLM", unitKeys: ["hitech"] },
+    ] as Directory["users"],
+    units: new Map([
+      ["uh", ["hitech"]],
+      ["doc", ["hitech"]],
+      ["slm1", ["hitech"]],
+    ]),
+    clusters: { hitech: "hyderabad" },
+    groups: { groups: [] },
+  });
+  const unitScope: ScopeRef = {
+    level: "unit",
+    key: "unit:hitech",
+    label: "Hitech City",
+    unitKey: "hitech",
+  };
+  const everyone = { users: ["uh", "doc", "slm1"], roles: [], groups: [] };
+
+  it("never sends a doctor or an SLM without unit totals a hospital's figures (M1)", async () => {
+    const v = activeVersion(SAMPLES.quarterFall);
+    const r = await resolveRecipients(everyone, unitScope, v, dir());
+    expect(r.to.map((t) => t.user.userId)).toEqual(["uh"]);
+    expect(r.dropped).toEqual(
+      expect.arrayContaining([
+        { userId: "doc", reason: "cannot_see_scope" },
+        { userId: "slm1", reason: "cannot_see_scope" },
+      ]),
+    );
+  });
+  it("sends a named doctor only their own doctor-level figures (M1)", async () => {
+    const v = activeVersion(SAMPLES.doctorMonth);
+    const own: ScopeRef = {
+      level: "doctor",
+      key: "doctor:hitech:dr rao",
+      label: "Dr Rao",
+      unitKey: "hitech",
+      doctor: "Dr Rao",
+    };
+    const other: ScopeRef = {
+      ...own,
+      key: "doctor:hitech:dr iyer",
+      label: "Dr Iyer",
+      doctor: "Dr Iyer",
+    };
+    const named = { users: ["doc"], roles: [], groups: [] };
+    expect((await resolveRecipients(named, own, v, dir())).to).toHaveLength(1);
+    expect((await resolveRecipients(named, other, v, dir())).to).toHaveLength(
+      0,
+    );
+  });
+  it("refuses quiet hours 'ignore' unless the trigger is High priority (M3)", async () => {
+    const body = TriggerBody.parse({
+      ...SAMPLES.doctorMonth,
+      limits: { quietHours: "ignore" },
+    });
+    expect((await checkRules(body, new Date()))["limits.quietHours"]).toMatch(
+      /High priority/,
+    );
+    const high = TriggerBody.parse({ ...body, priority: "high" });
+    expect(
+      (await checkRules(high, new Date()))["limits.quietHours"],
+    ).toBeUndefined();
+  });
+  it("refuses quiet hours that start and end at the same time (M2)", () => {
+    expect(
+      LimitsSetting.safeParse({
+        quietFrom: "21:00",
+        quietTo: "21:00",
+        dailyCap: 10,
+        digestAt: "09:00",
+      }).success,
+    ).toBe(false);
   });
 });

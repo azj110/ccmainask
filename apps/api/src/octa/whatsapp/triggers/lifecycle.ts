@@ -222,8 +222,8 @@ async function save(input: {
   const pk = TRG_KEYS.trigger(input.doc.id);
   return deps.db.transact([
     auditPut(input.actor, input.action, {
+      // Ids and codes only: the name is typed free text.
       triggerId: input.doc.id,
-      name: input.doc.name,
       ...input.detail,
     }),
     {

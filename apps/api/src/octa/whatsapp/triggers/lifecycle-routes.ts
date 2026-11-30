@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type express from "express";
 import { z } from "zod";
-import { deps } from "../../platform/store.js";
+import { deps, queryAll } from "../../platform/store.js";
 import { waHooks } from "../hooks.js";
 import type { WaTools } from "../tools.js";
 import { trgHooks } from "./hooks.js";
@@ -58,6 +58,10 @@ const listQuery = z
 const JOB_RE = /^b_[0-9a-f]{16}$/;
 /** A job still "running" after this long was lost (the Lambda ended): report it failed. */
 const JOB_STALE_MS = 60 * 60_000;
+/** One backtest per trigger at a time: sk <triggerId> {jobId}. */
+const BACKTEST_LOCK = "OCTA#WA#BACKTESTLOCK";
+/** Backtests waiting for the tick, at most. */
+const BACKTEST_QUEUE_MAX = 10;
 
 type Job = {
   status: "running" | "done" | "failed";
@@ -326,7 +330,48 @@ export function lifecycleRoutes(router: express.Router, tools: WaTools): void {
       // On AWS the API Lambda stops once it answers, so a backtest is queued for the 15-minute
       // trigger tick (runner.ts), which has up to 15 minutes. Locally it runs straight away.
       const queued = !!process.env.AWS_LAMBDA_FUNCTION_NAME;
+      // One backtest at a time per trigger, and a short queue: each one is minutes of Redshift on
+      // the single warm Lambda, so a burst must not hold up the data warm-up and the ticks.
+      const lock = await db.get(table, BACKTEST_LOCK, v.triggerId);
+      if (lock?.jobId) {
+        const running = await db.get(
+          table,
+          TRG_KEYS.backtest(String(lock.jobId)),
+          "CURRENT",
+        );
+        if (
+          running?.status === "running" &&
+          deps.now().getTime() - Date.parse(String(running.startedAt)) <
+            JOB_STALE_MS
+        )
+          return void res.status(409).json({
+            error: "backtest_running",
+            message:
+              "A backtest of this trigger is already running. Wait for it to finish.",
+            jobId: String(lock.jobId),
+          });
+      }
+      if (
+        queued &&
+        (await queryAll(TRG_KEYS.backtestQueue, "")).length >=
+          BACKTEST_QUEUE_MAX
+      )
+        return void res.status(429).json({
+          error: "backtest_queue_full",
+          message: "Several backtests are waiting. Try again in 15 minutes.",
+        });
+      const lockVersion = Number(lock?.version ?? 0);
       const ok = await db.transact([
+        {
+          table,
+          item: {
+            pk: BACKTEST_LOCK,
+            sk: v.triggerId,
+            jobId,
+            version: lockVersion + 1,
+          },
+          ifVersion: lockVersion,
+        },
         ...(queued
           ? [
               {

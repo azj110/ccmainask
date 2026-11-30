@@ -268,7 +268,7 @@ describe("validateTrigger: zod issues become plain messages", () => {
       "conditions.items.0.period.from":
         "Condition c1 › period › from: use a date like 2026-12-01.",
       scope: "For (scope) is required.",
-      actions: "Actions needs at least 1.",
+      actions: "Actions: choose at least one (WhatsApp, email or a report).",
       "limits.cooldownHours": "Limits › cooldown hours must be a whole number.",
       "recipients.roles.0": expect.stringMatching(
         /^Recipients › roles › 1: pick one of unit_head/,

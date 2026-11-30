@@ -22,7 +22,12 @@ export const LimitsSetting = z
      */
     digestTemplateId: z.string().min(1).max(128).optional(),
   })
-  .strict();
+  .strict()
+  // Equal times would switch quiet hours off for everyone; that is not a setting, so refuse it.
+  .refine((v) => v.quietFrom !== v.quietTo, {
+    path: ["quietTo"],
+    message: "Quiet hours must start and end at different times.",
+  });
 export type LimitsSetting = z.infer<typeof LimitsSetting>;
 export const DEFAULT_LIMITS: LimitsSetting = {
   quietFrom: DEFAULTS.quietHours.from,
