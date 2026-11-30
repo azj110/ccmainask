@@ -35,3 +35,5 @@ Round 1 (30 Nov 2026):
 - **No reply escalates**: no acknowledgement within N hours (set per trigger) sends the alert to the next level (unit head, then cluster head, then group).
 
 Round 2 (30 Nov 2026): owner paused the two-way definition here ("build what we have for now"). Open again after phase 1.
+
+**Parked entirely (owner, 30 Nov 2026):** the whole two-way section is set aside, including the round 1 answers above. Nothing two-way is built or planned until the owner reopens it.
