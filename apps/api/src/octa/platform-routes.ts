@@ -26,6 +26,7 @@ import {
 } from "./platform/smtp.js";
 import { buildXlsx, XLSX_CONTENT_TYPE } from "./platform/xlsx.js";
 import { mountOctaAccounts } from "./platform/accounts.js";
+import { mountWhatsApp } from "./whatsapp/routes.js";
 import { randomBytes } from "node:crypto";
 import express from "express";
 import { z } from "zod";
@@ -709,6 +710,8 @@ export function mountOctaPlatform(
     const r = schema.safeParse(value);
     return r.success ? r.data : (bad(res), null);
   };
+  // WhatsApp (docs/whatsapp/PRD.md): its own admin gate, plus Meta's public webhook.
+  mountWhatsApp(app, { ctx, who, body, parse, auditWrite });
 
   app.get(
     "/api/octa/configuration",

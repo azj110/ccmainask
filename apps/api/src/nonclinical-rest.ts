@@ -248,7 +248,7 @@ export async function adaptRest(
       (input.httpMethod === "GET" || input.httpMethod === "HEAD") &&
       (input.path === "/" ||
         input.path.startsWith("/assets/") ||
-        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js)$/.test(
+        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js|wa-(?:admin|connection|templates|recipients)\.js|wa\.css)$/.test(
           input.path,
         ))
     ) {

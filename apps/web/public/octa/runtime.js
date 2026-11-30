@@ -4226,6 +4226,26 @@
           onerror: () => reject(new Error("Application unavailable")),
         });
       });
+      // Settings → WhatsApp (docs/whatsapp): its own files, after the app and before the first
+      // render. A missing one leaves that tab empty; it never stops the app.
+      const WA_SCRIPTS = [
+        "wa-admin.js",
+        "wa-connection.js",
+        "wa-templates.js",
+        "wa-recipients.js",
+      ];
+      element("link", null, document.head, {
+        rel: "stylesheet",
+        href: base + "/octa/wa.css",
+      });
+      for (const name of WA_SCRIPTS)
+        await new Promise((resolve) => {
+          element("script", null, document.body, {
+            src: base + "/octa/" + name,
+            onload: resolve,
+            onerror: resolve,
+          });
+        });
       hooks();
       const landing = landingView(me.landing);
       current = landing;

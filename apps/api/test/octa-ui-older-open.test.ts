@@ -244,8 +244,9 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
     },
   });
   context.window = context;
+  // runtime.js loads octa-app.js, then the WhatsApp settings files; run each real file it names.
   document.loadScript = (node) => {
-    runInContext(script("octa-app.js"), context);
+    runInContext(script(String(node.src).split("/").pop()!), context);
     node.onload?.();
   };
   runInContext(script("octa-rules.js"), context);

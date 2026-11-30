@@ -513,11 +513,21 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
   });
   context.window = context;
   document.answerConfirm = (text) => context.confirm(text);
+  // runtime.js loads exactly these, in this order: the app, then the WhatsApp settings files.
+  const expectedScripts = [
+    "octa-app.js",
+    "wa-admin.js",
+    "wa-connection.js",
+    "wa-templates.js",
+    "wa-recipients.js",
+  ];
+  let loaded = 0;
   document.loadScript = (node) => {
     try {
-      expect(node.src).toBe("/uat/octa/octa-app.js");
-      runInContext(script("octa-app.js"), context, {
-        filename: "octa-app.js",
+      const name = expectedScripts[loaded++];
+      expect(node.src).toBe("/uat/octa/" + name);
+      runInContext(script(name!), context, {
+        filename: name,
         timeout: SCRIPT_GUARD_MS,
       });
       node.onload?.();
