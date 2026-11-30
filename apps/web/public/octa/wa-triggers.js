@@ -401,6 +401,17 @@
       "templates",
       async () => (await req("/test-send/templates")).templates || [],
     );
+  /** What started a run, in plain words. */
+  function causeText(cause) {
+    const c = String(cause || "");
+    if (c === "data_refreshed") return "after a data refresh";
+    if (c === "schedule") return "on schedule";
+    if (c === "test") return "Test now";
+    if (c === "backtest") return "backtest";
+    if (c.startsWith("system:"))
+      return "system: " + c.slice(7).replace(/_/g, " ");
+    return c.replace(/_/g, " ");
+  }
   /** The template's Meta name once the list has loaded (it loads on first use and repaints). */
   function templateName(id) {
     if (s.templates === null) {
@@ -2229,7 +2240,7 @@
       esc(r.periodLabel || "") +
       (r.dataStamp ? " · data " + esc(r.dataStamp) : "") +
       " · cause: " +
-      esc(r.cause || "") +
+      esc(causeText(r.cause)) +
       "</p>" +
       (rows.length
         ? table(["Scope", "Verdict", "Values"], rows)
@@ -2466,7 +2477,7 @@
             " v" +
             esc(r.version) +
             "</td><td>" +
-            esc(r.cause) +
+            esc(causeText(r.cause)) +
             '</td><td class="num">' +
             esc(count(r.fired)) +
             '</td><td class="num">' +
