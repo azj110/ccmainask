@@ -44,6 +44,7 @@ keys, POST up to 16 KB) and the app proves each call by the verify token (GET) o
 `X-Hub-Signature-256` HMAC of the raw body (POST). API Gateway must pass the body unchanged.
 
 In the Meta app → WhatsApp → Configuration:
+
 - Callback URL: the URL above. Verify token: the same `verifyToken` as in SSM. Press **Verify and save**.
 - Subscribe to fields: `messages`, `message_template_status_update`, `message_template_quality_update`.
 
@@ -82,3 +83,45 @@ refused (`opted_out`). Reply **START** to opt back in.
 
 Turn sending off (immediate). To remove completely: delete the webhook in the Meta app, delete the
 SSM parameter; the app then shows everything missing and refuses all sends.
+
+---
+
+# Phase 2 (trigger builder): what the owner adds
+
+Phase 2 needs no new secret. It adds two timers and runs on the existing warm Lambda.
+
+## 7. Deploy the stack change
+
+`infra/cdk/src/stacks/own-uat-stack.ts` now has two more EventBridge rules on the warm Lambda:
+
+- `WhatsAppTriggerTick` every 15 minutes `{octaScheduled:true, job:"triggers"}` — checks due triggers,
+  releases held messages, sends escalations and digests, and runs queued backtests.
+- `ScheduledWorkHourly` every hour `{octaScheduled:true, job:"scheduled"}` — the scheduled reports,
+  nudges and alerts that were never wired in own UAT.
+
+The warm Lambda runs one at a time, so a tick that meets a warm run waits for it. Do the same on
+the live stack the way the warm rules were added there.
+
+Check: CloudWatch logs show `octa_trigger_tick` every 15 minutes with `active`, `ran`, `fired`.
+
+## 8. Settings → WhatsApp → Triggers → Groups and limits
+
+Quiet hours (default 21:00–08:00 IST), daily cap per person (default 10), digest time (default
+09:00) and, optionally, an approved template for the WhatsApp digest. High priority always sends
+at once; Normal waits for the end of quiet hours; Low goes to the digest.
+
+## 9. First triggers (the phase 2 "done when")
+
+1. Admin A builds a trigger (try "This quarter vs last quarter" in the IF section), Save draft,
+   Send for approval. Admin B approves; then Switch on.
+2. Open it and press **Backtest** (30–90 days): see when it would have fired and how many messages
+   each person would get. Nothing is sent. On AWS the result arrives within about 15 minutes.
+3. **Test now** sends it only to you.
+4. After the next data refresh, check the **Firing log**, the WhatsApp on the unit head's phone,
+   and the alert strip on that hospital's Command Center. Acknowledge it: the escalation stops.
+5. Build and backtest three real triggers and sign them off.
+
+## Rollback
+
+Pause or retire a trigger (immediate); or turn the master switch off (no WhatsApp at all). The
+timer rules can be disabled in EventBridge without a deploy.
