@@ -38,6 +38,75 @@
 }
 
 /* ===== Connection tab (wa-connector): add rules below this line ===== */
+.wa-conn {
+  display: grid;
+  gap: 14px;
+}
+.wa-conn-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.wa-conn-card h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.wa-conn-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 14px;
+}
+.wa-conn-field {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.wa-conn-field input {
+  font: inherit;
+  font-weight: 400;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.wa-conn-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.wa-conn-secrets {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.wa-ok {
+  color: #1b7a3a;
+}
+.wa-bad {
+  color: #b42318;
+}
+.wa-conn-health {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+}
+.wa-conn-health dt {
+  color: var(--slate2);
+}
+.wa-conn-health dd {
+  margin: 0;
+}
+.wa-conn-sub {
+  margin: 12px 0 6px;
+  font-size: 13px;
+}
+.wa-conn-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
 
 /* ----- end Connection ----- */
 
