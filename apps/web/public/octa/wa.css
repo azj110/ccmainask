@@ -35,6 +35,14 @@
 .wa-panel {
   padding: 14px 0;
   min-height: 80px;
+  /* Wide tables scroll inside the panel on a phone; the page itself never scrolls sideways. */
+  overflow-x: auto;
+  max-width: 100%;
+}
+.wa-panel input,
+.wa-panel select,
+.wa-panel textarea {
+  max-width: 100%;
 }
 
 /* ===== Connection tab (wa-connector): add rules below this line ===== */
