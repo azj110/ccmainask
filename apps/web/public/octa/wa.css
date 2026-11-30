@@ -35,16 +35,347 @@
 .wa-panel {
   padding: 14px 0;
   min-height: 80px;
+  /* Wide tables scroll inside the panel on a phone; the page itself never scrolls sideways. */
+  overflow-x: auto;
+  max-width: 100%;
+}
+.wa-panel input,
+.wa-panel select,
+.wa-panel textarea {
+  max-width: 100%;
 }
 
 /* ===== Connection tab (wa-connector): add rules below this line ===== */
+.wa-conn {
+  display: grid;
+  gap: 14px;
+}
+.wa-conn-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.wa-conn-card h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.wa-conn-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 14px;
+}
+.wa-conn-field {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.wa-conn-field input {
+  font: inherit;
+  font-weight: 400;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.wa-conn-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.wa-conn-secrets {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.wa-ok {
+  color: #1b7a3a;
+}
+.wa-bad {
+  color: #b42318;
+}
+.wa-conn-health {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+}
+.wa-conn-health dt {
+  color: var(--slate2);
+}
+.wa-conn-health dd {
+  margin: 0;
+}
+.wa-conn-sub {
+  margin: 12px 0 6px;
+  font-size: 13px;
+}
+.wa-conn-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
 
 /* ----- end Connection ----- */
 
 /* ===== Templates tab (wa-templates): add rules below this line ===== */
 
+.wa-tpl-bar,
+.wa-tpl-head,
+.wa-tpl-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.wa-tpl-head h3 {
+  margin: 0;
+}
+.wa-tpl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wa-tpl-table th,
+.wa-tpl-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.wa-tpl-table th {
+  color: var(--slate2);
+  font-weight: 600;
+}
+.wa-tpl-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--navy3);
+  cursor: pointer;
+}
+.wa-tpl-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.wa-tpl-approved {
+  color: var(--green);
+  border-color: var(--green);
+}
+.wa-tpl-rejected_by_admin,
+.wa-tpl-rejected_by_meta,
+.wa-tpl-disabled {
+  color: var(--red);
+  border-color: var(--red);
+}
+.wa-tpl-awaiting_admin,
+.wa-tpl-with_meta,
+.wa-tpl-paused {
+  color: var(--amber);
+  border-color: var(--amber2);
+}
+.wa-tpl-builder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: flex-start;
+}
+.wa-tpl-form {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wa-tpl-form input,
+.wa-tpl-form textarea,
+.wa-tpl-form select {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  max-width: 100%;
+}
+.wa-tpl-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.wa-tpl-inserts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wa-tpl-insert {
+  padding: 3px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+  font: inherit;
+  font-size: 12px;
+  color: var(--navy3);
+  cursor: pointer;
+}
+.wa-tpl-count {
+  font-size: 12px;
+  color: var(--slate2);
+}
+.wa-tpl-over,
+.wa-tpl-err {
+  color: var(--red);
+  font-size: 12px;
+}
+.wa-tpl-button,
+.wa-tpl-approval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.wa-tpl-approval h4 {
+  width: 100%;
+  margin: 0;
+}
+.wa-tpl-trail {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--slate);
+}
+.wa-tpl-phone {
+  flex: 0 0 280px;
+  max-width: 100%;
+  padding: 14px 10px;
+  border: 8px solid var(--ink);
+  border-radius: 28px;
+  background: #e5ddd5;
+}
+.wa-tpl-screen {
+  min-height: 220px;
+}
+.wa-tpl-bubble {
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #111;
+  word-wrap: break-word;
+}
+.wa-tpl-bh {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.wa-tpl-media {
+  background: #d9d9d9;
+  border-radius: 6px;
+  padding: 18px 8px;
+  text-align: center;
+  margin-bottom: 6px;
+  color: #555;
+}
+.wa-tpl-bf {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #777;
+}
+.wa-tpl-pbtn {
+  margin-top: 4px;
+  background: #fff;
+  border-radius: 8px;
+  padding: 7px;
+  text-align: center;
+  color: #0a7cff;
+  font-size: 13px;
+}
+
 /* ----- end Templates ----- */
 
 /* ===== Recipients, Delivery log, My WhatsApp (wa-recipients): add rules below this line ===== */
+
+.wa-rc-test,
+.wa-rc-form,
+.wa-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+.wa-rc-test h3,
+.wa-rc-form h3,
+.wa-rc-test p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.wa-rc-form[hidden] {
+  display: none;
+}
+.wa-ts-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex-basis: 100%;
+}
+.wa-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wa-table th,
+.wa-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.wa-st {
+  font-weight: 600;
+}
+.wa-st-failed,
+.wa-st-refused,
+.wa-st-uncertain {
+  color: var(--red);
+}
+.wa-st-delivered,
+.wa-st-read {
+  color: var(--green);
+}
+.wa-mine {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.4);
+}
+.wa-mine[hidden] {
+  display: none;
+}
+.wa-mine-box {
+  width: min(420px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--slate);
+}
+.wa-mine-box h3 {
+  margin: 0 0 8px;
+}
 
 /* ----- end Recipients ----- */

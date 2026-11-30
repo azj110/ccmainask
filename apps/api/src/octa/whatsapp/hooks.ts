@@ -47,12 +47,25 @@ export type WaHooks = {
     }): Promise<void>;
     /** For the health panel. */
     countsByStatus(): Promise<Partial<Record<TemplateOurStatus, number>>>;
+    /** Every template with a sendable version, for pickers (test send now, triggers later). */
+    listSendable(): Promise<
+      Pick<
+        TemplateVersion,
+        "templateId" | "version" | "metaName" | "language"
+      >[]
+    >;
+    /** The catalogue's sample value for each field key. */
+    samples(): Promise<Record<string, string>>;
   };
   recipients: {
     /** Can this user receive WhatsApp now: active, valid number, opted in, not opted out. */
     check(userId: string): Promise<RecipientCheck>;
     /** An inbound STOP / START from Meta's webhook; unknown numbers are ignored. */
-    onKeyword(phoneE164: string, keyword: "STOP" | "START"): Promise<void>;
+    onKeyword(
+      phoneE164: string,
+      keyword: "STOP" | "START",
+      sentAt?: string,
+    ): Promise<void>;
   };
   delivery: {
     /** Writes a new delivery record (and its message-id index when it has one). */
@@ -79,6 +92,8 @@ export const defaultHooks = (): WaHooks => ({
     onMetaStatus: async () => {},
     onMetaQuality: async () => {},
     countsByStatus: async () => ({}),
+    listSendable: async () => [],
+    samples: async () => ({}),
   },
   recipients: {
     check: async () => ({ ok: false, reasonCode: "no_consent" }),

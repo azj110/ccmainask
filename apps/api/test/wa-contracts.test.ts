@@ -301,6 +301,16 @@ describe("W0.1 Settings → WhatsApp screen", () => {
     run("OCTA_WA.show('recipients')");
     expect(node("wa-panel").innerHTML).toContain("Not built yet");
   });
+  it("never lets a tab that answers late write over the tab now showing", () => {
+    const { run, node } = boot(true);
+    run(
+      "OCTA_WA.registerWaTab('templates', (panel) => { window.lateTemplates = panel; panel.innerHTML = 'loading templates'; });" +
+        "OCTA_WA.registerWaTab('log', (panel) => { panel.innerHTML = 'the log'; });" +
+        "OCTA_WA.show('templates'); OCTA_WA.show('log');" +
+        "window.lateTemplates.innerHTML = 'templates arrived late';",
+    );
+    expect(node("wa-panel").innerHTML).toBe("the log");
+  });
 });
 
 describe("W0.1 /me routes never reach an admin route", () => {
