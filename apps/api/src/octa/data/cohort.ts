@@ -68,29 +68,62 @@ export function unitLabelState(
     : "unmapped";
 }
 
-// Owner decision: CTI = Corporate, Cash, TPA, Insurance; everything else is Non-CTI, including
-// International Cash, ESI/CGHS Cash and a blank type (shown as an unknown-payor count). Physical
-// values of opvisit.comptype, master."company type" and captured admission_payor, profiled live 2026-11-06.
+// Owner decision 2026-12-01, CARE's payor mapping sheet: these eleven company types are CTI; ESI/CGHS
+// Cash, ESI/CGHS Credit (where HIS files ECHS) and a blank type are Non-CTI (a blank type is shown as an
+// unknown-payor count). Physical values of opvisit.comptype, master."company type" and captured
+// admission_payor, profiled live 2026-12-01.
 export const CTI_PAYOR_TYPES = [
   "cash patient",
+  "international cash",
+  "international credit",
   "corporate cash",
   "corporate credit",
+  "tpa cash",
   "tpa credit",
   "insurance",
+  "staff",
+  "sangham",
+  "pranaam",
 ] as const;
 const CTI_LIST = CTI_PAYOR_TYPES.map((t) => `'${t}'`).join(",");
+/**
+ * Owner decision 2026-12-01: HIS files government schemes (Aarogyasri, Arogya Bhadratha, EHS, Ayushman
+ * Bharat, CGHS, ECHS, ESIC, JHS) under Corporate Cash or Corporate Credit as well as under ESI/CGHS, so a
+ * Corporate row is tagged by its company name too. In Dec 2025 - Oct 2026 that is 5,464 of 57,204
+ * admissions and 16,449 of 435,660 OP visits. Such a row reads as SCHEME_PAYOR, which is Non-CTI.
+ */
+export const SCHEME_PAYOR = "Scheme";
+export const SCHEME_NAME_PATTERN =
+  "AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)";
+const CORPORATE_TYPES = "'corporate cash','corporate credit'";
+/** A row's payor type from its company type and name: a Corporate row with a scheme name is SCHEME_PAYOR. */
+export const schemeAwarePayor = (type: string, name: string) =>
+  `CASE WHEN LOWER(TRIM(${type})) IN (${CORPORATE_TYPES}) AND UPPER(${name}) ~ '${SCHEME_NAME_PATTERN}' THEN '${SCHEME_PAYOR}' ELSE ${type} END`;
+/** An OP visit's payor (care.opvisit o). */
+export const VISIT_PAYOR = schemeAwarePayor("o.comptype", "o.companyname");
+/** A census row's payor (care.master m). */
+export const MASTER_PAYOR = schemeAwarePayor(
+  'm."company type"',
+  'm."company name"',
+);
+/**
+ * Captured admission_payor carries a type but no company name, so a Corporate one takes SCHEME_PAYOR when
+ * the patient's visit or census payor (already name-aware) says the company is a scheme.
+ */
+const capturedPayor = (...others: string[]) =>
+  `CASE WHEN LOWER(TRIM(c.admission_payor)) IN (${CORPORATE_TYPES}) AND '${SCHEME_PAYOR.toLowerCase()}' IN (${others.map((o) => `LOWER(${o})`).join(",")}) THEN '${SCHEME_PAYOR}' ELSE c.admission_payor END`;
 /** True for the selected payor group. A NULL type counts as Non-CTI, so never lets NOT IN drop it. */
 export const payorIs = (group: "CTI" | "Non-CTI", type: string) =>
   `COALESCE(LOWER(TRIM(${type})),'') ${group === "CTI" ? "IN" : "NOT IN"} (${CTI_LIST})`;
 /** A lead's payor type on captured row c: admission_payor, then vp, the visit on the same UHID and date. */
-export const LEAD_PAYOR = "COALESCE(c.admission_payor,vp.t)";
+export const LEAD_PAYOR = `COALESCE(${capturedPayor("vp.t")},vp.t)`;
 /**
  * Compliance's payor on captured row c (owner decisions 2026-11-21 and 2026-11-23): the bill's, vp, its
  * OPD visit on the same UHID and date, so captured and OPD billed split on one basis. A capture with no
  * single-typed visit that day takes its own admission payor, then cp, the patient's type in the service
  * census; only a capture with none of the three is Non-CTI. Compliance reads only.
  */
-export const BILL_PAYOR = "COALESCE(vp.t,c.admission_payor,cp.t,cp0.t)";
+export const BILL_PAYOR = `COALESCE(vp.t,${capturedPayor("vp.t", "cp.t", "cp0.t")},cp.t,cp0.t)`;
 /**
  * The service census (care.master, the revenue report) as the last payor source: each patient's
  * company type over the last 365 days of billing, the latest invoice's where the patient had two.
@@ -109,13 +142,14 @@ export const CENSUS_PAYOR_JOIN = `LEFT JOIN ${CENSUS_PAYOR_TABLE} cp ON cp.r=TRI
  * one. scope is a relation with unit_key and lower-cased op. Metrics and the drill both read this.
  */
 export const visitPayorSelect = (scope: string, within = "") =>
-  `SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN ${scope} s ON LOWER(TRIM(o.unitname))=s.op${within ? ` WHERE ${within}` : ""} GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date`;
+  `SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN ${scope} s ON LOWER(TRIM(o.unitname))=s.op${within ? ` WHERE ${within}` : ""} GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date`;
 /** Matches vp to captured row c; alias names the relation holding the row's unit_key. */
 export const visitPayorOn = (alias: string) =>
   `vp.unit_key=${alias}.unit_key AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date`;
 // admission_report has only companyname. master holds both name and type, covering 2143 of 2145
 // Hitech-and-Nampally March 2026 admissions; a name with two types stays NULL rather than picking one.
-export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM("company type")))=1 THEN MIN("company type") END t FROM care.master GROUP BY 1)`;
+const NAMED_MASTER_PAYOR = schemeAwarePayor('"company type"', '"company name"');
+export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${NAMED_MASTER_PAYOR})))=1 THEN MIN(${NAMED_MASTER_PAYOR}) END t FROM care.master GROUP BY 1)`;
 
 /** Source lost reasons that are not a lost patient: such a lead is neither Lost nor counted against it. */
 export const BAD_LOST =

@@ -31,13 +31,13 @@ const seed = () => {
   f.insert("opvisit", [
     ["HITECH CITY", "2026-03-10", "1", "OP A", "CASH PATIENT"],
     ["HITECH CITY", "2026-03-11", "2", "OP A", "TPA Credit"],
-    ["HITECH CITY", "2026-03-12", "3", "OP A", "STAFF"],
+    ["HITECH CITY", "2026-03-12", "3", "OP A", "ESI/CGHS Cash"],
     ["Banjara", "2026-03-10", "1", "OP B", "CASH PATIENT"],
   ]);
   f.insert("opd_captured_ultimate", [
     leadRow("hitech", "A", "1", { date: "2026-03-10", converted: 1 }),
     // Payor from the admission wins over the visit's.
-    leadRow("hitech", "A", "2", { date: "2026-03-11", payor: "STAFF" }),
+    leadRow("hitech", "A", "2", { date: "2026-03-11", payor: "ESI/CGHS Cash" }),
     // No admission payor: the visit decides.
     leadRow("hitech", "A", "3", { date: "2026-03-12" }),
     // No payor anywhere counts as everything else.
@@ -80,7 +80,7 @@ const seed = () => {
       "MRI",
       "IMAGING",
       "STAFF CO",
-      "STAFF",
+      "ESI/CGHS Cash",
     ],
     [
       FACILITY,
@@ -100,7 +100,7 @@ const seed = () => {
       "OTHER",
       "LABORATORY",
       "TWO TYPE CO",
-      "STAFF",
+      "ESI/CGHS Cash",
     ],
   ]);
   return f;
@@ -215,11 +215,11 @@ it("filters every leg by the owner's payor groups, and the groups partition the 
         async (payor) => (await load({ ...filter, payor })).units[0],
       ),
     );
-    // Visits by comptype: cash and TPA are CTI, staff is not.
+    // Visits by comptype: cash and TPA are CTI, ESI/CGHS is not.
     expect(cti.facts.billed).toBe(2);
     expect(non.facts.billed).toBe(1);
     // Captured by its bill's payor (owner decision): leads 1 and 2 were billed CASH and TPA, lead 3
-    // STAFF, lead 9 has no bill (Non-CTI). Other lead figures keep the admission payor first.
+    // ESI/CGHS, lead 9 has no bill (Non-CTI). Other lead figures keep the admission payor first.
     expect(cti.facts.captured).toBe(2);
     expect(non.facts.captured).toBe(2);
     // Admissions by company name through master: an unknown or two-type name is Non-CTI.
@@ -244,7 +244,7 @@ it("gives a capture with no bill that day its patient's census payor, in either 
   for (const [id, type, group] of [
     ["9", "CASH PATIENT", "CTI"],
     ["9.0", "CASH PATIENT", "CTI"],
-    ["9.0", "STAFF", "Non-CTI"],
+    ["9.0", "ESI/CGHS Cash", "Non-CTI"],
   ] as const) {
     const f = seed();
     try {

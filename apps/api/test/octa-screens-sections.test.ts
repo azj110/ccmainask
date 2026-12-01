@@ -1,3 +1,4 @@
+import { LEAD_PAYOR } from "../src/octa/data/cohort.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -638,9 +639,7 @@ describe("one failed query blanks only its own tables (item 8)", () => {
     const { source, load } = loader();
     const cti = await load("pipeline", { ...filter, payor: "CTI" });
     expect(cti.status).not.toBe("source_unavailable");
-    expect(String(source.mock.calls[0]?.[0])).toContain(
-      "COALESCE(c.admission_payor,vp.t)",
-    );
+    expect(String(source.mock.calls[0]?.[0])).toContain(LEAD_PAYOR);
     source.mockClear();
     const banjara = { ...filter, unitKeys: ["banjara"] };
     expect(conversionGap(banjara)).toMatch(/COPC/);

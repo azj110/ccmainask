@@ -1,6 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { headlineCtes, EXCLUDED_SPECIALTIES } from "../src/octa/data/cohort.js";
+import {
+  headlineCtes,
+  EXCLUDED_SPECIALTIES,
+  LEAD_PAYOR,
+} from "../src/octa/data/cohort.js";
 
 // Actual emitted predicates; only Redshift date/cast syntax is adapted.
 it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar days", () => {
@@ -334,7 +338,7 @@ it("applies one headline formula per unit, keeps COPC semantics and reads each d
       expect(statements).toHaveLength(3);
       for (const sql of statements)
         expect(sql).toContain(
-          `COALESCE(LOWER(TRIM(COALESCE(c.admission_payor,vp.t))),'') ${payor === "CTI" ? "IN" : "NOT IN"} (`,
+          `COALESCE(LOWER(TRIM(${LEAD_PAYOR})),'') ${payor === "CTI" ? "IN" : "NOT IN"} (`,
         );
     }
   }

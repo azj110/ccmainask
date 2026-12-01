@@ -18,6 +18,7 @@ import {
   lostLead,
   lostReasonGroup,
   payorIs,
+  LEAD_PAYOR,
 } from "../src/octa/data/cohort.js";
 import { mountOctaExport } from "../src/octa/platform/export.js";
 import { deps, emailLink, resolveAppUrl } from "../src/octa/platform/store.js";
@@ -170,7 +171,7 @@ describe("a list's rows and tiles read one population", () => {
       true,
     );
     const [sql] = source.mock.calls[0]!;
-    expect(sql).toContain(payorIs("CTI", "COALESCE(c.admission_payor,vp.t)"));
+    expect(sql).toContain(payorIs("CTI", LEAD_PAYOR));
     expect(sql).toContain(lostReasonGroup("c."));
     expect(sql).toContain(LEAD_PRICE_DOC_SELECT);
     expect(sql).toContain(LEAD_ARPD_SELECT);
@@ -182,9 +183,7 @@ describe("a list's rows and tiles read one population", () => {
       () => undefined,
     );
     const metrics = cards.mock.calls.map((c) => c[0]).join("\n");
-    expect(metrics).toContain(
-      payorIs("CTI", "COALESCE(c.admission_payor,vp.t)"),
-    );
+    expect(metrics).toContain(payorIs("CTI", LEAD_PAYOR));
     expect(metrics).toContain(lostReasonGroup());
     expect(metrics).toContain(
       "MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)",

@@ -38,6 +38,8 @@ import {
   VISIT_ELIGIBLE,
   visitPayorOn,
   visitPayorSelect,
+  VISIT_PAYOR,
+  MASTER_PAYOR,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { LIST_LEADS, withLeadSource, type LeadSource } from "./lead-source.js";
@@ -599,7 +601,7 @@ function visitsSql(
     sql: `WITH ${scope},${windows},${doctor.cte}
  ${HEADLINE_SPECIALTY},
  ${MAPPED_DOCTORS},${match.cte}
- v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN ${countedDoctor("mv")} THEN 1 ELSE 0 END doc_mapped,CASE WHEN ${doctor.where} AND ${ctx.payor("o.comptype")} THEN 1 ELSE 0 END in_cohort${match.flag} FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${mappedVisitJoin("s.doc_unit", "o.doctorname")}${match.join} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
+ v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN ${countedDoctor("mv")} THEN 1 ELSE 0 END doc_mapped,CASE WHEN ${doctor.where} AND ${ctx.payor(VISIT_PAYOR)} THEN 1 ELSE 0 END in_cohort${match.flag} FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${mappedVisitJoin("s.doc_unit", "o.doctorname")}${match.join} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
  a AS (SELECT unit_key,period_id,COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 THEN registrationno END) billed,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 THEN registrationno END) conversion_billed,${match.counts},SUM(in_cohort) headline_op_rows,COUNT(CASE WHEN in_cohort=1 AND eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN in_cohort=1 AND registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown,SUM(own) op_feed_rows FROM v GROUP BY unit_key,period_id)
  ${ctx.filled(["billed", "conversion_billed", ...(withMatched ? matchedColumns : []), "headline_op_rows", "headline_billed", "op_unknown", "op_feed_rows"], withMatched ? [] : matchedColumns)}`,
     values: ctx.values,
@@ -850,12 +852,12 @@ function serviceSql(
   ];
   const visitDoctor = ctx.doctorScope("o.doctorname");
   const rowDoctor = ctx.doctorScope('m."advising doctor"');
-  const visits = `v AS (SELECT DISTINCT s.unit_key,w.period_id,TRIM(o.registrationno::varchar) r,o.date dt FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${visitDoctor.join} WHERE o.date BETWEEN ${lo} AND ${hi} AND ${visitDoctor.where} AND ${ctx.payor("o.comptype")})`;
+  const visits = `v AS (SELECT DISTINCT s.unit_key,w.period_id,TRIM(o.registrationno::varchar) r,o.date dt FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${visitDoctor.join} WHERE o.date BETWEEN ${lo} AND ${hi} AND ${visitDoctor.where} AND ${ctx.payor(VISIT_PAYOR)})`;
   // With a doctor selected, the name match runs once per distinct name, not once per bill row.
   const rows = filter.doctor
-    ? `rd AS (SELECT s.unit_key,s.doc_unit,w.period_id,m."advising doctor" d,COUNT(*) n,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${ctx.payor('m."company type"')} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 WHERE ${inPeriod} GROUP BY s.unit_key,s.doc_unit,w.period_id,m."advising doctor"),
+    ? `rd AS (SELECT s.unit_key,s.doc_unit,w.period_id,m."advising doctor" d,COUNT(*) n,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${ctx.payor(MASTER_PAYOR)} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 WHERE ${inPeriod} GROUP BY s.unit_key,s.doc_unit,w.period_id,m."advising doctor"),
  rc AS (SELECT r.unit_key,r.period_id,SUM(r.n) master_source_rows,${FLAGS.map((n) => `SUM(CASE WHEN sd.op_doc IS NOT NULL THEN r.${n}_rows ELSE 0 END) ${n}_rows`).join(",")} FROM rd r LEFT JOIN selected_doc sd ON sd.doc_unit=r.doc_unit AND sd.op_doc=REGEXP_REPLACE(TRIM(r.d),' +',' ') GROUP BY r.unit_key,r.period_id)`
-    : `rc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${rowDoctor.where} AND ${ctx.payor('m."company type"')} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 ${rowDoctor.join} WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id)`;
+    : `rc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${rowDoctor.where} AND ${ctx.payor(MASTER_PAYOR)} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 ${rowDoctor.join} WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id)`;
   return {
     sql: `WITH ${scope},${windows},${visitDoctor.cte}
  ${filter.doctor ? `${visits},\n ${bills("v")}` : `${bills()},\n ${visits}`},

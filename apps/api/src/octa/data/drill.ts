@@ -28,6 +28,7 @@ import {
   HIS_DOCTOR,
   countedLeadDoctor,
   countedVisitDoctor,
+  VISIT_PAYOR,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { resolveDoctor, type AggregateSource } from "./engine.js";
@@ -241,7 +242,7 @@ const billedVisitRows = (
   const visits = notCaptured
     ? `SELECT DISTINCT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})`
     : `SELECT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")}) AND registrationno IS NOT NULL`;
-  return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,o.comptype AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS},o.doctorname AS his_doctor,vm.department AS visit_department,vm.doctor AS visit_doctor
+  return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,${VISIT_PAYOR} AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS},o.doctorname AS his_doctor,vm.department AS visit_department,vm.doctor AS visit_doctor
       FROM (${visits}) o
       LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=${DOCTOR_KEY("o.doctorname")}
       LEFT JOIN (${VISIT_LABEL_SELECT}) vm ON vm.du=${docUnitOf("o.location")} AND vm.k=${DOCTOR_KEY("o.doctorname")}${
