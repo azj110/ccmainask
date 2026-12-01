@@ -313,7 +313,7 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
     values,
     sql: `${ctes},
  ${MATCH_KEYS(f, t)},
- b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) matched FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2),
+ b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2),
  c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN ${emrCapture("l.")} AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 THEN l.admission_rev::float END)/1e5 revenue_l,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 AND l.admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
  hospital AS (${hospitals}),
  a AS (${
@@ -321,10 +321,10 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
      ? `SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${f}::date AND ${t}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' GROUP BY 1,2`
      : "SELECT NULL::varchar department,NULL::varchar doctor,0 his_adm WHERE 1=0"
  }),
- u AS (SELECT department,doctor,billed,matched,0 captured,0 emr,0 advised,0 admitted,0 lost,NULL::float revenue_l,0 revenue_known,0 his_adm FROM b
+ u AS (SELECT department,doctor,billed,"matched",0 captured,0 emr,0 advised,0 admitted,0 lost,NULL::float revenue_l,0 revenue_known,0 his_adm FROM b
   UNION ALL SELECT department,doctor,0,0,captured,emr,advised,admitted,lost,revenue_l,revenue_known,0 FROM c
   UNION ALL SELECT department,doctor,0,0,0,0,0,0,0,NULL::float,0,his_adm FROM a)
- SELECT department,doctor,SUM(billed) billed,SUM(matched) matched,SUM(captured) captured,SUM(emr) emr,SUM(advised) advised,SUM(admitted) admitted,SUM(lost) lost,SUM(revenue_l) revenue_l,SUM(revenue_known) revenue_known,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2 ORDER BY 1,2`,
+ SELECT department,doctor,SUM(billed) billed,SUM("matched") "matched",SUM(captured) captured,SUM(emr) emr,SUM(advised) advised,SUM(admitted) admitted,SUM(lost) lost,SUM(revenue_l) revenue_l,SUM(revenue_known) revenue_known,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2 ORDER BY 1,2`,
   };
 }
 
@@ -995,17 +995,17 @@ export function overviewSql(
  win AS (${win}),
  hospital AS (${hospitals}),
  ${MATCH_KEYS(lo, hi)},
- b AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) matched FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2,3),
+ b AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2,3),
  c AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on} GROUP BY 1,2,3),
  a AS (${
    admissions
      ? `SELECT h.fam,${DEPARTMENT} department,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on} GROUP BY 1,2,3`
      : "SELECT NULL::varchar fam,NULL::varchar department,NULL::varchar p,0 his_adm WHERE 1=0"
  }),
- u AS (SELECT fam,department,p,billed,matched,0 captured,0 advised,0 admitted,0 his_adm FROM b
+ u AS (SELECT fam,department,p,billed,"matched",0 captured,0 advised,0 admitted,0 his_adm FROM b
   UNION ALL SELECT fam,department,p,0,0,captured,advised,admitted,0 FROM c
   UNION ALL SELECT fam,department,p,0,0,0,0,0,his_adm FROM a)
- SELECT fam,department,p,SUM(billed) billed,SUM(matched) matched,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT fam,department,p,SUM(billed) billed,SUM("matched") "matched",SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 /**
@@ -1045,7 +1045,7 @@ export function ownCaptureSql(
  own AS (${own}),
  win AS (${win}),
  ${MATCH_KEYS(lo, hi)},
- b AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) matched FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN own n ON n.op=s.op JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2),
+ b AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN own n ON n.op=s.op JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2),
  c AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured FROM leads l JOIN own n ON n.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2)
  SELECT b.unit_key,b.p,b.billed,b.matched,COALESCE(c.captured,0) captured FROM b LEFT JOIN c ON c.unit_key=b.unit_key AND c.p=b.p ORDER BY 1,2`,
   };

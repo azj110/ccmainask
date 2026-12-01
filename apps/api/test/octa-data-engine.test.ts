@@ -23,7 +23,7 @@ const aggregate = {
   billed: 100,
   captured: 80,
   // Billed rows with a capture on the recon key: compliance's numerator (owner, 2026-12-01).
-  matched: 70,
+  capture_matched: 70,
   advised: 40,
   admitted: 30,
   his_adm: 35,

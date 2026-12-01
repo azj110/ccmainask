@@ -585,18 +585,19 @@ function visitsSql(
         cte: `
  ${captureKeysCte("SELECT loc FROM scope", lo, hi)},`,
         join: ` ${captureMatchJoin("s.doc_unit", "s.loc")}`,
-        flag: `,CASE WHEN ${CAPTURE_MATCHED} THEN 1 ELSE 0 END matched`,
+        flag: `,CASE WHEN ${CAPTURE_MATCHED} THEN 1 ELSE 0 END has_capture`,
         counts:
-          "COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 AND matched=1 THEN registrationno END) matched,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 AND matched=1 THEN registrationno END) conversion_matched",
+          "COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 AND has_capture=1 THEN registrationno END) capture_matched,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 AND has_capture=1 THEN registrationno END) conversion_matched",
       }
     : {
         cte: "",
         join: "",
         flag: "",
         counts:
-          "CAST(NULL AS BIGINT) matched,CAST(NULL AS BIGINT) conversion_matched",
+          "CAST(NULL AS BIGINT) capture_matched,CAST(NULL AS BIGINT) conversion_matched",
       };
-  const matchedColumns = ["matched", "conversion_matched"];
+  // MATCHED is a Redshift reserved word: the column is capture_matched.
+  const matchedColumns = ["capture_matched", "conversion_matched"];
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}
  ${HEADLINE_SPECIALTY},
@@ -1358,7 +1359,7 @@ export function createMetricsLoader(source: AggregateSource) {
         billed: "billed",
         conversionBilled: "conversion_billed",
         // Compliance's numerator: billed rows with a capture on the recon key (owner, 2026-12-01).
-        matched: "matched",
+        matched: "capture_matched",
         conversionMatched: "conversion_matched",
         captured: "captured",
         // Captures from the EMR among them, on the same payor basis.
