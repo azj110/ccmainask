@@ -968,6 +968,8 @@ export function mountOctaPlatform(
         .array(z.string().trim().min(1).max(200))
         .max(100)
         .optional(),
+      // The Compliance page's Doctor multi-select, as its departments.
+      doctors: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
       selects: z
         .record(z.string().regex(/^[a-z0-9-]{1,40}$/), z.string().max(200))
         .optional(),

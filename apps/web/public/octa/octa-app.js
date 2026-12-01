@@ -694,6 +694,7 @@ function applyFilters() {
     if (value) chosen[id] = value;
   }
   PAGE_FILTER_STATE[v] = chosen;
+  renderFilterChips();
   if (!PAGE_FILTER_IDS[v] || !rendered[v]) return;
   // Redraw the page, not one table: its tiles and charts recount from the same rows.
   const tab =
@@ -1246,7 +1247,7 @@ function pageInsightBlock(title, families) {
 
 /* Page filters: one selection per page. Tiles, charts, tables and lists read the same rows. */
 const PAGE_FILTER_IDS = {
-  compliance: ["cf-dept", "cf-doctor", "cf-coord"],
+  compliance: ["cf-dept", "cf-doctor"],
   conversion: ["conv-dept", "conv-doctor"],
   pipeline: ["pipe-dept", "pipe-doctor", "pipe-age", "pipe-chal"],
   slm: ["slm-dept", "slm-doctor", "slm-slm"],
@@ -1296,48 +1297,33 @@ const onlySet = (filter) =>
 function complianceView() {
   const r = DB.compliance;
   const dept = pf("cf-dept"),
-    doc = pf("cf-doctor"),
-    coord = pf("cf-coord");
-  // Several departments ticked: tiles, tables and charts are about all of them together.
+    doc = pf("cf-doctor");
+  // Several departments or doctors ticked: tiles, tables and charts are about all of them together.
   const many = COMP_DEPTS.length > 1 ? COMP_DEPTS : null;
-  if (!dept && !doc && !coord && !many) return r;
+  const docs = COMP_DOCS.length > 1 ? COMP_DOCS : null;
+  if (!dept && !doc && !many && !docs) return r;
   const inDept = (d) => (many ? many.includes(d) : !dept || d === dept);
+  const inDoc = (n) => (docs ? docs.includes(n) : !doc || n === doc);
   const tiles = serverCards(
     "compliance",
     onlySet({
       department: many ? "" : dept,
       departments: many ? JSON.stringify(many) : "",
-      doctor: doc,
-      coordinator: coord,
+      doctor: docs ? "" : doc,
+      doctors: docs ? JSON.stringify(docs) : "",
     }),
   );
   const coordinators = r.coordinators.filter(
-    (x) => (!coord || x[0] === coord) && inDept(x[1]) && (!doc || x[2] === doc),
+    (x) => inDept(x[1]) && inDoc(x[2]),
   );
   const deptDoctors = {};
-  if (coord) {
-    const by = new Map();
-    coordinators.forEach(([, d, name, billed, captured]) => {
-      const key = d + "\u0000" + name;
-      const row = by.get(key) || { d, name, billed, captured: 0 };
-      row.captured += captured ?? 0;
-      by.set(key, row);
-    });
-    for (const row of by.values())
-      (deptDoctors[row.d] = deptDoctors[row.d] || []).push([
-        row.name,
-        row.billed,
-        row.captured,
-        null,
-      ]);
-  } else
-    Object.entries(r.deptDoctors).forEach(([d, rows]) => {
-      if (!inDept(d)) return;
-      const kept = rows.filter((x) => !doc || x[0] === doc);
-      if (kept.length) deptDoctors[d] = kept;
-    });
+  Object.entries(r.deptDoctors).forEach(([d, rows]) => {
+    if (!inDept(d)) return;
+    const kept = rows.filter((x) => inDoc(x[0]));
+    if (kept.length) deptDoctors[d] = kept;
+  });
   const depts =
-    doc || coord
+    doc || docs
       ? Object.entries(deptDoctors).map(([d, rows]) => [
           d,
           sumOf(rows, (x) => x[1]),
@@ -1360,30 +1346,25 @@ function complianceView() {
 /* A segment opens its source's captured patients; the rest of the card opens them all, as the bar counts them. */
 function openSourceSplit(event) {
   const source = event?.target?.closest?.("[data-source]")?.dataset?.source;
-  const dept = pf("cf-dept"),
-    doc = pf("cf-doctor");
-  // A list can't narrow to one coordinator, so it must not open as if it had.
-  if (pf("cf-coord")) {
-    const note = document.getElementById("split-note");
-    if (note)
-      note.textContent =
-        "This list can't narrow to one coordinator. Clear the Coordinator filter to open it.";
-    return undefined;
-  }
-  if (COMP_DEPTS.length > 1) {
-    const note = document.getElementById("split-note");
-    if (note)
-      note.textContent =
-        "This list narrows to one department at a time. Pick one department to open it.";
-    return undefined;
-  }
   return window.octaList?.("captured", {
     pageCohort: "all",
-    title: source ? source + " captured" : "Captured by source",
+    title: source
+      ? (source === "OCTA" ? "Vision AI" : source) + " captured"
+      : "Captured by source",
     ...(source ? { capturedSource: source } : {}),
-    ...(dept ? { deptLabel: dept } : {}),
-    ...(doc ? { doctorLabel: doc } : {}),
+    ...compListScope(),
   });
+}
+/* The page's department and doctor filters, as a list narrows by them: one or several. */
+function compListScope() {
+  const depts = compDeptsChosen(),
+    docs = compDocsChosen();
+  return {
+    ...(depts.length === 1 ? { deptLabel: depts[0] } : {}),
+    ...(depts.length > 1 ? { deptLabels: JSON.stringify(depts) } : {}),
+    ...(docs.length === 1 ? { doctorLabel: docs[0] } : {}),
+    ...(docs.length > 1 ? { doctorLabels: JSON.stringify(docs) } : {}),
+  };
 }
 /* Compliance Rate tile: the change against the previous period's compliance over the same days
    (the Command Center card's comparison; last month under MoM). A department, doctor or
@@ -1416,44 +1397,98 @@ function complianceVsLast(r) {
     "</span>"
   );
 }
+/* A count card against the previous period over the same days (the Compliance card's own previous
+   window). Up is good for every count here. Filtered figures have no such comparison: nothing shows. */
+function compCountVsLast(curr, prev, filtered) {
+  if (filtered || !Number.isFinite(curr) || !Number.isFinite(prev) || !prev)
+    return "";
+  const d = ((curr - prev) / prev) * 100;
+  const flat = Math.abs(d) < 0.05;
+  return (
+    '<span class="' +
+    (flat ? "delta-flat" : d > 0 ? "delta-good" : "delta-bad") +
+    '">' +
+    (flat ? "→" : d > 0 ? "▲" : "▼") +
+    " " +
+    octaFixed(Math.abs(d), 1) +
+    "% vs " +
+    octaText(octaCompareWord()) +
+    "</span>"
+  );
+}
+/* Vision AI share of captured against the previous period, in points. */
+function compShareVsLast(r, octaPct) {
+  const card = (CMD_KPIS || []).find((k) => k.key === "compliance");
+  const prevCap = card?.previousNumerator,
+    prevEmr = card?.emrPrevious;
+  if (
+    r.filtered ||
+    !Number.isFinite(octaPct) ||
+    !Number.isFinite(prevCap) ||
+    !prevCap ||
+    !Number.isFinite(prevEmr)
+  )
+    return "";
+  const d = octaPct - (1 - prevEmr / prevCap) * 100;
+  const flat = Math.abs(d) < 0.005;
+  return (
+    '<span class="' +
+    (flat ? "delta-flat" : d > 0 ? "delta-good" : "delta-bad") +
+    '">' +
+    (flat ? "→" : d > 0 ? "▲" : "▼") +
+    " " +
+    octaPpText(Math.abs(d)) +
+    " vs " +
+    octaText(octaCompareWord()) +
+    "</span>"
+  );
+}
+/* The Compliance patient list: captured but not billed, or billed but not captured, under the
+   page's department and doctor filters (review 2026-12-01). */
+function openCompPatientList(side) {
+  return window.octaList?.(
+    side === "billedNotCap" ? "billedNotCap" : "capNotBilled",
+    {
+      title: "Patient list",
+      sub: "",
+      patientList: true,
+      ...compListScope(),
+    },
+  );
+}
 function renderCompliance() {
   const r = complianceView();
   const octaPct = ratioPct(r.emrOctaSplit.octa, r.captured);
   const emrPct = ratioPct(r.emrOctaSplit.emr, r.captured);
+  const card = (CMD_KPIS || []).find((k) => k.key === "compliance");
   document.getElementById("view-compliance").innerHTML =
-    `${diagPanel("compliance")}
-
-  <div class="pit-panel">
-  <div class="grid g-kpi" style="margin-top:16px">
-    <div class="ucard"><div class="u-lbl">OPD Billed <span class="info" tabindex="0" data-tip="OPD consults billed in HIS during the window.">i</span></div><div class="u-val">${fmtIN(r.billed)}</div><div class="u-sub">HIS · ${octaText(octaWindowText(P.meta.window.label))}</div></div>
-    <div class="ucard teal"><div class="u-lbl">OPD Captured <span class="info" tabindex="0" data-tip="Prescriptions captured via Vision AI plus EMR.">i</span></div><div class="u-val">${fmtIN(r.captured)}</div><div class="u-sub">via Vision AI and EMR</div></div>
-    <div class="ucard amber"><div class="u-lbl">Compliance Rate <span class="info" tabindex="0" data-tip="Compliance % = OPD Captured ÷ OPD Billed × 100: billed OPD consults whose prescription was captured, over all billed OPD consults in the window.">i</span></div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")}</div><div class="u-sub">${complianceVsLast(r)}</div></div>
-    <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">EMR vs Vision AI captured <span class="info" tabindex="0" data-tip="Split of captured prescriptions by source: Vision AI vs direct EMR entry.">i</span></div>
-      ${octaPct == null || emrPct == null ? '<div class="u-val">Not available</div>' : `<div class="split-kpi" aria-hidden="true"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%"></div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%"></div></div><div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i>Vision AI · ${fmtIN(r.emrOctaSplit.octa)}</span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></div><div class="u-val split-val" data-source="OCTA">${fmtIN(octaPct, "<small>% Vision AI</small>")}</div><div class="u-sub" data-source="EMR">EMR ${octaPctText(emrPct)}</div>`}
-      <div class="note" id="split-note" role="status"></div></div>
-    <div class="ucard red" style="cursor:pointer" onclick="openModal('capnotbilled')"><div class="u-lbl">Capture, not billed <span class="info" tabindex="0" data-tip="Patients captured on CarePro but never billed in HIS — recoverable revenue.">i</span></div><div class="u-val" id="recon-capnotbilled">…</div><div class="u-val2" id="recon-leakage">…</div></div>
-    <div class="ucard" style="cursor:pointer" onclick="openModal('billednotcap')"><div class="u-lbl">Billed, not captured <span class="info" tabindex="0" data-tip="Billed, not captured = OPD consults billed in HIS with no prescription captured on CarePro in the window: missed digitisation.">i</span></div><div class="u-val" id="recon-billednotcap">…</div><div class="u-sub">missed digitisation →</div></div>
+    `<div class="pit-panel">
+  <div class="grid g-kpi comp-cards" style="margin-top:16px">
+    <div class="ucard"><div class="u-lbl">OPD Billed <span class="info" tabindex="0" data-tip="OPD consults billed in HIS during the window.">i</span></div><div class="u-val">${fmtIN(r.billed)}</div><div class="u-sub">${compCountVsLast(r.billed, card?.previousDenominator, r.filtered)}</div></div>
+    <div class="ucard teal"><div class="u-lbl">Prescription Capture <span class="info" tabindex="0" data-tip="Prescription capture = prescriptions captured ÷ OPD billed × 100, in the window. The figure in brackets is the number captured, via Vision AI and EMR.">i</span></div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")} <small class="u-count">(${fmtIN(r.captured)})</small></div><div class="u-sub">${complianceVsLast(r)}</div></div>
+    <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">Vision AI vs EMR <span class="info" tabindex="0" data-tip="How the captured prescriptions came in: Vision AI or direct EMR entry.">i</span></div>
+      ${octaPct == null || emrPct == null ? '<div class="u-val">Not available</div>' : `<div class="split-kpi" aria-hidden="true"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%"></div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%"></div></div><div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i>Vision AI · ${fmtIN(r.emrOctaSplit.octa)}</span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></div><div class="u-val split-val" data-source="OCTA">${fmtIN(octaPct, "<small>% Vision AI</small>")}</div><div class="u-sub" data-source="EMR">EMR ${octaPctText(emrPct)} ${compShareVsLast(r, octaPct)}</div>`}</div>
+    <div class="ucard"><div class="u-lbl">Captured, not billed <span class="info" tabindex="0" data-tip="Prescriptions captured with no OPD bill in HIS for the same patient, date, doctor and department. Revenue leakage = this count × the standard consultation charge (the average consultation tariff on this list).">i</span></div><div class="u-val" id="recon-capnotbilled">…</div><div class="u-sub">100% via Vision AI</div><div class="u-val2" id="recon-leakage">…</div><button type="button" class="mx-action comp-list-btn" onclick="openCompPatientList('capNotBilled')">View patient list →</button></div>
   </div>
+  ${diagPanel("compliance")}
   </div>
 
   <div class="ct-span trend-panel" id="ct-span" style="display:none"></div>
   <div class="comp-trend-grid trend-panel" style="display:none">
     <div class="ucard"><div class="u-lbl">OPD Billed</div><div class="tcard-box"><canvas id="ct-billed"></canvas></div><div class="u-sub">${octaText(octaWindowText(P.meta.window.label))}</div></div>
     <div class="ucard teal"><div class="u-lbl">OPD Captured</div><div class="tcard-box"><canvas id="ct-captured"></canvas></div><div class="u-sub">via Vision AI and EMR</div></div>
-    <div class="ucard amber"><div class="u-lbl">Compliance Rate %</div><div class="tcard-box"><canvas id="ct-rate"></canvas></div><div class="u-sub">captured ÷ billed</div></div>
+    <div class="ucard amber"><div class="u-lbl">Prescription Capture %</div><div class="tcard-box"><canvas id="ct-rate"></canvas></div><div class="u-sub">captured ÷ billed</div></div>
     <div class="ucard teal"><div class="u-lbl">Vision AI share of captured %</div><div class="tcard-box"><canvas id="ct-octa"></canvas></div><div class="u-sub">Vision AI vs EMR source</div></div>
     <div class="ucard red"><div class="u-lbl">Capture, not billed</div><div class="tcard-box"><canvas id="ct-cnb"></canvas></div><div class="u-sub">recoverable leakage</div></div>
     <div class="ucard"><div class="u-lbl">Billed, not captured</div><div class="tcard-box"><canvas id="ct-bnc"></canvas></div><div class="u-sub">missed digitisation</div></div>
   </div>
 
-  <div class="sec-title"><h2>Detailed Compliance Report</h2><div class="rule"></div><span class="note">▸ click a department to drill to doctors</span></div>
-  <div class="tbl-actionbar"><button class="mx-action lg" onclick="openComplianceAction('dept')">✉ Action — alert a department's SLM</button></div>
-  <div class="kpi-matrix-wrap"><table class="matrix-tbl comp-tbl" id="tbl-comp-dept"><thead><tr><th style="text-align:left">Department</th><th>Billed</th><th>Captured</th><th>Compliance %</th><th>Vision AI / EMR split</th><th>Share of OPD</th></tr></thead><tbody></tbody></table></div>
+  <div class="sec-title"><h2>Detailed Compliance Report</h2><div class="rule"></div></div>
+  <div class="tbl-actionbar"><button class="mx-action lg" type="button" disabled aria-disabled="true" title="Email is switched on once it has been tested">✉ Alert a department's SLM · coming soon</button></div>
+  <div class="kpi-matrix-wrap"><table class="matrix-tbl comp-tbl" id="tbl-comp-dept"><thead><tr>${compSortHead("dept")}</tr></thead><tbody></tbody></table></div>
 
   <div class="sec-title"><h2>Coordinator Compliance Report</h2><div class="rule"></div></div>
-  <div class="tbl-actionbar"><button class="mx-action lg" onclick="openComplianceAction('coord')">✉ Action — alert a coordinator's SLM</button></div>
-  <div class="kpi-matrix-wrap"><table class="matrix-tbl comp-tbl" id="tbl-comp-coord"><thead><tr><th style="text-align:left">Coordinator</th><th>Dept</th><th>Doctor</th><th>Doctor's Billed</th><th>Captured</th><th>Compliance %</th></tr></thead><tbody></tbody></table></div>
-  <div class="dq" style="background:#ecf3ff;border-color:#dae8ff;color:#354869"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg><div><b>Reading this table:</b> multiple coordinators can serve one doctor, so "Doctor's Billed" repeats by design. Compliance % = this coordinator's captures ÷ doctor's billed; column totals do not sum to unit OPD.</div></div>`;
+  <div class="kpi-matrix-wrap"><table class="matrix-tbl comp-tbl" id="tbl-comp-coord"><thead><tr>${compSortHead("coord")}</tr></thead><tbody></tbody></table></div>`;
   const CT_LABELS = r.trend.labels;
   const ctChart = (id, series, color, pct, unavailableReason) => {
     const t = trendAgg(CT_LABELS, series);
@@ -1553,48 +1588,44 @@ function renderCompliance() {
   fillComplianceTables();
   fillReconCounts();
 }
-/* The two Recon cards count their own lists, so a card and its popup always agree. */
+/* Revenue leakage at a standard consultation charge (review 2026-12-01): every captured-but-not-billed
+   prescription counts at the list's average consultation tariff, so a doctor with no tariff on file is
+   still counted rather than left out. */
+function standardLeakage(s) {
+  const total = s?.total,
+    amount = s?.amount;
+  const priced = Number.isFinite(total)
+    ? total - (Number(s?.amountUnpriced) || 0)
+    : null;
+  if (!Number.isFinite(amount) || !priced || priced <= 0) return null;
+  return (amount / priced) * total;
+}
+/* The card counts its own list under the page's filters, so the card and its patient list agree. */
 function fillReconCounts() {
-  // K06: the captured-not-billed list's consultation tariffs, in rupees.
   const leak = document.getElementById("recon-leakage");
-  if (leak && typeof window.OCTA?.listSummary === "function")
-    window.OCTA.listSummary("capNotBilled").then(
-      (s) => {
-        if (!leak.isConnected) return;
-        leak.textContent =
-          s?.amount == null
-            ? "Leakage not available"
-            : "₹" +
-              Math.round(s.amount).toLocaleString("en-IN") +
-              " leakage" +
-              (s.amountUnpriced
-                ? " (" +
-                  s.amountUnpriced.toLocaleString("en-IN") +
-                  " without a tariff)"
-                : "") +
-              " →";
-      },
-      () => {
-        if (leak.isConnected) leak.textContent = "Leakage not available";
-      },
-    );
-  for (const [id, kind] of [
-    ["recon-capnotbilled", "capNotBilled"],
-    ["recon-billednotcap", "billedNotCap"],
-  ]) {
-    const el = document.getElementById(id);
-    if (!el || typeof window.OCTA?.listTotal !== "function") continue;
-    // A missing count reads in the calm octa-na style, as it does on the other cards.
-    const put = (t) => {
-      if (!el.isConnected) return;
-      el.textContent = t;
-      el.classList?.toggle?.("octa-na", t === "Not available");
-    };
-    window.OCTA.listTotal(kind).then(
-      (n) => put(n == null ? "Not available" : fmtIN(n)),
-      () => put("Not available"),
-    );
-  }
+  const count = document.getElementById("recon-capnotbilled");
+  if (typeof window.OCTA?.listSummary !== "function") return;
+  const put = (el, t) => {
+    if (!el?.isConnected) return;
+    el.textContent = t;
+    el.classList?.toggle?.("octa-na", /not available/i.test(t));
+  };
+  window.OCTA.listSummary("capNotBilled", compListScope()).then(
+    (s) => {
+      put(count, Number.isFinite(s?.total) ? fmtIN(s.total) : "Not available");
+      const v = standardLeakage(s);
+      put(
+        leak,
+        v == null
+          ? "Revenue leakage not available"
+          : diagMoney(v / 1e5) + " revenue leakage",
+      );
+    },
+    () => {
+      put(count, "Not available");
+      put(leak, "Revenue leakage not available");
+    },
+  );
 }
 let compExpanded = {};
 let coordExpanded = {};
@@ -1614,24 +1645,6 @@ function openMissedPrescriptions(doctor) {
 const compPct = (captured, billed) =>
   // Unrounded: every display goes through octaPctText (2 dp), so 49.6% never reads 50%.
   billed ? (captured / billed) * 100 : null;
-/* ✉ on a row: the composer holds the row's own figures, for the sender to read before sending. */
-function rowEmailButton(label, recipient, department, line, unit) {
-  if (window.OCTA_PROFILE?.exportAndEmail === false) return "";
-  const arg = (v) => octaText(octaArg(v ?? ""));
-  return (
-    '<button class="email-hco" type="button" onclick="event.stopPropagation();octaRowEmail(\'' +
-    arg(recipient) +
-    "',{" +
-    (department ? "department:'" + arg(department) + "'," : "") +
-    "line:'" +
-    arg(line) +
-    "'}" +
-    (unit ? ",'" + arg(unit) + "'" : "") +
-    ')">✉ ' +
-    octaText(label) +
-    "</button>"
-  );
-}
 function toggleCompDept(dept) {
   compExpanded[dept] = !compExpanded[dept];
   fillComplianceTables();
@@ -1650,71 +1663,179 @@ function splitOnlyCell(captured, name, emr) {
 function compPctText(p) {
   return "<span>" + octaPctText(p) + "</span>";
 }
+/* Both tables sort by any figure column, as Power BI does; most contribution first by default. */
+const COMP_SORT = {
+  dept: { key: "share", dir: "desc" },
+  coord: { key: "captured", dir: "desc" },
+};
+const COMP_COLS = {
+  dept: [
+    ["name", "Department"],
+    ["billed", "Billed"],
+    ["captured", "Captured"],
+    ["rate", "Compliance %"],
+    ["octa", "Vision AI / EMR split"],
+    ["share", "Share of OPD"],
+  ],
+  coord: [
+    ["name", "Coordinator"],
+    ["depts", "Depts"],
+    ["doctors", "Doctors"],
+    ["captured", "Captured"],
+    ["volume", "% of volume handled"],
+  ],
+};
+function compSortHead(table) {
+  const sort = COMP_SORT[table];
+  return COMP_COLS[table]
+    .map(([key, label], i) => {
+      const on = sort.key === key;
+      return (
+        "<th" +
+        (i === 0 ? ' style="text-align:left"' : "") +
+        ' class="comp-sort' +
+        (on ? " on" : "") +
+        '" role="button" tabindex="0" aria-sort="' +
+        (on ? (sort.dir === "asc" ? "ascending" : "descending") : "none") +
+        '" onclick="compSortBy(\'' +
+        table +
+        "','" +
+        key +
+        "')\" onkeydown=\"if(event.key==='Enter')this.click()\">" +
+        label +
+        ' <span class="sort-mark">' +
+        (on ? (sort.dir === "asc" ? "▲" : "▼") : "↕") +
+        "</span></th>"
+      );
+    })
+    .join("");
+}
+function compSortBy(table, key) {
+  const sort = COMP_SORT[table];
+  sort.dir =
+    sort.key === key
+      ? sort.dir === "desc"
+        ? "asc"
+        : "desc"
+      : key === "name"
+        ? "asc"
+        : "desc";
+  sort.key = key;
+  document
+    .querySelectorAll("#tbl-comp-" + table + " thead tr")
+    .forEach((tr) => (tr.innerHTML = compSortHead(table)));
+  fillComplianceTables();
+}
+const compSorted = (rows, table) => {
+  const { key, dir } = COMP_SORT[table];
+  const sign = dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const x = a[key],
+      y = b[key];
+    if (key === "name") return sign * String(x).localeCompare(String(y));
+    const nx = Number.isFinite(x),
+      ny = Number.isFinite(y);
+    if (!nx || !ny) return nx === ny ? 0 : nx ? -1 : 1;
+    return sign * (x - y);
+  });
+};
 function fillComplianceTables() {
   const r = complianceView();
-  const fdept = r.filtered;
-  const rows = r.depts;
-  const tb = document.querySelector("#tbl-comp-dept tbody");
+  const unitBilled = DB.compliance.billed;
+  const row = (name, b, c, emr) => ({
+    name,
+    billed: b,
+    captured: c,
+    emr,
+    rate: compPct(c, b),
+    octa: Number.isFinite(emr) && c ? ((c - emr) / c) * 100 : null,
+    share: Number.isFinite(b) && unitBilled ? (b / unitBilled) * 100 : null,
+  });
+  const cells = (x) =>
+    `<td>${fmtIN(x.billed)}</td><td>${fmtIN(x.captured)}</td><td>${compPctText(x.rate)}</td><td>${splitOnlyCell(x.captured, x.name, x.emr)}</td><td>${Number.isFinite(x.share) ? octaFixed(x.share, 2) + "%" : "—"}</td>`;
+  const depts = compSorted(
+    r.depts.map(([d, b, c, emr]) => row(d, b, c, emr)),
+    "dept",
+  );
   let html = "";
-  rows.forEach(([d, b, c, emr]) => {
-    const p = compPct(c, b);
+  depts.forEach((x) => {
+    const d = x.name;
     const hasDocs = r.deptDoctors[d];
     const caret = hasDocs
-      ? `<span class="mx-caret" onclick="event.stopPropagation();toggleCompDept('${octaArg(d)}')">${compExpanded[d] ? "▾" : "▸"}</span> `
+      ? `<span class="mx-caret">${compExpanded[d] ? "▾" : "▸"}</span> `
       : '<span style="display:inline-block;width:24px"></span>';
-    html += `<tr class="matrix-row"${hasDocs ? ` onclick="toggleCompDept('${octaArg(d)}')"` : ""}><td style="text-align:left">${caret}${octaText(d)} ${rowEmailButton("SLM", "SLM for " + d, d, d + ": " + fmtIN(c) + " captured of " + fmtIN(b) + " billed, " + octaPctText(p) + " compliance")}</td><td>${fmtIN(b)}</td><td>${fmtIN(c)}</td><td>${compPctText(p)}</td><td>${splitOnlyCell(c, d, emr)}</td><td>${octaFixed((b / DB.compliance.billed) * 100, 2)}%</td></tr>`;
-    if (hasDocs && (compExpanded[d] || r.filtered)) {
-      html += r.deptDoctors[d]
-        .map(([doc, db, dc, de]) => {
-          const dp = compPct(dc, db);
-          const line =
-            doc +
-            " (" +
-            d +
-            "): " +
-            fmtIN(dc) +
-            " captured of " +
-            fmtIN(db) +
-            " billed, " +
-            octaPctText(dp) +
-            " compliance";
-          return `<tr class="drill-row comp-drill" style="cursor:pointer" onclick="openMissedPrescriptions('${octaText(octaArg(doc))}')"><td style="text-align:left;padding-left:34px"><span onclick="event.stopPropagation()">${octaDoctorLink(doc)}</span> ${rowEmailButton("SLM", "SLM for " + d, d, line)} ${rowEmailButton("Doctor", doc, d, line)}</td><td>${fmtIN(db)}</td><td>${fmtIN(dc)}</td><td>${db ? compPctText(dp) : "—"}</td><td>${db ? splitOnlyCell(dc, doc, de) : "—"}</td><td>—</td></tr>`;
-        })
+    html += `<tr class="matrix-row"${hasDocs ? ` onclick="toggleCompDept('${octaText(octaArg(d))}')"` : ""}><td style="text-align:left">${caret}${octaText(d)}</td>${cells(x)}</tr>`;
+    if (hasDocs && (compExpanded[d] || r.filtered))
+      html += compSorted(
+        r.deptDoctors[d].map(([doc, db, dc, de]) => row(doc, db, dc, de)),
+        "dept",
+      )
+        .map(
+          (y) =>
+            `<tr class="drill-row comp-drill"><td style="text-align:left;padding-left:34px">${octaText(y.name)}</td>${cells(y)}</tr>`,
+        )
         .join("");
-    }
   });
-  tb.innerHTML =
-    html +
-    (fdept
-      ? ""
-      : `<tr class="total-row"><td style="text-align:left">Total</td><td>${fmtIN(r.billed)}</td><td>${fmtIN(r.captured)}</td><td>${octaPctText(r.rate)}</td><td>${splitOnlyCell(r.captured, "Total", r.emrOctaSplit?.emr)}</td><td>100%</td></tr>`);
-  const tc = document.querySelector("#tbl-comp-coord tbody");
+  // Totals: the unit's own figures, or the shown rows added up under a filter.
+  const total = r.filtered
+    ? row(
+        "Total",
+        sumOf(depts, (x) => x.billed),
+        sumOf(depts, (x) => x.captured),
+        sumOf(depts, (x) => x.emr),
+      )
+    : row("Total", r.billed, r.captured, r.emrOctaSplit?.emr);
+  const tb = document.querySelector("#tbl-comp-dept tbody");
+  if (tb)
+    tb.innerHTML =
+      (html ||
+        '<tr><td colspan="6" class="note">No records for this selection</td></tr>') +
+      (depts.length
+        ? `<tr class="total-row"><td style="text-align:left">Total</td>${cells(total)}</tr>`
+        : "");
+  // Coordinators: what each captured and their share of all captures shown. A coordinator serves
+  // several doctors and a doctor several coordinators, so billed and compliance aren't theirs.
   const byCoordinator = new Map();
-  r.coordinators.forEach((row) =>
-    byCoordinator.set(row[0], [...(byCoordinator.get(row[0]) || []), row]),
+  r.coordinators.forEach((x) =>
+    byCoordinator.set(x[0], [...(byCoordinator.get(x[0]) || []), x]),
   );
-  // Coordinator row expands to the department and doctor rows behind it. Each doctor's billed once.
-  tc.innerHTML =
-    [...byCoordinator.entries()]
-      .map(([co, list]) => {
-        const docs = new Map(list.map((x) => [x[1] + "\u0000" + x[2], x[3]]));
-        const billed = sumOf([...docs.values()], (v) => v);
-        const captured = sumOf(list, (x) => x[4]);
-        const p = compPct(captured, billed);
-        const open = !!coordExpanded[co];
-        const arg = octaText(octaArg(co));
-        let html = `<tr class="matrix-row" onclick="toggleCoord('${arg}')"><td style="text-align:left"><span class="mx-caret">${open ? "▾" : "▸"}</span> ${octaText(co)} ${rowEmailButton("Coordinator", co, list[0][1], co + ": " + fmtIN(captured) + " captured of " + fmtIN(billed) + " doctors' billed, " + octaPctText(p) + " compliance")}</td><td>${new Set(list.map((x) => x[1])).size} depts</td><td>${docs.size} doctors</td><td>${fmtIN(billed)}</td><td>${fmtIN(captured)}</td><td>${compPctText(p)}</td></tr>`;
-        if (open)
-          html += list
-            .map(([, d, doc, b, c]) => {
-              const dp = compPct(c, b);
-              return `<tr class="drill-row comp-drill"><td style="text-align:left;padding-left:34px">${rowEmailButton("SLM", "SLM for " + d, d, "Coordinator " + co + " (" + d + ", " + doc + "): " + octaPctText(dp) + " of the doctor's billed")}</td><td>${octaText(d)}</td><td>${octaDoctorLink(doc)}</td><td>${fmtIN(b)}</td><td>${octaCell(c)}</td><td>${compPctText(dp)}</td></tr>`;
-            })
-            .join("");
-        return html;
-      })
-      .join("") ||
-    '<tr><td colspan="6" class="note">No records for this selection</td></tr>';
+  const allCaptured = sumOf(r.coordinators, (x) => x[4]);
+  const volume = (c) =>
+    Number.isFinite(c) && allCaptured ? (c / allCaptured) * 100 : null;
+  const coords = compSorted(
+    [...byCoordinator.entries()].map(([co, list]) => {
+      const captured = sumOf(list, (x) => x[4]);
+      return {
+        name: co,
+        list,
+        depts: new Set(list.map((x) => x[1])).size,
+        doctors: new Set(list.map((x) => x[1] + "\u0000" + x[2])).size,
+        captured,
+        volume: volume(captured),
+      };
+    }),
+    "coord",
+  );
+  const tc = document.querySelector("#tbl-comp-coord tbody");
+  if (!tc) return;
+  tc.innerHTML = coords.length
+    ? coords
+        .map((x) => {
+          const open = !!coordExpanded[x.name];
+          let out = `<tr class="matrix-row" onclick="toggleCoord('${octaText(octaArg(x.name))}')"><td style="text-align:left"><span class="mx-caret">${open ? "▾" : "▸"}</span> ${octaText(x.name)}</td><td>${fmtIN(x.depts)}</td><td>${fmtIN(x.doctors)}</td><td>${fmtIN(x.captured)}</td><td>${octaPctText(x.volume)}</td></tr>`;
+          if (open)
+            out += [...x.list]
+              .sort((a, b) => (b[4] ?? 0) - (a[4] ?? 0))
+              .map(
+                ([, d, doc, , c]) =>
+                  `<tr class="drill-row comp-drill"><td></td><td style="text-align:left">${octaText(d)}</td><td style="text-align:left">${octaText(doc)}</td><td>${octaCell(c)}</td><td>${octaPctText(volume(c))}</td></tr>`,
+              )
+              .join("");
+          return out;
+        })
+        .join("") +
+      `<tr class="total-row"><td style="text-align:left">Total</td><td>${fmtIN(new Set(r.coordinators.map((x) => x[1])).size)}</td><td>${fmtIN(new Set(r.coordinators.map((x) => x[1] + "\u0000" + x[2])).size)}</td><td>${fmtIN(allCaptured)}</td><td>${allCaptured ? "100%" : "—"}</td></tr>`
+    : '<tr><td colspan="5" class="note">No records for this selection</td></tr>';
 }
 /* Action button → email the Department's/Doctor's SLM to lift compliance */
 
@@ -1889,74 +2010,250 @@ function funnelTarget(name) {
   const value = approvedRuleConfig(ACTIVE_UNIT)?.[name];
   return Number.isFinite(value) ? value * 100 : null;
 }
-/* ---- Compliance: several departments at once, for the whole page ---- */
+/* ---- Compliance: several departments and several doctors at once (review 2026-12-01) ---- */
+/* One panel for every multi-select filter: search from the first letter, tick several, Apply. */
+function msPanelHtml(key, names, ticked) {
+  const a = octaText(octaArg(key));
+  return (
+    '<input type="search" class="gf-sel ms-search" placeholder="Search" aria-label="Search" oninput="msSearch(this)">' +
+    '<div class="dp-row"><button type="button" class="mx-action" onclick="msTickAll(\'' +
+    a +
+    '\',true)">Select all</button> <button type="button" class="mx-action" onclick="msTickAll(\'' +
+    a +
+    "',false)\">Clear</button></div>" +
+    '<div class="dept-list">' +
+    (names.length
+      ? names
+          .map(
+            (n) =>
+              '<label><input type="checkbox" value="' +
+              octaText(n) +
+              '"' +
+              (ticked.has(n) ? " checked" : "") +
+              "> " +
+              octaText(n) +
+              "</label>",
+          )
+          .join("")
+      : '<span class="note">Nothing to choose for this selection</span>') +
+    "</div>" +
+    '<div class="dp-row"><button type="button" class="btn" onclick="msApply(\'' +
+    a +
+    '\')">Apply</button> <button type="button" class="mx-action" onclick="msToggle(\'' +
+    a +
+    "',false)\">Close</button></div>"
+  );
+}
+/* Names narrow as the user types, from the first letter. */
+function msSearch(input) {
+  const q = String(input?.value || "")
+    .trim()
+    .toLowerCase();
+  input
+    ?.closest?.(".dept-panel")
+    ?.querySelectorAll(".dept-list label")
+    .forEach((l) => {
+      l.hidden = !!q && !l.textContent.toLowerCase().includes(q);
+    });
+}
+/* Select all ticks what the search shows; Clear unticks the same. */
+function msTickAll(key, on) {
+  document
+    .querySelectorAll("#" + key + "-panel .dept-list label:not([hidden]) input")
+    .forEach((i) => (i.checked = on));
+}
+const compDeptNames = () =>
+  [...new Set((DB.compliance.depts || []).map((d) => d[0]))].sort();
+const compDeptsChosen = () =>
+  COMP_DEPTS.length ? COMP_DEPTS : [pf("cf-dept")].filter(Boolean);
+/* The doctor list follows the departments chosen: Cardiology shows Cardiology's doctors. */
+function compDoctorNames() {
+  const depts = compDeptsChosen();
+  const all = DB.compliance.deptDoctors || {};
+  const names = new Set();
+  Object.entries(all).forEach(([d, rows]) => {
+    if (depts.length && !depts.includes(d)) return;
+    rows.forEach((x) => names.add(x[0]));
+  });
+  return [...names].sort();
+}
+const compDocsChosen = () =>
+  COMP_DOCS.length ? COMP_DOCS : [pf("cf-doctor")].filter(Boolean);
+const MS_FILTERS = {
+  "cf-depts": {
+    names: compDeptNames,
+    chosen: compDeptsChosen,
+    set: (list) => setCompDepts(list),
+  },
+  "cf-docs": {
+    names: compDoctorNames,
+    chosen: compDocsChosen,
+    set: (list) => setCompDocs(list),
+  },
+};
+function msToggle(key, force) {
+  const panel = document.getElementById(key + "-panel");
+  const btn = document.getElementById(key + "-btn");
+  const spec = MS_FILTERS[key];
+  if (!panel || !spec) return;
+  const open = force ?? panel.style.display === "none";
+  // One panel open at a time.
+  if (open)
+    Object.keys(MS_FILTERS)
+      .filter((k) => k !== key)
+      .forEach((k) => msToggle(k, false));
+  panel.style.display = open ? "" : "none";
+  btn?.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  panel.innerHTML = msPanelHtml(key, spec.names(), new Set(spec.chosen()));
+  panel.querySelector(".ms-search")?.focus?.();
+}
+function msApply(key) {
+  const spec = MS_FILTERS[key];
+  if (!spec) return;
+  const ticked = [
+    ...document.querySelectorAll("#" + key + "-panel .dept-list input:checked"),
+  ].map((i) => i.value);
+  msToggle(key, false);
+  // Every name ticked is the same as All.
+  spec.set(ticked.length === spec.names().length ? [] : ticked);
+}
 let COMP_DEPTS = [];
+let COMP_DOCS = [];
 function clearCompDepts() {
   COMP_DEPTS = [];
   syncCompDeptsButton();
 }
+function clearCompDocs() {
+  COMP_DOCS = [];
+  syncCompDeptsButton();
+}
+function msButtonText(list, single, word) {
+  return (
+    (list.length > 1
+      ? list.length + " " + word
+      : list.length === 1
+        ? list[0]
+        : single || "All") + " ▾"
+  );
+}
 function syncCompDeptsButton() {
   const b = document.getElementById("cf-depts-btn");
-  if (!b) return;
-  b.textContent =
-    COMP_DEPTS.length > 1
-      ? COMP_DEPTS.length + " departments ▾"
-      : COMP_DEPTS.length === 1
-        ? COMP_DEPTS[0] + " ▾"
-        : (document.getElementById("cf-dept")?.value || "All") + " ▾";
+  if (b)
+    b.textContent = msButtonText(
+      COMP_DEPTS,
+      document.getElementById("cf-dept")?.value,
+      "departments",
+    );
+  const d = document.getElementById("cf-docs-btn");
+  if (d)
+    d.textContent = msButtonText(
+      COMP_DOCS,
+      document.getElementById("cf-doctor")?.value,
+      "doctors",
+    );
 }
 function setCompDepts(list) {
   COMP_DEPTS = [...new Set(list)];
   const single = document.getElementById("cf-dept");
   if (single) single.value = COMP_DEPTS.length === 1 ? COMP_DEPTS[0] : "";
+  // A doctor outside the departments now chosen no longer applies.
+  const keep = new Set(compDoctorNames());
+  const docs = compDocsChosen().filter((n) => keep.has(n));
+  COMP_DOCS = docs;
+  const doc = document.getElementById("cf-doctor");
+  if (doc) doc.value = docs.length === 1 ? docs[0] : "";
+  syncCompDeptsButton();
+  applyFilters();
+}
+function setCompDocs(list) {
+  COMP_DOCS = [...new Set(list)];
+  const single = document.getElementById("cf-doctor");
+  if (single) single.value = COMP_DOCS.length === 1 ? COMP_DOCS[0] : "";
   syncCompDeptsButton();
   applyFilters();
 }
 function toggleCompDepts(force) {
-  const panel = document.getElementById("cf-depts-panel");
-  const btn = document.getElementById("cf-depts-btn");
-  if (!panel) return;
-  const open = force ?? panel.style.display === "none";
-  panel.style.display = open ? "" : "none";
-  btn?.setAttribute("aria-expanded", String(open));
-  if (!open) return;
-  const names = [
-    ...new Set((DB.compliance.depts || []).map((d) => d[0])),
-  ].sort();
-  const ticked = new Set(
-    COMP_DEPTS.length ? COMP_DEPTS : [pf("cf-dept")].filter(Boolean),
-  );
-  panel.innerHTML =
-    '<div class="dp-row"><button type="button" class="mx-action" onclick="tickAllCompDepts(true)">Select all</button> <button type="button" class="mx-action" onclick="tickAllCompDepts(false)">Clear</button></div>' +
-    '<div class="dept-list">' +
-    names
-      .map(
-        (n) =>
-          '<label><input type="checkbox" value="' +
-          octaText(n) +
-          '"' +
-          (ticked.has(n) ? " checked" : "") +
-          "> " +
-          octaText(n) +
-          "</label>",
-      )
-      .join("") +
-    "</div>" +
-    '<div class="dp-row"><button type="button" class="btn" onclick="applyCompDeptsPanel()">Apply</button> <button type="button" class="mx-action" onclick="toggleCompDepts(false)">Close</button></div>';
+  msToggle("cf-depts", force);
+}
+function toggleCompDocs(force) {
+  msToggle("cf-docs", force);
 }
 function tickAllCompDepts(on) {
-  document
-    .querySelectorAll("#cf-depts-panel .dept-list input")
-    .forEach((i) => (i.checked = on));
+  msTickAll("cf-depts", on);
 }
 function applyCompDeptsPanel() {
-  const ticked = [
-    ...document.querySelectorAll("#cf-depts-panel .dept-list input:checked"),
-  ].map((i) => i.value);
-  toggleCompDepts(false);
-  // Every department ticked is the whole unit, the same as All.
-  const all = new Set((DB.compliance.depts || []).map((d) => d[0]));
-  setCompDepts(ticked.length === all.size ? [] : ticked);
+  msApply("cf-depts");
+}
+/* Each chosen filter value as a chip with a cross, so it comes off without reopening the filter. */
+function filterChips() {
+  const v = state.view;
+  const chips = [];
+  const label = (id) =>
+    document
+      .getElementById(id)
+      ?.closest?.(".gfilter")
+      ?.querySelector?.(".gf-lbl")?.textContent || "";
+  if (v === "compliance") {
+    compDeptsChosen().forEach((n) => chips.push(["cf-depts", n]));
+    compDocsChosen().forEach((n) => chips.push(["cf-docs", n]));
+  } else if (v === "conversion") {
+    (CONV_DEPTS.length
+      ? CONV_DEPTS
+      : [pf("conv-dept")].filter(Boolean)
+    ).forEach((n) => chips.push(["conv-depts", n]));
+    if (pf("conv-doctor")) chips.push(["conv-doctor", pf("conv-doctor")]);
+  } else
+    for (const id of PAGE_FILTER_IDS[v] || []) {
+      const value = document.getElementById(id)?.value;
+      if (value) chips.push([id, value, label(id)]);
+    }
+  return chips;
+}
+function renderFilterChips() {
+  const gf = document.getElementById("gfilters");
+  if (!gf) return;
+  let box = document.getElementById("filter-chips");
+  const chips = PAGE_FILTERS[state.view] ? filterChips() : [];
+  if (!chips.length) {
+    box?.remove?.();
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "filter-chips";
+    box.className = "filter-chips";
+    gf.appendChild(box);
+  }
+  box.innerHTML = chips
+    .map(
+      ([key, value, what]) =>
+        '<span class="fchip">' +
+        (what ? "<small>" + octaText(what) + "</small> " : "") +
+        octaText(value) +
+        '<button type="button" aria-label="Remove ' +
+        octaText(value) +
+        '" onclick="removeFilterChip(\'' +
+        octaText(octaArg(key)) +
+        "','" +
+        octaText(octaArg(value)) +
+        "')\">×</button></span>",
+    )
+    .join("");
+}
+function removeFilterChip(key, value) {
+  const without = (list) => list.filter((n) => n !== value);
+  if (key === "cf-depts") return setCompDepts(without(compDeptsChosen()));
+  if (key === "cf-docs") return setCompDocs(without(compDocsChosen()));
+  if (key === "conv-depts")
+    return setConvDepts(
+      without(
+        CONV_DEPTS.length ? CONV_DEPTS : [pf("conv-dept")].filter(Boolean),
+      ),
+    );
+  const el = document.getElementById(key);
+  if (el) el.value = "";
+  applyFilters();
 }
 /* ---- Conversion: several departments at once, and the user's own saved views of them ---- */
 let CONV_DEPTS = [];
@@ -2016,6 +2313,7 @@ function renderConvDeptsPanel(note = "") {
       .map((v) => "<option>" + octaText(v.name) + "</option>")
       .join("") +
     '</select> <button type="button" class="mx-action" onclick="deleteConvView()">Delete view</button></div>' +
+    '<input type="search" class="gf-sel ms-search" placeholder="Search" aria-label="Search" oninput="msSearch(this)">' +
     '<div class="dp-row"><button type="button" class="mx-action" onclick="tickAllConvDepts(true)">Select all</button> <button type="button" class="mx-action" onclick="tickAllConvDepts(false)">Clear</button></div>' +
     '<div class="dept-list">' +
     names
@@ -2043,7 +2341,7 @@ const convDeptsTicked = () =>
   ].map((i) => i.value);
 function tickAllConvDepts(on) {
   document
-    .querySelectorAll("#conv-depts-panel .dept-list input")
+    .querySelectorAll("#conv-depts-panel .dept-list label:not([hidden]) input")
     .forEach((i) => (i.checked = on));
 }
 function applyConvDeptsPanel() {
@@ -4721,7 +5019,7 @@ document.addEventListener("click", (e) => {
 
 const PAGE_FILTERS = {
   compliance:
-    '<select id="cf-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="cf-depts-btn" class="gf-sel" onclick="toggleCompDepts()" aria-expanded="false">All ▾</button><div id="cf-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="cf-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Coordinator</span><select id="cf-coord" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
+    '<select id="cf-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="cf-depts-btn" class="gf-sel" onclick="toggleCompDepts()" aria-expanded="false">All ▾</button><div id="cf-depts-panel" class="dept-panel" style="display:none"></div></div><select id="cf-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="cf-docs-btn" class="gf-sel" onclick="toggleCompDocs()" aria-expanded="false">All ▾</button><div id="cf-docs-panel" class="dept-panel" style="display:none"></div></div>',
   conversion:
     '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="conv-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
   pipeline:
@@ -4743,6 +5041,7 @@ function mountFiltersFor(v) {
   // The multi-department buttons say what is chosen after every redraw.
   syncConvDeptsButton();
   syncCompDeptsButton();
+  renderFilterChips();
   // These two pages count pipeline from the Pipeline table, read only once a filter needs it.
   if (["conversion", "slm"].includes(v) && Object.keys(saved).length)
     window.OCTA?.loadSection?.("pipeline");
@@ -4783,10 +5082,6 @@ function populatePageFilterOptions(v) {
       a.forEach((x) => docs.add(x[0])),
     );
     add("cf-doctor", [...docs].sort());
-    add(
-      "cf-coord",
-      [...new Set(DB.compliance.coordinators.map((x) => x[0]))].sort(),
-    );
   }
   if (v === "conversion") {
     add("conv-dept", DB.conversion.depts.map((d) => d[0]).sort());
@@ -4825,6 +5120,7 @@ function populatePageFilterOptions(v) {
 function clearPageFilters() {
   const slot = document.getElementById("page-filters-slot");
   if (slot) slot.innerHTML = "";
+  document.getElementById("filter-chips")?.remove?.();
 }
 
 /* ===== KPI CARD v3 BUILDER ===== */
@@ -5360,6 +5656,7 @@ async function resetFilters() {
     .forEach((el) => (el.value = ""));
   if (typeof clearConvDepts === "function") clearConvDepts();
   if (typeof clearCompDepts === "function") clearCompDepts();
+  if (typeof clearCompDocs === "function") clearCompDocs();
   const click = (sel) => document.querySelector(sel);
   for (const [group, val] of [
     ["casemix", "All"],
@@ -10104,7 +10401,8 @@ function complianceVisual(d) {
   /* Drawn in HTML, not a scaled SVG: labels keep the page's own type sizes and bars keep one
      thickness at every screen width, as the other charts do. Positions are percentages of 0-100%. */
   const at = (v) => octaFixed(Math.max(0, Math.min(100, v)), 2) + "%";
-  const GREENS = ["#08a742", "#57A184", "#72B69B", "#8FCAB3", "#AEDCC9"];
+  // Blue and grey tones (review 2026-12-01): no red, amber or green on this chart.
+  const GREENS = ["#1f5fbf", "#3d7bd6", "#6a9be3", "#97bbee", "#c3d8f6"];
 
   // ---------- chart 1: bridge to benchmark ----------
   let cursor = now;
@@ -10166,40 +10464,13 @@ function complianceVisual(d) {
     '">Target ' +
     tgt +
     "%</span></div>" +
-    '<div class="cvz-named">Named departments +' +
-    octaPpText(named) +
-    (tail > 0.05 ? "  \u00b7  long tail +" + octaPpText(tail) : "") +
-    "</div></div>";
-
-  // legend, so the thin segments are readable without hovering
-  const legend =
-    '<div class="cvz-leg">' +
-    rows
-      .map(
-        (r, i) =>
-          '<span><i style="background:' +
-          GREENS[i] +
-          '"></i>' +
-          r.dept +
-          " <b>+" +
-          octaPpText(r.pts) +
-          "</b></span>",
-      )
-      .join("") +
-    (tail > 0.05
-      ? '<span><i style="background:#E8EAEF"></i>Every other department <b>+' +
-        octaFixed(tail, 1) +
-        "</b></span>"
-      : "") +
     "</div>";
 
+  // No legend: the department bars below name each department and what it is worth.
+  const legend = "";
+
   // ---------- chart 2: departments against the benchmark ----------
-  const fill = (cap) =>
-    ({
-      on: "var(--green)",
-      watch: "var(--amber2)",
-      off: "var(--red)",
-    })[kpiStatusOf(cap, bm, "up").key] || "var(--slate2)";
+  const fill = () => "#3d7bd6";
   const c2 =
     '<div class="cvz-rows">' +
     '<div class="cvz-row cvz-axis" aria-hidden="true"><span></span><span class="cvz-bar-axis"><span style="left:0">0%</span><span class="cvz-axis-bm" style="left:' +
@@ -10258,7 +10529,6 @@ function complianceVisual(d) {
       .join("") +
     "</div>";
 
-  const lead = rows[0];
   return (
     '<div class="cvz">' +
     '<div class="cvz-cap">' +
@@ -10272,22 +10542,8 @@ function complianceVisual(d) {
     " billed prescriptions not captured</span></div>" +
     c1 +
     legend +
-    '<div class="cvz-cap" style="margin-top:18px">Where the gap sits<span>\u00b7 ranked by unit compliance on offer, not by size \u00b7 hover any bar</span></div>' +
+    '<div style="margin-top:18px"></div>' +
     c2 +
-    '<div class="cvz-foot"><div class="cvz-foot-t"><b>' +
-    lead.dept +
-    "</b> alone closes " +
-    Math.round((lead.pts / gap) * 100) +
-    "% of the gap \u2014 " +
-    fmtIN(lead.add) +
-    " prescriptions, " +
-    now +
-    "% \u2192 " +
-    octaFixed(now + lead.pts, 1) +
-    "% on the unit.</div>" +
-    '<button class="mx-action" onclick="drillComplianceDept(\'' +
-    octaText(octaArg(lead.name || lead.dept || "")) +
-    "')\">Capture gap by doctor \u2192</button></div>" +
     "</div>"
   );
 }
@@ -10321,16 +10577,7 @@ function diagPanel(key) {
   if (key === "compliance") {
     // compliance is shown, not described — see complianceVisual()
     return (
-      '<div class="diag"><div class="diag-hd"><h3>Why Capture compliance ' +
-      (rose ? "rose" : "fell") +
-      "</h3>" +
-      '<span class="diag-tag">' +
-      d.prev +
-      d.unit +
-      " \u2192 " +
-      d.now +
-      d.unit +
-      "</span></div>" +
+      '<div class="diag"><div class="diag-hd"><h3>Top 5 specialties to focus on</h3></div>' +
       complianceVisual(d) +
       "</div>"
     );
@@ -12003,6 +12250,7 @@ function filterViewNow() {
   });
   const departments =
     v === "conversion" ? CONV_DEPTS : v === "compliance" ? COMP_DEPTS : [];
+  const doctors = v === "compliance" ? COMP_DOCS : [];
   return {
     payor: gstate.payor,
     specialty: gstate.specialty || "All",
@@ -12011,6 +12259,7 @@ function filterViewNow() {
       ? { casemix: gstate.casemix }
       : {}),
     ...(departments.length ? { departments: [...departments] } : {}),
+    ...(doctors.length ? { doctors: [...doctors] } : {}),
     ...(Object.keys(selects).length ? { selects } : {}),
   };
 }
@@ -12137,9 +12386,11 @@ async function filterViewPick(i) {
   BASIS = f.base === "op" ? "op" : "adv";
   syncFilterButtons();
   COMP_DEPTS = [];
+  COMP_DOCS = [];
   CONV_DEPTS = [];
   PAGE_FILTER_STATE[v] = { ...(f.selects || {}) };
   if (v === "compliance") COMP_DEPTS = [...(f.departments || [])];
+  if (v === "compliance") COMP_DOCS = [...(f.doctors || [])];
   if (v === "conversion") CONV_DEPTS = [...(f.departments || [])];
   return refreshForFilters();
 }
@@ -12653,7 +12904,17 @@ Object.assign(window, {
   tickAllConvDepts,
   octaLeadSourceRows: () => LEAD_SOURCE_SHOWN,
   applyConvDeptsPanel,
-  // Compliance: several departments for the whole page (inline handlers).
+  // Compliance: several departments and doctors, chips, sorting, the patient list (inline handlers).
+  toggleCompDocs,
+  clearCompDocs,
+  msSearch,
+  msTickAll,
+  msApply,
+  msToggle,
+  removeFilterChip,
+  compSortBy,
+  openCompPatientList,
+  standardLeakage,
   toggleCompDepts,
   clearCompDepts,
   tickAllCompDepts,

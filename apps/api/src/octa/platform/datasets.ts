@@ -108,6 +108,8 @@ export type PatientRead = {
   rows: PatientRow[];
   /** A mapped list's own columns, after the signed-off ones. */
   extraFields?: readonly { key: string; label: string }[];
+  /** The list's own columns (drill listColumns), as its popup shows them. Absent: the agreed 15 and extras. */
+  fields?: readonly { key: string; label: string }[];
   status: "available" | "partial";
   reason?: string;
 };
@@ -150,6 +152,7 @@ export async function readPatientRows(
   return {
     rows,
     ...(result.extraFields ? { extraFields: result.extraFields } : {}),
+    ...(result.fields ? { fields: result.fields } : {}),
     status: result.status as PatientRead["status"],
     ...(result.reason ? { reason: result.reason } : {}),
   };
@@ -183,15 +186,17 @@ export const patientCell = (
   return value as Cell;
 };
 
-/** Always the 15 agreed columns. Rows carry only whitelisted fields; a field the source omits is blank. */
+/** The list's columns (the agreed 15 and its extras, or a short list's six). Rows carry only whitelisted fields; a field the source omits is blank. */
 export function patientTable(read: PatientRead, patientDetail: boolean): Table {
-  const fields: [string, string][] = [
-    ...PATIENT_FIELDS,
-    ...(read.extraFields ?? []).map(({ key, label }): [string, string] => [
-      key,
-      label,
-    ]),
-  ];
+  const fields: [string, string][] = read.fields
+    ? read.fields.map(({ key, label }): [string, string] => [key, label])
+    : [
+        ...PATIENT_FIELDS,
+        ...(read.extraFields ?? []).map(({ key, label }): [string, string] => [
+          key,
+          label,
+        ]),
+      ];
   return {
     columns: fields.map(([, label]) => label),
     rows: read.rows.map((row) =>
@@ -233,7 +238,12 @@ async function doctorTable(filter: DrillFilter): Promise<Table> {
       if (
         (filter.deptLabel !== undefined &&
           raw.department !== filter.deptLabel) ||
-        (filter.doctorLabel !== undefined && raw.doctor !== filter.doctorLabel)
+        (filter.doctorLabel !== undefined &&
+          raw.doctor !== filter.doctorLabel) ||
+        (filter.deptLabels !== undefined &&
+          !filter.deptLabels.includes(String(raw.department))) ||
+        (filter.doctorLabels !== undefined &&
+          !filter.doctorLabels.includes(String(raw.doctor)))
       )
         continue;
       const count = (name: string) => {
@@ -306,7 +316,11 @@ async function reportTable(
             !Array.isArray(row) ||
             ((filter.deptLabel === undefined || row[0] === filter.deptLabel) &&
               (filter.doctorLabel === undefined ||
-                row[1] === filter.doctorLabel)),
+                row[1] === filter.doctorLabel) &&
+              (filter.deptLabels === undefined ||
+                filter.deptLabels.includes(String(row[0]))) &&
+              (filter.doctorLabels === undefined ||
+                filter.doctorLabels.includes(String(row[1])))),
         )
       : grid.rows;
   if (
@@ -399,6 +413,12 @@ export function exportMeta(input: {
     ...(f.procedure !== undefined ? [`Procedure=${f.procedure}`] : []),
     ...(f.deptLabel !== undefined ? [`Department=${f.deptLabel}`] : []),
     ...(f.doctorLabel !== undefined ? [`Doctor=${f.doctorLabel}`] : []),
+    ...(f.deptLabels !== undefined
+      ? [`Departments=${f.deptLabels.join(", ")}`]
+      : []),
+    ...(f.doctorLabels !== undefined
+      ? [`Doctors=${f.doctorLabels.join(", ")}`]
+      : []),
     ...(f.slm !== undefined ? [`SLM=${f.slm}`] : []),
     ...(f.service !== undefined ? [`Service=${f.service}`] : []),
     ...(f.adviceFlag !== undefined ? [`Advised for=${f.adviceFlag}`] : []),
@@ -412,6 +432,12 @@ export function exportMeta(input: {
     ...(f.leadAge !== undefined ? [`Lead age=${f.leadAge}`] : []),
     ...(f.listDepartment !== undefined
       ? [`Department=${f.listDepartment}`]
+      : []),
+    ...(f.listDepartments !== undefined
+      ? [`Departments=${f.listDepartments.join(", ")}`]
+      : []),
+    ...(f.listDoctors !== undefined
+      ? [`Doctors=${f.listDoctors.join(", ")}`]
       : []),
     ...(f.listStatus !== undefined ? [`Status=${f.listStatus}`] : []),
     ...(f.listSource !== undefined ? [`Source=${f.listSource}`] : []),

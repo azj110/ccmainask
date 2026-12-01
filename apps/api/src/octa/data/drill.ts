@@ -48,6 +48,7 @@ import {
   challengeSchema,
   departmentSchema,
   estimateGivenSchema,
+  isLabelList,
   labelSchema,
   leadAgeBounds,
   leadAgeSchema,
@@ -82,6 +83,24 @@ export const PATIENT_COLUMNS = [
   { key: "remarks", label: "Remarks" },
   { key: "nextFollowUp", label: "Next follow-up date" },
 ] as const;
+
+/** Lists that show only who and when (Compliance's two recon lists): popup, file and email alike. */
+const SHORT_LIST_KINDS: readonly string[] = ["capNotBilled", "billedNotCap"];
+const SHORT_LIST_KEYS: readonly string[] = [
+  "uhid",
+  "name",
+  "date",
+  "department",
+  "doctor",
+  "slm",
+];
+/** A list's columns, in order: what its popup, its Excel file and its email table show. */
+export const listColumns = (
+  kind: string,
+): readonly { key: string; label: string }[] =>
+  SHORT_LIST_KINDS.includes(kind)
+    ? PATIENT_COLUMNS.filter((c) => SHORT_LIST_KEYS.includes(c.key))
+    : [...PATIENT_COLUMNS, ...(LIST_EXTRA_COLUMNS[kind] ?? [])];
 
 /** A list's own fields, shown after the signed-off ones (v21). Each arrives with its source mapping. */
 export const LIST_EXTRA_COLUMNS: Record<
@@ -490,6 +509,8 @@ function validate(
           "procedure",
           "deptLabel",
           "doctorLabel",
+          "deptLabels",
+          "doctorLabels",
           "slm",
           "service",
           "adviceFlag",
@@ -498,6 +519,8 @@ function validate(
           "estimateGiven",
           "leadAge",
           "listDepartment",
+          "listDepartments",
+          "listDoctors",
           "listStatus",
           "listSource",
           "leadSource",
@@ -523,6 +546,9 @@ function validate(
       !leadAgeSchema.safeParse(filter.leadAge).success) ||
     (filter.listDepartment !== undefined &&
       !labelSchema.safeParse(filter.listDepartment).success) ||
+    (filter.listDepartments !== undefined &&
+      !isLabelList(filter.listDepartments)) ||
+    (filter.listDoctors !== undefined && !isLabelList(filter.listDoctors)) ||
     (filter.listStatus !== undefined &&
       !labelSchema.safeParse(filter.listStatus).success) ||
     (filter.listSource !== undefined &&
@@ -546,6 +572,8 @@ function validate(
       !labelSchema.safeParse(filter.deptLabel).success) ||
     (filter.doctorLabel !== undefined &&
       !labelSchema.safeParse(filter.doctorLabel).success) ||
+    (filter.deptLabels !== undefined && !isLabelList(filter.deptLabels)) ||
+    (filter.doctorLabels !== undefined && !isLabelList(filter.doctorLabels)) ||
     (filter.slmScope !== undefined &&
       (typeof filter.slmScope !== "string" ||
         !filter.slmScope.trim() ||
@@ -612,6 +640,8 @@ type SourceRows = Pick<DrillResult, "rows" | "status" | "reason"> & {
   extraFields?: readonly { key: string; label: string }[];
   /** The captured spellings a named doctor resolved to: a file's rows are checked against them. */
   doctorSpellings?: string[];
+  /** The list's columns (listColumns): a file and an email show what the popup does. */
+  fields?: readonly { key: string; label: string }[];
 };
 export const EXPORT_MAX_ROWS = 10000;
 
@@ -644,9 +674,12 @@ export function createDrillLoader(
       (page - 1) * pageSize,
       sources,
     );
+    // The popup's columns are its own field; fields is the file's copy of the same list.
+    const read: SourceRows = { ...result };
+    delete read.fields;
     return {
-      ...result,
-      columns: [...PATIENT_COLUMNS, ...(LIST_EXTRA_COLUMNS[kind] ?? [])],
+      ...read,
+      columns: [...listColumns(kind)],
       rows: result.rows.slice(0, pageSize),
       page,
       pageSize,
@@ -706,7 +739,15 @@ function listStatement(
   const open = kind === "pipeline" || kind === "olderOpen";
   const funnel = FUNNEL_LISTS.includes(kind);
   const labelled =
-    filter.deptLabel !== undefined || filter.doctorLabel !== undefined;
+    filter.deptLabel !== undefined ||
+    filter.doctorLabel !== undefined ||
+    filter.deptLabels !== undefined ||
+    filter.doctorLabels !== undefined;
+  // Several values of one column: bound one by one, never written into the text.
+  const oneOf = (expression: string, list: string[] | undefined) =>
+    list === undefined
+      ? ""
+      : ` AND ${expression} IN (${list.map((v) => `${bind(v)}::varchar`).join(",")})`;
   // HIS admissions are every admission, whoever the doctor: the Recon list compares all of them.
   const anyDoctor = labelled || filter.pageCohort === "all" || kind === "recon";
   // The summary's page filter, so rows reconcile with the counts: Lost uses the 11-specialty filter,
@@ -842,7 +883,9 @@ function listStatement(
       : ` AND COALESCE(${labelDept},'(unmapped)')=${bind(filter.deptLabel)}::varchar`) +
     (filter.doctorLabel === undefined
       ? ""
-      : ` AND COALESCE(${labelDoctor},'(unmapped)')=${bind(filter.doctorLabel)}::varchar`);
+      : ` AND COALESCE(${labelDoctor},'(unmapped)')=${bind(filter.doctorLabel)}::varchar`) +
+    oneOf(`COALESCE(${labelDept},'(unmapped)')`, filter.deptLabels) +
+    oneOf(`COALESCE(${labelDoctor},'(unmapped)')`, filter.doctorLabels);
   const labelJoin =
     labelled && !visitLabels
       ? `
@@ -866,6 +909,11 @@ function listStatement(
   const reasonFilter = filter.reasonGroup
     ? ` AND ${lostReasonGroup("c.")}=${bind(filter.reasonGroup)}::varchar`
     : "";
+  // The popup's Department and Doctor multi-selects. A summary reads them as a flag instead, so its
+  // department and doctor options still list every value while some are ticked.
+  const ownFacets =
+    oneOf("c.department", filter.listDepartments) +
+    oneOf("c.doctor", filter.listDoctors);
   const listed =
     (filter.payorName === undefined
       ? ""
@@ -882,6 +930,7 @@ function listStatement(
     (filter.listDepartment === undefined
       ? ""
       : ` AND c.department=${bind(filter.listDepartment)}::varchar`) +
+    (forSummary ? "" : ownFacets) +
     (filter.listStatus === undefined || !mapped?.status
       ? ""
       : ` AND ${mapped.status}=${bind(filter.listStatus)}::varchar`) +
@@ -972,6 +1021,8 @@ function listStatement(
     status,
     identified,
     pricing,
+    /** Summary only: the popup's own department and doctor choices, as a predicate ("" when none). */
+    own: forSummary && ownFacets ? `1=1${ownFacets}` : "",
   };
 }
 
@@ -1025,7 +1076,11 @@ async function readRows(
   }
   const { values, bind, scope, reason, bucket, status, identified } =
     listStatement(filter, kind, patientDetail, mapped, false, inputs);
-  const extras = LIST_EXTRA_COLUMNS[kind] ?? [];
+  // Only the extras the list shows (listColumns): a short list reads none.
+  const shown = listColumns(kind).map((c) => c.key);
+  const extras = (LIST_EXTRA_COLUMNS[kind] ?? []).filter(({ key }) =>
+    shown.includes(key),
+  );
   const extraSelect = extras
     .map(({ key }) => `, ${mapped?.extra[key] ?? "NULL::varchar"} AS "${key}"`)
     .join("");
@@ -1106,6 +1161,7 @@ async function readRows(
       rows: safeRows,
       status: "available",
       ...(extras.length ? { extraFields: extras } : {}),
+      fields: listColumns(kind),
     };
   } catch {
     return unavailable("Drill source unavailable");
@@ -1170,7 +1226,7 @@ export function createListSummaryLoader(
   ): Promise<DrillResult> => {
     validate(filter, kind, patientDetail);
     const base = {
-      columns: [...PATIENT_COLUMNS, ...(LIST_EXTRA_COLUMNS[kind] ?? [])],
+      columns: [...listColumns(kind)],
       rows: [],
       page: 1,
       pageSize: 100,
@@ -1192,7 +1248,7 @@ export function createListSummaryLoader(
         reason: "Drill source unavailable",
       };
     }
-    const { values, bind, scope, inList, pricing } = listStatement(
+    const { values, bind, scope, inList, pricing, own } = listStatement(
       filter,
       kind,
       patientDetail,
@@ -1216,14 +1272,19 @@ export function createListSummaryLoader(
     const facets = (LIST_FACETS[kind] ?? []).filter(
       (name) => patientDetail || !PATIENT_FACETS.includes(name),
     );
-    const flag = `CASE WHEN ${inList} THEN 1 ELSE 0 END`;
-    const sql = `WITH ${pricing} SELECT ${flag} in_list,${facets
+    const flag = `CASE WHEN ${inList}${own ? ` AND ${own}` : ""} THEN 1 ELSE 0 END`;
+    // With the popup's own department or doctor chosen: own_ok marks rows those choices keep, in_pop
+    // rows of the list whatever they are, so those two dropdowns still offer every value.
+    const ownFlags = own
+      ? `CASE WHEN ${own} THEN 1 ELSE 0 END own_ok,CASE WHEN ${inList} THEN 1 ELSE 0 END in_pop,`
+      : "";
+    const sql = `WITH ${pricing} SELECT ${flag} in_list,${ownFlags}${facets
       .map((f) => `CASE WHEN ${inList} THEN ${EXPRESSIONS[f]} END facet_${f}`)
       .join(
         ",",
       )},COUNT(*) n,SUM(ar.price) priced_value,COUNT(ar.price) priced,SUM(CASE WHEN current_date-c.cons_date::date>=14 THEN 1 ELSE 0 END) aged14${mapped?.amount ? `,SUM(${mapped.amount}::float) amount_sum,COUNT(${mapped.amount}) amount_n` : ""}
       ${scope}
-      GROUP BY ${[0, ...facets].map((_, i) => i + 1).join(",")}
+      GROUP BY ${[0, ...(own ? [0, 0] : []), ...facets].map((_, i) => i + 1).join(",")}
       LIMIT ${bind(SUMMARY_MAX_GROUPS + 1)}`;
     try {
       const rows = await source(sql, values);
@@ -1238,13 +1299,19 @@ export function createListSummaryLoader(
         list.reduce((sum, row) => sum + number(row[key]), 0);
       const total = add(held, "n");
       const priced = add(held, "priced");
-      const everyAdvised = add(rows, "n");
+      const everyAdvised = add(
+        own ? rows.filter((row) => number(row.own_ok) === 1) : rows,
+        "n",
+      );
+      const population = own
+        ? rows.filter((row) => number(row.in_pop) === 1)
+        : held;
       const hasValue = VALUE_LISTS.includes(kind);
       const options: ListOptions = {};
       for (const facet of facets)
         options[facet] = [
           ...new Set(
-            held
+            (facet === "department" || facet === "doctor" ? population : held)
               .map((row) => row[`facet_${facet}`])
               .filter((v) => typeof v === "string" && v.trim() !== "")
               .map(String),

@@ -95,6 +95,8 @@ export type CardFilter = {
   /** Several departments at once, from the Conversion page's saved views. */
   departments?: string[];
   doctor?: string;
+  /** Several doctors at once (the Compliance page's multi-select): the row's doctor label is one of them. */
+  doctors?: string[];
   coordinator?: string;
   slm?: string;
   /** The Pipeline page's Lead age and Challenge filters. */
@@ -117,6 +119,7 @@ const matches = (row: Row, filter: CardFilter) =>
   (!filter.departments ||
     filter.departments.includes(text(row, "department") ?? "")) &&
   (!filter.doctor || text(row, "doctor") === filter.doctor) &&
+  (!filter.doctors || filter.doctors.includes(text(row, "doctor"))) &&
   (!filter.coordinator || text(row, "coordinator") === filter.coordinator) &&
   (!filter.slm || text(row, "slm") === filter.slm) &&
   (!filter.age ||
@@ -2441,7 +2444,11 @@ export function createSectionLoader(source: AggregateSource) {
           FAILED;
       if (cardFilter) {
         // A selected department or doctor reads all its rows; otherwise the page's own cohort.
-        const labelled = !!(cardFilter.department || cardFilter.doctor);
+        const labelled = !!(
+          cardFilter.department ||
+          cardFilter.doctor ||
+          cardFilter.doctors?.length
+        );
         // One group can hold several captured doctors, only some on the page: its own counts say which.
         const kept = cube
           ?.filter((r) => matches(r, cardFilter))

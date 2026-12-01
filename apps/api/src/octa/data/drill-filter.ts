@@ -35,6 +35,32 @@ export const procedureSchema = departmentSchema.refine((v) => v.length > 0);
 // The department and doctor labels the page tables show (care.doc bi_doc, department_bi). They differ
 // from the raw captured values, so a row's list narrows by the label it was counted under.
 export const labelSchema = departmentSchema.refine((v) => v.length > 0);
+/** The most labels one many-valued filter takes. */
+export const LABEL_LIST_MAX = 100;
+const labelArray = z.array(labelSchema).min(1).max(LABEL_LIST_MAX);
+/** A many-valued filter's labels, deduplicated: 1 to 100 table labels. */
+export const isLabelList = (value: unknown): value is string[] =>
+  labelArray.safeParse(value).success;
+/**
+ * Several labels in one query parameter: a JSON list of 1 to 100 labels, as `["A","B"]`. Only a single
+ * string is accepted, so a repeated parameter is refused rather than read as a list.
+ */
+export const labelListJsonSchema = z
+  .string()
+  .max(8000)
+  .transform((text, ctx) => {
+    try {
+      return [...new Set(labelArray.parse(JSON.parse(text)))];
+    } catch {
+      ctx.addIssue({ code: "custom", message: "invalid label list" });
+      return z.NEVER;
+    }
+  });
+/** The same in a JSON body (export, email): the JSON text a query carries, or the array itself. */
+export const labelListSchema = z.union([
+  labelListJsonSchema,
+  labelArray.transform((list) => [...new Set(list)]),
+]);
 // The Advised page's service cards; each is an advice flag column on the captured row.
 export const adviceFlagSchema = z.enum([
   "ct",
@@ -100,6 +126,9 @@ export const listFilterFields = {
   leadAge: leadAgeSchema.optional(),
   /** Raw captured department on any list and any number of units. */
   listDepartment: labelSchema.optional(),
+  /** Several raw captured departments, or captured doctors (the popup's Doctor multi-select). */
+  listDepartments: labelListSchema.optional(),
+  listDoctors: labelListSchema.optional(),
   /** A mapped list's own status or conversion type, and its admission source. */
   listStatus: labelSchema.optional(),
   listSource: labelSchema.optional(),
@@ -115,6 +144,8 @@ export type ListFilters = {
   estimateGiven?: z.infer<typeof estimateGivenSchema> | undefined;
   leadAge?: z.infer<typeof leadAgeSchema> | undefined;
   listDepartment?: string | undefined;
+  listDepartments?: string[] | undefined;
+  listDoctors?: string[] | undefined;
   listStatus?: string | undefined;
   listSource?: string | undefined;
   leadSource?: string | undefined;
@@ -173,6 +204,9 @@ export const mailNarrowingFields = {
   procedure: procedureSchema.optional(),
   deptLabel: labelSchema.optional(),
   doctorLabel: labelSchema.optional(),
+  /** Many-valued deptLabel and doctorLabel: the row's table label is one of these. */
+  deptLabels: labelListSchema.optional(),
+  doctorLabels: labelListSchema.optional(),
   service: labelSchema.optional(),
   adviceFlag: adviceFlagSchema.optional(),
   ...listFilterFields,
@@ -187,6 +221,8 @@ export type Narrowing = ListFilters & {
   procedure?: string | undefined;
   deptLabel?: string | undefined;
   doctorLabel?: string | undefined;
+  deptLabels?: string[] | undefined;
+  doctorLabels?: string[] | undefined;
   slm?: string | undefined;
   service?: string | undefined;
   adviceFlag?: z.infer<typeof adviceFlagSchema> | undefined;
@@ -219,7 +255,9 @@ export const narrowingFits = (kind: string, n: Narrowing): boolean =>
   ((n.payorName === undefined &&
     n.admissionType === undefined &&
     n.estimateGiven === undefined &&
-    n.listDepartment === undefined) ||
+    n.listDepartment === undefined &&
+    n.listDepartments === undefined &&
+    n.listDoctors === undefined) ||
     LIST_FILTER_KINDS.includes(kind)) &&
   // The pipeline has its own age subsets, and an older-open lead is always 90 days or more.
   (n.leadAge === undefined ||
@@ -237,7 +275,10 @@ export const narrowingFits = (kind: string, n: Narrowing): boolean =>
   (n.service === undefined || kind === "advised") &&
   (n.adviceFlag === undefined || kind === "advised") &&
   // A patient list or doctor-level grid can honor a table label; the OPP grid has no such row.
-  ((n.deptLabel === undefined && n.doctorLabel === undefined) ||
+  ((n.deptLabel === undefined &&
+    n.doctorLabel === undefined &&
+    n.deptLabels === undefined &&
+    n.doctorLabels === undefined) ||
     kind !== "opportunity");
 export const narrowingOf = (n: Narrowing) => ({
   ...(n.challenge !== undefined ? { challenge: n.challenge } : {}),
@@ -245,6 +286,8 @@ export const narrowingOf = (n: Narrowing) => ({
   ...(n.procedure !== undefined ? { procedure: n.procedure } : {}),
   ...(n.deptLabel !== undefined ? { deptLabel: n.deptLabel } : {}),
   ...(n.doctorLabel !== undefined ? { doctorLabel: n.doctorLabel } : {}),
+  ...(n.deptLabels !== undefined ? { deptLabels: n.deptLabels } : {}),
+  ...(n.doctorLabels !== undefined ? { doctorLabels: n.doctorLabels } : {}),
   ...(n.slm !== undefined ? { slm: n.slm } : {}),
   ...(n.service !== undefined ? { service: n.service } : {}),
   ...(n.adviceFlag !== undefined ? { adviceFlag: n.adviceFlag } : {}),
@@ -255,6 +298,10 @@ export const narrowingOf = (n: Narrowing) => ({
   ...(n.listDepartment !== undefined
     ? { listDepartment: n.listDepartment }
     : {}),
+  ...(n.listDepartments !== undefined
+    ? { listDepartments: n.listDepartments }
+    : {}),
+  ...(n.listDoctors !== undefined ? { listDoctors: n.listDoctors } : {}),
   ...(n.listStatus !== undefined ? { listStatus: n.listStatus } : {}),
   ...(n.listSource !== undefined ? { listSource: n.listSource } : {}),
   ...(n.leadSource !== undefined ? { leadSource: n.leadSource } : {}),
@@ -282,6 +329,9 @@ export type DrillFilter = DataFilter &
     deptLabel?: z.infer<typeof labelSchema>;
     /** Page-table doctor label, as for deptLabel. */
     doctorLabel?: z.infer<typeof labelSchema>;
+    /** Several page-table labels: the row's label is one of them. */
+    deptLabels?: string[];
+    doctorLabels?: string[];
     /** The SLM table's name: trimmed assigned value, or "(unassigned)". */
     slm?: z.infer<typeof labelSchema>;
     /** Advised procedure (servicename), advised list only: a Top 5 row's patients. */

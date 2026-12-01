@@ -1038,9 +1038,13 @@
   };
   // A list's size for a card, from the list's own summary read: the card and its popup agree.
   // The whole summary (total, and a priced list's rupee amount) for a card.
-  async function listSummary(kind) {
+  // extra: a page's own narrowing (department and doctor labels), as its list opens with them.
+  async function listSummary(kind, extra = {}) {
     const q = filterQuery({ ...window.OCTA_RENDER.filters(), casemix: "All" });
     q.set("view", "summary");
+    Object.entries(extra).forEach(([key, value]) => {
+      if (value) q.set(key, value);
+    });
     const r = await requestOnceMore(
       api + "/list/" + encodeURIComponent(kind) + "?" + q,
     );
@@ -1162,6 +1166,12 @@
       "pageCohort",
       "fromDoctorPage",
       "emailAs",
+      // Several departments or doctors at once (JSON lists), and the Compliance patient list.
+      "deptLabels",
+      "doctorLabels",
+      "listDepartments",
+      "listDoctors",
+      "patientList",
     );
     // The chart's "Details" lists every challenge; only a real value narrows.
     if (filters.challenge === "breakdown") delete filters.challenge;
@@ -1473,6 +1483,9 @@
     },
   };
   const LIST_ADDED_KEYS = [
+    // Read only on the list route: several of the list's own departments or doctors.
+    "listDepartments",
+    "listDoctors",
     "capturedSource",
     "converted",
     "pageCohort",
@@ -1526,12 +1539,35 @@
       return;
     }
     const canAct = me.profile.exportAndEmail && me.profile.role !== "doctor";
+    // The Compliance patient list (review 2026-12-01): two lists behind one toggle, Department and
+    // Doctor filters only, no unit or payor, and email shaded until it has been tested.
+    const plist =
+      !!filters.patientList && ["capNotBilled", "billedNotCap"].includes(kind);
+    const top = plist ? element("div", null, d, { className: "pl-top" }) : null;
     // Select All means the whole filtered list, not the page that happens to be loaded.
     const ticked = new Set();
     const unticked = new Set();
     let allTicked = false;
     let summary = null;
-    const kpis = element("div", null, d, { className: "m-kpis" });
+    const kpis = element("div", null, top || d, { className: "m-kpis" });
+    if (plist) {
+      const toggle = element("div", null, top, {
+        className: "seg pl-toggle",
+        role: "group",
+      });
+      toggle.setAttribute("aria-label", "Which list");
+      [
+        ["capNotBilled", "Captured, not billed"],
+        ["billedNotCap", "Billed, not captured"],
+      ].forEach(([k, text]) => {
+        const b = element("button", text, toggle, {
+          type: "button",
+          className: k === kind ? "on" : "pl-off",
+        });
+        b.setAttribute("aria-pressed", String(k === kind));
+        if (k !== kind) b.onclick = () => drill(k, scope).catch(fail);
+      });
+    }
     // Every tile write goes through here, so a missing figure always reads calm (octa-na).
     const setTile = (el, t) => {
       el.textContent = t;
@@ -1545,10 +1581,30 @@
       element("div", label, k, { className: "l" });
       return value;
     };
-    const tiles = (LIST_TILES[kind] ?? [["Leads in view", (s) => s.total]]).map(
-      ([label, read, hot]) => ({ value: tile(label, hot), read }),
-    );
-    const chosen = canAct ? tile("Selected") : null;
+    const PLIST_TILES = {
+      capNotBilled: [
+        ["Captured, not billed", (s) => s.total, true],
+        [
+          "Revenue leakage",
+          (s) => {
+            const v =
+              typeof window.standardLeakage === "function"
+                ? window.standardLeakage(s)
+                : null;
+            return v == null
+              ? "Not available"
+              : "₹" + Math.round(v).toLocaleString("en-IN");
+          },
+          true,
+        ],
+      ],
+      billedNotCap: [["Billed, not captured", (s) => s.total, true]],
+    };
+    const tiles = (
+      (plist && PLIST_TILES[kind]) ||
+      LIST_TILES[kind] || [["Leads in view", (s) => s.total]]
+    ).map(([label, read, hot]) => ({ value: tile(label, hot), read }));
+    const chosen = canAct && !plist ? tile("Selected") : null;
     if (chosen) chosen.textContent = "0";
     const unpricedNote = element("div", "", d, { className: "m-sub" });
     const listStamp = element("div", "", d, {
@@ -1646,11 +1702,148 @@
       return select;
     };
     // Under All units the list can narrow to one, which is also what its Email needs.
-    if (!filterQuery(filters).has("unit") && me.units.length > 1)
+    if (!plist && !filterQuery(filters).has("unit") && me.units.length > 1)
       selectFilter("unit", "Unit", null, "unit", (value) => {
         filters.unit = value || baseUnit;
       });
-    (LIST_FILTERS[kind] ?? []).forEach((key) => {
+    // Several at once, with search from the first letter: the value is a JSON list.
+    const chips = plist
+      ? element("div", null, d, { className: "filter-chips pl-chips" })
+      : null;
+    const chipSyncs = [];
+    const syncChips = () => {
+      if (!chips) return;
+      chips.replaceChildren();
+      chipSyncs.forEach((f) => f());
+    };
+    const multiFilter = (key, label, facet) => {
+      const shell = element("div", null, bar, { className: "sf ms-sf" });
+      element("span", label, shell, { className: "ms-l" });
+      const btn = element("button", "All ▾", shell, {
+        type: "button",
+        className: "gf-sel",
+      });
+      btn.setAttribute("aria-expanded", "false");
+      const panel = element("div", null, shell, { className: "dept-panel" });
+      panel.style.display = "none";
+      let options = [];
+      const chosenList = () => {
+        try {
+          const v = JSON.parse(filters[key] || "[]");
+          return Array.isArray(v) ? v : [];
+        } catch {
+          return [];
+        }
+      };
+      const setList = (list) => {
+        if (list.length) filters[key] = JSON.stringify(list);
+        else delete filters[key];
+        sync();
+        refresh();
+      };
+      const sync = () => {
+        const c = chosenList();
+        btn.textContent =
+          (c.length > 1 ? c.length + " selected" : c[0] || "All") + " ▾";
+        syncChips();
+      };
+      chipSyncs.push(() =>
+        chosenList().forEach((v) => {
+          const chip = element("span", String(v), chips, {
+            className: "fchip",
+          });
+          element("button", "×", chip, {
+            type: "button",
+            className: "fchip-x",
+            onclick: () => setList(chosenList().filter((x) => x !== v)),
+          }).setAttribute("aria-label", "Remove " + v);
+        }),
+      );
+      const close = () => {
+        panel.style.display = "none";
+        btn.setAttribute("aria-expanded", "false");
+      };
+      btn.onclick = () => {
+        if (panel.style.display !== "none") return close();
+        panel.style.display = "";
+        btn.setAttribute("aria-expanded", "true");
+        panel.replaceChildren();
+        const ticked = new Set(chosenList());
+        const search = element("input", null, panel, {
+          type: "search",
+          className: "gf-sel ms-search",
+          placeholder: "Search",
+        });
+        search.setAttribute("aria-label", "Search " + label);
+        const row = element("div", null, panel, { className: "dp-row" });
+        const list = element("div", null, panel, { className: "dept-list" });
+        const boxes = options.map((name) => {
+          const l = element("label", null, list);
+          const box = element("input", null, l, {
+            type: "checkbox",
+            value: name,
+            checked: ticked.has(name),
+          });
+          l.append(" " + name);
+          return [l, box];
+        });
+        if (!boxes.length)
+          element("span", "Nothing to choose yet", list, { className: "note" });
+        search.oninput = () => {
+          const q = search.value.trim().toLowerCase();
+          boxes.forEach(([l]) => {
+            l.hidden = !!q && !l.textContent.toLowerCase().includes(q);
+          });
+        };
+        const tickAll = (on) =>
+          boxes.forEach(([l, box]) => {
+            if (!l.hidden) box.checked = on;
+          });
+        element("button", "Select all", row, {
+          type: "button",
+          className: "mx-action",
+          onclick: () => tickAll(true),
+        });
+        element("button", "Clear", row, {
+          type: "button",
+          className: "mx-action",
+          onclick: () => tickAll(false),
+        });
+        const foot = element("div", null, panel, { className: "dp-row" });
+        element("button", "Apply", foot, {
+          type: "button",
+          className: "btn",
+          onclick: () => {
+            const picked = boxes
+              .filter(([, box]) => box.checked)
+              .map(([, box]) => box.value);
+            close();
+            setList(picked.length === options.length ? [] : picked);
+          },
+        });
+        element("button", "Close", foot, {
+          type: "button",
+          className: "mx-action",
+          onclick: close,
+        });
+        search.focus?.();
+      };
+      controls.push(btn);
+      fills.push((opts) => {
+        const listed = opts?.[facet];
+        if (!Array.isArray(listed)) return;
+        options = [...new Set([...listed, ...chosenList()])]
+          .filter((v) => v != null && v !== "")
+          .map(String)
+          .sort((a, b) => a.localeCompare(b));
+      });
+      sync();
+    };
+    if (plist) {
+      multiFilter("listDepartments", "Department", "department");
+      multiFilter("listDoctors", "Doctor", "doctor");
+    }
+    (plist ? [] : (LIST_FILTERS[kind] ?? [])).forEach((key) => {
       const spec = FILTER[key];
       // A patient's doctor is bound by sign-in; a tile's preset shows in its chip.
       if (key === "doctor" && me.profile.role === "doctor") return;
@@ -1710,6 +1903,11 @@
     let emailUnitForm;
     const syncChosen = () => {
       if (chosen) chosen.textContent = String(selectionCount());
+      if (emailButton && plist) {
+        emailButton.textContent = "✉ Email · coming soon";
+        emailButton.disabled = true;
+        return;
+      }
       if (emailButton)
         emailButton.textContent =
           allTicked || ticked.size
@@ -1718,7 +1916,8 @@
     };
     const setActionsReady = (ready) => {
       [emailButton, downloadButton].forEach((button) => {
-        if (button) button.disabled = !ready;
+        if (button)
+          button.disabled = !ready || (plist && button === emailButton);
       });
     };
     const plainWhy = (e) => {
@@ -1761,6 +1960,9 @@
         type: "button",
         className: "btn-primary",
         hidden: !!filters.slm,
+        ...(plist
+          ? { title: "Email is switched on once it has been tested" }
+          : {}),
         onclick: () => {
           exportStatus.textContent = "";
           if (send?.needsTicks && !allTicked && !ticked.size) {
@@ -1887,6 +2089,10 @@
       for (const key of [
         "deptLabel",
         "doctorLabel",
+        "deptLabels",
+        "doctorLabels",
+        "listDepartments",
+        "listDoctors",
         "slm",
         "service",
         "adviceFlag",
@@ -1946,7 +2152,8 @@
         );
         if (mine !== generation) return;
         if (r?.leadSource)
-          listStamp.textContent = window.octaLeadStamp?.(r.leadSource) || "";
+          if (!plist)
+            listStamp.textContent = window.octaLeadStamp?.(r.leadSource) || "";
         if (r?.summary) {
           summary = r.summary;
           fills.forEach((fill) => fill(r.options));
@@ -2016,7 +2223,8 @@
           throw new Error(LIST_READ_FAILED);
         setActionsReady(true);
         if (r.leadSource)
-          listStamp.textContent = window.octaLeadStamp?.(r.leadSource) || "";
+          if (!plist)
+            listStamp.textContent = window.octaLeadStamp?.(r.leadSource) || "";
         if (r.status === "partial")
           exportStatus.textContent =
             "Some patient details are not available for this list.";
@@ -2743,6 +2951,10 @@
         "procedure",
         "deptLabel",
         "doctorLabel",
+        "deptLabels",
+        "doctorLabels",
+        "listDepartments",
+        "listDoctors",
         "slm",
         "service",
         "adviceFlag",

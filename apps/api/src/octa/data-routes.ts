@@ -25,6 +25,8 @@ import {
   ageSubsetSchema,
   challengeSchema,
   departmentSchema,
+  labelListJsonSchema,
+  labelListSchema,
   labelSchema,
   listRequest,
   narrowingFits,
@@ -89,24 +91,13 @@ const payloadQuery = common
   .strict()
   .refine((q) => (q.detail === "history") === (q.part !== undefined));
 // Page filters narrow the tiles only. Scope and masking stay as for the unfiltered section.
-// Several departments at once (a saved view): a JSON list of department labels.
-const departmentsSchema = z
-  .string()
-  .max(8000)
-  .transform((text, ctx) => {
-    try {
-      const list = z.array(labelSchema).min(1).max(100).parse(JSON.parse(text));
-      return [...new Set(list)];
-    } catch {
-      ctx.addIssue({ code: "custom", message: "invalid departments" });
-      return z.NEVER;
-    }
-  });
+// Several departments or doctors at once (a saved view, a multi-select): a JSON list of table labels.
 const sectionQuery = common
   .extend({
     department: labelSchema.optional(),
-    departments: departmentsSchema.optional(),
+    departments: labelListJsonSchema.optional(),
     doctor: labelSchema.optional(),
+    doctors: labelListJsonSchema.optional(),
     coordinator: labelSchema.optional(),
     slm: labelSchema.optional(),
     age: labelSchema.optional(),
@@ -125,6 +116,8 @@ const drillQuery = common
     department: departmentSchema.optional(),
     deptLabel: labelSchema.optional(),
     doctorLabel: labelSchema.optional(),
+    deptLabels: labelListJsonSchema.optional(),
+    doctorLabels: labelListJsonSchema.optional(),
     slm: labelSchema.optional(),
     service: labelSchema.optional(),
     adviceFlag: adviceFlagSchema.optional(),
@@ -553,6 +546,12 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           ...("doctorLabel" in q && q.doctorLabel !== undefined
             ? { doctorLabel: labelSchema.parse(q.doctorLabel) }
             : {}),
+          ...("deptLabels" in q && q.deptLabels !== undefined
+            ? { deptLabels: labelListSchema.parse(q.deptLabels) }
+            : {}),
+          ...("doctorLabels" in q && q.doctorLabels !== undefined
+            ? { doctorLabels: labelListSchema.parse(q.doctorLabels) }
+            : {}),
           ...("slm" in q && q.slm !== undefined
             ? { slm: labelSchema.parse(q.slm) }
             : {}),
@@ -571,10 +570,17 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           from,
           to,
           role: profile.role,
-          doctorScoped: !!doctor || filter.doctorLabel !== undefined,
+          doctorScoped:
+            !!doctor ||
+            filter.doctorLabel !== undefined ||
+            filter.doctorLabels !== undefined ||
+            listRequest.getStore()?.narrowing.listDoctors !== undefined,
           ...(slmScope ? { slmScoped: true } : {}),
           departmentScoped:
-            filter.department !== undefined || filter.deptLabel !== undefined,
+            filter.department !== undefined ||
+            filter.deptLabel !== undefined ||
+            filter.deptLabels !== undefined ||
+            listRequest.getStore()?.narrowing.listDepartments !== undefined,
           ...(filter.ageSubset ? { ageSubset: filter.ageSubset } : {}),
           ...(conversionOnlyCopc ? { copcConversionOnly: true } : {}),
           ...(mode === "drill"
@@ -635,6 +641,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                 "department",
                 "departments",
                 "doctor",
+                "doctors",
                 "coordinator",
                 "slm",
                 "age",

@@ -1636,3 +1636,45 @@ describe("A user's own saved Conversion department views", () => {
     ]);
   });
 });
+
+describe("A saved Compliance filter view keeps its doctors", () => {
+  const path = "/api/octa/my-views";
+  it("round-trips doctors with departments, and refuses a bad doctor list", async () => {
+    await seed("uh4", {
+      role: "unit-head",
+      displayName: "UH4",
+      unitKeys: ["hitech"],
+    } as never);
+    const filters = {
+      payor: "All",
+      departments: ["Cardiology", "Urology"],
+      doctors: ["Dr A", "Dr B"],
+    };
+    await request(app())
+      .put(path)
+      .set(as("uh4"))
+      .send({ page: "compliance", kind: "filters", name: "Two", filters })
+      .expect(204);
+    const kept = await request(app())
+      .get(`${path}?page=compliance&kind=filters`)
+      .set(as("uh4"))
+      .expect(200);
+    expect(kept.body.views).toEqual([{ name: "Two", filters }]);
+    for (const doctors of [
+      [""],
+      ["x".repeat(201)],
+      Array.from({ length: 101 }, (_, i) => `Dr ${i}`),
+      "Dr A",
+    ])
+      await request(app())
+        .put(path)
+        .set(as("uh4"))
+        .send({
+          page: "compliance",
+          kind: "filters",
+          name: "Bad",
+          filters: { ...filters, doctors },
+        })
+        .expect(400);
+  });
+});

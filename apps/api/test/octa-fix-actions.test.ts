@@ -1268,8 +1268,6 @@ describe("#11 Compliance filters recount the page", () => {
   it.each([
     [{ "cf-dept": "Neurology" }, 100, 30, "30"],
     [{ "cf-doctor": "Dr A" }, 150, 100, "66.7"],
-    [{ "cf-coord": "Ravi" }, 150, 40, "26.7"],
-    [{ "cf-coord": "Asha" }, 250, 90, "36"],
   ])("%j", async (filter, billed, captured, rate) => {
     const ui = await withTiles(compliancePayload, "compliance", filter, {
       billed,
@@ -1282,6 +1280,47 @@ describe("#11 Compliance filters recount the page", () => {
     expect(String(r.rate)).toBe(rate);
     ui.run("renderCompliance()");
     expect(html(ui, "view-compliance")).toContain(`>${billed}<`);
+  });
+  it("narrows to several doctors at once and asks the server for those doctors", async () => {
+    const asked: Record<string, string>[] = [];
+    const ui = bootWith(compliancePayload as never, {
+      sectionCards: async (_v: string, f: Record<string, string>) => {
+        asked.push(f);
+        return { billed: 250, captured: 130, rate: 52 };
+      },
+    });
+    ui.run("state.view='compliance';COMP_DOCS=['Dr A','Dr C']");
+    ui.run("complianceView()");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(asked[0]).toEqual({ doctors: JSON.stringify(["Dr A", "Dr C"]) });
+    const r = ui.run("complianceView()");
+    expect(r.depts.map((d: unknown[]) => d[0])).toEqual([
+      "Cardiology",
+      "Neurology",
+    ]);
+    expect(r.deptDoctors.Cardiology.map((d: unknown[]) => d[0])).toEqual([
+      "Dr A",
+    ]);
+  });
+  it("offers only the chosen departments' doctors, and drops a doctor outside them", () => {
+    const ui = bootWith(compliancePayload as never);
+    ui.run("state.view='compliance';COMP_DEPTS=['Neurology']");
+    expect(ui.run("compDoctorNames()")).toEqual(["Dr C"]);
+    ui.run(
+      "COMP_DEPTS=[];COMP_DOCS=['Dr A','Dr C'];setCompDepts(['Neurology'])",
+    );
+    expect(ui.run("COMP_DOCS")).toEqual(["Dr C"]);
+  });
+  it("shows each chosen value as a chip whose cross removes it", () => {
+    const ui = bootWith(compliancePayload as never);
+    ui.run("state.view='compliance';COMP_DEPTS=['Cardiology','Neurology']");
+    const chips = ui.run("filterChips()");
+    expect(chips).toEqual([
+      ["cf-depts", "Cardiology"],
+      ["cf-depts", "Neurology"],
+    ]);
+    ui.run("removeFilterChip('cf-depts','Cardiology')");
+    expect(ui.run("COMP_DEPTS")).toEqual(["Neurology"]);
   });
   it("has no filter means the server's own figures", () => {
     const ui = bootWith(compliancePayload as never);
@@ -1620,14 +1659,25 @@ describe("#11 SLM filters and #10 SLM rows", () => {
 });
 
 describe("#10 Compliance rows, Top 5 and funnel", () => {
-  it("opens missed prescriptions from a doctor row, keeping the name link to the doctor page", () => {
+  it("gives a doctor row no click (there is no doctor page), and sorts by contribution", () => {
     const ui = bootWith(compliancePayload as never);
     ui.run(
       "state.view='compliance';compExpanded={Cardiology:true};renderCompliance()",
     );
     const rows = String(ui.node("#tbl-comp-dept tbody").innerHTML);
-    expect(rows).toContain("openMissedPrescriptions('Dr A')");
-    expect(rows).toContain("openDoctor('Dr A')");
+    expect(rows).not.toContain("openMissedPrescriptions('Dr A')");
+    expect(rows).not.toContain("openDoctor('Dr A')");
+    // Cardiology carries more of the OPD, so it comes first; a total row closes the table.
+    expect(rows.indexOf("Cardiology")).toBeLessThan(rows.indexOf("Neurology"));
+    expect(rows).toContain('class="total-row"');
+    ui.run("compSortBy('dept','rate')");
+    const byRate = String(ui.node("#tbl-comp-dept tbody").innerHTML);
+    expect(byRate.indexOf("Cardiology")).toBeLessThan(
+      byRate.indexOf("Neurology"),
+    );
+    ui.run("compSortBy('dept','rate')");
+    const up = String(ui.node("#tbl-comp-dept tbody").innerHTML);
+    expect(up.indexOf("Neurology")).toBeLessThan(up.indexOf("Cardiology"));
     ui.run("openMissedPrescriptions('Dr A')");
     // The compliance gap itself: billed in HIS, no prescription captured (KPI sheet K07).
     expect(ui.calls[0]).toEqual([
@@ -1681,33 +1731,37 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
     expect(sentence("P.meta.lateSettled=true")).toContain("Trend history");
     expect(sentence("P.meta.late=[]")).toContain("Trend history");
   });
-  it("expands a coordinator row to its doctors, each doctor's billed counted once", () => {
+  it("shows each coordinator's captures and share of the volume, with a total", () => {
     const ui = bootWith(compliancePayload as never);
     ui.run("state.view='compliance';renderCompliance()");
     let rows = String(ui.node("#tbl-comp-coord tbody").innerHTML);
     expect(rows).toContain("toggleCoord('Asha')");
     expect(rows).not.toContain("Dr C");
-    expect(rows).toContain(">250<");
+    // Asha 90 and Ravi 40 of 130 captured; no doctor's billed or compliance any more.
+    expect(rows).toContain(">90<");
+    expect(rows).toContain("69.23%");
+    expect(rows).toContain("30.77%");
+    expect(rows).not.toContain(">250<");
+    expect(rows).toContain('class="total-row"');
+    expect(String(ui.node("view-compliance").innerHTML)).not.toContain(
+      "Reading this table",
+    );
     ui.run("toggleCoord('Asha')");
     rows = String(ui.node("#tbl-comp-coord tbody").innerHTML);
     expect(rows).toContain("Dr C");
   });
-  it("gives every row its own ✉ with the row's figures and recipient", () => {
+  it("carries no SLM or Doctor tags on its rows, and keeps the alert shaded", () => {
     const ui = bootWith(compliancePayload as never);
     ui.run(
       "state.view='compliance';compExpanded={Cardiology:true};renderCompliance()",
     );
     const rows = String(ui.node("#tbl-comp-dept tbody").innerHTML);
-    expect(rows).toContain("octaRowEmail('SLM for Cardiology'");
-    expect(rows).toContain("120 captured of 200 billed, 60.00% compliance");
-    expect(rows).toContain("octaRowEmail('Dr A'");
-  });
-  it("hides the row ✉ from an account without email", () => {
-    const ui = bootWith(compliancePayload as never);
-    (ui.context as Record<string, unknown>).OCTA_PROFILE = {
-      exportAndEmail: false,
-    };
-    expect(ui.run("rowEmailButton('x','y','z','l')")).toBe("");
+    expect(rows).not.toContain("octaRowEmail(");
+    const page = String(ui.node("view-compliance").innerHTML);
+    expect(page).toMatch(
+      /<button[^>]*disabled[^>]*>✉ Alert a department's SLM/,
+    );
+    expect(page).not.toContain("openComplianceAction('coord')");
   });
   it("makes every funnel stage open its list", () => {
     const ui = bootWith(conversionPayload);
@@ -2116,15 +2170,32 @@ describe("T10: Apply brings a saved report's columns back", () => {
   });
 });
 
-describe("the split bar under a Coordinator filter", () => {
-  it("does not open an unfiltered list, and says why", () => {
+describe("the split bar and the patient list under the page filters", () => {
+  it("opens its list narrowed by one or several departments", () => {
     const ui = bootWith(compliancePayload as never);
-    setFilter(ui, "compliance", { "cf-coord": "Ravi" });
-    ui.run("openSourceSplit({})");
-    expect(ui.calls.filter((c) => c[0] === "list")).toEqual([]);
-    expect(String(ui.node("split-note").textContent)).toContain("Coordinator");
     setFilter(ui, "compliance", { "cf-dept": "Neurology" });
     ui.run("openSourceSplit({})");
-    expect(ui.calls.filter((c) => c[0] === "list")).toHaveLength(1);
+    expect(ui.calls.filter((c) => c[0] === "list")[0][2]).toMatchObject({
+      deptLabel: "Neurology",
+    });
+    setFilter(ui, "compliance", {});
+    ui.run(
+      "COMP_DEPTS=['Cardiology','Neurology'];openCompPatientList('capNotBilled')",
+    );
+    const last = ui.calls.filter((c) => c[0] === "list").at(-1)!;
+    expect(last[1]).toBe("capNotBilled");
+    expect(last[2]).toMatchObject({
+      title: "Patient list",
+      patientList: true,
+      deptLabels: JSON.stringify(["Cardiology", "Neurology"]),
+    });
+  });
+  it("prices leakage at a standard consultation charge, counting unpriced visits too", () => {
+    const ui = bootWith(compliancePayload as never);
+    // 10 visits, 8 priced at ₹4,000 in all: ₹500 each, so ₹5,000 for all 10.
+    expect(
+      ui.run("standardLeakage({total:10,amount:4000,amountUnpriced:2})"),
+    ).toBe(5000);
+    expect(ui.run("standardLeakage({total:10,amount:null})")).toBeNull();
   });
 });
