@@ -20,20 +20,23 @@ const row = (
   advised: number,
   admitted: number,
   emr = 0,
+  // Billed rows with a capture on the recon key: compliance's numerator (owner, 2026-12-01).
+  matched = 0,
 ) => ({
   department,
   doctor,
   billed,
   captured,
+  matched,
   emr,
   advised,
   admitted,
   lost: 0,
 });
 const matrix = [
-  row("A", "Cardiology", 100, 50, 50, 10, 20),
-  row("B", "Cardiology", 100, 90, 0, 0, 5),
-  row("C", "Dental", 10, 10, 10, 10),
+  row("A", "Cardiology", 100, 50, 50, 10, 20, 45),
+  row("B", "Cardiology", 100, 90, 0, 0, 5, 85),
+  row("C", "Dental", 10, 10, 10, 10, 0, 10),
 ];
 const route = (sql: string): Record<string, unknown>[] => {
   if (sql.includes(" surgical,"))
@@ -108,7 +111,8 @@ describe("compliance EMR", () => {
   it("adds EMR as the fourth department column", async () => {
     const r = await load("compliance", filter);
     const c = (r.patch.db as { compliance: { depts: unknown[][] } }).compliance;
-    expect(c.depts[0]).toEqual(["Cardiology", 200, 140, 25]);
+    // [name, billed, captured, emr, matched]: matched 45 + 85.
+    expect(c.depts[0]).toEqual(["Cardiology", 200, 140, 25, 130]);
   });
 });
 
@@ -213,11 +217,12 @@ describe("Command Center focus and compliance diagnostics", () => {
       { bench: number; rows: Record<string, unknown>[] }
     >;
     expect(focus.compliance!.bench).toBe(95);
+    // Matched ÷ billed: 130 / 200 = 65%; 95% of 200 is 190, so 60 short (A 95 - 45 = 50 of them).
     expect(focus.compliance!.rows[0]).toMatchObject({
       dept: "Cardiology",
-      val: 70,
+      val: 65,
       base: 200,
-      gapN: 50,
+      gapN: 60,
     });
     expect(
       (focus.compliance!.rows[0]!.docs as { name: string }[])[0]!.name,
@@ -245,17 +250,21 @@ describe("Command Center focus and compliance diagnostics", () => {
     const r = await load("compliance", filter, { targets });
     const d = (r.patch.diag as { compliance: Record<string, unknown> })
       .compliance;
+    // Matched 130 + 10 = 140 of 210 billed: 66.7%, where captured ÷ billed read 150 / 210.
     expect(d).toMatchObject({
       benchmark: 95,
       billedTotal: 210,
       capturedTotal: 150,
+      matchedTotal: 140,
+      now: 66.7,
     });
     expect((d.capGaps as unknown[][])[0]).toEqual([
       "Cardiology",
       95.2,
-      70,
+      65,
       200,
       140,
+      130,
     ]);
   });
   it("hides billed-based focus from a user holding COPC for conversion only", async () => {

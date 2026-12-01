@@ -206,16 +206,29 @@ describe("overview section", () => {
     advised: n[2],
     admitted: n[3],
     his_adm: n[4],
+    // Billed rows with a capture on the recon key: Capture %'s numerator (owner, 2026-12-01).
+    matched: n[5],
   });
   const rows = [
-    row("hitech", "Neuro Surgery", "prev", [360, 371, 66, 56, 56]),
-    row("banjara", "Cardiology", "cur", [724, 694, 24, 16, 67]),
-    row("banjara", "Vascular & Endovascular Surgery", "cur", [9, 9, 9, 9, 9]),
+    row("hitech", "Neuro Surgery", "prev", [360, 371, 66, 56, 56, 340]),
+    row("banjara", "Cardiology", "cur", [724, 694, 24, 16, 67, 690]),
+    row(
+      "banjara",
+      "Vascular & Endovascular Surgery",
+      "cur",
+      [9, 9, 9, 9, 9, 9],
+    ),
   ];
   const own = [
-    { unit_key: "banjara", p: "cur", billed: 1526, captured: 1308 },
-    { unit_key: "copc", p: "cur", billed: 3110, captured: 2547 },
-    { unit_key: "copc", p: "m0", billed: 0, captured: 0 },
+    {
+      unit_key: "banjara",
+      p: "cur",
+      billed: 1526,
+      matched: 1250,
+      captured: 1308,
+    },
+    { unit_key: "copc", p: "cur", billed: 3110, matched: 2480, captured: 2547 },
+    { unit_key: "copc", p: "m0", billed: 0, matched: 0, captured: 0 },
   ];
 
   it("is a section page and returns the lines' rows by hospital", async () => {
@@ -237,7 +250,8 @@ describe("overview section", () => {
     // No admission row, or nothing to divide, is no figure, never 0%.
     for (const metric of ["opipEr", "opipNoEr", "advice", "conversion"])
       expect(at(metric, "banjara", "cur")).toBeNull();
-    expect(at("compliance", "copc", "cur")).toBeCloseTo(81.9, 1);
+    // Matched ÷ billed: 2480 / 3110 = 79.74%, where captured ÷ billed read 2547 / 3110 = 81.9%.
+    expect(at("compliance", "copc", "cur")).toBeCloseTo(79.74, 2);
     expect(at("compliance", "copc", "m0")).toBeNull();
     expect(o.specialties.units.map((u) => u.key)).toEqual([
       "hitech",
@@ -248,8 +262,20 @@ describe("overview section", () => {
         String(a).localeCompare(String(b)),
       ),
     ).toEqual([
-      ["banjara", "cardiology", "Cardiology", "cur", 724, 694, 24, 16, 67],
-      ["hitech", "neurosurgery", "Neuro Surgery", "prev", 360, 371, 66, 56, 56],
+      // matched last, after HIS admissions.
+      ["banjara", "cardiology", "Cardiology", "cur", 724, 694, 24, 16, 67, 690],
+      [
+        "hitech",
+        "neurosurgery",
+        "Neuro Surgery",
+        "prev",
+        360,
+        371,
+        66,
+        56,
+        56,
+        340,
+      ],
     ]);
   });
 
@@ -281,8 +307,10 @@ describe("overview section", () => {
       specialties: { rows: unknown[][] };
       rates: { compliance: Record<string, unknown> };
     };
-    for (const x of o.specialties.rows)
+    for (const x of o.specialties.rows) {
       expect(x.slice(4, 6)).toEqual([null, null]);
+      expect(x[9]).toBeNull();
+    }
     expect(Object.keys(o.rates.compliance)).toEqual(["banjara"]);
   });
 

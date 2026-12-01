@@ -38,6 +38,8 @@ export type MatrixRow = {
   doctor: string;
   billed: number | null;
   captured: number | null;
+  /** Billed rows with a capture on the recon key: Compliance's numerator (owner, 2026-12-01). */
+  matched: number | null;
   advised: number | null;
   admitted: number | null;
   lost: number | null;
@@ -137,11 +139,9 @@ export const KPI_DEF: Record<Kpi, KpiDef> = {
     label: "Compliance %",
     goodDir: "up",
     unit: metric("U4"),
-    matrix: (m, f) =>
-      f.payor === "All"
-        ? mRate("captured", "billed")(m)
-        : // Compliance by CTI / Non-CTI reads captures on their bill's payor; this table has no such column.
-          none("compliance_payor_basis"),
+    // Owner decision 2026-12-01: matched ÷ billed. Both are counted on the bill, so under CTI or
+    // Non-CTI they split on the bill's payor, as the unit's Compliance % does.
+    matrix: (m) => mRate("matched", "billed")(m),
   },
   advice: {
     label: "Admission advice %",
@@ -356,6 +356,7 @@ const familyOf = (head: string) =>
 const MATRIX_NUMBERS: (keyof MatrixSum)[] = [
   "billed",
   "captured",
+  "matched",
   "advised",
   "admitted",
   "lost",
@@ -364,6 +365,7 @@ const MATRIX_NUMBERS: (keyof MatrixSum)[] = [
 const zero = (): MatrixSum => ({
   billed: 0,
   captured: 0,
+  matched: 0,
   advised: 0,
   admitted: 0,
   lost: 0,

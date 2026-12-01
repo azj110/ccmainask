@@ -432,12 +432,16 @@ it("keeps COPC rolled into Banjara and requires COPC in the selection", async ()
   expect(copc.units[0].metrics.G1.status).toBe("rolled-up");
   expect(copc.units[0].metrics.U5.status).toBe("rolled-up");
   expect(copc.units[0].metrics.C3.value).toBe(3);
+  // Owner decision 2026-12-01: compliance is matched ÷ billed. COPC's one capture (UHID 12) has no
+  // bill, so it stays in captured, not billed, and raises nothing: 0 of COPC's 3 bills.
   expect(copc.units[0].metrics.U4).toMatchObject({
     status: "available",
-    numerator: copc.units[0].facts.captured,
+    numerator: 0,
     denominator: 3,
+    value: 0,
   });
   expect(copc.units[0].facts.captured).toBe(1);
+  expect(copc.units[0].facts.matched).toBe(0);
   expect(copc.units[0].facts.advised).toBeNull();
 });
 
@@ -586,7 +590,16 @@ it("keeps the Compliance page off the specialty filter, but on PBI's bi_Doc filt
   // bi_Doc is not (Blank) page filter drops it. "Not In Doc" has no care.doc row at all, so it is
   // counted on the unmapped row (owner decision, approved build).
   expect(facts.captured).toBe(12);
-  expect(metrics.C4).toMatchObject({ numerator: 12, denominator: 4 });
+  // Owner decision 2026-12-01: compliance is matched ÷ billed, never 12 / 4. Bills 1 and 2 (OP A)
+  // meet A's captures of UHID 1 and 2 on 10 March, bill 3 (OP D) meets D's UHID 3. Bill 4 has only
+  // D's capture of UHID 4 dated five days ago (another date), and the other doctors' captures of
+  // UHIDs 1-3 are on another doctor: no match. So 3 of 4, though 12 were captured.
+  expect(facts.matched).toBe(3);
+  expect(metrics.C4).toMatchObject({
+    numerator: 3,
+    denominator: 4,
+    value: 75,
+  });
   // Decision 2026-11-01 item 4 cites the unfiltered figure.
   expect(metrics.C8.value).toBe(5);
 });

@@ -108,7 +108,8 @@ describe("owner-approved minor UI items", () => {
     expect(appSource).toContain("shown when you tap the status chip");
     expect(appSource).not.toContain("shown on hover over the status chip");
     expect(runtimeSource).toMatch(
-      /figures\.captured \/ figures\.billed\) \* 100\)\.toLocaleString\(\s*"en-IN",\s*\{ minimumFractionDigits: 2, maximumFractionDigits: 2 \}/,
+      // Owner decision 2026-12-01: the Doctor page's compliance is matched ÷ billed.
+      /figures\.matched \/ figures\.billed\) \* 100\)\.toLocaleString\(\s*"en-IN",\s*\{ minimumFractionDigits: 2, maximumFractionDigits: 2 \}/,
     );
   });
 

@@ -607,9 +607,11 @@ describe("the owner's specialty example", () => {
       matrix: (_w, _f, head) =>
         head === "hitech"
           ? [
+              // Compliance is matched ÷ billed (owner decision 2026-12-01).
               row("Cardiology", "Dr A", {
                 billed: 100,
                 captured: 70,
+                matched: 66,
                 advised: 30,
                 admitted: 10,
               }),
@@ -625,6 +627,7 @@ describe("the owner's specialty example", () => {
                 row("Cardiology", "Dr D", {
                   billed: 100,
                   captured: 60,
+                  matched: 54,
                   advised: 30,
                   admitted: 5,
                 }),
@@ -639,9 +642,10 @@ describe("the owner's specialty example", () => {
     expect(v.scope.key).toBe(
       "combined:department:hitech:cardiology+banjara:cardiology",
     );
+    // Matched and billed add up across the two hospitals: (66 + 54) / (100 + 100) = 60%.
     expect(v.conditions[0]).toMatchObject({
       kpi: "compliance",
-      value: 65,
+      value: 60,
       compared: 80,
       passed: true,
     });

@@ -274,6 +274,9 @@ describe("the read path", () => {
             period_id: 0,
             billed: 200,
             conversion_billed: 200,
+            // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+            matched: 170,
+            conversion_matched: 170,
             headline_op_rows: 200,
             headline_billed: 200,
             op_unknown: 0,
@@ -318,9 +321,11 @@ describe("the read path", () => {
       ),
     ).toBe(false);
     const { U4, U5, U1 } = units[0]!.metrics;
+    // Compliance: matched over OPD billed (170 / 200), not the 180 captures.
     expect(U4).toMatchObject({
-      value: 90,
+      value: 85,
       status: "available",
+      numerator: 170,
       denominator: 200,
     });
     // K09 Advised % on the advised base: advised over OPD captured (30 / 180).

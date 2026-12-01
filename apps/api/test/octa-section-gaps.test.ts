@@ -25,6 +25,8 @@ const row = (over: Record<string, unknown>) => ({
   doctor: "Synthetic A",
   billed: 200,
   captured: 100,
+  // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+  matched: 90,
   emr: 10,
   advised: 20,
   admitted: 10,
@@ -36,7 +38,14 @@ const row = (over: Record<string, unknown>) => ({
 });
 const current: Rows = [
   row({}),
-  row({ doctor: "Synthetic B", billed: 50, his_adm: 0, admitted: 0 }),
+  // B has more captures (100) than bills (50): only 40 of the 50 bills have one.
+  row({
+    doctor: "Synthetic B",
+    billed: 50,
+    matched: 40,
+    his_adm: 0,
+    admitted: 0,
+  }),
   row({ department: "Dermatology", doctor: "Synthetic C", his_adm: null }),
 ];
 const prior: Rows = [row({ billed: 100, his_adm: 10 })];
@@ -107,13 +116,14 @@ describe("Conversion: HIS admissions on the rows and the filtered cards", () => 
     const r = await loader().load("conversion", filter);
     const cv = (r.patch.db as { conversion: Record<string, unknown[][]> })
       .conversion;
+    // Compliance % is matched ÷ billed: 90 / 200 = 45, beside 100 captured.
     expect(cv.cardiologyDoctors![0]).toEqual([
       "Synthetic A",
       200,
       16,
       8,
       100,
-      50,
+      45,
       20,
       20,
       10,
@@ -177,11 +187,13 @@ describe("Command Center: capture-gap opportunity inputs", () => {
     );
     const depts = (r.patch.db as { compliance: { depts: unknown[][] } })
       .compliance.depts;
+    // [name, billed, captured, emr, matched]: matched 90 + 40.
     expect(depts.find((d) => d[0] === "Cardiology")).toEqual([
       "Cardiology",
       250,
       200,
       20,
+      130,
     ]);
   });
   it("reads nothing for it where OPD volume is masked", async () => {
@@ -268,7 +280,10 @@ describe("How you compare: the viewer's units only (owner decision 2026-11-19)",
     base: "advised",
   };
   it("reads peers from the viewer's authorized units, never every unit", () => {
-    const viewer = groupMatrixSql({ ...base, peerUnitKeys: ["hitech", "nampally"] });
+    const viewer = groupMatrixSql({
+      ...base,
+      peerUnitKeys: ["hitech", "nampally"],
+    });
     const units = (v: unknown[]) => JSON.stringify(v);
     expect(units(viewer.values)).toContain("NAMPALLY");
     expect(units(viewer.values)).not.toMatch(/Bhubaneswar|Indore|Raipur/i);

@@ -128,9 +128,12 @@ describe("a doctor's compliance on /doctor", () => {
     facts,
     metrics: {},
   });
+  // matched: billed rows with a capture on the recon key, own (8) and with COPC's (11).
   const banjara = unit("banjara", "Banjara Hills", {
     billed: 10,
     conversionBilled: 15,
+    matched: 8,
+    conversionMatched: 11,
     captured: 12,
   });
   const copc = unit("copc", "COPC", {
@@ -158,13 +161,19 @@ describe("a doctor's compliance on /doctor", () => {
   };
   it("divides Banjara's captures by billed including COPC when the viewer holds COPC", async () => {
     const units = await read(["banjara", "copc"], [banjara, copc]);
-    expect(units[0].compliance).toEqual({ billed: 15, captured: 12 });
+    // Owner decision 2026-12-01: the page divides matched (11, with COPC's, as billed) by billed 15.
+    expect(units[0].compliance).toEqual({
+      billed: 15,
+      captured: 12,
+      matched: 11,
+    });
   });
   it("won't mix own billed with COPC's captures for a viewer without COPC, and says why", async () => {
     const units = await read(["banjara"], [banjara, copc]);
     expect(units).toHaveLength(1);
     expect(units[0].compliance.billed).toBeNull();
     expect(units[0].compliance.captured).toBeNull();
+    expect(units[0].compliance.matched).toBeNull();
     expect(units[0].compliance.reason).toContain("COPC");
     expect(JSON.stringify(units)).not.toContain('"billed":5');
   });
@@ -175,11 +184,17 @@ describe("a doctor's compliance on /doctor", () => {
         unit("hitech", "Hitech City", {
           billed: 0,
           conversionBilled: 0,
+          matched: 0,
+          conversionMatched: 0,
           captured: 0,
         }),
       ],
     );
-    expect(units[0].compliance).toEqual({ billed: 0, captured: 0 });
+    expect(units[0].compliance).toEqual({
+      billed: 0,
+      captured: 0,
+      matched: 0,
+    });
     const label = await read(["banjara", "copc"], [banjara, copc]);
     expect(label[0].doctorLabel).toBe("Dr X");
   });

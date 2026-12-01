@@ -46,8 +46,9 @@ const PAGE_NUMBERS: Record<string, string[]> = {
   compliance: [
     "db.compliance.billed",
     "db.compliance.captured",
+    "db.compliance.matched",
     "db.compliance.rate",
-    ...["billed", "captured", "rate"].map(
+    ...["billed", "captured", "matched", "rate"].map(
       (k) => `db.compliance.coordTotal.${k}`,
     ),
   ],
@@ -212,6 +213,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       for (const key of [
         "billed",
         "captured",
+        "matched",
         "pageBilled",
         "pageCaptured",
         "advisedN",
@@ -330,7 +332,7 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       ])
         available = copyNumber(original, card, key) || available;
       if (card.key === "compliance")
-        for (const key of ["emrNow", "emrPrevious"])
+        for (const key of ["emrNow", "emrPrevious", "previousCaptured"])
           available = copyNumber(original, card, key) || available;
       card.series = (source.kpiSeries[card.key] ?? []).map((n) =>
         typeof n === "number" && Number.isFinite(n) ? n : null,
@@ -438,6 +440,9 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       full.db.compliance.trend.capture,
     );
     shell.db.compliance.trend.billed = series(full.db.compliance.trend.billed);
+    shell.db.compliance.trend.matched = series(
+      full.db.compliance.trend.matched,
+    );
     shell.db.compliance.trend.captured = series(
       full.db.compliance.trend.captured,
     );

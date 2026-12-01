@@ -21,6 +21,8 @@ const matrix: Rows = [
     doctor: "Synthetic A",
     billed: "100",
     captured: "80",
+    // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+    matched: "70",
     emr: "20",
     advised: "10",
     admitted: "5",
@@ -31,6 +33,7 @@ const matrix: Rows = [
     doctor: "Synthetic B",
     billed: "50",
     captured: "50",
+    matched: "45",
     emr: "0",
     advised: "0",
     admitted: "0",
@@ -269,11 +272,12 @@ describe("compliance", () => {
     expect(r.status).toBe("available");
     const c = (r.patch.db as { compliance: Record<string, unknown> })
       .compliance;
-    expect(c.depts).toEqual([["Cardiology", 150, 130, 20]]);
+    // [name, billed, captured, emr, matched]: matched 70 + 45.
+    expect(c.depts).toEqual([["Cardiology", 150, 130, 20, 115]]);
     expect(c.deptDoctors).toEqual({
       Cardiology: [
-        ["Synthetic A", 100, 80, 20],
-        ["Synthetic B", 50, 50, 0],
+        ["Synthetic A", 100, 80, 20, 70],
+        ["Synthetic B", 50, 50, 0, 45],
       ],
     });
     expect(c.emrOctaSplit).toEqual({ octa: 110, emr: 20 });

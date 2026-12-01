@@ -90,6 +90,9 @@ beforeEach(() => {
     {
       billed: 10,
       conversion_billed: 10,
+      // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+      matched: 6,
+      conversion_matched: 6,
       headline_billed: 9,
       lead_captured: 7,
       captured: 8,
@@ -369,10 +372,12 @@ it.each(["command", "cluster", "group"])(
     user(["command-center"], "unit-head");
     const response = await get("payload?base=advised");
     expect(response.status).toBe(200);
-    expect(response.body.units["Hitech City"].matrix.compliance.adv).toBe(0.8);
+    // Compliance = matched ÷ billed = 6 / 10, not captured 8 / 10.
+    expect(response.body.units["Hitech City"].matrix.compliance.adv).toBe(0.6);
     expect(response.body.units["Hitech City"].ruleInput).toMatchObject({
       billed: 10,
       captured: 8,
+      matched: 6,
       // KPI sheet K01/K02: the conversion cards read the Compliance billed and captured.
       pageBilled: 10,
       pageCaptured: 8,

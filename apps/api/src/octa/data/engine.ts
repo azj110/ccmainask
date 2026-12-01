@@ -21,6 +21,9 @@ import {
   LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
   BILL_PAYOR,
+  CAPTURE_MATCHED,
+  captureKeysCte,
+  captureMatchJoin,
   CENSUS_PAYOR_JOIN,
   lostReasonGroup,
   lostLead,
@@ -562,19 +565,43 @@ function labelsSql(filter: DataFilter): Statement {
   };
 }
 
-function visitsSql(filter: DataFilter, periods: Period[]): Statement {
+function visitsSql(
+  filter: DataFilter,
+  periods: Period[],
+  /** false: a read that shows no compliance (services, headline) skips the capture keys. */
+  withMatched = true,
+): Statement {
   const ctx = new StatementContext(filter, periods);
-  const scope = ctx.scope(["op"]);
+  const scope = ctx.scope(["op", "loc"]);
   const windows = ctx.windows();
   const { lo, hi } = ctx.bounds();
   const doctor = ctx.doctorScope("o.doctorname");
+  // Compliance's numerator (owner decision 2026-12-01): the billed rows below with a capture on the
+  // recon key, so matched <= billed (cohort.ts captureKeysCte). Not read: NULL, never a zero.
+  const match = withMatched
+    ? {
+        cte: `
+ ${captureKeysCte("SELECT loc FROM scope", lo, hi)},`,
+        join: ` ${captureMatchJoin("s.doc_unit", "s.loc")}`,
+        flag: `,CASE WHEN ${CAPTURE_MATCHED} THEN 1 ELSE 0 END matched`,
+        counts:
+          "COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 AND matched=1 THEN registrationno END) matched,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 AND matched=1 THEN registrationno END) conversion_matched",
+      }
+    : {
+        cte: "",
+        join: "",
+        flag: "",
+        counts:
+          "CAST(NULL AS BIGINT) matched,CAST(NULL AS BIGINT) conversion_matched",
+      };
+  const matchedColumns = ["matched", "conversion_matched"];
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}
  ${HEADLINE_SPECIALTY},
- ${MAPPED_DOCTORS},
- v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN ${countedDoctor("mv")} THEN 1 ELSE 0 END doc_mapped,CASE WHEN ${doctor.where} AND ${ctx.payor("o.comptype")} THEN 1 ELSE 0 END in_cohort FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${mappedVisitJoin("s.doc_unit", "o.doctorname")} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
- a AS (SELECT unit_key,period_id,COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 THEN registrationno END) billed,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 THEN registrationno END) conversion_billed,SUM(in_cohort) headline_op_rows,COUNT(CASE WHEN in_cohort=1 AND eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN in_cohort=1 AND registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown,SUM(own) op_feed_rows FROM v GROUP BY unit_key,period_id)
- ${ctx.filled(["billed", "conversion_billed", "headline_op_rows", "headline_billed", "op_unknown", "op_feed_rows"])}`,
+ ${MAPPED_DOCTORS},${match.cte}
+ v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN ${countedDoctor("mv")} THEN 1 ELSE 0 END doc_mapped,CASE WHEN ${doctor.where} AND ${ctx.payor("o.comptype")} THEN 1 ELSE 0 END in_cohort${match.flag} FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${mappedVisitJoin("s.doc_unit", "o.doctorname")}${match.join} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
+ a AS (SELECT unit_key,period_id,COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 THEN registrationno END) billed,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 THEN registrationno END) conversion_billed,${match.counts},SUM(in_cohort) headline_op_rows,COUNT(CASE WHEN in_cohort=1 AND eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN in_cohort=1 AND registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown,SUM(own) op_feed_rows FROM v GROUP BY unit_key,period_id)
+ ${ctx.filled(["billed", "conversion_billed", ...(withMatched ? matchedColumns : []), "headline_op_rows", "headline_billed", "op_unknown", "op_feed_rows"], withMatched ? [] : matchedColumns)}`,
     values: ctx.values,
   };
 }
@@ -1254,6 +1281,8 @@ export function createMetricsLoader(source: AggregateSource) {
         [
           "billed",
           "conversionBilled",
+          "matched",
+          "conversionMatched",
           "captured",
           "complianceEmr",
           "leadCaptured",
@@ -1326,6 +1355,9 @@ export function createMetricsLoader(source: AggregateSource) {
       const fields: Record<string, string> = {
         billed: "billed",
         conversionBilled: "conversion_billed",
+        // Compliance's numerator: billed rows with a capture on the recon key (owner, 2026-12-01).
+        matched: "matched",
+        conversionMatched: "conversion_matched",
         captured: "captured",
         // Captures from the EMR among them, on the same payor basis.
         complianceEmr: "emr_captured",
@@ -1398,11 +1430,24 @@ export function createMetricsLoader(source: AggregateSource) {
           ? null
           : billingWhy;
       if (opFeedAbsent)
-        for (const k of ["billed", "conversionBilled", "headlineBilled"])
+        for (const k of [
+          "billed",
+          "conversionBilled",
+          "matched",
+          "conversionMatched",
+          "headlineBilled",
+        ])
           facts[k] = null;
       if (admissionFeedAbsent) facts.hisAdm = null;
+      // No captures loaded is not "no bill was captured".
       if (leadFeedAbsent)
-        for (const k of ["captured", "complianceEmr", "revenueL"])
+        for (const k of [
+          "captured",
+          "complianceEmr",
+          "matched",
+          "conversionMatched",
+          "revenueL",
+        ])
           facts[k] = null;
       if (revenueWhy) facts.revenueL = null;
       // Revenue lands after discharge billing: converted leads with none of it yet have no
@@ -1459,6 +1504,13 @@ export function createMetricsLoader(source: AggregateSource) {
         !opFeedAbsent
       )
         facts.conversionBilled = facts.billed;
+      if (
+        facts.conversionMatched === null &&
+        unit.key !== "banjara" &&
+        !opFeedAbsent &&
+        !leadFeedAbsent
+      )
+        facts.conversionMatched = facts.matched;
       // PBI's SUM(arpd1) adds nothing for a blank price. Keep that total; the unpriced count travels with
       // it in C6/U7/D4 and the partial reason. Null only if the count itself is unknown, or nothing is priced.
       if (facts.unpriced === null) facts.pipelineValueL = null;
@@ -1471,7 +1523,9 @@ export function createMetricsLoader(source: AggregateSource) {
       // Owner decision (approved build): Banjara compliance rolls COPC in, so the OPD Billed card, the
       // compliance % and the table read one basis. conversionBilled is billed everywhere else.
       set(["C3", "U3", "D1"], fact("conversionBilled"));
-      set(["C4", "U4"], rate(facts.captured, facts.conversionBilled));
+      // Owner decision 2026-12-01 (Ritesh Mittal): compliance is matched ÷ OPD billed, the billed rows
+      // with a capture on the recon key, so it never exceeds 100%. Matched rolls COPC in as billed does.
+      set(["C4", "U4"], rate(facts.conversionMatched, facts.conversionBilled));
       // KPI sheet K09: Advised % = advised / OPD captured (K02); on the OP base, of OPD billed.
       set(
         ["C5", "U5"],
@@ -1903,6 +1957,8 @@ export function createMetricsLoader(source: AggregateSource) {
         for (const k of [
           "billed",
           "conversionBilled",
+          "matched",
+          "conversionMatched",
           "captured",
           "complianceEmr",
           "revenueL",
@@ -1938,6 +1994,8 @@ export function createMetricsLoader(source: AggregateSource) {
         );
         facts.billed = null;
         facts.conversionBilled = null;
+        facts.matched = null;
+        facts.conversionMatched = null;
         facts.hisAdm = null;
         if (filter.base === "op") {
           set(
@@ -1978,11 +2036,20 @@ export function createMetricsLoader(source: AggregateSource) {
         for (const k of Object.keys(facts).filter(
           (k) =>
             k !== "billed" &&
+            k !== "matched" &&
             // Banjara without COPC: its billed card keeps its own visits (conversionBilled = billed).
-            !(!ownOpd && k === "conversionBilled") &&
+            !(
+              !ownOpd &&
+              (k === "conversionBilled" || k === "conversionMatched")
+            ) &&
             !(
               ownOpd &&
-              ["captured", "complianceEmr", "conversionBilled"].includes(k)
+              [
+                "captured",
+                "complianceEmr",
+                "conversionBilled",
+                "conversionMatched",
+              ].includes(k)
             ),
         ))
           facts[k] = null;
@@ -2139,6 +2206,11 @@ export function createMetricsLoader(source: AggregateSource) {
       "visits",
       visitsSql(filter, periods),
     ];
+    // The service and headline parts show no compliance, so their visits skip the capture keys.
+    const visitsOnly: [QueryKind, Statement] = [
+      "visits",
+      visitsSql(filter, periods, false),
+    ];
     const serviceRead: [QueryKind, Statement | null] = ["service", service];
     // OPP, LINAC and USG: read with the services, after them, so a slow read costs only these three.
     const flagsRead: [QueryKind, Statement | null] = [
@@ -2150,7 +2222,7 @@ export function createMetricsLoader(source: AggregateSource) {
         ? [
             ["coverage", coverageSql(filter, true)],
             // Only the OP base divides by visits.
-            ...(op ? [visits] : []),
+            ...(op ? [visitsOnly] : []),
             serviceRead,
             flagsRead,
           ]
@@ -2161,7 +2233,7 @@ export function createMetricsLoader(source: AggregateSource) {
             : part === "headline"
               ? [
                   labels,
-                  visits,
+                  visitsOnly,
                   ["capture", captureSql(filter, periods)],
                   ["headline", headlineSql(filter, periods)],
                 ]

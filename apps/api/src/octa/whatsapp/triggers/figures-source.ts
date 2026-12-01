@@ -87,6 +87,7 @@ export const realFigureSource: FigureSource = {
       doctor: String(r.doctor ?? "(unmapped)"),
       billed: n(r.billed),
       captured: n(r.captured),
+      matched: n(r.matched),
       advised: n(r.advised),
       admitted: n(r.admitted),
       lost: n(r.lost),

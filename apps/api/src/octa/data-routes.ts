@@ -192,7 +192,16 @@ function hideCombinedOpdVolume(
     own.some((u) => typeof u.facts.billed !== "number")
       ? null
       : own.reduce((n, u) => n + (u.facts.billed as number), 0);
+  // Matched on the same own basis as that billed, so it never reads above it.
+  payload.db.compliance.matched =
+    payload.db.compliance.billed === null ||
+    own.some((u) => typeof u.facts.matched !== "number")
+      ? null
+      : own.reduce((n, u) => n + (u.facts.matched as number), 0);
   payload.db.compliance.trend.billed = payload.db.compliance.trend.billed.map(
+    () => null,
+  );
+  payload.db.compliance.trend.matched = payload.db.compliance.trend.matched.map(
     () => null,
   );
   payload.db.conversion.cards.billed = null;
@@ -200,6 +209,7 @@ function hideCombinedOpdVolume(
     () => null,
   );
   payload.db.compliance.coordTotal.billed = null;
+  payload.db.compliance.coordTotal.matched = null;
   for (const scorecard of [
     payload,
     ...Object.values(payload.units),
@@ -211,7 +221,11 @@ function hideCombinedOpdVolume(
       card.previousNumerator = null;
       card.previousDenominator = null;
       if ("emrNow" in card)
-        Object.assign(card, { emrNow: null, emrPrevious: null });
+        Object.assign(card, {
+          emrNow: null,
+          emrPrevious: null,
+          previousCaptured: null,
+        });
     }
     const counts = (scorecard as { kpiCounts?: KpiCounts }).kpiCounts ?? {};
     for (const c of Object.values(counts)) {
@@ -223,6 +237,7 @@ function hideCombinedOpdVolume(
   for (const unit of Object.values(payload.units))
     if (unit.ruleInput) {
       unit.ruleInput.billed = null;
+      unit.ruleInput.matched = null;
       unit.ruleInput.pageBilled = null;
     }
 }
@@ -281,12 +296,19 @@ function doctorCompliance(u: MetricsUnit, conversionOnlyCopc: boolean) {
     return {
       billed: null,
       captured: null,
+      matched: null,
       reason:
         "Not available because this unit's captures include COPC, which isn't among your units.",
     };
+  // Owner decision 2026-12-01: compliance is matched ÷ billed, his billed visits with a capture on
+  // the recon key, on the same basis as the billed beside it.
+  const rolled = typeof u.facts.conversionBilled === "number";
   return {
-    billed: u.facts.conversionBilled ?? u.facts.billed ?? null,
+    billed: rolled ? u.facts.conversionBilled! : (u.facts.billed ?? null),
     captured: u.facts.captured ?? null,
+    matched: rolled
+      ? (u.facts.conversionMatched ?? null)
+      : (u.facts.matched ?? null),
   };
 }
 

@@ -16,6 +16,9 @@ import {
   CONVERSION_SERVICES,
   emrCapture,
   HIS_DOCTOR,
+  CAPTURE_MATCHED,
+  captureKeysCte,
+  captureMatchJoin,
   LEAD_LIFE_DAYS,
   LEAD_DOC_SELECT,
   leadChallenge,
@@ -275,6 +278,14 @@ const LEAD_JOIN = `LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(l.doc_unit)) AN
 const VISIT_JOIN = `LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(s.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' ')) ${mappedVisitJoin("LOWER(TRIM(s.doc_unit))", "o.doctorname")}`;
 const MAPPED_LEAD = countedDoctor("ml");
 const MAPPED_VISIT = countedDoctor("mv");
+/**
+ * Compliance's numerator (owner decision 2026-12-01): a billed visit row (o, under scope s) that has
+ * an OCTA capture on the recon key, so a table's matched never exceeds its billed. MATCH_KEYS is the
+ * cap_keys CTE over the scope's locations from f to t; MATCH_JOIN joins a visit to it.
+ */
+const MATCH_KEYS = (f: string, t: string) =>
+  captureKeysCte("SELECT LOWER(loc) FROM scope", `${f}::date`, `${t}::date`);
+const MATCH_JOIN = captureMatchJoin("LOWER(TRIM(s.doc_unit))", "LOWER(s.loc)");
 
 /**
  * The department and doctor table: OPD billed (HIS visits), the window's leads, and (owner request
@@ -299,7 +310,8 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
   return {
     values,
     sql: `${ctes},
- b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ ${MATCH_KEYS(f, t)},
+ b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) matched FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
  c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN ${emrCapture("l.")} AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 THEN l.admission_rev::float END)/1e5 revenue_l,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 AND l.admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
  hospital AS (${hospitals}),
  a AS (${
@@ -307,10 +319,10 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
      ? `SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${f}::date AND ${t}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' GROUP BY 1,2`
      : "SELECT NULL::varchar department,NULL::varchar doctor,0 his_adm WHERE 1=0"
  }),
- u AS (SELECT department,doctor,billed,0 captured,0 emr,0 advised,0 admitted,0 lost,NULL::float revenue_l,0 revenue_known,0 his_adm FROM b
-  UNION ALL SELECT department,doctor,0,captured,emr,advised,admitted,lost,revenue_l,revenue_known,0 FROM c
-  UNION ALL SELECT department,doctor,0,0,0,0,0,0,NULL::float,0,his_adm FROM a)
- SELECT department,doctor,SUM(billed) billed,SUM(captured) captured,SUM(emr) emr,SUM(advised) advised,SUM(admitted) admitted,SUM(lost) lost,SUM(revenue_l) revenue_l,SUM(revenue_known) revenue_known,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2 ORDER BY 1,2`,
+ u AS (SELECT department,doctor,billed,matched,0 captured,0 emr,0 advised,0 admitted,0 lost,NULL::float revenue_l,0 revenue_known,0 his_adm FROM b
+  UNION ALL SELECT department,doctor,0,0,captured,emr,advised,admitted,lost,revenue_l,revenue_known,0 FROM c
+  UNION ALL SELECT department,doctor,0,0,0,0,0,0,0,NULL::float,0,his_adm FROM a)
+ SELECT department,doctor,SUM(billed) billed,SUM(matched) matched,SUM(captured) captured,SUM(emr) emr,SUM(advised) advised,SUM(admitted) admitted,SUM(lost) lost,SUM(revenue_l) revenue_l,SUM(revenue_known) revenue_known,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2 ORDER BY 1,2`,
   };
 }
 
@@ -980,17 +992,18 @@ export function overviewSql(
     sql: `${ctes},
  win AS (${win}),
  hospital AS (${hospitals}),
- b AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2,3),
+ ${MATCH_KEYS(lo, hi)},
+ b AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) matched FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2,3),
  c AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on} GROUP BY 1,2,3),
  a AS (${
    admissions
      ? `SELECT h.fam,${DEPARTMENT} department,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on} GROUP BY 1,2,3`
      : "SELECT NULL::varchar fam,NULL::varchar department,NULL::varchar p,0 his_adm WHERE 1=0"
  }),
- u AS (SELECT fam,department,p,billed,0 captured,0 advised,0 admitted,0 his_adm FROM b
-  UNION ALL SELECT fam,department,p,0,captured,advised,admitted,0 FROM c
-  UNION ALL SELECT fam,department,p,0,0,0,0,his_adm FROM a)
- SELECT fam,department,p,SUM(billed) billed,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ u AS (SELECT fam,department,p,billed,matched,0 captured,0 advised,0 admitted,0 his_adm FROM b
+  UNION ALL SELECT fam,department,p,0,0,captured,advised,admitted,0 FROM c
+  UNION ALL SELECT fam,department,p,0,0,0,0,0,his_adm FROM a)
+ SELECT fam,department,p,SUM(billed) billed,SUM(matched) matched,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 /**
@@ -1029,9 +1042,10 @@ export function ownCaptureSql(
     sql: `${ctes},
  own AS (${own}),
  win AS (${win}),
- b AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN own n ON n.op=s.op JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ ${MATCH_KEYS(lo, hi)},
+ b AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) matched FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN own n ON n.op=s.op JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
  c AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured FROM leads l JOIN own n ON n.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2)
- SELECT b.unit_key,b.p,b.billed,COALESCE(c.captured,0) captured FROM b LEFT JOIN c ON c.unit_key=b.unit_key AND c.p=b.p ORDER BY 1,2`,
+ SELECT b.unit_key,b.p,b.billed,b.matched,COALESCE(c.captured,0) captured FROM b LEFT JOIN c ON c.unit_key=b.unit_key AND c.p=b.p ORDER BY 1,2`,
   };
 }
 /**
@@ -1264,29 +1278,38 @@ function focusTab(rows: Row[], tab: FocusTab, target: number) {
       : [],
   };
 }
-/** Compliance only: the other panels need SLM call coverage, which has no validated source. */
+/**
+ * Compliance only: the other panels need SLM call coverage, which has no validated source.
+ * Owner decision 2026-12-01: compliance is matched ÷ billed (billed rows with a capture on the recon
+ * key), so a department's cap % never exceeds 100. capGaps rows: [department, share of billed,
+ * cap %, billed, captured, matched]; captured stays for the captured column.
+ */
 function complianceDiag(current: Row[], prior: Row[], target: number) {
   const billedTotal = sum(current, "billed");
   const capturedTotal = sum(current, "captured");
+  const matchedTotal = sum(current, "matched");
   return {
     metric: "Capture compliance",
     unit: "%",
-    now: one(pct(capturedTotal, billedTotal)),
-    prev: one(pct(sum(prior, "captured"), sum(prior, "billed"))),
+    now: one(pct(matchedTotal, billedTotal)),
+    prev: one(pct(sum(prior, "matched"), sum(prior, "billed"))),
     benchmark: one(target * 100),
     target: one(target * 100),
     billedTotal,
     capturedTotal,
+    matchedTotal,
     capGaps: [...by(current, "department")]
       .map(([name, rows]) => {
         const billed = sum(rows, "billed") ?? 0;
         const captured = sum(rows, "captured") ?? 0;
+        const matched = sum(rows, "matched") ?? 0;
         return [
           name,
           one(pct(billed, billedTotal)),
-          one(pct(captured, billed)),
+          one(pct(matched, billed)),
           billed,
           captured,
+          matched,
         ] as const;
       })
       .filter((row) => row[3] > 0)
@@ -1385,6 +1408,8 @@ export function momGrid({
     const key = doctorKey(r);
     const billed = maskOpdVolume ? null : num(r, "billed");
     const captured = num(r, "captured");
+    // Compliance % (owner decision 2026-12-01): billed rows with a capture ÷ billed, never above 100%.
+    const matched = num(r, "matched");
     const advised = num(r, "advised");
     const admitted = num(r, "admitted");
     const hisAdm = num(r, "his_adm");
@@ -1405,7 +1430,7 @@ export function momGrid({
       `${advised ?? 0}-${admitted ?? 0}`,
       billed,
       captured,
-      caseMix ? null : ratio(captured, billed),
+      caseMix ? null : ratio(matched, billed),
       advised,
       ratio(advised, captured),
       admitted,
@@ -1597,12 +1622,14 @@ export function createSectionLoader(source: AggregateSource) {
       // Half of the comparison is no comparison: the specialty table needs both windows.
       if (!gap && !failed.has("specialties")) {
         // Under the COPC mask no OPD volume shows, as on the level pages: billed and captured.
+        // matched, last: the billed rows with a capture, Capture %'s numerator (owner, 2026-12-01).
         const cells = (r: Row) => [
           maskOpdVolume ? null : (num(r, "billed") ?? 0),
           maskOpdVolume ? null : (num(r, "captured") ?? 0),
           num(r, "advised") ?? 0,
           num(r, "admitted") ?? 0,
           num(r, "his_adm"),
+          maskOpdVolume ? null : (num(r, "matched") ?? 0),
         ];
         patch.specialties = {
           windows,
@@ -1650,7 +1677,8 @@ export function createSectionLoader(source: AggregateSource) {
             "compliance",
             key,
             text(r, "p"),
-            pct(num(r, "captured"), num(r, "billed")),
+            // Owner decision 2026-12-01: billed rows with a capture ÷ billed.
+            pct(num(r, "matched"), num(r, "billed")),
           );
       }
       if (Object.keys(rates).length) patch.rates = rates;
@@ -1699,7 +1727,8 @@ export function createSectionLoader(source: AggregateSource) {
           "OPD volume is not shown for this selection";
       else if (!rows) unavailable.insightCompliance = FAILED;
       else {
-        const list = count(rows, "billed", "captured");
+        // Owner decision 2026-12-01: billed rows with a capture ÷ billed, never above 100%.
+        const list = count(rows, "billed", "matched");
         insights.compliance = {
           now: rate(list),
           target: goal.compliance.value * 100,
@@ -1766,7 +1795,8 @@ export function createSectionLoader(source: AggregateSource) {
           {
             metric: "Compliance",
             baseKey: "billed",
-            outKey: "captured",
+            // Owner decision 2026-12-01: billed rows with a capture, so no department reads over 100%.
+            outKey: "matched",
             base: "OPD Billed",
             short: "prescriptions",
           },
@@ -1826,11 +1856,13 @@ export function createSectionLoader(source: AggregateSource) {
         if (econ && current) {
           deptEcon = deptEconomics(econ);
           compliance = {
+            // [name, billed, captured, emr, matched]: compliance is matched ÷ billed.
             depts: [...by(current, "department")].map(([name, rows]) => [
               name,
               sum(rows, "billed"),
               sum(rows, "captured"),
               sum(rows, "emr"),
+              sum(rows, "matched"),
             ]),
             deptDoctors: Object.fromEntries(
               [...by(current, "department")].map(([name, rows]) => [
@@ -1840,6 +1872,7 @@ export function createSectionLoader(source: AggregateSource) {
                   num(r, "billed"),
                   num(r, "captured"),
                   num(r, "emr"),
+                  num(r, "matched"),
                 ]),
               ]),
             ),
@@ -1873,11 +1906,14 @@ export function createSectionLoader(source: AggregateSource) {
       const compliance: Record<string, unknown> = {};
       if (matrix) {
         const departments = [...by(matrix, "department")];
+        // [name, billed, captured, emr, matched]. Owner decision 2026-12-01: compliance is matched ÷
+        // billed, the billed rows with a capture on the recon key, so it never exceeds 100%.
         compliance.depts = departments.map(([name, rows]) => [
           name,
           sum(rows, "billed"),
           sum(rows, "captured"),
           sum(rows, "emr"),
+          sum(rows, "matched"),
         ]);
         compliance.deptDoctors = Object.fromEntries(
           departments.map(([name, rows]) => [
@@ -1887,6 +1923,7 @@ export function createSectionLoader(source: AggregateSource) {
               num(r, "billed"),
               num(r, "captured"),
               num(r, "emr"),
+              num(r, "matched"),
             ]),
           ]),
         );
@@ -1979,11 +2016,15 @@ export function createSectionLoader(source: AggregateSource) {
         const captured = byCoordinator
           ? total(byCoordinator, "captured")
           : total(rows, "captured");
+        // Owner decision 2026-12-01: rate = matched ÷ billed. A capture carries no bill's coordinator,
+        // so under a coordinator it is the billed rows of the doctors they captured for that match.
+        const matched = total(rows, "matched");
         const emr = byCoordinator ? null : total(rows, "emr");
         cards = {
           billed,
           captured,
-          rate: round1(pct(captured, billed)),
+          matched,
+          rate: round1(pct(matched, billed)),
           emr,
           octa: emr === null || captured === null ? null : captured - emr,
         };
@@ -2043,6 +2084,8 @@ export function createSectionLoader(source: AggregateSource) {
         const billed =
           lostOpBase || maskOpdVolume ? null : total(rows, "billed");
         const captured = total(rows, "captured");
+        // Compliance (owner decision 2026-12-01): billed rows with a capture ÷ billed.
+        const matched = billed === null ? null : total(rows, "matched");
         const advised = total(rows, "advised");
         const admitted = total(rows, "admitted");
         const lost = total(rows, "lost");
@@ -2051,7 +2094,8 @@ export function createSectionLoader(source: AggregateSource) {
         cards = {
           billed,
           captured,
-          capPct: round1(pct(captured, billed)),
+          matched,
+          capPct: round1(pct(matched, billed)),
           advised,
           advPct: round1(pct(advised, captured)),
           admitted,
@@ -2108,7 +2152,8 @@ export function createSectionLoader(source: AggregateSource) {
               num(r, "his_adm"),
               pct(num(r, "his_adm"), billed),
               num(r, "captured"),
-              pct(num(r, "captured"), billed),
+              // Compliance % (owner decision 2026-12-01): billed rows with a capture ÷ billed.
+              pct(num(r, "matched"), billed),
               num(r, "advised"),
               pct(num(r, "advised"), num(r, "captured")),
               num(r, "admitted"),
@@ -2140,6 +2185,7 @@ export function createSectionLoader(source: AggregateSource) {
               const billed =
                 lostOpBase || maskOpdVolume ? null : sum(rows, "billed");
               const captured = sum(rows, "captured");
+              const matched = sum(rows, "matched");
               const advised = sum(rows, "advised");
               const admitted = sum(rows, "admitted");
               const lost = sum(rows, "lost");
@@ -2153,7 +2199,8 @@ export function createSectionLoader(source: AggregateSource) {
                 pct(hisAdm, billed),
                 revenueOf(rows, admitted),
                 captured,
-                pct(captured, billed),
+                // Compliance % (owner decision 2026-12-01): billed rows with a capture ÷ billed.
+                pct(matched, billed),
                 advised,
                 pct(advised, captured),
                 admitted,

@@ -2721,21 +2721,21 @@
             ).catch(fail),
         });
         const paintCompliance = (figures) => {
-          complianceCard.figure.textContent = figures?.billed
+          // Billed visits with a matching capture ÷ billed (review 2026-12-01): never over 100%.
+          const ok = figures?.billed && Number.isFinite(figures?.matched);
+          complianceCard.figure.textContent = ok
             ? // 2 dp, as every percentage in the app (octaPctText).
-              ((figures.captured / figures.billed) * 100).toLocaleString(
+              ((figures.matched / figures.billed) * 100).toLocaleString(
                 "en-IN",
                 { minimumFractionDigits: 2, maximumFractionDigits: 2 },
               ) + "%"
             : NA;
-          complianceCard.figure.className = figures?.billed
-            ? "dt-v"
-            : "dt-v dt-na";
-          complianceCard.note.textContent = figures?.billed
-            ? figures.captured.toLocaleString("en-IN") +
-              " captured of " +
+          complianceCard.figure.className = ok ? "dt-v" : "dt-v dt-na";
+          complianceCard.note.textContent = ok
+            ? figures.matched.toLocaleString("en-IN") +
+              " of " +
               figures.billed.toLocaleString("en-IN") +
-              " billed"
+              " billed visits captured"
             : figures?.reason ||
               "This doctor has no billed visits for these dates.";
         };

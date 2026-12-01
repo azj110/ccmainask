@@ -1152,6 +1152,8 @@ describe("#10 #11 list and section reads", () => {
         doctor: "Dr",
         billed: 10,
         captured: 8,
+        // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+        matched: 6,
         emr: 2,
         advised: 4,
         admitted: 1,
@@ -1162,7 +1164,8 @@ describe("#10 #11 list and section reads", () => {
       .conversion;
     expect(c.deptDoctors).toEqual({
       // Last: K18 spillover, from its own read (here the same stub row, which has none).
-      D: [["Dr", 10, null, null, 8, 80, 4, 50, 1, 25, 1, 25, 0]],
+      // Compliance % is matched ÷ billed: 6 / 10 = 60, captured 8 shown beside it.
+      D: [["Dr", 10, null, null, 8, 60, 4, 50, 1, 25, 1, 25, 0]],
     });
     const slm = await createSectionLoader(async () => [
       {
@@ -1203,20 +1206,23 @@ describe("#10 #11 list and section reads", () => {
 const compliancePayload = (p: Record<string, never>) => {
   const db = p.db as unknown as { compliance: Record<string, unknown> };
   Object.assign(db.compliance, {
+    // [name, billed, captured, emr, matched]: compliance is matched ÷ billed (owner, 2026-12-01),
+    // Cardiology 110 / 200 = 55%, Neurology 25 / 100 = 25%, the unit 135 / 300 = 45%.
     billed: 300,
     captured: 150,
-    rate: 50,
+    matched: 135,
+    rate: 45,
     emrOctaSplit: { octa: 100, emr: 50 },
     depts: [
-      ["Cardiology", 200, 120, 40],
-      ["Neurology", 100, 30, 10],
+      ["Cardiology", 200, 120, 40, 110],
+      ["Neurology", 100, 30, 10, 25],
     ],
     deptDoctors: {
       Cardiology: [
-        ["Dr A", 150, 100, 30],
-        ["Dr B", 50, 20, 10],
+        ["Dr A", 150, 100, 30, 90],
+        ["Dr B", 50, 20, 10, 20],
       ],
-      Neurology: [["Dr C", 100, 30, 10]],
+      Neurology: [["Dr C", 100, 30, 10, 25]],
     },
     coordinators: [
       ["Asha", "Cardiology", "Dr A", 150, 60],
@@ -1228,6 +1234,7 @@ const compliancePayload = (p: Record<string, never>) => {
       capture: [40, 50],
       billed: [9, 10],
       captured: [3, 5],
+      matched: [3, 5],
     },
   });
 };
@@ -1855,7 +1862,8 @@ describe("#7 tick several", () => {
     expect(ui.calls[0]![2]).toEqual([
       {
         department: "Neurology",
-        line: "Neurology: 30 captured of 100 billed, 30.00% compliance",
+        // Compliance is matched ÷ billed: 25 / 100, though 30 were captured.
+        line: "Neurology: 30 captured of 100 billed, 25.00% compliance",
       },
     ]);
   });

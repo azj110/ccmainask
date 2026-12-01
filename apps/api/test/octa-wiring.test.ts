@@ -437,7 +437,8 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
   const f = () => {
     const fx = metricFixture("2026-03-31");
     fx.insert("doc", [
-      ["HITECH", "A", "dr.a", "Cardiology", "DR A", "c", "c"],
+      // octa_dep as the captures write their department, so a bill can meet its capture.
+      ["HITECH", "A", "dr.a", "Cardiology", "DR A", "Raw dr.a", "c"],
       ["HITECH", "B", "dr.b", "Neurology", "DR B", "n", "n"],
     ]);
     fx.insert("opd_captured_ultimate", [
@@ -473,10 +474,14 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
   };
   it("Compliance", async () => {
     const { cards } = await read("compliance", { department: "Cardiology" });
+    // Owner decision 2026-12-01: rate = matched ÷ billed. Bill 1 (10 March) meets dr.a's capture of
+    // UHID 1 that day; bill 2 (11 March) has only the capture of UHID 2 dated 20 March, another
+    // date, so 1 of 2 bills: 50%, though captured also reads 2.
     expect(cards).toMatchObject({
       billed: 2,
       captured: 2,
-      rate: 100,
+      matched: 1,
+      rate: 50,
       emr: 0,
       octa: 2,
     });

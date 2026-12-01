@@ -16,6 +16,8 @@ import { UNITS } from "../src/octa/units.js";
 export type Counts = {
   billed?: number;
   captured?: number;
+  /** Billed rows with a capture on the recon key (owner decision 2026-12-01); defaults to captured. */
+  matched?: number;
   advised?: number;
   admitted?: number;
   hisAdm?: number;
@@ -38,6 +40,7 @@ export function metricsUnit(
 ): MetricsUnit {
   const billed = c.billed ?? 0;
   const captured = c.captured ?? 0;
+  const matched = c.matched ?? captured;
   const advised = c.advised ?? 0;
   const admitted = c.admitted ?? 0;
   return {
@@ -45,7 +48,7 @@ export function metricsUnit(
     label: UNITS.find((u) => u.key === key)?.label ?? key,
     metrics: {
       U3: { value: billed, status: "available" },
-      U4: rate(captured, billed),
+      U4: rate(matched, billed),
       U5: rate(advised, base === "advised" ? captured : billed),
       U1:
         base === "advised"
@@ -61,6 +64,8 @@ export function metricsUnit(
     facts: {
       billed,
       conversionBilled: billed,
+      matched,
+      conversionMatched: matched,
       captured,
       advised,
       admitted,
@@ -137,6 +142,7 @@ export const row = (
   doctor,
   billed: c.billed ?? 0,
   captured: c.captured ?? 0,
+  matched: c.matched ?? c.captured ?? 0,
   advised: c.advised ?? 0,
   admitted: c.admitted ?? 0,
   lost: c.lost ?? 0,

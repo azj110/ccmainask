@@ -96,6 +96,9 @@ beforeEach(() => {
     {
       billed: 10,
       conversion_billed: 10,
+      // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+      matched: 7,
+      conversion_matched: 7,
       captured: 8,
       advised: 4,
       admitted: 2,
@@ -617,7 +620,8 @@ it.each([
     expect(call.url.searchParams.get("unit")).toBe(expectedUnit);
     expect(call.url.searchParams.get("base")).toBe(expectedBase);
     expect(call.url.searchParams.has("basis")).toBe(false);
-    expect(payload.db.compliance.rate).toBe(80);
+    // Compliance = matched ÷ billed = 7 / 10, whichever units pool (each answers the same row).
+    expect(payload.db.compliance.rate).toBe(70);
     expect(payload.meta.metrics).toEqual({});
   },
 );

@@ -182,8 +182,10 @@ export function latePatch(
   const withEmr = (rows: Card[] | undefined) => {
     const out = cardFields(rows, cards, fields);
     const card = rows?.find((c) => c.key === "compliance");
-    if (request.part === "leads" && out.compliance && card)
+    if (request.part === "leads" && out.compliance && card) {
       out.compliance.emrPrevious = card.emrPrevious ?? null;
+      out.compliance.previousCaptured = card.previousCaptured ?? null;
+    }
     return out;
   };
   const scorecardPatch = (card: Scorecard) =>
@@ -278,6 +280,7 @@ export function latePatch(
               capture: db.compliance.trend.capture,
               billed: db.compliance.trend.billed,
               captured: db.compliance.trend.captured,
+              matched: db.compliance.trend.matched,
             },
           },
           slm: {

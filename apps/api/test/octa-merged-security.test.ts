@@ -89,6 +89,9 @@ beforeEach(() => {
     {
       billed: 10,
       conversion_billed: 10,
+      // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+      matched: 7,
+      conversion_matched: 7,
       captured: 8,
       advised: 4,
       admitted: 2,
@@ -257,10 +260,11 @@ it("uses matrix fractions and the pharmacy UI key without inventing approved tar
   );
   expect(response.status).toBe(200);
   const p = response.body;
-  expect(p.units["Hitech City"].matrix.compliance.adv).toBe(0.8);
+  // Compliance = matched ÷ billed = 7 / 10, not captured 8 / 10.
+  expect(p.units["Hitech City"].matrix.compliance.adv).toBe(0.7);
   expect(p.units["Hitech City"].matrix.opip.adv).toBe(0.5);
   expect(p.units["Hitech City"].matrix).toHaveProperty("oppharm");
-  expect(p.db.compliance.rate).toBe(80);
+  expect(p.db.compliance.rate).toBe(70);
   expect(p.meta.metrics).toEqual({});
   expect(p.config.targetApproved).toBe(false);
   expect(p.meta.unavailable.targets.status).toBe("source_unavailable");

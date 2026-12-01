@@ -21,6 +21,8 @@ const filter: DataFilter = {
 const aggregate = {
   billed: 100,
   captured: 80,
+  // Billed rows with a capture on the recon key: compliance's numerator (owner, 2026-12-01).
+  matched: 70,
   advised: 40,
   admitted: 30,
   his_adm: 35,
@@ -315,7 +317,12 @@ describe("OCTA metric engine", () => {
       numerator: 30,
       denominator: 40,
     });
-    expect(result.units[0].metrics.C4.value).toBe(80);
+    // Compliance = matched ÷ billed = 70 / 100, not captured ÷ billed (80 / 100).
+    expect(result.units[0].metrics.C4).toMatchObject({
+      value: 70,
+      numerator: 70,
+      denominator: 100,
+    });
     expect(result.units[0].metrics.C8.value).toBe(12);
     expect(result.units[0].facts).toMatchObject({
       billed: 100,
