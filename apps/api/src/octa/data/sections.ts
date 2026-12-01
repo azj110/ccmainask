@@ -1,3 +1,8 @@
+import {
+  CAPTURE_MATCHED,
+  captureKeysCte,
+  captureMatchJoin,
+} from "./capture-keys.js";
 import { withRedshift } from "../../redshift-source.js";
 import { readFigures, type Figures } from "./figure-cache.js";
 import {
@@ -16,9 +21,6 @@ import {
   CONVERSION_SERVICES,
   emrCapture,
   HIS_DOCTOR,
-  CAPTURE_MATCHED,
-  captureKeysCte,
-  captureMatchJoin,
   LEAD_LIFE_DAYS,
   LEAD_DOC_SELECT,
   leadChallenge,

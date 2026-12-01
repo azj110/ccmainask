@@ -1,3 +1,4 @@
+import { CAPTURE_KEYS_PROCEDURE_SQL } from "../src/octa/data/capture-keys.js";
 import express from "express";
 import { readFileSync } from "node:fs";
 import request from "supertest";
@@ -1319,8 +1320,10 @@ describe("the warmer", () => {
     expect(r.stopped).toBe("no_table");
     // Lists read no cache, so their table's refresh is still checked: here it has no procedure,
     // and the stored fees (used only with the lists' copy) are left alone.
+    // Compliance's stored capture keys serve requests too, so their procedure is checked as well.
     expect(warehouse.statements.map((s) => s.sql)).toEqual([
       LIST_LEADS_PROCEDURE_SQL,
+      CAPTURE_KEYS_PROCEDURE_SQL,
     ]);
   });
 

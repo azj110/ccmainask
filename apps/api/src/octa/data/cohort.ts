@@ -379,33 +379,6 @@ export const emrCapture = (prefix = "") =>
   `(${prefix}"captured by" IS NULL OR UPPER(TRIM(${prefix}"captured by")) IN ('EMR','EMR.','EMR .'))`;
 /** HIS doctor name to its OCTA spelling, department and OCTA department, from care.doc. One row per key. */
 export const HIS_DOCTOR = `SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept,MAX(LOWER(TRIM(octa_dep))) odep FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2`;
-/** A doctor name as the recon key compares it: lower case, single spaces, trimmed. */
-const matchDoctor = (column: string) =>
-  `LOWER(REGEXP_REPLACE(TRIM(${column}),' +',' '))`;
-/**
- * Compliance's matched (owner decision 2026-12-01, Ritesh Mittal): compliance % = matched ÷ OPD
- * billed, never above 100%. Matched counts the billed visit rows that have an OCTA capture on the
- * recon key: unit (captured location) + UHID + date + doctor + department, the bill's doctor and
- * department read in OCTA's spelling through care.doc (HIS_DOCTOR), as the Recon lists match them
- * (drill.ts billedVisitRows, sections.ts reconTrendSql). Every imported capture can match, whatever
- * its payor, case mix or SLM: the bill decides those. The keys are DISTINCT, so two captures of one
- * bill count it once and matched <= billed by construction; a capture with no bill adds nothing.
- *
- * captureKeysCte: a CTE named cap_keys over the captures of the locations in locs (an SQL list or
- * subquery, lower-cased) between lo and hi. Referenced once per statement.
- */
-export const captureKeysCte = (locs: string, lo: string, hi: string) =>
-  `cap_keys AS (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,${matchDoctor("x.doctor")} doc,LOWER(TRIM(x.department)) dep FROM care.opd_captured_ultimate x WHERE ${capturedImport("x.")} AND x.cons_date::date BETWEEN ${lo} AND ${hi} AND LOWER(TRIM(x.location)) IN (${locs}))`;
-/**
- * Joins a billed visit row (alias visit, a care.opvisit row) to cap_keys: hd maps the bill's doctor
- * to OCTA's spelling and department, ck is the matching capture key or NULL. docUnit and loc are SQL
- * expressions already lower-cased: the visit's care.doc unit and its captured location. Each joins
- * one row at most, so the join never multiplies a visit.
- */
-export const captureMatchJoin = (docUnit: string, loc: string, visit = "o") =>
-  `LEFT JOIN (${HIS_DOCTOR}) hd ON hd.du=${docUnit} AND hd.k=${matchDoctor(`${visit}.doctorname`)} LEFT JOIN cap_keys ck ON ck.loc=${loc} AND ck.uhid=TRIM(${visit}.registrationno::varchar) AND ck.d=${visit}.date::date AND ck.doc=${matchDoctor("hd.octa")} AND ck.dep=hd.odep`;
-/** True on a billed visit row joined by captureMatchJoin that has a capture. */
-export const CAPTURE_MATCHED = "ck.uhid IS NOT NULL";
 /** Joins mapped_doc for a visit row; docUnit is the scope's doc unit, already lower-cased and trimmed. */
 export const mappedVisitJoin = (docUnit: string, field: string, alias = "mv") =>
   `LEFT JOIN mapped_doc ${alias} ON ${alias}.side='op' AND ${alias}.doc_unit=${docUnit} AND ${alias}.k=${opDoctor(field)}`;

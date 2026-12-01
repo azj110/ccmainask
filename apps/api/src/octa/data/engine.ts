@@ -1,4 +1,9 @@
 import {
+  CAPTURE_MATCHED,
+  captureKeysCte,
+  captureMatchJoin,
+} from "./capture-keys.js";
+import {
   capturedFeedStart,
   capturedImport,
   SERVICES,
@@ -21,9 +26,6 @@ import {
   LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
   BILL_PAYOR,
-  CAPTURE_MATCHED,
-  captureKeysCte,
-  captureMatchJoin,
   CENSUS_PAYOR_JOIN,
   lostReasonGroup,
   lostLead,
@@ -579,7 +581,7 @@ function visitsSql(
   const { lo, hi } = ctx.bounds();
   const doctor = ctx.doctorScope("o.doctorname");
   // Compliance's numerator (owner decision 2026-12-01): the billed rows below with a capture on the
-  // recon key, so matched <= billed (cohort.ts captureKeysCte). Not read: NULL, never a zero.
+  // recon key, so matched <= billed (capture-keys.ts captureKeysCte). Not read: NULL, never a zero.
   const match = withMatched
     ? {
         cte: `
