@@ -752,7 +752,8 @@ it.each([
 it.each([
   ["slm", "Output Metrics"],
   ["reports", "Flash Report"],
-  ["advised", "Service-Level Advisory"],
+  // Owner decision 2026-12-02: Advised is a placeholder until Phase 2.
+  ["advised", "Advised — coming in Phase 2"],
   ["compliance", "Coordinator Compliance Report"],
   ["pipeline", "SLM-wise pipeline"],
 ])("opens %s in the real renderer with its page tables", async (page, text) => {

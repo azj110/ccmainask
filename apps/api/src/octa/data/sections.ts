@@ -1227,6 +1227,25 @@ export function overviewTrendWindows(filter: { from: string; to: string }) {
   return windows;
 }
 
+/** A month to date: from its 1st to a day before its last. */
+export function isMonthToDate(filter: { from: string; to: string }) {
+  const end = new Date(`${filter.to.slice(0, 8)}01T00:00:00Z`);
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  return (
+    filter.from === filter.to.slice(0, 8) + "01" &&
+    filter.to < end.toISOString().slice(0, 10)
+  );
+}
+/**
+ * What the specialty table compares the picked dates with: the last full month, or, for a month to
+ * date, the same dates a month before (LMTD, review 2026-12-02), so a part month is never set against
+ * a whole one.
+ */
+export function overviewCompareWindow(filter: { from: string; to: string }) {
+  return isMonthToDate(filter)
+    ? { from: previousMonth(filter.from), to: previousMonth(filter.to) }
+    : overviewPriorMonth(filter.to);
+}
 /** Previous month, same day-of-month, clamped; the Flash report's LMTD window. */
 function previousMonth(value: string): string {
   const date = new Date(`${value}T00:00:00Z`);
@@ -1648,7 +1667,7 @@ export function createSectionLoader(source: AggregateSource) {
       const trend = overviewTrendWindows(filter);
       const parts = [trend.slice(0, 2), trend.slice(2)];
       const windows = [
-        { key: "prev", ...overviewPriorMonth(filter.to) },
+        { key: "prev", ...overviewCompareWindow(filter) },
         { key: "cur", from: filter.from, to: filter.to },
       ];
       const rows: Record<"specialties" | "rates" | "capture", Row[]> = {

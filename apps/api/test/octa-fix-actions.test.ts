@@ -2158,7 +2158,12 @@ describe("#9 charts and tables name what has no source", () => {
       };
     }) as never);
     expect(ui.run("VIEWMETA.advised.toggle")).toBe(true);
-    ui.run("ADVISED_STATE.service='ct';renderAdvised()");
+    // Owner decision 2026-12-02: the page shows only its Phase 2 placeholder; the drawing it had is kept.
+    ui.run("renderAdvised()");
+    expect(String(ui.node("view-advised").innerHTML)).toContain(
+      "Advised — coming in Phase 2",
+    );
+    ui.run("ADVISED_STATE.service='ct';renderAdvisedPage()");
     const page = String(ui.node("view-advised").innerHTML);
     expect(page).toContain("trend-panel");
     expect(page).toContain('id="adv-t-ct"');

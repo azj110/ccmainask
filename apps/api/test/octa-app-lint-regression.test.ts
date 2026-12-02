@@ -92,8 +92,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // bands, Pipeline without Date/Period controls, one Payor control, the as-on note and SLM colspans.
   // Re-pinned 2026-11-21 (QA UI-05): an empty Stale & valuable table says so and its Work now waits.
   // Re-pinned 2026-12-01: compliance is billed visits captured ÷ billed (owner decision), on the
-  // Overview's wording and its capture rate.
+  // Overview's wording and its capture rate. Re-pinned 2026-12-02 (review): Conversion's funnel,
+  // charts and grouped report, Advised's Phase 2 placeholder, the CONGO table's MTD heads.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("cae3831f3558998e424991621fb21e98804fc38800123a75bc67cc7116a5ce0a");
+  ).toBe("036102cf1905191d0bddf6d68eb360111ccced9f00883597acbcbb829495e459");
 });

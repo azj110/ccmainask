@@ -156,23 +156,26 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     const html = node("view-conversion").innerHTML;
     expect(built.join()).not.toContain("95");
     expect(html).not.toContain("moved to another hospital");
-    expect(html).toContain("where advised leads originate · Not available");
+    // Review 2026-12-02: no Lead Source chart, no trend panel; the cards open a trend pop-up.
+    expect(html).not.toContain("where advised leads originate");
+    expect(html).not.toContain("trend-panel");
+    expect(html).toContain("Click any card to see its trend");
     // Service tabs fill from their own read when opened; no placeholder figures are drawn.
     expect(html).toContain(
       '<div id="svc-other" style="display:none;margin-top:16px"></div>',
     );
-    expect(html).toContain("Pipeline · as on today");
-    // The card's title says "as on today"; its footer shows the value only when there is one.
-    expect(html).not.toContain("Pipeline value · as on today");
+    // The pipeline card is the dates' pipeline, with today's total under it.
+    expect(html).toContain("Pipeline · these dates");
+    expect(html).toContain("Total pipeline as on today:");
   });
 
-  it("shows a moved-hospital count only when the source supplies one", () => {
+  it("no longer singles out patients moved to another hospital (review 2026-12-02)", () => {
     const { node, run } = boot((payload) => {
       payload.db.conversion.moveHospital.vol = 7;
     });
     run("renderConversion()");
-    expect(node("view-conversion").innerHTML).toContain(
-      "7 patients moved to another hospital",
+    expect(node("view-conversion").innerHTML).not.toContain(
+      "moved to another hospital",
     );
   });
 

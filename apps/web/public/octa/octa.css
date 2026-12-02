@@ -7415,3 +7415,188 @@ dialog.octa-modal form input[readonly] {
   left: auto;
   right: 0;
 }
+
+/* ===== Conversion page (review 2026-12-02) ===== */
+.conv-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 8px;
+  font-size: 12px;
+  color: var(--slate2);
+}
+.conv-funnel .fstep::before {
+  display: none;
+}
+.conv-stage {
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.conv-stage:hover,
+.conv-stage:focus-visible {
+  background: var(--paper);
+  outline: none;
+}
+.conv-stage .fs-lbl {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.fs-trend {
+  color: var(--slate2);
+  flex: none;
+}
+.conv-stage:hover .fs-trend {
+  color: var(--navy);
+}
+.fs-num {
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+}
+.fs-num:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+.fs-val2 {
+  font-family: var(--font-d);
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--ink);
+  min-height: 20px;
+}
+.fs-pct.good {
+  color: var(--green);
+}
+.fs-pct.bad {
+  color: var(--red);
+}
+.conv-stage .fs-sub .lnk {
+  font-weight: 700;
+}
+.ha-m.ha-sm .ha-k {
+  font-size: 11px;
+  padding-left: 10px;
+}
+.ha-m.ha-sm .ha-v {
+  font-size: 13px;
+}
+.conv-charts {
+  grid-template-columns: repeat(3, 1fr);
+}
+@media (max-width: 1100px) {
+  .conv-charts {
+    grid-template-columns: 1fr;
+  }
+}
+.conv-mode button {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+.conv-grouped th.cg-head {
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--slate);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line2);
+}
+.conv-grouped th.cg-start,
+.conv-grouped td.cg-start {
+  border-left: 1px solid var(--line2);
+}
+.conv-grouped td.conv-doc {
+  padding-left: 34px;
+}
+.ccp-group {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--slate2);
+}
+.ct-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ct-cagr {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--slate);
+}
+.ct-series {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 8px;
+}
+.ct-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--slate);
+  cursor: pointer;
+}
+.ct-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+.ct-chart {
+  margin: 6px 0 12px;
+}
+.ct-growth {
+  width: 100%;
+  margin-bottom: 8px;
+}
+/* Advised, until Phase 2 */
+.phase2-card {
+  margin-top: 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  padding: 40px 28px;
+  text-align: center;
+}
+.phase2-k {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--slate2);
+}
+.phase2-card h2 {
+  margin: 6px 0 8px;
+}
+/* CONGO specialties by hospital: a cell below the average, or down on the previous column */
+.ov-spec td.ov-flagged {
+  color: var(--red);
+  background: var(--red-bg);
+  font-weight: 700;
+}
+.ov-flag {
+  font-size: 9px;
+  color: var(--red);
+}
+.ov-legend {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--slate2);
+}

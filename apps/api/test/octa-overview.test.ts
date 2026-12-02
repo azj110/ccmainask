@@ -289,12 +289,19 @@ describe("overview section", () => {
       );
       return s.reads.map((r) => JSON.stringify([r.sql, r.values]));
     };
-    const a = await readsFor("2026-11-01", "2026-11-23"),
+    const a = await readsFor("2026-11-10", "2026-11-23"),
       b = await readsFor("2026-11-18", "2026-11-18");
     expect(a).toHaveLength(6);
     expect(b).toHaveLength(6);
     for (const i of [0, 1, 2]) expect(a[i]).not.toBe(b[i]);
     expect(a.slice(3)).toEqual(b.slice(3));
+    // A month to date sets its specialties against the same dates last month (LMTD, review
+    // 2026-12-02), not the whole of last month; the trend's full months stay shared.
+    const mtd = await readsFor("2026-11-01", "2026-11-23");
+    expect(mtd[3]).not.toBe(b[3]);
+    expect(mtd[3]).toContain("2026-10-01");
+    expect(mtd[3]).toContain("2026-10-23");
+    expect(mtd.slice(4)).toEqual(b.slice(4));
   });
 
   it("shows a viewer without COPC no OPD volume and nothing of COPC's own", async () => {
@@ -535,8 +542,9 @@ describe("Command Center tables", () => {
     expect(heads.slice(0, 6)).toEqual([
       "Metric",
       "Unit",
-      "1–8 Nov",
-      "1–8 Oct",
+      // This month to date (review 2026-12-02): MTD and LMTD, the dates in each head's title.
+      "MTD",
+      "LMTD",
       "Oct 26",
       "Sept 26",
     ]);

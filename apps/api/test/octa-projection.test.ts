@@ -402,7 +402,7 @@ it.each(["compliance", "conversion", "pipeline", "advised", "slm", "reports"])(
         : page === "compliance"
           ? "OPD Billed"
           : page === "advised"
-            ? "Service-Level Advisory"
+            ? "Advised — coming in Phase 2"
             : page === "slm"
               ? "Output Metrics"
               : page === "reports"
