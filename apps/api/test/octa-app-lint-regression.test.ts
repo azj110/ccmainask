@@ -93,7 +93,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Re-pinned 2026-11-21 (QA UI-05): an empty Stale & valuable table says so and its Work now waits.
   // Re-pinned 2026-12-01: compliance is billed visits captured ÷ billed (owner decision), on the
   // Overview's wording and its capture rate.
+  // Re-pinned 2026-12-02: the Pipeline page's action funnel (owner-approved mockup) above its
+  // as-on-today tiles; the age chart, challenge chart and SLM-wise table it replaces are gone.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("cae3831f3558998e424991621fb21e98804fc38800123a75bc67cc7116a5ce0a");
+  ).toBe("b5e22ca56bde0c89aefd57a78ed316ec0c7fb0856488e06ecf4d2e29bcba7c52");
 });

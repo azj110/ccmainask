@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import {
   pipelineFocusListSql,
@@ -11,8 +13,12 @@ import {
   type DrillFilter,
 } from "../src/octa/data/drill-filter.js";
 import { loadDrill } from "../src/octa/data/drill.js";
-import type { DataFilter } from "../src/octa/data/engine.js";
-import { metricFixture } from "./fixtures/metric-sqlite.js";
+import {
+  createMetricsLoader,
+  type DataFilter,
+} from "../src/octa/data/engine.js";
+import { buildPagePayload } from "../src/octa/data/projection.js";
+import { metricFixture, statementGrid } from "./fixtures/metric-sqlite.js";
 
 /**
  * The Pipeline page (owner-approved mockup, 2026-12-02), run as emitted over a synthetic care schema:
@@ -386,5 +392,117 @@ describe("the focus a list is asked for", () => {
         true,
       ),
     ).rejects.toThrow();
+  });
+});
+
+/** The page itself: the real renderer over the grouped read above, in a bare document. */
+async function page() {
+  const result = await createMetricsLoader(async (sql, params) =>
+    statementGrid(sql, params).unitKeys.map((unit_key) => ({
+      unit_key,
+      pipeline: 10,
+    })),
+  )(filter);
+  const payload = buildPagePayload(
+    result,
+    filter,
+    {
+      role: "unit-head",
+      unitKeys: filter.unitKeys,
+      admin: false,
+      patientDetail: true,
+      exportAndEmail: false,
+      pages: ["pipeline"],
+    },
+    "MoM",
+    TODAY,
+  );
+  (payload.db.pipeline as Record<string, unknown>).focus = await read();
+  const nodes = new Map<string, { innerHTML: string }>();
+  const element = () => ({
+    innerHTML: "",
+    getContext: () => ({}),
+    classList: { add() {}, remove() {}, toggle() {} },
+    style: {},
+  });
+  const document = {
+    getElementById(id: string) {
+      if (!nodes.has(id)) nodes.set(id, element());
+      return nodes.get(id)!;
+    },
+    querySelector: () => element(),
+    querySelectorAll: () => [],
+    addEventListener() {},
+  };
+  const context = createContext({
+    document,
+    OCTA_PAYLOAD: payload,
+    Chart: class {
+      static defaults = { font: {} };
+      destroy() {}
+    },
+    console,
+  });
+  context.window = context;
+  runInContext(
+    readFileSync(
+      new URL("../../web/public/octa/octa-app.js", import.meta.url),
+      "utf8",
+    ),
+    context,
+  );
+  const run = (code: string) => {
+    runInContext(`state.view="pipeline"; ${code}; renderPipeline()`, context);
+    return nodes.get("view-pipeline")!.innerHTML.replace(/\s+/g, " ");
+  };
+  return { run, context };
+}
+const text = (html: string) =>
+  html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+describe("the Pipeline page", () => {
+  it("shows the period's pipeline beside today's, and the never-worked share of it", async () => {
+    const { run } = await page();
+    const t = text(run(""));
+    expect(t).toContain("Pipeline 9 ₹9.0 L");
+    expect(t).toContain("Overall pipeline till date: 10 (₹10.5 L)");
+    expect(t).toContain("Never worked 5 ₹5.5 L 56% of the pipeline");
+    expect(t).toContain("Under work 4 ₹3.5 L at least one call attempted");
+  });
+  it("narrows each focus row by the one above it, and adds value for leads under work", async () => {
+    const { run } = await page();
+    let t = text(run("pfTrack('never')"));
+    expect(t).toContain("Never worked 5 · ₹5.5 L Total in this bucket");
+    expect(t).toContain("CTI 4 · ₹5.0 L");
+    expect(t).toContain("CTI › Surgical 3 · ₹3.5 L");
+    expect(t).toContain("CTI › Surgical › CONGO 2 · ₹3.0 L");
+    expect(t).not.toContain("₹1.5 L+");
+    expect(t).not.toContain("Why they're stuck");
+    t = text(run("pfTrack('under')"));
+    expect(t).toContain("CTI 3 · ₹3.0 L");
+    expect(t).toContain("CTI › Surgical › CONGO 3 · ₹3.0 L");
+    expect(t).toContain("CTI › Surgical › CONGO › ₹1.5 L+ 2 · ₹3.0 L");
+    expect(t).toContain("Why they're stuck");
+    // The SLMs and bands follow the chosen row.
+    t = text(run("pfDepth(4)"));
+    expect(t).toContain("Who holds them: 2 patients · top 3 SLMs hold 100%");
+    expect(t).toContain("Under work › CTI › Surgical › CONGO › ₹1.5 L+");
+  });
+  it("filters the SLMs by days in the pipeline and by challenge", async () => {
+    const { run } = await page();
+    let t = text(run("pfTrack('under')"));
+    // All ages carries the value; each band its share of the row.
+    expect(t).toContain("All ages 4 ₹3.5 L");
+    expect(t).toContain("Under 1 day 1 25%");
+    expect(t).toContain("1–7 days 1 25%");
+    expect(t).toContain("8–14 days 1 25%");
+    expect(t).toContain("15–30 days 1 25%");
+    expect(t).toContain("Over 30 days 0 0%");
+    t = text(run("pfAge(4)"));
+    expect(t).toContain("Who holds them: 1 patients");
+    expect(t).toContain("1. Chitra 1");
+    t = text(run("pfAge(0); pfChal(PF.chals.indexOf('Cost'))"));
+    expect(t).toContain("Who holds them: 3 patients");
+    expect(t).toContain("Under work › Cost");
   });
 });

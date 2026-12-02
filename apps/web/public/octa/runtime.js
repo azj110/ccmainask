@@ -4548,6 +4548,17 @@
       return true;
     },
     userId: () => window.OCTA_PRINCIPAL?.userId ?? null,
+    // The Pipeline page's patient list at one focus (drill kind pipelineFocus), highest value first.
+    pipelineFocusList: async ({ focus, challenge, slm }) => {
+      if (!me.profile.patientDetail)
+        throw new Error("Patient detail is not authorized");
+      const q = filterQuery(window.OCTA_RENDER.filters());
+      q.set("focus", focus);
+      if (challenge != null) q.set("challenge", challenge);
+      if (slm != null) q.set("slm", slm);
+      q.set("pageSize", "500");
+      return request(api + "/drill/pipelineFocus?" + q);
+    },
     // PRD:419: the tiles under a page filter, counted by the server.
     sectionCards: async (view, pageFilter) => {
       const selected = window.OCTA_RENDER.filters();

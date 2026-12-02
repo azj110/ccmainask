@@ -754,7 +754,7 @@ it.each([
   ["reports", "Flash Report"],
   ["advised", "Service-Level Advisory"],
   ["compliance", "Coordinator Compliance Report"],
-  ["pipeline", "SLM-wise pipeline"],
+  ["pipeline", "Who holds them"],
 ])("opens %s in the real renderer with its page tables", async (page, text) => {
   const { document, context, calls } = await boot("admin");
   context.go(page);
@@ -925,8 +925,8 @@ it("uses the five approved age bands consistently in pipeline, lost, never-calle
   for (const label of labels)
     expect(document.getElementById("m-body")!.innerHTML).toContain(label);
   expect(runInContext("NC_AGE_BUCKETS", context)).toEqual(labels);
-  for (const label of labels)
-    expect(runInContext("PAGE_FILTERS.pipeline", context)).toContain(label);
+  // The Pipeline page's own Lead Age filter gave way to its days-in-pipeline bands (2026-12-02).
+  expect(runInContext("PAGE_FILTERS.pipeline", context)).toBe("");
 });
 
 it("renders stale from explicit home counts including day 14 without unapproved age colors", async () => {
@@ -934,7 +934,7 @@ it("renders stale from explicit home counts including day 14 without unapproved 
   runInContext(
     `DB.pipeline.vol=100; DB.pipeline.stale={count:40,pct:40,over1mo:20};
     DB.pipeline.ageBuckets=[['0–14 days',70],['15–30 days',10],['31–60 days',10],['61–89 days',10]];
-    globalThis.ageCharts={}; makeChart=(id,cfg)=>{ageCharts[id]=cfg;}; renderPipeline();`,
+    renderPipeline();`,
     context,
   );
   let html = document.getElementById("view-pipeline")!.innerHTML;
@@ -946,15 +946,6 @@ it("renders stale from explicit home counts including day 14 without unapproved 
     html.indexOf("label:'Estimate coverage"),
   );
   expect(card).not.toContain("delta-bad");
-  expect(context.ageCharts["ch-age"].data.labels).toEqual([
-    "0–14 days",
-    "15–30 days",
-    "31–60 days",
-    "61–89 days",
-  ]);
-  expect(
-    new Set(context.ageCharts["ch-age"].data.datasets[0].backgroundColor).size,
-  ).toBe(1);
   runInContext(
     "DB.pipeline.stale={count:null,pct:null,over1mo:null}; renderPipeline()",
     context,
@@ -1565,17 +1556,6 @@ it("preserves doctor scope in lists and exports", async () => {
   ]);
 });
 
-it("opens By challenge as the full open list, which carries each lead's challenge", async () => {
-  const ui = await exportUI();
-  runInContext("renderPipeline()", ui.context);
-  const html = ui.document.getElementById("view-pipeline")!.innerHTML;
-  const action = [...html.matchAll(/onclick="([^"]+)"/g)]
-    .map((m) => m[1]!)
-    .find((s) => s.includes("label:'By challenge'"))!;
-  await runInContext(action, ui.context);
-  expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/pipeline");
-  expect(ui.calls.at(-1)!.url.searchParams.has("challenge")).toBe(false);
-});
 it.each(["Estimate coverage"])(
   "opens %s as every open lead, calmly, with no error banner",
   async (label) => {

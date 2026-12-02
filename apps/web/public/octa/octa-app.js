@@ -449,17 +449,20 @@ function syncBackBtn() {
   }
   if (row) row.classList.toggle("has-back", drilled);
 }
-// D-47: no pipeline figure follows the date filter, so Pipeline shows no date control.
+// The Pipeline page (owner-approved mockup, 2026-12-02): the dates pick when its leads were advised;
+// open means open today. Its "all open leads" figures below stay as on today.
 function pipelineAsOn() {
-  return "Pipeline as on " + octaDay(P.meta.today);
+  return (
+    "Advised " +
+    octaWindowText(P.meta.window.label) +
+    " · open as on " +
+    octaDay(P.meta.today)
+  );
 }
-function syncPipelineDateControl(v) {
-  const onPipeline = v === "pipeline";
+function syncPipelineDateControl() {
   document
     .querySelectorAll("#gfilters .dp-wrap")
-    .forEach((el) => (el.style.display = onPipeline ? "none" : ""));
-  const panel = document.getElementById("dp-panel");
-  if (onPipeline && panel) panel.style.display = "none";
+    .forEach((el) => (el.style.display = ""));
 }
 function scrollViewTop() {
   // reset every plausible scroller: window, body, and the app's own content wrapper
@@ -619,8 +622,7 @@ function octaGoCore(v, opts = {}) {
   // Reports shows Payor, Period and Base, which its exports apply; its Unit and Range are its own.
   if (gf) {
     const dp = gf.querySelector(".dp-wrap");
-    if (dp)
-      dp.style.display = v === "reports" || v === "pipeline" ? "none" : "";
+    if (dp) dp.style.display = v === "reports" ? "none" : "";
     const period = document.getElementById("seg-period")?.closest?.(".gfilter");
     // Compliance: capture has no Base, and Period only means something on its trend (review 2026-11-25).
     const compliance = v === "compliance";
@@ -3748,15 +3750,369 @@ function pipelineView() {
     slmTotal: { vol, valLacs: totalValue, avgAge: avgAge(rows) },
   };
 }
+/* ---------------- PIPELINE · where to take action (owner-approved mockup, 2026-12-02) ----------------
+   The period's open leads by who has worked them, what they are worth, how long they have waited and
+   who holds them. One grouped read (DB.pipeline.focus, sections.ts pipelineFocusSql) answers every
+   card, focus row, band, challenge and SLM here; a patient list is read only when one is opened.
+   Row: [track, cti, surgical, congo, high, band, challenge, slm, leads, value ₹ L, unpriced, days]. */
+const PF_STEPS = [
+  {
+    label: "CTI",
+    hint: "cash, corporate, TPA and insurance payors first",
+    on: (r) => r[1] === 1,
+  },
+  {
+    label: "Surgical",
+    hint: "surgical advice converts to more revenue",
+    on: (r) => r[2] === 1,
+  },
+  {
+    label: "CONGO",
+    hint: "cardiology, oncology, neurology, gastro, ortho",
+    on: (r) => r[3] === 1,
+  },
+  { label: "₹1.5 L+", hint: "highest value first", on: (r) => r[4] === 1 },
+];
+const PF_BANDS = [
+  ["all", "All ages"],
+  ["0", "Under 1 day"],
+  ["1-7", "1–7 days"],
+  ["8-14", "8–14 days"],
+  ["15-30", "15–30 days"],
+  ["30+", "Over 30 days"],
+];
+const PF_TRACKS = { never: "Never worked", under: "Under work" };
+// The page's picks survive a redraw; a new payload (dates, unit, payor) closes an open list.
+const PF = {
+  track: "never",
+  depth: 0,
+  age: "all",
+  chal: "all",
+  slm: null,
+  list: null,
+  payload: null,
+  chals: [],
+  slms: [],
+};
+const pfFmt = (n) => (Number.isFinite(n) ? n.toLocaleString("en-IN") : "—");
+// Value in lakhs: crore from ₹100 L. Leads with no ARPD are left out of a value (K16).
+const pfMoney = (v) =>
+  !Number.isFinite(v)
+    ? "No ARPD"
+    : v >= 100
+      ? "₹" + (v / 100).toFixed(2) + " Cr"
+      : "₹" + v.toFixed(1) + " L";
+const pfPct = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "—");
+function pfSum(rows) {
+  let n = 0,
+    v = 0,
+    priced = 0,
+    age = 0;
+  for (const r of rows) {
+    n += r[8] ?? 0;
+    age += r[11] ?? 0;
+    if (Number.isFinite(r[9])) {
+      v += r[9];
+      priced++;
+    }
+  }
+  return { n, v: priced ? v : n ? null : 0, age };
+}
+const pfStepLabel = (depth) =>
+  PF_STEPS.slice(0, depth)
+    .map((s) => s.label)
+    .join(" › ");
+/** Everything the page shows, sliced from the grouped rows for the current picks. */
+function pfView() {
+  const F = DB.pipeline?.focus;
+  if (!F || !Array.isArray(F.rows)) return null;
+  if (PF.payload !== P) {
+    PF.payload = P;
+    PF.slm = null;
+    PF.list = null;
+  }
+  const never = F.rows.filter((r) => r[0] === "never");
+  const under = F.rows.filter((r) => r[0] === "under");
+  const base = PF.track === "never" ? never : under;
+  // Value comes last, and only for leads already being worked.
+  const maxDepth = PF.track === "never" ? 3 : 4;
+  const depth = Math.min(PF.depth, maxDepth);
+  const sets = [base];
+  PF_STEPS.slice(0, maxDepth).forEach((s, i) =>
+    sets.push(sets[i].filter(s.on)),
+  );
+  const atDepth = sets[depth];
+  const atAge =
+    PF.age === "all" ? atDepth : atDepth.filter((r) => r[5] === PF.age);
+  const showChal = PF.track === "under";
+  const chal = showChal ? PF.chal : "all";
+  const sel = chal === "all" ? atAge : atAge.filter((r) => r[6] === chal);
+  const bySlm = new Map();
+  for (const r of sel) {
+    if (!bySlm.has(r[7])) bySlm.set(r[7], []);
+    bySlm.get(r[7]).push(r);
+  }
+  const ranked = [...bySlm.entries()]
+    .map(([name, rs]) => [name, pfSum(rs)])
+    .sort(
+      (a, b) =>
+        b[1].n - a[1].n ||
+        (b[1].v ?? 0) - (a[1].v ?? 0) ||
+        (a[0] < b[0] ? -1 : 1),
+    );
+  const byChal = new Map();
+  for (const r of atAge)
+    byChal.set(r[6], (byChal.get(r[6]) || 0) + (r[8] ?? 0));
+  return {
+    F,
+    never: pfSum(never),
+    under: pfSum(under),
+    total: pfSum(F.rows),
+    base: pfSum(base),
+    maxDepth,
+    depth,
+    sets: sets.map(pfSum),
+    atDepth,
+    atAge,
+    chal,
+    showChal,
+    chals: [...byChal.entries()].sort(
+      (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1),
+    ),
+    sel: pfSum(sel),
+    ranked,
+  };
+}
+function pfRedraw() {
+  if (state.view === "pipeline") renderPipeline();
+}
+function pfTrack(track) {
+  if (!PF_TRACKS[track]) return;
+  Object.assign(PF, {
+    track,
+    depth: 0,
+    age: "all",
+    chal: "all",
+    slm: null,
+    list: null,
+  });
+  pfRedraw();
+}
+function pfDepth(depth) {
+  Object.assign(PF, {
+    depth: Number(depth) || 0,
+    chal: "all",
+    slm: null,
+    list: null,
+  });
+  pfRedraw();
+}
+function pfAge(i) {
+  const band = PF_BANDS[Number(i)];
+  if (!band) return;
+  Object.assign(PF, { age: band[0], slm: null, list: null });
+  pfRedraw();
+}
+function pfChal(i) {
+  const k = Number(i);
+  Object.assign(PF, {
+    chal: k < 0 ? "all" : (PF.chals[k] ?? "all"),
+    slm: null,
+    list: null,
+  });
+  pfRedraw();
+}
+function pfClose() {
+  Object.assign(PF, { slm: null, list: null });
+  pfRedraw();
+}
+/** One SLM's patients at the current focus, highest value first (drill kind pipelineFocus). */
+function pfOpen(i) {
+  const slm = PF.slms[Number(i)];
+  const v = pfView();
+  if (slm == null || !v) return;
+  const focus = `${PF.track}.${v.depth}.${PF.age}`;
+  const key = JSON.stringify([focus, v.chal, slm]);
+  PF.slm = slm;
+  PF.list = { key, status: "loading", rows: [] };
+  pfRedraw();
+  const done = (list) => {
+    if (PF.list?.key !== key) return;
+    PF.list = { key, ...list };
+    pfRedraw();
+  };
+  if (!window.OCTA?.pipelineFocusList)
+    return done({ status: "error", reason: "Not available right now." });
+  window.OCTA.pipelineFocusList({
+    focus,
+    ...(v.chal === "all" ? {} : { challenge: v.chal }),
+    slm,
+  }).then(
+    (res) =>
+      done(
+        Array.isArray(res?.rows) && res.status === "available"
+          ? { status: "ok", rows: res.rows, hasMore: !!res.hasMore }
+          : { status: "error", reason: "Not available right now." },
+      ),
+    (e) =>
+      done({
+        status: "error",
+        reason:
+          e?.status === 401
+            ? "Session expired. Sign in again."
+            : /not authorized/i.test(String(e?.message))
+              ? "Patient detail is not authorized for your role."
+              : "Not available right now. Try again in a moment.",
+      }),
+  );
+}
+function pfListHtml(v) {
+  const L = PF.list;
+  if (!PF.slm || !L) return "";
+  const n = v.ranked.find(([name]) => name === PF.slm)?.[1].n ?? null;
+  const body =
+    L.status === "loading"
+      ? '<div class="pf-note">Loading the patient list…</div>'
+      : L.status === "error"
+        ? `<div class="pf-note">${octaText(L.reason)}</div>`
+        : !L.rows.length
+          ? '<div class="pf-note">No records for this selection</div>'
+          : `<div class="tbl-wrap pf-tbl-wrap"><table class="pf-tbl pf-plist no-sort"><thead><tr><th>UHID</th><th>Department · doctor</th><th>Payor</th><th>Days open</th><th>Value</th><th>Last attempt</th><th>Last comment</th></tr></thead><tbody>${L.rows
+              .map(
+                (r) =>
+                  `<tr><td class="pf-strong">${octaText(r.uhid ?? "—")}</td><td>${octaText(r.department ?? "—")} · ${octaText(r.doctor ?? "—")}</td><td>${octaText(r.payor ?? "—")}</td><td>${pfFmt(r.leadAge)}</td><td>${pfMoney(r.valueL)}</td><td>${
+                    r.lastAttempt
+                      ? octaText(octaDay(String(r.lastAttempt).slice(0, 10)))
+                      : PF.track === "never"
+                        ? "Never called"
+                        : "—"
+                  }</td><td class="pf-muted pf-wrap">${octaText(r.remarks || "—")}</td></tr>`,
+              )
+              .join("")}</tbody></table></div>`;
+  const foot =
+    L.status !== "ok" || !L.rows.length
+      ? ""
+      : `<div class="pf-foot">${
+          L.hasMore
+            ? `Showing the ${pfFmt(L.rows.length)} highest-value patients of ${pfFmt(n)}`
+            : `All ${pfFmt(L.rows.length)} patients shown`
+        } · patients advised in these dates and still open today</div>`;
+  return `<div class="card pf-panel pf-list"><div class="pf-ph"><h3>Patient list · ${octaText(PF.slm)} · ${pfFmt(n)} patients, highest value first</h3><button type="button" class="mx-action" onclick="pfClose()">Close list</button></div>${body}${foot}</div>`;
+}
 function renderPipeline() {
+  const root = document.getElementById("view-pipeline");
+  const v = pfView();
+  const head = `<div class="pf-top"><span class="asof-note" style="margin-left:0">${octaText(pipelineAsOn())}</span><span class="pf-tip">Click on the cards to see the detailed analysis</span></div>`;
+  const missing = P.meta.unavailable?.pipelineFocus;
+  if (!v) {
+    root.innerHTML =
+      head +
+      `<div class="card pf-panel"><div class="pf-note">${
+        missing || window.OCTA?.sectionLoaded?.("pipeline")
+          ? "Not available for this selection."
+          : "Loading the pipeline…"
+      }</div></div>` +
+      pipelineSnapshotHtml();
+    return;
+  }
+  const trackCard = (track, s, sub) =>
+    `<button type="button" class="pf-card pf-${track}${PF.track === track ? " on" : ""}" aria-pressed="${PF.track === track}" onclick="pfTrack('${track}')"><span class="pf-lbl">${PF_TRACKS[track]}</span><span class="pf-num">${pfFmt(s.n)}</span><span class="pf-val">${pfMoney(s.v)}</span><span class="pf-sub">${sub}</span></button>`;
+  const overall = v.F.overall || {};
+  const cards = `<div class="pf-cards">
+    <div class="pf-card pf-static"><span class="pf-lbl">Pipeline</span><span class="pf-num">${pfFmt(v.total.n)}</span><span class="pf-val pf-blue">${pfMoney(v.total.v)}</span><span class="pf-sub">Overall pipeline till date: <b class="q-link" role="button" tabindex="0" onclick="openPipeDetail({})">${pfFmt(overall.leads)}</b> (${pfMoney(overall.valueL)})</span></div>
+    ${trackCard("never", v.never, `${pfPct(v.never.n, v.total.n)} of the pipeline · no call ever attempted`)}
+    ${trackCard("under", v.under, "at least one call attempted · prioritise below")}
+  </div>`;
+  const totalOn = v.depth === 0;
+  const steps = PF_STEPS.slice(0, v.maxDepth)
+    .map((s, i) => {
+      const k = i + 1,
+        sum = v.sets[k],
+        on = k === v.depth,
+        past = k < v.depth;
+      const w = Math.max(2, Math.round((sum.n / (v.base.n || 1)) * 100));
+      return `<button type="button" class="pf-step${on ? " on" : past ? " past" : ""}" aria-pressed="${on}" onclick="pfDepth(${k})"><span class="pf-line"><b>${octaText(pfStepLabel(k))}</b><span><b>${pfFmt(sum.n)}</b> <span class="pf-muted">· ${pfMoney(sum.v)}</span></span></span><span class="pf-bar"><span style="width:${w}%"></span></span><span class="pf-tiny">${octaText(s.hint)}</span></button>`;
+    })
+    .join("");
+  const focusCard = `<div class="card pf-panel"><div class="pf-ph"><h3>What to focus on</h3><span class="pf-muted">Click a row to focus on it</span></div>
+    <button type="button" class="pf-total${totalOn ? " on" : ""}" aria-pressed="${totalOn}" onclick="pfDepth(0)"><span class="pf-line"><b>${PF_TRACKS[PF.track]}</b><span><b>${pfFmt(v.base.n)}</b> · ${pfMoney(v.base.v)}</span></span><span class="pf-tiny">Total in this bucket · the rows below are its breakdown</span></button>
+    <div class="pf-steps">${steps}</div></div>`;
+  PF.chals = v.chals.map(([name]) => name);
+  const chMax = Math.max(1, ...v.chals.map(([, n]) => n));
+  const chalRow = (label, n, i, on, width) =>
+    `<button type="button" class="pf-chal${on ? " on" : ""}" aria-pressed="${on}" onclick="pfChal(${i})"><span class="pf-chal-l">${octaText(label)}</span><span class="pf-bar sm"><span style="width:${width}%"></span></span><span class="pf-chal-n">${pfFmt(n)}</span></button>`;
+  const chalCard = v.showChal
+    ? `<div class="card pf-panel"><div class="pf-ph"><h3>Why they're stuck</h3><span class="pf-muted">challenge marked by the SLM · click to filter</span></div><div class="pf-chals">${chalRow("All challenges", pfSum(v.atAge).n, -1, v.chal === "all", 100)}${v.chals
+        .map(([name, n], i) =>
+          chalRow(
+            name,
+            n,
+            i,
+            v.chal === name,
+            Math.max(2, Math.round((n / chMax) * 100)),
+          ),
+        )
+        .join("")}</div></div>`
+    : "";
+  const atDepth = pfSum(v.atDepth);
+  const ages = PF_BANDS.map(([k, label], i) => {
+    const rows = k === "all" ? v.atDepth : v.atDepth.filter((r) => r[5] === k);
+    const s = pfSum(rows),
+      on = PF.age === k;
+    return `<button type="button" class="pf-age${on ? " on" : ""}${k === "30+" ? " late" : ""}" aria-pressed="${on}" onclick="pfAge(${i})"><span class="pf-muted">${label}</span><span class="pf-age-n">${pfFmt(s.n)}</span><span class="pf-tiny">${k === "all" ? pfMoney(s.v) : pfPct(s.n, atDepth.n)}</span></button>`;
+  }).join("");
+  const top = v.ranked.slice(0, 3),
+    rest = v.ranked.slice(3);
+  PF.slms = top.map(([name]) => name);
+  const restSum = {
+    n: rest.reduce((t, [, s]) => t + s.n, 0),
+    v: rest.some(([, s]) => Number.isFinite(s.v))
+      ? rest.reduce((t, [, s]) => t + (s.v ?? 0), 0)
+      : null,
+    age: rest.reduce((t, [, s]) => t + s.age, 0),
+  };
+  const slmRow = (name, s, i) => {
+    const on = i != null && PF.slm === name;
+    const w = Math.max(2, Math.round((s.n / (v.sel.n || 1)) * 100));
+    return `<tr${on ? ' class="pf-on"' : ""}><td class="pf-strong">${i == null ? octaText(name) : i + 1 + ". " + octaText(name)}</td><td class="pf-strong">${pfFmt(s.n)}</td><td><span class="pf-share"><span class="pf-bar sm"><span style="width:${w}%"></span></span><span>${pfPct(s.n, v.sel.n)}</span></span></td><td>${pfMoney(s.v)}</td><td>${s.n ? Math.round(s.age / s.n) + " d" : "—"}</td><td>${
+      i == null
+        ? ""
+        : `<button type="button" class="pf-open" onclick="pfOpen(${i})">${on ? "Showing list" : "Open " + pfFmt(s.n) + (s.n === 1 ? " patient" : " patients")}</button>`
+    }</td></tr>`;
+  };
+  const topShare = top.length
+    ? pfPct(
+        top.reduce((t, [, s]) => t + s.n, 0),
+        v.sel.n,
+      )
+    : "—";
+  const path = [PF_TRACKS[PF.track]];
+  if (v.depth) path.push(pfStepLabel(v.depth));
+  if (PF.age !== "all") path.push(PF_BANDS.find((b) => b[0] === PF.age)[1]);
+  if (v.chal !== "all") path.push(v.chal);
+  const holders = `<div class="card pf-panel"><div class="pf-ph"><h3>Who holds them: ${pfFmt(v.sel.n)} patients · top 3 SLMs hold ${topShare}</h3><span class="pf-muted">${octaText(path.join(" › "))}</span></div>
+    <div class="pf-ages-head"><b>Days in pipeline</b><span class="pf-muted">96% of conversions happen within 30 days · pick a band to filter the SLMs below</span></div>
+    <div class="pf-ages">${ages}</div>
+    <div class="tbl-wrap pf-tbl-wrap"><table class="pf-tbl no-sort"><thead><tr><th>SLM</th><th>Patients</th><th>Share of these</th><th>Value</th><th>Avg age</th><th></th></tr></thead><tbody>${
+      v.ranked.length
+        ? top.map(([name, s], i) => slmRow(name, s, i)).join("") +
+          (rest.length
+            ? slmRow(`All other SLMs (${rest.length})`, restSum, null)
+            : "")
+        : '<tr><td colspan="6">No records for this selection</td></tr>'
+    }</tbody></table></div></div>`;
+  root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost (under 90 days). Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, case mix, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
+}
+/** The open pipeline as on today, whatever the advice date: what the funnel above does not show. */
+function pipelineSnapshotHtml() {
   const p = pipelineView();
   const notMarked = p.challenges.find((c) => /not marked/i.test(c[0]));
   // No "not marked" row in the challenge table means none are, once that table has loaded.
   const notMarkedN = notMarked ? notMarked[1] : p.challenges.length ? 0 : null;
   const notMarkedPct = pct(notMarkedN, p.vol, "% untagged");
-  document.getElementById("view-pipeline").innerHTML = `
-  <div style="margin-top:12px"><span class="asof-note" style="margin-left:0">${octaText(pipelineAsOn())} · open leads under 90 days</span></div>
-  <div class="grid g-kpi" style="margin-top:16px">
+  return `
+  <div class="sec-title"><h2>All open leads, as on today</h2><div class="rule"></div><span class="note">every open lead under 90 days, whatever its advice date · <span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openModal('pipefull')">full UHID detail →</span></span></div>
+  <div class="grid g-kpi">
     <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Source-open advised leads aged 0–89 days. Snapshot as of today. On day 91 a lead counts as Lost, reason Aged out.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value${p.valueNote && !p.filtered ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '" onclick="event.stopPropagation()">i</span>' : ""}</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub">${p.valueNote && !p.filtered ? "Priced leads only · " : ""}view UHID detail →</div></div>
     <div class="ucard amber"><div class="u-lbl">Average Lead Age</div><div class="u-val">${octaDays(p.avgAge, "<small> days</small>")}</div><div class="u-sub">volume-weighted</div></div>
@@ -3772,89 +4128,7 @@ function renderPipeline() {
     </tbody></table></div>
   </div>
 
-  <div class="grid g-2" style="margin-top:14px">
-    <div class="card chart-card"><div class="cc-head"><h3>Lead age distribution</h3><button class="mx-action" onclick="openPipeDetail({label:'By lead age',title:'Pipeline by lead age — UHID detail',sub:'Open leads across age buckets'})">Details</button></div><div class="ch-sub">As-on-today age bands · 90+ days counts as Lost · stale from day 14</div><div class="chart-box"><canvas id="ch-age"></canvas></div><div role="group" aria-label="View pipeline age subset">${[
-      ["0-7", "0–7 days"],
-      ["8-14", "8–14 days"],
-      ["15-30", "15–30 days"],
-      ["31-60", "31–60 days"],
-      ["61-89", "61–89 days"],
-    ]
-      .map(
-        ([token, label]) =>
-          `<button type="button" class="mx-action" data-age-drill="${token}" onclick="openPipeDetail({ageSubset:'${token}'})">${label}</button>`,
-      )
-      .join("")}</div></div>
-    <div class="card chart-card"><div class="cc-head"><h3>Challenge-wise pipeline</h3><button class="mx-action" onclick="openPipeDetail({label:'By challenge',challenge:'breakdown',title:'Pipeline by challenge — UHID detail',sub:'Open leads by challenge state'})">Details</button></div><div class="ch-sub">${p.challenges.some((c) => Number.isFinite(c[1])) ? "Open leads by recorded challenge" : "Challenge data: Not available"}</div><div class="chart-box"><canvas id="ch-challenge"></canvas></div></div>
-  </div>
-
-  <div class="sec-title"><h2>SLM-wise pipeline</h2><div class="rule"></div><span class="note">filter by SLM above · <span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openModal('pipefull')">full UHID detail →</span></span></div>
-  <div class="tbl-wrap"><table id="tbl-pipe-slm"><thead><tr><th>SLM</th><th>Department</th><th>Doctor</th><th>Volume</th><th>Vol Share</th><th>Value ₹L</th><th>Value Share</th><th>Avg Lead Age</th></tr></thead><tbody></tbody></table></div>
-
   ${pageInsightBlock("Insights & priority actions", ["stale", "estimates", "tagging", "neverCalled"])}`;
-  makeChart("ch-age", {
-    type: "bar",
-    data: {
-      labels: p.ageBuckets.map((x) => x[0]),
-      datasets: [
-        {
-          data: p.ageBuckets.map((x) => x[1]),
-          backgroundColor: p.ageBuckets.map(() => C.blue),
-          borderRadius: 6,
-        },
-      ],
-    },
-    options: {
-      onClick: (_event, items) => {
-        if (items.length)
-          return openPipeDetail({ age: p.ageBuckets[items[0].index][0] });
-      },
-      plugins: { legend: { display: false } },
-      scales: { x: { grid: { display: false } } },
-      maintainAspectRatio: false,
-    },
-  });
-  makeChart("ch-challenge", {
-    type: "bar",
-    data: {
-      labels: p.challenges.map((x) => x[0]),
-      datasets: [
-        {
-          data: p.challenges.map((x) => x[1]),
-          backgroundColor: p.challenges.map((x, i) =>
-            i < 2 ? "#d92d20" : "#1C3475",
-          ),
-          borderRadius: 6,
-        },
-      ],
-    },
-    options: {
-      indexAxis: "y",
-      plugins: { legend: { display: false } },
-      scales: {
-        y: { grid: { display: false }, ticks: { font: { size: 10 } } },
-      },
-      maintainAspectRatio: false,
-    },
-  });
-  fillPipelineSlm();
-}
-function fillPipelineSlm() {
-  const p = pipelineView();
-  const rows = p.slmRows.filter((r) => !state.slm || r[0] === state.slm);
-  document.querySelector("#tbl-pipe-slm tbody").innerHTML =
-    rows
-      .map((r) => {
-        const age = r[7];
-        const agePill = octaMarkup(
-          `<span class="pill neutral">${octaText(octaDays(age, " d"))}</span>`,
-        );
-        return `<tr><td><span class="slm-name">${r[0]}</span></td><td class="wrap">${r[1]}</td><td>${octaDoctorLink(r[2])}</td><td>${fmtIN(r[3])}</td><td>${fmtIN(r[4], "%")}</td><td>${r[5] == null && r[3] > 0 ? "No ARPD" : octaFixed(r[5], 2)}</td><td>${r[5] == null && r[3] > 0 ? "No ARPD" : r[6] == null ? "Not available" : octaFixed(r[6], 2) + "%"}</td><td>${agePill}</td></tr>`;
-      })
-      .join("") +
-    (state.slm || p.filtered
-      ? ""
-      : `<tr class="total-row"><td colspan="3">Total (all rows)</td><td>${fmtIN(p.slmTotal.vol)}</td><td>${pct(p.slmTotal.vol, p.slmTotal.vol, "%")}</td><td>${octaFixed(p.slmTotal.valLacs, 2)}${p.valueNote ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '">i</span>' : ""}</td><td>${pct(p.slmTotal.valLacs, p.slmTotal.valLacs, "%")}</td><td>${octaDays(p.slmTotal.avgAge, " d")}</td></tr>`);
 }
 
 /* ---------------- SLM CONVERSION ANALYSIS (mirrors source layout) ---------------- */
@@ -5030,8 +5304,8 @@ const PAGE_FILTERS = {
     '<select id="cf-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="cf-depts-btn" class="gf-sel" onclick="toggleCompDepts()" aria-expanded="false">All ▾</button><div id="cf-depts-panel" class="dept-panel" style="display:none"></div></div><select id="cf-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="cf-docs-btn" class="gf-sel" onclick="toggleCompDocs()" aria-expanded="false">All ▾</button><div id="cf-docs-panel" class="dept-panel" style="display:none"></div></div>',
   conversion:
     '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="conv-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
-  pipeline:
-    '<div class="gfilter"><span class="gf-lbl">Department</span><select id="pipe-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="pipe-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Lead Age</span><select id="pipe-age" class="gf-sel" onchange="applyFilters()"><option value="">All</option><option>0–7 days</option><option>8–14 days</option><option>15–30 days</option><option>31–60 days</option><option>61–89 days</option></select></div><div class="gfilter"><span class="gf-lbl">Challenge</span><select id="pipe-chal" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
+  // The Pipeline page slices by its own cards, bands and challenges (owner-approved mockup, 2026-12-02).
+  pipeline: "",
   slm: '<div class="gfilter"><span class="gf-lbl">Department</span><select id="slm-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="slm-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">SLM</span><select id="slm-slm" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
 };
 function mountFiltersFor(v) {
@@ -13001,6 +13275,12 @@ Object.assign(window, {
   octaEmailAllHcos,
   renderOwnerRows,
   downloadPipeUhid,
+  pfTrack,
+  pfDepth,
+  pfAge,
+  pfChal,
+  pfOpen,
+  pfClose,
   clearPipePreset,
   workNowStale,
   octaWorkNow,
