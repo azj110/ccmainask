@@ -1,4 +1,5 @@
 import type { UnitDef } from "../units.js";
+import { SHEET_NON_ADMITTING } from "./overview.js";
 
 // Exact import tuple of the authorized Hitech PBIP: the only unit whose bi_doc labels are, by
 // definition, what the PBI page filter sees. Evidence and lineage: SOURCE_COHORT.md.
@@ -9,7 +10,9 @@ export const isPbiReferenceUnit = (unit: UnitDef): boolean =>
   unit.admission === "CARE Hospital Hi-Tech City" &&
   unit.doc === "HITECH";
 
-// Recovered PBI Conversion - Admission page + admission[ER OP-IP Flag].
+// Recovered PBI Conversion - Admission page + admission[ER OP-IP Flag]: the specialty names a unit's
+// care.doc vocabulary is checked against (LABEL_PROFILE below). Not the non-admitting list, which is
+// overview.ts SHEET_NON_ADMITTING (owner, 2026-12-02).
 // doc_/dept_ are LOOKUPVALUE results, NOT columns of the Redshift captured view.
 export const EXCLUDED_SPECIALTIES = [
   "Anaesthesiology",
@@ -309,27 +312,19 @@ const NUMERIC_UHID = "'^[0-9]{1,18}$'";
 const numericUhid = (field: string) =>
   `CASE WHEN REGEXP_INSTR(TRIM(${field}::varchar),${NUMERIC_UHID})>0 THEN CAST(TRIM(${field}::varchar) AS BIGINT) END`;
 /**
- * KPI sheet K21 (OP to IP without ER, ideal logic): the ten departments it filters from admissions and
- * OP billed (EXCLUDED_SPECIALTIES less Emergency And Acute Care).
+ * KPI sheet K21 (OP to IP without ER, ideal logic): the non-admitting specialties it filters from
+ * admissions and OP billed, the app's one list (overview.ts SHEET_NON_ADMITTING, owner 2026-12-02).
  */
-const K21_EXCLUDED = quoted([
-  ...EXCLUDED_SPECIALTIES.filter((s) => s !== "Emergency And Acute Care"),
-  ...EXCLUDED_LABEL_ALIASES,
-]);
+const K21_EXCLUDED = quoted(SHEET_NON_ADMITTING);
 const k21Eligible = (field: string) =>
   `(${field} IS NULL OR ${field} NOT IN (${K21_EXCLUDED}))`;
 /** A department label K21 keeps in OP to IP (an unmapped one included), as k21Eligible tests it. */
 export const k21Admitting = (label: string | null) =>
   label === null ||
   label === "(unmapped)" ||
-  !(
-    [
-      ...EXCLUDED_SPECIALTIES.filter((s) => s !== "Emergency And Acute Care"),
-      ...EXCLUDED_LABEL_ALIASES,
-    ] as string[]
-  )
-    .map((s) => s.toLowerCase())
-    .includes(label.trim().toLowerCase());
+  !(SHEET_NON_ADMITTING as readonly string[]).includes(
+    label.trim().toLowerCase(),
+  );
 
 // Owner decision 2026-12-02: the pipeline counts every open advised lead, on every page and in every
 // read alike (not only the doctors PBI's Pipeline page kept: department_bi mapped, admitting department).

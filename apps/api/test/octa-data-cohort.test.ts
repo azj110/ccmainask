@@ -1,10 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import {
-  headlineCtes,
-  EXCLUDED_SPECIALTIES,
-  LEAD_PAYOR,
-} from "../src/octa/data/cohort.js";
+import { headlineCtes, LEAD_PAYOR } from "../src/octa/data/cohort.js";
+import { SHEET_NON_ADMITTING } from "../src/octa/data/overview.js";
 
 // Actual emitted predicates; only Redshift date/cast syntax is adapted.
 it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar days", () => {
@@ -151,8 +148,20 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
       .all()
       .find((r) => r.registrationno === idFor("day45"))!.eligible,
   ).toBe(1);
-  // K21 filters ten of the Pipeline page's eleven: Emergency And Acute Care stays in.
-  for (const specialty of EXCLUDED_SPECIALTIES) {
+  // K21 filters the owner's ten non-admitting specialties (2026-12-02) and their spellings only;
+  // Oncology/Haematology, Ophthalmology, Radiation Oncology and Emergency And Acute Care stay in.
+  const kept = [idFor("day45"), idFor("today"), idFor("ordinary")].sort(
+    (a, b) => a - b,
+  );
+  for (const [specialty, admitting] of [
+    ...SHEET_NON_ADMITTING.map((s) => [s.toUpperCase(), false] as const),
+    ["Clinical Psychology", false],
+    ["Interventional Radiology", false],
+    ["Oncology/Haematology", true],
+    ["Ophthalmology", true],
+    ["Radiation Oncology", true],
+    ["Emergency And Acute Care", true],
+  ] as const) {
     db.prepare("UPDATE care.doc SET bi_doc=? WHERE octa_doc='A'").run(
       specialty,
     );
@@ -161,15 +170,9 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
       .all()
       .filter((r) => r.eligible === 1)
       .map((r) => r.registrationno);
-    expect(eligible).toEqual(
-      specialty === "Emergency And Acute Care"
-        ? [idFor("day45"), idFor("today"), idFor("ordinary")].sort(
-            (a, b) => a - b,
-          )
-        : [],
-    );
+    expect(eligible, specialty).toEqual(admitting ? kept : []);
   }
-  expect(EXCLUDED_SPECIALTIES).toHaveLength(11);
+  expect(SHEET_NON_ADMITTING).toHaveLength(13);
   db.close();
 });
 
@@ -562,4 +565,45 @@ it("notes a partial ER lookback and Nampally's ER booking without blocking the n
     expect(metrics[id].note).toContain("3 rows");
     expect(metrics[id].note).toContain("45-day ER lookback");
   }
+});
+
+import { readFileSync } from "node:fs";
+import { k21Admitting } from "../src/octa/data/cohort.js";
+it("has one non-admitting list: the owner's ten (2026-12-02), K21 and the page script alike", () => {
+  expect([...SHEET_NON_ADMITTING].sort()).toEqual(
+    [
+      "clinical psychology",
+      "physiotherapy",
+      "dental",
+      "psychiatry",
+      "anaesthesiology",
+      "dermatology",
+      "dietetics",
+      "interventional radiology",
+      "nuclear medicine",
+      "endocrinology",
+      // Spellings of the same specialties.
+      "dietician",
+      "dietitian",
+      "diabetology",
+    ].sort(),
+  );
+  for (const label of SHEET_NON_ADMITTING)
+    expect(k21Admitting(label.toUpperCase())).toBe(false);
+  for (const label of [
+    "Oncology/Haematology",
+    "Ophthalmology",
+    "Radiation Oncology",
+    "Emergency And Acute Care",
+    "(unmapped)",
+  ])
+    expect(k21Admitting(label)).toBe(true);
+  const script = readFileSync(
+    new URL("../../web/public/octa/octa-app.js", import.meta.url),
+    "utf8",
+  );
+  const list = /const CONV_NON_ADMITTING = (\[[^\]]*\]);/.exec(script)![1]!;
+  expect((JSON.parse(list.replace(/,\s*\]$/, "]")) as string[]).sort()).toEqual(
+    [...SHEET_NON_ADMITTING].sort(),
+  );
 });

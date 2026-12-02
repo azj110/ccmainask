@@ -3864,19 +3864,22 @@ function conversionDoctorRows(dept) {
     )
     .join("");
 }
-/* K21's admitting departments (cohort.ts EXCLUDED_SPECIALTIES without Emergency, and Diabetology). */
+/* The non-admitting specialties (owner's list, 2026-12-02): the server's one list, overview.ts
+   SHEET_NON_ADMITTING, which K21 and the OP to IP variants use. octa-ui-contract pins the two equal. */
 const CONV_NON_ADMITTING = [
   "anaesthesiology",
+  "clinical psychology",
   "dental",
   "dermatology",
+  "dietetics",
+  "dietician",
+  "dietitian",
   "endocrinology",
+  "diabetology",
+  "interventional radiology",
   "nuclear medicine",
-  "oncology/haematology",
-  "ophthalmology",
   "physiotherapy",
   "psychiatry",
-  "radiation oncology",
-  "diabetology",
 ];
 const convAdmitting = (dept) =>
   !CONV_NON_ADMITTING.includes(
