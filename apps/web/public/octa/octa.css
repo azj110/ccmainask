@@ -7600,3 +7600,14 @@ dialog.octa-modal form input[readonly] {
   font-size: 11px;
   color: var(--slate2);
 }
+
+/* Owner decision 2026-12-02: in every data table, values and their headers are centred; the first
+   column, the row's label, stays left. One rule for every page and pop-up, so no table drifts. A
+   later row of a block whose label spans rows starts with its second column (ov-u), so it centres. */
+:is(.main, .modal) table :is(th, td) {
+  text-align: center !important;
+}
+:is(.main, .modal) table :is(tbody, tfoot) tr > :first-child:not(.ov-u),
+:is(.main, .modal) table thead tr:first-child > :first-child {
+  text-align: left !important;
+}
