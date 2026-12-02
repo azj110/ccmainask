@@ -626,6 +626,13 @@ export function headlineDepartmentSql(filter: DataFilter): Statement {
   const ctx = new StatementContext(filter, [
     { from: filter.from, to: filter.to },
   ]);
+  // COPC selected with Banjara is in scope twice: its own row and rolled into Banjara's. Totals by
+  // unit drop the child's row; this read sums every unit, so it leaves the child's own rows out,
+  // else each COPC admission counts twice (owner check, Nov 2026: 352 admissions).
+  const rolled = filter.unitKeys.filter((k) => {
+    const parent = UNIT_BY_KEY.get(k)?.conversionInto;
+    return !!parent && filter.unitKeys.includes(parent);
+  });
   const scope = ctx.scope(["loc", "adm"]);
   const windows = ctx.windows();
   const { lo, hi } = ctx.bounds();
@@ -640,7 +647,7 @@ export function headlineDepartmentSql(filter: DataFilter): Statement {
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
  ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}
- SELECT COALESCE(INITCAP(headline_specialty),'(unmapped)') department,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN registrationno END) admitting_admitted FROM headline_admissions GROUP BY 1 ORDER BY 1`,
+ SELECT COALESCE(INITCAP(headline_specialty),'(unmapped)') department,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN registrationno END) admitting_admitted FROM headline_admissions${rolled.length ? ` WHERE unit_key NOT IN (${rolled.map((k) => `${ctx.bind(k)}::varchar`).join(",")})` : ""} GROUP BY 1 ORDER BY 1`,
     values: ctx.values,
   };
 }

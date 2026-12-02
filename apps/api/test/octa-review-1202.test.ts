@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createMetricsLoader,
+  headlineDepartmentSql,
   type DataFilter,
 } from "../src/octa/data/engine.js";
 import { createSectionLoader } from "../src/octa/data/sections.js";
@@ -325,5 +326,27 @@ describe("the trend pop-up", () => {
     );
     expect(one.cagr).toBeNull();
     expect(one.n).toBe(1);
+  });
+});
+
+describe("the Conversion report's OP to IP by department", () => {
+  const base = {
+    from: "2026-11-01",
+    to: "2026-11-30",
+    payor: "All" as const,
+    casemix: "All" as const,
+    base: "advised" as const,
+  };
+  it("counts a COPC admission once when Banjara and COPC are both selected", () => {
+    const both = headlineDepartmentSql({ ...base, unitKeys: ["banjara", "copc"] });
+    const used = [...both.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
+    expect(new Set(used).size).toBe(both.values.length);
+    expect(both.sql).toMatch(/FROM headline_admissions WHERE unit_key NOT IN \(\$\d+::varchar\)/);
+    expect(both.values.at(-1)).toBe("copc");
+    // COPC alone, or Banjara alone, has nothing rolled to leave out.
+    for (const keys of [["copc"], ["banjara"], ["hitech"]])
+      expect(headlineDepartmentSql({ ...base, unitKeys: keys }).sql).not.toContain(
+        "unit_key NOT IN",
+      );
   });
 });
