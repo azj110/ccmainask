@@ -12497,9 +12497,17 @@ const OV_METRICS = [
     page: "conversion",
   },
   {
+    key: "opipAdmitting",
+    label: "OP to IP % without non-admitting specialties",
+    how: "Admissions in admitting specialties, ER kept (dialysis and OPP out) ÷ OPD billed less non-admitting specialties",
+    benchmark: null,
+    target: null,
+    page: "conversion",
+  },
+  {
     key: "opipNoEr",
     label: "OP to IP % without ER",
-    how: "Admissions with no ER number ÷ OPD billed less non-admitting specialties",
+    how: "Admissions in admitting specialties, less ER admissions not advised in OPD in the same department in the 45 days before (dialysis and OPP out) ÷ OPD billed less non-admitting specialties",
     benchmark: 8,
     target: null,
     page: "conversion",
@@ -12599,8 +12607,8 @@ function ovTarget(metric, units) {
     : { value: metric.benchmark, approved: false };
 }
 /* A hospital's rates for one metric: now, the same days last month, then 12 months newest first. COPC
-   has its own capture; everything else of it is Banjara Hills'. Without ER is the CARE sheet's formula
-   on this table alone. */
+   has its own capture; everything else of it is Banjara Hills'. The OP to IP rates without ER and
+   without non-admitting specialties follow the Conversion page's rules (owner, 2026-12-02). */
 function ovRates(unit, metric) {
   const r = P.overview?.rates?.[metric.key]?.[unit.unitId] || {};
   return {
@@ -12812,7 +12820,7 @@ function homeMomCard(view) {
         (hasPair
           ? " COPC's admissions are counted at Banjara Hills, so COPC has its own row for capture only."
           : "") +
-        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. Without ER here is the CARE sheet's formula: admissions with no ER number (dialysis and OPP left out) ÷ OPD billed less anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry. Other pages' without-ER figure follows the app's 45-day rule instead, which also counts an ER admission advised in OPD in the same department in the 45 days before, so it reads higher.",
+        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. The non-admitting specialties are anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry: their OPD bills and admissions are left out of both rates below OP to IP with ER. Without ER also leaves out an ER admission unless the same patient was advised admission in OPD in the same department in the 45 days before, as on the Conversion page.",
     },
   );
 }

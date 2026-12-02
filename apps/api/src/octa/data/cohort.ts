@@ -429,13 +429,13 @@ export const VISIT_ELIGIBLE = k21Eligible("hs.v");
  * admission. The doctor no longer has to match. A department mapping conflict on such a lead makes
  * the admission's attribution unknown.
  */
-export function headlineCtes(admissions: string): string {
+export function headlineCtes(admissions: string, scope = "scope"): string {
   return `${HEADLINE_SPECIALTY},
  er_specialty AS (${mapping("octa_dep", "REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE')")}),
  admission_scope AS (${admissions}),
  admission_keys AS (SELECT a.*,a.admissiondate::date a_date,LOWER(TRIM(a.facility)) a_facility,COALESCE(${admissionDoctor("a.doctorname")},'') a_doctor,COALESCE(LOWER(a.speciality),'') a_speciality,CASE WHEN UPPER(COALESCE(a.admission_from,'')) LIKE '%EMERGENCY%' THEN 1 ELSE 0 END is_er FROM admission_scope a),
  er_keys AS (SELECT DISTINCT unit_key,registrationno,a_date,a_facility,a_speciality FROM admission_keys WHERE is_er=1 AND registrationno IS NOT NULL),
- er_captured AS (SELECT s.unit_key,s.adm,${numericUhid("e.uhid")} uhid_num,e.cons_date,sp.v dept_,COALESCE(sp.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e JOIN scope s ON LOWER(TRIM(e.location))=s.loc LEFT JOIN er_specialty sp ON sp.doc_unit=s.doc_unit AND sp.k=LOWER(e.department) WHERE ${capturedImport("e.")} AND e.admission=1 AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
+ er_captured AS (SELECT s.unit_key,s.adm,${numericUhid("e.uhid")} uhid_num,e.cons_date,sp.v dept_,COALESCE(sp.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e JOIN ${scope} s ON LOWER(TRIM(e.location))=s.loc LEFT JOIN er_specialty sp ON sp.doc_unit=s.doc_unit AND sp.k=LOWER(e.department) WHERE ${capturedImport("e.")} AND e.admission=1 AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
  er_match AS (SELECT a.unit_key,a.registrationno r,a.a_date ad,a.a_facility fac,a.a_speciality spec_key,
  MAX(CASE WHEN COALESCE(e.dept_,'')=a.a_speciality THEN 1 ELSE 0 END) op_match,
  MAX(CASE WHEN e.lookup_conflict>0 THEN 1 ELSE 0 END) unknown_match

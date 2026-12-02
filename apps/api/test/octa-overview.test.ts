@@ -46,10 +46,11 @@ const rate = (
   captured: n[4],
   advised: n[5],
   admitted: n[6],
+  admitting_er: n[7] ?? null,
 });
 const rates = [
-  rate("hitech", "cur", [2171, 1749, 213, 102, 2161, 249, 183]),
-  rate("hitech", "m0", [9819, 8739, 1012, 591, 9781, 1088, 833]),
+  rate("hitech", "cur", [2171, 1749, 213, 102, 2161, 249, 183, 140]),
+  rate("hitech", "m0", [9819, 8739, 1012, 591, 9781, 1088, 833, 650]),
   rate("banjara", "cur", [100, 90, null, null, 0, 0, 0]),
 ];
 /** Answers each statement with the rows of its own windows, as Redshift would. */
@@ -157,12 +158,18 @@ describe("overview windows and statements", () => {
     expect(new Set(usedOwn).size).toBe(o.values.length);
   });
 
-  it("counts without ER as the CARE sheet does: no ER number, dialysis and OPP out, its own specialties", () => {
+  it("counts without ER and without non-admitting by the Conversion page's rules (owner, 2026-12-02)", () => {
     const q = overviewRatesSql(filter, overviewTrendWindows(filter));
     const used = [...q.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
     expect(new Set(used).size).toBe(q.values.length);
-    expect(q.sql).toContain("NULLIF(TRIM(x.ernumber),'') IS NULL");
-    expect(q.sql).toContain("<>'OPP'");
+    // Not the CARE sheet's ER number: the 45-day lookback on the same UHID and department, advised.
+    expect(q.sql).not.toContain("ernumber");
+    expect(q.sql).toContain("JOIN hscope s ON LOWER(TRIM(e.location))=s.loc");
+    expect(q.sql).toContain("e.admission=1");
+    expect(q.sql).toContain("a.a_date-45 AND a.a_date");
+    expect(q.sql).toContain("COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er");
+    expect(q.sql).toContain(") admitting_er FROM headline_admissions");
+    expect(q.sql).toContain("NOT IN ('OPP','DIALYSIS')");
     expect(q.sql).toContain("<>'DIALYSIS'");
     // A hospital counts from the first day it has both feeds, on both sides of the division.
     expect(q.sql).toContain("o.date::date>=v.d");
@@ -173,8 +180,8 @@ describe("overview windows and statements", () => {
     // Not K21's list: ophthalmology and radiation oncology stay in the sheet's OPD.
     expect(q.values).not.toContain("ophthalmology");
     expect(q.values).not.toContain("radiation oncology");
-    // Every admission counts, whatever its department: only OPD billed is narrowed.
-    expect(q.sql.slice(q.sql.indexOf(" a AS ("))).not.toContain("department");
+    // Admissions are narrowed by the admitting doctor's specialty, as on the Conversion page.
+    expect(q.sql).toContain("headline_specialty");
     expect(q.values).not.toContain("copc");
     const cti = overviewRatesSql({ ...filter, payor: "CTI" }, [
       { key: "cur", from: "2026-11-01", to: "2026-11-08" },
@@ -247,8 +254,17 @@ describe("overview section", () => {
     expect(at("opipEr", "hitech", "m0")).toBeCloseTo(10.31, 2);
     expect(at("opipNoEr", "hitech", "cur")).toBeCloseTo(5.83, 2);
     expect(at("opipNoEr", "hitech", "m0")).toBeCloseTo(6.76, 2);
+    // Without non-admitting specialties, ER kept (owner, 2026-12-02): 140 / 1749, 650 / 8739.
+    expect(at("opipAdmitting", "hitech", "cur")).toBeCloseTo(8.0, 2);
+    expect(at("opipAdmitting", "hitech", "m0")).toBeCloseTo(7.44, 2);
     // No admission row, or nothing to divide, is no figure, never 0%.
-    for (const metric of ["opipEr", "opipNoEr", "advice", "conversion"])
+    for (const metric of [
+      "opipEr",
+      "opipNoEr",
+      "opipAdmitting",
+      "advice",
+      "conversion",
+    ])
       expect(at(metric, "banjara", "cur")).toBeNull();
     // Matched ÷ billed: 2480 / 3110 = 79.74%, where captured ÷ billed read 2547 / 3110 = 81.9%.
     expect(at("compliance", "copc", "cur")).toBeCloseTo(79.74, 2);
@@ -568,7 +584,7 @@ describe("Command Center tables", () => {
     expect(set).toMatch(/ov-now">99\.50%/);
   });
 
-  it("shows without ER from the CARE sheet's read, and says when that read failed", () => {
+  it("shows without ER by the Conversion page's rule, and says when that read failed", () => {
     const p = page("unit-head", ["Hitech City"]);
     const last = (h: string) => {
       const mom = h.slice(
@@ -578,7 +594,8 @@ describe("Command Center tables", () => {
       return mom.slice(mom.indexOf("OP to IP % without ER"));
     };
     const html = tab(p.html("command"));
-    expect(last(html)).toContain("Admissions with no ER number");
+    expect(last(html)).toContain("45 days before");
+    expect(html).toContain("OP to IP % without non-admitting specialties");
     expect(last(html)).toMatch(/ov-now">5\.80%/);
     expect(last(html)).toMatch(/ov-ok">8\.20%/);
     p.run(

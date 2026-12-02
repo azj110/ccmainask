@@ -35,6 +35,8 @@ import {
   VISIT_PAYOR,
   LEAD_PAYOR,
   k21Admitting,
+  ADMITTING_ADMISSION,
+  headlineCtes,
 } from "./cohort.js";
 import { serviceCoverage } from "./saved-inputs.js";
 import { LIST_LEADS, LIVE_LEADS, withLeadSource } from "./lead-source.js";
@@ -1254,11 +1256,12 @@ export function ownCaptureSql(
  * leads' (advice = advised ÷ captured, conversion = admitted ÷ advised, whatever the Base). With ER is
  * the cards' K20: HIS admissions (dialysis excluded) ÷ OPD billed. Both OP to IP figures count a hospital only from the first day it has OPD bills and
  * admissions: a feed that starts late in its first month (Bhubaneswar: admissions 7 Aug, OPD 29 Aug
- * 2026) otherwise reads over 100%. Without ER is as the CARE sheet counts it (owner decision
- * 2026-11-23): admissions with no ER number, dialysis and OPP left out, ÷ OPD billed less the non-admitting
- * specialties (by the HIS doctor's department, care.doc). Every admission counts, whatever its
- * department. Per hospital and trend window; COPC is Banjara's when both are in scope. The app's own
- * without-ER figure (K21, engine headline) is a different rule and is not read here.
+ * 2026) otherwise reads over 100%. Without ER and without non-admitting specialties are the app's
+ * own rules (owner decision 2026-12-02, replacing the CARE sheet's ER-number rule), on the engine's
+ * headlineCtes: admissions (dialysis and OPP out) whose doctor is in an admitting specialty, ER-only
+ * admissions left out for without ER (45 days, same UHID and department, admission advised), kept for
+ * without non-admitting; both ÷ OPD billed less the non-admitting specialties (by the HIS doctor's
+ * department, care.doc). Per hospital and trend window; COPC is Banjara's when both are in scope.
  */
 export function overviewRatesSql(
   filter: DataFilter,
@@ -1289,6 +1292,18 @@ export function overviewRatesSql(
     );
   const out = SHEET_NON_ADMITTING.map((x) => `${bind(x)}::varchar`).join(",");
   const payor = filter.payor;
+  // The start-day check (live) is applied after the rules, in a: admission_scope is read three times
+  // and Redshift evaluates a CTE at every reference, so live there scans every OPD bill three times.
+  // The app's OP to IP rules (engine headlineSql): the hospital's own captures for the ER lookback,
+  // looked up under the hospital's (Banjara's for COPC) doctor mapping, as the engine's scope does.
+  const hscope = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : key;
+      return `SELECT ${bind(fam)}::varchar unit_key,LOWER(${bind(UNIT_BY_KEY.get(fam)!.doc)}::varchar) doc_unit,LOWER(${bind(unit.captured)}::varchar) loc,LOWER(${bind(unit.admission)}::varchar) adm`;
+    })
+    .join(" UNION ALL ");
   return {
     values,
     sql: `${ctes},
@@ -1303,12 +1318,14 @@ export function overviewRatesSql(
  ${COMPANY_TYPE},`
  }
  b AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND LOWER(TRIM(${DEPARTMENT})) NOT IN (${out}) THEN o.registrationno END) admitting FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN live v ON v.fam=s.fam JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date>=v.d AND o.date::date BETWEEN ${lo}::date AND ${hi}::date${payor === "All" ? "" : ` AND ${payorIs(payor, VISIT_PAYOR)}`} GROUP BY 1,2),
- a AS (SELECT h.fam,w.p,COUNT(*) his,COUNT(CASE WHEN NULLIF(TRIM(x.ernumber),'') IS NULL AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'OPP' THEN 1 END) no_er FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN live v ON v.fam=h.fam JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t${payor === "All" ? "" : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))"} WHERE x.admissiondate::date>=v.d AND x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`} GROUP BY 1,2),
+ hscope AS (${hscope}),
+ ${headlineCtes(`SELECT h.unit_key,h.doc_unit,w.p period_id,x.registrationno,x.admissiondate,x.facility,x.admission_from,x.doctorname,x.speciality FROM care.admission_report x JOIN hscope h ON LOWER(TRIM(x.facility))=h.adm JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t${payor === "All" ? "" : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))"} WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`}`, "hscope")},
+ a AS (SELECT x.unit_key fam,x.period_id p,COUNT(*) his,COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN x.registrationno END) admitting_er FROM headline_admissions x JOIN live v ON v.fam=x.unit_key WHERE x.admissiondate::date>=v.d GROUP BY 1,2),
  c AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2),
- u AS (SELECT fam,p,billed,admitting,NULL::bigint his,NULL::bigint no_er,NULL::bigint captured,NULL::bigint advised,NULL::bigint admitted FROM b
-  UNION ALL SELECT fam,p,NULL,NULL,his,no_er,NULL,NULL,NULL FROM a
-  UNION ALL SELECT fam,p,NULL,NULL,NULL,NULL,captured,advised,admitted FROM c)
- SELECT fam,p,SUM(billed) billed,SUM(admitting) admitting,SUM(his) his,SUM(no_er) no_er,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted FROM u GROUP BY 1,2 ORDER BY 1,2`,
+ u AS (SELECT fam,p,billed,admitting,NULL::bigint his,NULL::bigint no_er,NULL::bigint admitting_er,NULL::bigint captured,NULL::bigint advised,NULL::bigint admitted FROM b
+  UNION ALL SELECT fam,p,NULL,NULL,his,no_er,admitting_er,NULL,NULL,NULL FROM a
+  UNION ALL SELECT fam,p,NULL,NULL,NULL,NULL,NULL,captured,advised,admitted FROM c)
+ SELECT fam,p,SUM(billed) billed,SUM(admitting) admitting,SUM(his) his,SUM(no_er) no_er,SUM(admitting_er) admitting_er,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted FROM u GROUP BY 1,2 ORDER BY 1,2`,
   };
 }
 /**
@@ -1888,6 +1905,12 @@ export function createSectionLoader(source: AggregateSource) {
         put("conversion", fam, p, pct(num(r, "admitted"), num(r, "advised")));
         put("opipEr", fam, p, pct(num(r, "his"), num(r, "billed")));
         put("opipNoEr", fam, p, pct(num(r, "no_er"), num(r, "admitting")));
+        put(
+          "opipAdmitting",
+          fam,
+          p,
+          pct(num(r, "admitting_er"), num(r, "admitting")),
+        );
       }
       const copcKey = UNITS.find((u) => u.conversionInto)?.key;
       for (const r of rows.capture) {

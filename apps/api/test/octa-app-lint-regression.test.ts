@@ -99,5 +99,5 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // states the new 45-day ER rule (same UHID and department, admission advised; owner decision).
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("5c16df69f43c1f9b2ebdcae6571da84658b53300ca9082bdce01ccc714a96539");
+  ).toBe("294f907733f81324c92cb70e1fad3efb26257f3234ffaa8926bf702d8bb62902");
 });
