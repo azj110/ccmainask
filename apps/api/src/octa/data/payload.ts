@@ -485,7 +485,7 @@ const MOM_SERVICE_CARD: Record<string, string> = {
   LAB: "lab",
   Pharmacy: "pharm",
 };
-const FLASH_HEADERS = [
+export const FLASH_HEADERS = [
   "Department",
   "Doctor",
   "OPD Billed",

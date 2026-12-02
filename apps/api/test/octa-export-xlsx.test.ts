@@ -8,11 +8,28 @@ import type { OctaContext, OctaPrincipal } from "../src/octa/context.js";
 import { loadExport } from "../src/octa/data/drill.js";
 import { loadMetrics } from "../src/octa/data/engine.js";
 import { readSheet } from "./xlsx-reader.js";
+import { leadRow, metricFixture } from "./fixtures/metric-sqlite.js";
+import { UNIT_BY_KEY } from "../src/octa/units.js";
 
 vi.mock("../src/octa/data/drill.js", () => ({
   loadExport: vi.fn(),
   EXPORT_MAX_ROWS: 10000,
 }));
+// The Flash and MoM files read the Reports section: here over a synthetic care schema (fixture()).
+const sectionSource = vi.hoisted(() => ({
+  read: null as null | ((sql: string, values: unknown[]) => Promise<unknown[]>),
+}));
+vi.mock("../src/octa/data/sections.js", async (original) => {
+  const actual =
+    await original<typeof import("../src/octa/data/sections.js")>();
+  return {
+    ...actual,
+    loadSection: (...a: Parameters<typeof actual.loadSection>) =>
+      sectionSource.read
+        ? actual.createSectionLoader(sectionSource.read as never)(...a)
+        : Promise.reject(new Error("no section source")),
+  };
+});
 vi.mock("../src/octa/data/engine.js", async (original) => ({
   ...(await original<typeof import("../src/octa/data/engine.js")>()),
   loadMetrics: vi.fn(),
@@ -561,15 +578,56 @@ describe("datasets", () => {
     expect(actions()).not.toContain("octa.export.release");
   });
 
-  it("exports the flash grid from the engine's doctor rows", async () => {
-    metrics.mockResolvedValueOnce(
-      result({ status: "available", value: doctors }) as never,
-    );
-    expect((await send({ ...input, kind: "flash" })).status).toBe(200);
-  });
+  // Owner decision 2026-12-02: the files hold the Reports page's rows, so a doctor with OPD billed and
+  // no captured lead is in them, with billed, pipeline and OP to IP filled.
+  const reportsFixture = () => {
+    const f = metricFixture("2026-01-31");
+    f.insert("doc", [
+      ["HITECH", "OP A", "dr.a", "Cardiology", "Dr A", "c", "c"],
+      ["HITECH", "OP B", "dr.b", "Neurology", "Dr B", "n", "n"],
+    ]);
+    const hitech = UNIT_BY_KEY.get("hitech")!;
+    f.insert("opvisit", [
+      [hitech.opvisit, "2026-01-10", "1", "OP A", "CASH PATIENT"],
+      [hitech.opvisit, "2026-01-11", "2", "OP B", "CASH PATIENT"],
+      [hitech.opvisit, "2026-01-12", "3", "OP B", "CASH PATIENT"],
+    ]);
+    f.insert("opd_captured_ultimate", [
+      leadRow(hitech.captured, "dr.a", "1", { date: "2026-01-10" }),
+    ]);
+    sectionSource.read = f.source as never;
+    return f;
+  };
+  it.each([
+    ["flash", "OPD Billed", "Pipeline"],
+    ["mom", "OPD Billed", "Pipeline"],
+  ])(
+    "exports %s with every doctor who had OPD billed, a lead or not",
+    async (kind, billedHeader, pipelineHeader) => {
+      const f = reportsFixture();
+      try {
+        const r = await send({ ...input, kind }).expect(200);
+        const { rows } = readSheet(r.body as Buffer);
+        const head = rows.findIndex((c) => c[0] === "Department");
+        const at = (name: string) => rows[head]!.indexOf(name);
+        const drB = rows.find((c) => c[1] === "Dr B")!;
+        expect(drB).toBeDefined();
+        expect(drB[0]).toBe("Neurology");
+        expect(drB[at(billedHeader)]).toBe(2);
+        expect(drB[at(pipelineHeader)]).toBe(0);
+        const drA = rows.find((c) => c[1] === "Dr A")!;
+        expect(drA[at(billedHeader)]).toBe(1);
+        expect(drA[at(pipelineHeader)]).toBe(1);
+        expect(metrics).not.toHaveBeenCalled();
+      } finally {
+        sectionSource.read = null;
+        f.close();
+      }
+    },
+  );
 
-  // MoM needs trend history, which this source lacks; OPP is out of launch scope.
-  it.each(["mom", "opportunity"])(
+  // OPP is out of launch scope.
+  it.each(["opportunity"])(
     "fails closed with an explanation while %s has no validated source",
     async (kind) => {
       metrics.mockResolvedValueOnce(

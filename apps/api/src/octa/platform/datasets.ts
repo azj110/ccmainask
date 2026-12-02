@@ -1,9 +1,10 @@
 import { loadExport, EXPORT_MAX_ROWS } from "../data/drill.js";
 import type { DrillFilter } from "../data/drill-filter.js";
 import { loadMetrics } from "../data/engine.js";
-import { buildPayload } from "../data/payload.js";
+import { buildPayload, FLASH_HEADERS } from "../data/payload.js";
+import { loadSection } from "../data/sections.js";
 import type { OctaProfile } from "../platform-routes.js";
-import { UNIT_BY_KEY } from "../units.js";
+import { UNITS, UNIT_BY_KEY } from "../units.js";
 import { deps, istDate } from "./store.js";
 import type { Cell } from "./xlsx.js";
 
@@ -277,6 +278,65 @@ async function doctorTable(filter: DrillFilter): Promise<Table> {
   return { columns: DOCTOR_COLUMNS, rows, status: "available" };
 }
 
+/**
+ * Flash and MoM files (owner decision 2026-12-02): the Reports page's own rows and figures, so every
+ * doctor with OPD billed in the dates is in the file, with billed, pipeline and OP to IP filled. As the
+ * data route reads that section: COPC's conversion comes with Banjara, its OPD volume masked unless
+ * the user may see COPC.
+ */
+async function reportsSectionGrid(
+  dataset: "flash" | "mom",
+  filter: DrillFilter,
+  profile: OctaProfile,
+): Promise<{ headers: unknown; rows: unknown }> {
+  const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
+  const unitKeys =
+    filter.unitKeys.includes("banjara") && !filter.unitKeys.includes(copc)
+      ? [...filter.unitKeys, copc]
+      : filter.unitKeys;
+  const section = await loadSection(
+    "reports",
+    { ...filter, unitKeys },
+    {
+      maskOpdVolume:
+        unitKeys.includes(copc) && !profile.unitKeys.includes(copc),
+    },
+  );
+  const reports = section.patch.reports as Record<string, unknown> | undefined;
+  return dataset === "mom"
+    ? { headers: reports?.momHeaders, rows: reports?.momData }
+    : { headers: FLASH_HEADERS, rows: reports?.flash };
+}
+
+/** OPP, and a doctor's own Flash or MoM (the engine's doctor scope), from the page payload. */
+async function payloadGrid(
+  dataset: "flash" | "mom" | "opportunity",
+  filter: DrillFilter,
+  profile: OctaProfile,
+): Promise<{ headers: unknown; rows: unknown }> {
+  const payload = buildPayload(
+    await loadMetrics(filter, true),
+    filter,
+    profile,
+    "MoM",
+    istDate(deps.now()),
+  ) as unknown as {
+    reports?: Record<string, unknown>;
+    opp?: Record<string, unknown>;
+  };
+  return dataset === "mom"
+    ? {
+        headers: payload.reports?.momHeaders,
+        rows: payload.reports?.momData,
+      }
+    : dataset === "flash"
+      ? {
+          headers: payload.reports?.flashHeaders,
+          rows: payload.reports?.flash,
+        }
+      : { headers: payload.opp?.leakHeaders, rows: payload.opp?.leak };
+}
+
 /** Payload report grids are data-lane owned. Until they are populated these exports fail closed. */
 async function reportTable(
   dataset: "flash" | "mom" | "opportunity",
@@ -289,28 +349,10 @@ async function reportTable(
     );
   let grid: { headers: unknown; rows: unknown };
   try {
-    const payload = buildPayload(
-      await loadMetrics(filter, true),
-      filter,
-      profile,
-      "MoM",
-      istDate(deps.now()),
-    ) as unknown as {
-      reports?: Record<string, unknown>;
-      opp?: Record<string, unknown>;
-    };
     grid =
-      dataset === "mom"
-        ? {
-            headers: payload.reports?.momHeaders,
-            rows: payload.reports?.momData,
-          }
-        : dataset === "flash"
-          ? {
-              headers: payload.reports?.flashHeaders,
-              rows: payload.reports?.flash,
-            }
-          : { headers: payload.opp?.leakHeaders, rows: payload.opp?.leak };
+      dataset !== "opportunity" && filter.doctor === undefined
+        ? await reportsSectionGrid(dataset, filter, profile)
+        : await payloadGrid(dataset, filter, profile);
   } catch {
     throw gap();
   }

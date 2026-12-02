@@ -33,6 +33,8 @@ const source = vi.hoisted(() => ({
   credentials: vi.fn(),
   connect: vi.fn(),
   end: vi.fn(),
+  /** Set by a test whose Flash and MoM files must find no Reports section source. */
+  noReports: false,
 }));
 // Keep the default loadExport -> drillSource wiring intact. Only the pg I/O
 // boundary is synthetic; no real client or credential provider can be reached.
@@ -60,6 +62,17 @@ vi.mock("../src/octa/data/engine.js", async (original) => {
   return {
     ...actual,
     loadMetrics: actual.createMetricsLoader(source.aggregate),
+  };
+});
+vi.mock("../src/octa/data/sections.js", async (original) => {
+  const actual =
+    await original<typeof import("../src/octa/data/sections.js")>();
+  return {
+    ...actual,
+    loadSection: (...a: Parameters<typeof actual.loadSection>) =>
+      source.noReports && a[0] === "reports"
+        ? Promise.reject(new Error("no Reports source in this test"))
+        : actual.loadSection(...a),
   };
 });
 vi.mock("../src/octa/data/drill.js", async (original) => {
@@ -91,6 +104,7 @@ beforeEach(() => {
     user: "synthetic",
     password: randomUUID(),
   });
+  source.noReports = false;
   source.connect.mockReset().mockResolvedValue(undefined);
   source.end.mockReset().mockResolvedValue(undefined);
   source.aggregate.mockReset().mockResolvedValue([
@@ -1212,6 +1226,7 @@ it("shows a real server timeout with no file", async () => {
 }, 35000);
 it("reports a server refusal for reports without a source and exposes all three drill downloads", async () => {
   const ui = await exportUI();
+  source.noReports = true;
   for (const fn of [
     "downloadConvReport",
     "downloadCustomReport",
