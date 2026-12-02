@@ -302,6 +302,18 @@ describe("the trend pop-up", () => {
     // The part quarter is left out: 30 -> 60 is +100%, one quarter apart.
     expect(g.growth).toBeCloseTo(100);
     expect(g.cagr).toBeCloseTo(100);
+    // The history's last month is the picked dates' own: a part month leaves its quarter incomplete.
+    // en-GB writes September "Sept".
+    expect(
+      run(
+        "convQuarters(['Jul 26','Aug 26','Sept 26'],true).map(q=>q.label+':'+q.complete)",
+      ),
+    ).toEqual(["Q3 26:false"]);
+    expect(
+      run(
+        "convQuarters(['Jul 26','Aug 26','Sept 26'],false).map(q=>q.label+':'+q.complete)",
+      ),
+    ).toEqual(["Q3 26:true"]);
     // One complete quarter is not enough.
     const one = run(
       "convGrowth([30,null,null],[{label:'Q1',complete:true},{label:'Q2',complete:true},{label:'Q3',complete:false}],true)",

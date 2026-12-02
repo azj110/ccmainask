@@ -459,6 +459,16 @@ export function buildPagePayload(...args: Parameters<typeof buildPayload>) {
       "capPct",
       "advPct",
       "lostPct",
+      // The trend pop-up's counts (review 2026-12-02).
+      "matched",
+      "captured",
+      "advised",
+      "admitted",
+      "lost",
+      "hisAdm",
+      "headlineAdmitted",
+      "headlineBilled",
+      "admittingAdmitted",
     ] as const)
       shell.db.conversion.trend[key] = series(full.db.conversion.trend[key]);
   }

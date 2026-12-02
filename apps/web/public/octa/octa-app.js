@@ -3045,7 +3045,7 @@ function openConvTrend(focus) {
   CONV_TREND.focus = key;
   octaModal(
     "Conversion trend",
-    "Monthly history to the last full month" +
+    "Monthly history; the last month counts to the picked date" +
       (cv0Filtered()
         ? " · unit-wide: the page's department and doctor filters do not narrow it"
         : ""),
@@ -3070,17 +3070,32 @@ const MON_INDEX = {
   Dec: 11,
 };
 /* Monthly labels ("Nov 25") grouped into calendar quarters; a quarter is complete with all 3 months. */
-function convQuarters(labels) {
+function convQuarters(labels, partialLast) {
   const groups = [];
   labels.forEach((l, i) => {
     const [m, y] = String(l).split(" ");
-    const q = Math.floor((MON_INDEX[m] ?? 0) / 3) + 1;
+    const q = Math.floor((MON_INDEX[String(m).slice(0, 3)] ?? 0) / 3) + 1;
     const name = "Q" + q + " " + y;
     const last = groups[groups.length - 1];
     if (last && last.label === name) last.idx.push(i);
     else groups.push({ label: name, idx: [i] });
   });
-  return groups.map((g) => ({ ...g, complete: g.idx.length === 3 }));
+  const last = labels.length - 1;
+  return groups.map((g) => ({
+    ...g,
+    complete: g.idx.length === 3 && !(partialLast && g.idx.includes(last)),
+  }));
+}
+/* The history's last month is the picked dates' own: a part month unless the dates reach its end. */
+function convLastMonthPartial() {
+  const to = String(P.meta.window?.to || "");
+  if (!to) return false;
+  const end = new Date(
+    Number(to.slice(0, 4)),
+    Number(to.slice(5, 7)),
+    0,
+  ).getDate();
+  return Number(to.slice(8, 10)) < end;
 }
 /* The count series by period: a month's own, or the months of a quarter added (any month missing
    leaves the quarter without a figure). */
@@ -3107,9 +3122,7 @@ function convTrendValues(t, series, periods, mode) {
 function convGrowth(values, periods, quarterly) {
   const pts = values
     .map((v, i) => ({ v, i }))
-    .filter(
-      (p) => Number.isFinite(p.v) && (!quarterly || periods[p.i].complete),
-    );
+    .filter((p) => Number.isFinite(p.v) && periods[p.i].complete !== false);
   if (pts.length < 2) return { growth: null, cagr: null, n: pts.length };
   const a = pts[0],
     b = pts[pts.length - 1];
@@ -3141,9 +3154,15 @@ function drawConvTrend() {
   const t = DB.conversion.trend || {};
   const labels = t.labels || [];
   const quarterly = CONV_TREND.grain === "quarter";
+  const partial = convLastMonthPartial();
+  // A part month is drawn, marked "to date", and left out of growth and CAGR.
   const periods = quarterly
-    ? convQuarters(labels)
-    : labels.map((l, i) => ({ label: l, idx: [i], complete: true }));
+    ? convQuarters(labels, partial)
+    : labels.map((l, i) => ({
+        label: l + (partial && i === labels.length - 1 ? " (to date)" : ""),
+        idx: [i],
+        complete: !(partial && i === labels.length - 1),
+      }));
   const pctMode = CONV_TREND.mode === "pct";
   const shown = CONV_TREND_SERIES.filter((s) => CONV_TREND.on.has(s.key));
   const seg = (key, options) =>
@@ -3163,50 +3182,52 @@ function drawConvTrend() {
       )
       .join("") +
     "</div>";
-  const growthRows = shown.map((s) => {
-    const values = convTrendValues(t, s, periods, CONV_TREND.mode);
-    const g = convGrowth(values, periods, quarterly);
-    const signed = (v, unit) =>
-      v == null
-        ? "—"
-        : '<span class="' +
-          (v > 0 ? "delta-good" : v < 0 ? "delta-bad" : "") +
-          '">' +
-          (v > 0 ? "▲ " : v < 0 ? "▼ " : "") +
-          octaFixed(Math.abs(v), 1) +
-          unit +
-          "</span>";
-    // Lost is the one series where a fall is the good news.
-    const flip = (html) =>
-      s.key === "lost"
-        ? html
-            .replace("delta-good", "x")
-            .replace("delta-bad", "delta-good")
-            .replace('"x"', '"delta-bad"')
-        : html;
-    const cagr = !CONV_TREND.cagr
-      ? ""
-      : "<td>" +
-        (!quarterly
-          ? '<span class="note">switch to Quarter</span>'
-          : g.n < 2
-            ? '<span class="note">needs at least 2 full quarters</span>'
-            : flip(signed(g.cagr, "% per quarter"))) +
-        "</td>";
-    return (
-      '<tr><td><i class="ct-dot" style="background:' +
-      s.color +
-      '"></i>' +
-      octaText(pctMode && s.rate ? s.rate : s.label) +
-      "</td><td>" +
-      (g.from ? octaText(g.from + " → " + g.to) : "—") +
-      "</td><td>" +
-      flip(signed(g.growth, "%")) +
-      "</td>" +
-      cagr +
-      "</tr>"
-    );
-  });
+  const growthRows = shown
+    .filter((s) => !pctMode || s.rate)
+    .map((s) => {
+      const values = convTrendValues(t, s, periods, CONV_TREND.mode);
+      const g = convGrowth(values, periods, quarterly);
+      const signed = (v, unit) =>
+        v == null
+          ? "—"
+          : '<span class="' +
+            (v > 0 ? "delta-good" : v < 0 ? "delta-bad" : "") +
+            '">' +
+            (v > 0 ? "▲ " : v < 0 ? "▼ " : "") +
+            octaFixed(Math.abs(v), 1) +
+            unit +
+            "</span>";
+      // Lost is the one series where a fall is the good news.
+      const flip = (html) =>
+        s.key === "lost"
+          ? html
+              .replace("delta-good", "x")
+              .replace("delta-bad", "delta-good")
+              .replace('"x"', '"delta-bad"')
+          : html;
+      const cagr = !CONV_TREND.cagr
+        ? ""
+        : "<td>" +
+          (!quarterly
+            ? '<span class="note">switch to Quarter</span>'
+            : g.n < 2
+              ? '<span class="note">needs at least 2 full quarters</span>'
+              : flip(signed(g.cagr, "% per quarter"))) +
+          "</td>";
+      return (
+        '<tr><td><i class="ct-dot" style="background:' +
+        s.color +
+        '"></i>' +
+        octaText(pctMode && s.rate ? s.rate : s.label) +
+        "</td><td>" +
+        (g.from ? octaText(g.from + " → " + g.to) : "—") +
+        "</td><td>" +
+        flip(signed(g.growth, "%")) +
+        "</td>" +
+        cagr +
+        "</tr>"
+      );
+    });
   box.innerHTML =
     '<div class="ct-controls">' +
     seg("mode", [
@@ -3246,7 +3267,7 @@ function drawConvTrend() {
     "</tbody></table>" +
     '<div class="note">Growth is the last ' +
     (quarterly ? "complete quarter" : "month") +
-    " against the first with a figure. CAGR = (last ÷ first)^(1 ÷ quarters between) − 1, over complete quarters only." +
+    " against the first with a figure; a part month or quarter is drawn but not counted. CAGR = (last ÷ first)^(1 ÷ quarters between) − 1, over complete quarters only." +
     (shown.some((s) => s.opip)
       ? " OP→IP figures come from the HIS admission feed and fill in a moment after the rest."
       : "") +
