@@ -30,6 +30,7 @@ import {
   labelSchema,
   listRequest,
   narrowingFits,
+  pipelineFocusSchema,
   procedureSchema,
   reasonGroupSchema,
   type DrillFilter,
@@ -121,6 +122,8 @@ const drillQuery = common
     slm: labelSchema.optional(),
     service: labelSchema.optional(),
     adviceFlag: adviceFlagSchema.optional(),
+    // The Pipeline page's patient list (drill kind pipelineFocus) only.
+    focus: pipelineFocusSchema.optional(),
     doctor: z.string().trim().min(1).max(200).optional(),
     page: z
       .string()
@@ -149,6 +152,7 @@ const kinds = new Set([
   "captured",
   "advised",
   "admitted",
+  "pipelineFocus",
 ]);
 
 const unavailableUnit = (key: string): MetricsUnit => ({
@@ -409,7 +413,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               kind !== "pipeline") ||
             ("challenge" in q &&
               q.challenge !== undefined &&
-              !["pipeline", "olderOpen"].includes(kind)) ||
+              !["pipeline", "olderOpen", "pipelineFocus"].includes(kind)) ||
+            (kind === "pipelineFocus") !==
+              ("focus" in q && q.focus !== undefined) ||
             ("procedure" in q && q.procedure !== undefined && kind !== "opp") ||
             ("reasonGroup" in q &&
               q.reasonGroup !== undefined &&
@@ -431,6 +437,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           lost: "conversion",
           pipeline: "pipeline",
           olderOpen: "pipeline",
+          pipelineFocus: "pipeline",
           neverCalled: "slm",
           calls: "slm",
           converted: "slm",
@@ -582,6 +589,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             : {}),
           ...("adviceFlag" in q && q.adviceFlag !== undefined
             ? { adviceFlag: adviceFlagSchema.parse(q.adviceFlag) }
+            : {}),
+          ...("focus" in q && q.focus !== undefined
+            ? { focus: pipelineFocusSchema.parse(q.focus) }
             : {}),
         };
         const page = "page" in q ? Number(q.page) : 1,

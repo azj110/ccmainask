@@ -124,13 +124,18 @@ describe("the pipeline for the picked dates", () => {
     expect(r.cards!.lostValueL).toBeCloseTo(2);
   });
 
-  it("rides with the Pipeline page's own read for its headline", async () => {
+  it("is the Conversion section's read only: the Pipeline page reads its own funnel", async () => {
     const f = fixture();
     const r = await createSectionLoader(f.source)("pipeline", filter);
     f.close();
-    const period = (r.patch.db as { pipeline: { period: { leads: number } } })
-      .pipeline.period;
-    expect(period.leads).toBe(3);
+    expect(r.available).not.toContain("periodPipeline");
+    expect(r.unavailable).not.toHaveProperty("periodPipeline");
+    expect(
+      (r.patch.db as { pipeline: Record<string, unknown> }).pipeline,
+    ).not.toHaveProperty("period");
+    expect(f.statements.some((s) => s.sql.includes(" open_leads,"))).toBe(
+      false,
+    );
   });
 });
 

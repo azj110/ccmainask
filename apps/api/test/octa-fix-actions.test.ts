@@ -1134,7 +1134,7 @@ describe("#10 #11 list and section reads", () => {
       ["S", "D", "Dr", "C", "14", 1, 3, 1.5, 42, 1, 3, 1.5, 42, 1],
     ]);
     expect(pipeline.challenges).toEqual([["C", 3]]);
-    // Plus the headline's pipeline for the picked dates (review 2026-12-02).
+    // Plus the page's own funnel read (owner-approved mockup, 2026-12-02).
     expect(rows.length).toBeLessThanOrEqual(4);
   });
   it("leaves the cube null, not empty, when its read fails", async () => {

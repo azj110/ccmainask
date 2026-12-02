@@ -257,13 +257,21 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
   it("never reports a dated cohort for the pipeline snapshot", async () => {
     const { source, load } = loader();
     await load("pipeline", filter);
-    // The headline's pipeline for the picked dates (review 2026-12-02) is the one dated read.
-    for (const [sql, params] of source.mock.calls as unknown as [
-      string,
-      unknown[],
-    ][])
-      if (!sql.includes(" open_leads,"))
-        expect(params).not.toContain(filter.from);
+    const calls = source.mock.calls as unknown as [string, unknown[]][];
+    // The page's own funnel (owner-approved mockup, 2026-12-02) reads the dates for when a lead was
+    // advised, and tags each lead with them rather than dropping the others; the snapshot tables don't.
+    const [focus, rest] = [
+      calls.filter(([sql]) => sql.includes(" pf_period,")),
+      calls.filter(([sql]) => !sql.includes(" pf_period,")),
+    ];
+    expect(focus).toHaveLength(1);
+    expect(focus[0]![1]).toEqual(
+      expect.arrayContaining([filter.from, filter.to]),
+    );
+    expect(focus[0]![0]).toMatch(
+      /CASE WHEN c\.cons_date::date BETWEEN \$\d+::date AND \$\d+::date THEN 1 ELSE 0 END pf_period/,
+    );
+    for (const [, params] of rest) expect(params).not.toContain(filter.from);
   });
 });
 
@@ -387,7 +395,9 @@ describe("pipeline", () => {
   it("leaves unpriced stale leads out of the sum, as NULL, never as zero", async () => {
     const { source, load } = loader();
     await load("pipeline", filter);
-    const sql = source.mock.calls[0]![0];
+    const sql = source.mock.calls
+      .map(([s]) => s)
+      .find((s) => s.includes(">=14"))!;
     expect(sql).toMatch(/>=14 THEN ar\.price END\)/);
     expect(sql).not.toMatch(/THEN ar\.price ELSE 0/);
   });

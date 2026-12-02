@@ -221,24 +221,28 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     expect(run("seen")).toEqual(["advised"]);
   });
 
-  it("hides the date control and states the as-on date on Pipeline only", () => {
+  // Owner-approved mockup (2026-12-02): the Pipeline page's dates pick when its leads were advised.
+  it("shows the date control on Pipeline and says the leads are open as on today", () => {
     const { node, run, dateControl } = boot();
-    node("dp-panel").style.display = "block";
+    dateControl.style.display = "none";
     run("VIEWMETA.pipeline.w=pipelineAsOn(); selectView('pipeline')");
-    expect(dateControl.style.display).toBe("none");
-    expect(node("dp-panel").style.display).toBe("none");
+    expect(dateControl.style.display).toBe("");
+    const window = run("octaWindowText(P.meta.window.label)");
     expect(node("window-label").innerHTML).toBe(
-      "Pipeline as on Mon, 2 Nov 2026",
+      "Advised " + window + " · open as on Mon, 2 Nov 2026",
     );
     run("selectView('conversion')");
     expect(dateControl.style.display).toBe("");
   });
 
-  it("states the as-on date inside the Pipeline view", () => {
+  it("states the advice dates and the as-on date inside the Pipeline view", () => {
     const { node, run } = boot();
     run("renderPipeline()");
     expect(node("view-pipeline").innerHTML).toContain(
-      "Pipeline as on Mon, 2 Nov 2026 · open leads under 90 days",
+      " · open as on Mon, 2 Nov 2026</span>",
+    );
+    expect(node("view-pipeline").innerHTML).toContain(
+      "every open lead under 90 days, whatever its advice date",
     );
   });
 

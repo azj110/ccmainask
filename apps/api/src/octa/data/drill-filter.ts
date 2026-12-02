@@ -250,7 +250,8 @@ export const LIST_FILTER_KINDS: readonly string[] = [
 ];
 /** A filter the rows can't honor is refused, never ignored: the file would hold the broader list. */
 export const narrowingFits = (kind: string, n: Narrowing): boolean =>
-  (n.challenge === undefined || ["pipeline", "olderOpen"].includes(kind)) &&
+  (n.challenge === undefined ||
+    ["pipeline", "olderOpen", "pipelineFocus"].includes(kind)) &&
   (n.reasonGroup === undefined || kind === "lost") &&
   ((n.payorName === undefined &&
     n.admissionType === undefined &&
@@ -271,7 +272,9 @@ export const narrowingFits = (kind: string, n: Narrowing): boolean =>
   (n.converted === undefined || (kind === "advised" && !!n.adviceFlag)) &&
   (n.pageCohort === undefined || ["captured", "advised"].includes(kind)) &&
   (n.procedure === undefined || kind === "opp") &&
-  (n.slm === undefined || CAPTURED_LIST_KINDS.includes(kind)) &&
+  (n.slm === undefined ||
+    CAPTURED_LIST_KINDS.includes(kind) ||
+    kind === "pipelineFocus") &&
   (n.service === undefined || kind === "advised") &&
   (n.adviceFlag === undefined || kind === "advised") &&
   // A patient list or doctor-level grid can honor a table label; the OPP grid has no such row.
@@ -339,7 +342,38 @@ export type DrillFilter = DataFilter &
     /** Advised for this service rather than admission, advised list only. */
     adviceFlag?: z.infer<typeof adviceFlagSchema>;
     ageSubset?: z.infer<typeof ageSubsetSchema>;
+    /** The Pipeline page's focus list only (pipelineFocusSchema). */
+    focus?: string;
   };
+/**
+ * The Pipeline page's focus (owner-approved mockup, 2026-12-02): "<track>.<depth>.<band>". Track is
+ * never (no call ever attempted) or under (at least one). Depth narrows cumulatively: 1 CTI, 2 and
+ * surgical, 3 and CONGO, 4 and a lead value of ₹1.5 L or more (Under work only). Band is the days in
+ * the pipeline (PIPELINE_FOCUS_BANDS), or all.
+ */
+export const PIPELINE_FOCUS_BANDS = [
+  "0",
+  "1-7",
+  "8-14",
+  "15-30",
+  "30+",
+] as const;
+export const pipelineFocusSchema = z
+  .string()
+  .regex(/^(never\.[0-3]|under\.[0-4])\.(all|0|1-7|8-14|15-30|30\+)$/);
+export type PipelineFocus = {
+  track: "never" | "under";
+  depth: number;
+  band: "all" | (typeof PIPELINE_FOCUS_BANDS)[number];
+};
+export const parsePipelineFocus = (text: string): PipelineFocus => {
+  const [track, depth, band] = pipelineFocusSchema.parse(text).split(".");
+  return {
+    track: track as PipelineFocus["track"],
+    depth: Number(depth),
+    band: band as PipelineFocus["band"],
+  };
+};
 export const pipelineAgeBounds: Record<
   z.infer<typeof ageSubsetSchema>,
   readonly [number, number]

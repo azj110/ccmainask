@@ -93,8 +93,10 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Re-pinned 2026-11-21 (QA UI-05): an empty Stale & valuable table says so and its Work now waits.
   // Re-pinned 2026-12-01: compliance is billed visits captured ÷ billed (owner decision), on the
   // Overview's wording and its capture rate. Re-pinned 2026-12-02 (review): Conversion's funnel,
-  // charts and grouped report, Advised's Phase 2 placeholder, the CONGO table's MTD heads.
+  // charts and grouped report, Advised's Phase 2 placeholder, the CONGO table's MTD heads; and the
+  // Pipeline page's action funnel (owner-approved mockup) above its as-on-today tiles, the age chart,
+  // challenge chart and SLM-wise table it replaces gone.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("036102cf1905191d0bddf6d68eb360111ccced9f00883597acbcbb829495e459");
+  ).toBe("dd973a7e82c5370f0c60e516263bcc0de5a57b916d73f9c293d11e5b43e9c591");
 });

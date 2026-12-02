@@ -428,15 +428,12 @@ it.each([null, 0])(
   }); renderPipeline();`,
       context,
     );
-    const html =
-      document
-        .getElementById("view-pipeline")!
-        .innerHTML.replace(/onclick="[^"]*"/g, "") +
-      document.querySelector("#tbl-pipe-slm tbody")!.innerHTML;
+    const html = document
+      .getElementById("view-pipeline")!
+      .innerHTML.replace(/onclick="[^"]*"/g, "");
     expect(html).not.toMatch(
       /₹Not available|Not available(?:<small>)?(?:%| days| d)|>null(?: d| days|%)?<|100%|discipline problem/,
     );
-    expect(html).toContain("Challenge data: Not available");
     if (value === 0) expect(html).toContain('<div class="u-val">0</div>');
   },
 );
