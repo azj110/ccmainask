@@ -4,7 +4,7 @@ import { headlineCtes, LEAD_PAYOR } from "../src/octa/data/cohort.js";
 import { SHEET_NON_ADMITTING } from "../src/octa/data/overview.js";
 
 // Actual emitted predicates; only Redshift date/cast syntax is adapted.
-it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar days", () => {
+it("attributes ER by UHID + mapped department + admission advised, inclusive calendar days", () => {
   const db = new DatabaseSync(":memory:");
   db.function("regexp_replace", (value, pattern, replacement) =>
     value === null
@@ -24,7 +24,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   );
   db.exec(`ATTACH DATABASE ':memory:' AS care;
     CREATE TABLE care.doc(unit,octa_doc,op_doc,octa_dep,op_dep,bi_doc);
-    CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",uhid,doctor,department,cons_date);
+    CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",uhid,doctor,department,cons_date,admission);
     CREATE TABLE o(registrationno,doctorname);
     CREATE TABLE admissions(registrationno,doctorname,speciality,admission_from,admissiondate,facility);
     INSERT INTO care.doc VALUES ('HITECH','A','OP A','Cardio','CARDIO','Cardiology'),('HITECH','B','OP B','Neuro','NEURO','Neurology');
@@ -35,21 +35,23 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
     return ids.get(id)!;
   };
   const lead = db.prepare(
-    "INSERT INTO care.opd_captured_ultimate VALUES ('hitech',1,'normal',?,?,?,?)",
+    "INSERT INTO care.opd_captured_ultimate VALUES ('hitech',1,'normal',?,?,?,?,?)",
   );
   const admit = db.prepare(
     "INSERT INTO admissions VALUES (?,'OP A','CARDIO',?,'2026-03-01','Hitech facility')",
   );
-  for (const [id, doctor, specialty, date] of [
-    ["day45", "A", "Cardio", "2026-01-15 00:00:00"],
-    ["day46", "A", "Cardio", "2026-01-14"],
-    ["today", "A", "Cardio", "2026-03-01 23:59:59"],
-    ["future", "A", "Cardio", "2026-03-02"],
-    ["doctor", "B", "Cardio", "2026-02-01"],
-    ["specialty", "A", "Neuro", "2026-02-01"],
-    ["unknown", "Missing", "Cardio", "2026-02-01"],
-  ]) {
-    lead.run(String(idFor(id)), doctor, specialty, date);
+  // Owner decision 2026-12-02: same UHID and department, admission advised, within 45 days; any doctor.
+  for (const [id, doctor, specialty, date, advised] of [
+    ["day45", "A", "Cardio", "2026-01-15 00:00:00", 1],
+    ["day46", "A", "Cardio", "2026-01-14", 1],
+    ["today", "A", "Cardio", "2026-03-01 23:59:59", 1],
+    ["future", "A", "Cardio", "2026-03-02", 1],
+    ["doctor", "B", "Cardio", "2026-02-01", 1],
+    ["specialty", "A", "Neuro", "2026-02-01", 1],
+    ["not-advised", "A", "Cardio", "2026-02-01", 0],
+    ["unknown", "Missing", "Cardio", "2026-02-01", 1],
+  ] as const) {
+    lead.run(String(idFor(id)), doctor, specialty, date, advised);
     admit.run(idFor(id), "eMeRgEnCy transfer");
   }
   admit.run(idFor("ordinary"), "OP");
@@ -57,7 +59,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   admit.run(idFor("opp"), "OPP");
   admit.run(idFor("no-capture"), "EMERGENCY");
   // Cross-unit matches and filtered imports cannot turn ER into OP-IP.
-  lead.run(String(idFor("wrong-unit")), "A", "Cardio", "2026-02-01");
+  lead.run(String(idFor("wrong-unit")), "A", "Cardio", "2026-02-01", 1);
   db.prepare(
     "UPDATE care.opd_captured_ultimate SET location='other' WHERE uhid=?",
   ).run(String(idFor("wrong-unit")));
@@ -77,8 +79,9 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   const byId = Object.fromEntries(
     rows.map((r) => [[...ids].find(([, n]) => n === r.registrationno)![0], r]),
   );
-  for (const id of ["day45", "today", "ordinary"])
-    expect(byId[id]).toMatchObject({
+  // A different doctor in the same department, and a doctor care.doc lacks, both count.
+  for (const id of ["day45", "today", "ordinary", "doctor", "unknown"])
+    expect(byId[id], id).toMatchObject({
       er_only: 0,
       attribution_unknown: 0,
       eligible: 1,
@@ -86,22 +89,16 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   for (const id of [
     "day46",
     "future",
-    "doctor",
     "specialty",
+    "not-advised",
     "no-capture",
     "wrong-unit",
   ])
-    expect(byId[id]).toMatchObject({
+    expect(byId[id], id).toMatchObject({
       er_only: 1,
       attribution_unknown: 0,
       eligible: 0,
     });
-  // No proven OP row and no conflict: the DAX flag says ER, with nothing left to be unknown about.
-  expect(byId.unknown).toMatchObject({
-    er_only: 1,
-    attribution_unknown: 0,
-    eligible: 0,
-  });
   for (const id of ["dialysis", "opp"]) expect(byId[id].eligible).toBe(0);
   // Power Query trims/cleans admission doctor; two replacements preserve its exact space rule.
   db.prepare("UPDATE admissions SET doctorname=? WHERE registrationno=?").run(
@@ -127,8 +124,9 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   db.exec(
     "UPDATE care.doc SET op_dep='CARDIO' WHERE octa_dep='Cardio'; UPDATE admissions SET speciality='CARDIO'",
   );
+  // A department that maps two ways on the advised lead: attribution unknown.
   db.exec(
-    "INSERT INTO care.doc VALUES ('HITECH','A','OTHER','Cardio','CARDIO','Cardiology')",
+    "INSERT INTO care.doc VALUES ('HITECH','C','OP C','Cardio','OTHER','Cardiology')",
   );
   expect(
     db
@@ -136,7 +134,7 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
       .all()
       .find((r) => r.registrationno === idFor("day45"))!.attribution_unknown,
   ).toBe(1);
-  db.exec("DELETE FROM care.doc WHERE op_doc='OTHER'");
+  db.exec("DELETE FROM care.doc WHERE op_dep='OTHER'");
   // Numeric PBI UHID type permits leading zero text in the physical view.
   db.prepare("UPDATE care.opd_captured_ultimate SET uhid=? WHERE uhid=?").run(
     "000" + idFor("day45"),
@@ -150,9 +148,13 @@ it("attributes ER by UHID + mapped doctor + mapped specialty, inclusive calendar
   ).toBe(1);
   // K21 filters the owner's ten non-admitting specialties (2026-12-02) and their spellings only;
   // Oncology/Haematology, Ophthalmology, Radiation Oncology and Emergency And Acute Care stay in.
-  const kept = [idFor("day45"), idFor("today"), idFor("ordinary")].sort(
-    (a, b) => a - b,
-  );
+  const kept = [
+    idFor("day45"),
+    idFor("today"),
+    idFor("ordinary"),
+    idFor("doctor"),
+    idFor("unknown"),
+  ].sort((a, b) => a - b);
   for (const [specialty, admitting] of [
     ...SHEET_NON_ADMITTING.map((s) => [s.toUpperCase(), false] as const),
     ["Clinical Psychology", false],

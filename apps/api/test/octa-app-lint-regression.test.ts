@@ -95,8 +95,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Overview's wording and its capture rate. Re-pinned 2026-12-02 (review): Conversion's funnel,
   // charts and grouped report, Advised's Phase 2 placeholder, the CONGO table's MTD heads; and the
   // Pipeline page's action funnel (owner-approved mockup) above its as-on-today tiles, the age chart,
-  // challenge chart and SLM-wise table it replaces gone.
+  // challenge chart and SLM-wise table it replaces gone. Re-pinned 2026-12-02: the OP to IP note
+  // states the new 45-day ER rule (same UHID and department, admission advised; owner decision).
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("dd973a7e82c5370f0c60e516263bcc0de5a57b916d73f9c293d11e5b43e9c591");
+  ).toBe("5c16df69f43c1f9b2ebdcae6571da84658b53300ca9082bdce01ccc714a96539");
 });

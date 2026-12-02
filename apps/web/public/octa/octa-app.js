@@ -12812,7 +12812,7 @@ function homeMomCard(view) {
         (hasPair
           ? " COPC's admissions are counted at Banjara Hills, so COPC has its own row for capture only."
           : "") +
-        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. Without ER here is the CARE sheet's formula: admissions with no ER number (dialysis and OPP left out) ÷ OPD billed less anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry. Other pages' without-ER figure follows the app's 45-day rule instead, which also counts an ER admission the doctor had seen in OPD, so it reads higher.",
+        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. Without ER here is the CARE sheet's formula: admissions with no ER number (dialysis and OPP left out) ÷ OPD billed less anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry. Other pages' without-ER figure follows the app's 45-day rule instead, which also counts an ER admission advised in OPD in the same department in the 45 days before, so it reads higher.",
     },
   );
 }

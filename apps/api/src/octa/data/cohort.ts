@@ -423,21 +423,25 @@ export const VISIT_ELIGIBLE = k21Eligible("hs.v");
  * would evaluate the whole view again, because Redshift does not materialize a CTE (measured).
  * admissions emits unit_key, doc_unit, period_id and the admission columns; scope carries lower-cased
  * unit_key, loc, adm and doc_unit.
+ * The 45-day ER rule (owner decision 2026-12-02): an ER admission is an OP conversion, not ER-only,
+ * when the same unit has a captured lead on the same UHID, in the same department (both sides mapped
+ * to HIS department names, er_specialty), with admission advised, consulted in the 45 days up to the
+ * admission. The doctor no longer has to match. A department mapping conflict on such a lead makes
+ * the admission's attribution unknown.
  */
 export function headlineCtes(admissions: string): string {
   return `${HEADLINE_SPECIALTY},
- er_doctor AS (${mapping("octa_doc", "op_doc")}),
  er_specialty AS (${mapping("octa_dep", "REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE')")}),
  admission_scope AS (${admissions}),
  admission_keys AS (SELECT a.*,a.admissiondate::date a_date,LOWER(TRIM(a.facility)) a_facility,COALESCE(${admissionDoctor("a.doctorname")},'') a_doctor,COALESCE(LOWER(a.speciality),'') a_speciality,CASE WHEN UPPER(COALESCE(a.admission_from,'')) LIKE '%EMERGENCY%' THEN 1 ELSE 0 END is_er FROM admission_scope a),
- er_keys AS (SELECT DISTINCT unit_key,registrationno,a_date,a_facility,a_doctor,a_speciality FROM admission_keys WHERE is_er=1 AND registrationno IS NOT NULL),
- er_captured AS (SELECT s.unit_key,s.adm,${numericUhid("e.uhid")} uhid_num,e.cons_date,d.v doc_,sp.v dept_,COALESCE(d.conflict,0)+COALESCE(sp.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e JOIN scope s ON LOWER(TRIM(e.location))=s.loc LEFT JOIN er_doctor d ON d.doc_unit=s.doc_unit AND d.k=LOWER(e.doctor) LEFT JOIN er_specialty sp ON sp.doc_unit=s.doc_unit AND sp.k=LOWER(e.department) WHERE ${capturedImport("e.")} AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
- er_match AS (SELECT a.unit_key,a.registrationno r,a.a_date ad,a.a_facility fac,a.a_doctor doc_key,a.a_speciality spec_key,
- MAX(CASE WHEN COALESCE(e.doc_,'')=a.a_doctor AND COALESCE(e.dept_,'')=a.a_speciality THEN 1 ELSE 0 END) op_match,
+ er_keys AS (SELECT DISTINCT unit_key,registrationno,a_date,a_facility,a_speciality FROM admission_keys WHERE is_er=1 AND registrationno IS NOT NULL),
+ er_captured AS (SELECT s.unit_key,s.adm,${numericUhid("e.uhid")} uhid_num,e.cons_date,sp.v dept_,COALESCE(sp.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e JOIN scope s ON LOWER(TRIM(e.location))=s.loc LEFT JOIN er_specialty sp ON sp.doc_unit=s.doc_unit AND sp.k=LOWER(e.department) WHERE ${capturedImport("e.")} AND e.admission=1 AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
+ er_match AS (SELECT a.unit_key,a.registrationno r,a.a_date ad,a.a_facility fac,a.a_speciality spec_key,
+ MAX(CASE WHEN COALESCE(e.dept_,'')=a.a_speciality THEN 1 ELSE 0 END) op_match,
  MAX(CASE WHEN e.lookup_conflict>0 THEN 1 ELSE 0 END) unknown_match
- FROM er_keys a JOIN er_captured e ON e.unit_key=a.unit_key AND e.adm=a.a_facility AND e.uhid_num=a.registrationno AND e.cons_date::date BETWEEN a.a_date-45 AND a.a_date GROUP BY a.unit_key,a.registrationno,a.a_date,a.a_facility,a.a_doctor,a.a_speciality),
+ FROM er_keys a JOIN er_captured e ON e.unit_key=a.unit_key AND e.adm=a.a_facility AND e.uhid_num=a.registrationno AND e.cons_date::date BETWEEN a.a_date-45 AND a.a_date GROUP BY a.unit_key,a.registrationno,a.a_date,a.a_facility,a.a_speciality),
  er_attribution AS (SELECT a.*,s.v headline_specialty,COALESCE(s.conflict,0) specialty_conflict,COALESCE(m.op_match,0) op_match,COALESCE(m.unknown_match,0) unknown_match
- FROM admission_keys a LEFT JOIN er_match m ON m.unit_key=a.unit_key AND m.r=a.registrationno AND m.ad=a.a_date AND m.fac=a.a_facility AND m.doc_key=a.a_doctor AND m.spec_key=a.a_speciality LEFT JOIN headline_specialty s ON s.doc_unit=a.doc_unit AND s.k=a.a_doctor),
+ FROM admission_keys a LEFT JOIN er_match m ON m.unit_key=a.unit_key AND m.r=a.registrationno AND m.ad=a.a_date AND m.fac=a.a_facility AND m.spec_key=a.a_speciality LEFT JOIN headline_specialty s ON s.doc_unit=a.doc_unit AND s.k=a.a_doctor),
  classified_admissions AS (SELECT a.*,
  CASE WHEN is_er=1 AND op_match=0 AND unknown_match=0 THEN 1 ELSE 0 END er_only,
  CASE WHEN is_er=1 AND op_match=0 AND unknown_match=1 THEN 1 ELSE 0 END attribution_unknown
