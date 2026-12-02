@@ -22,7 +22,6 @@ import {
   emrCapture,
   HIS_DOCTOR,
   LEAD_LIFE_DAYS,
-  LEAD_DOC_SELECT,
   leadChallenge,
   LINAC_DEPARTMENT_SELECT,
   lostLead,
@@ -595,8 +594,8 @@ export function periodPipelineSql(filter: DataFilter, inputs?: SavedInputs) {
 
 /**
  * The open pipeline by every page filter dimension, so the tiles, charts and table recount from one
- * place when a filter narrows them. No patient identifiers. on_page marks the Pipeline page's own
- * cohort: the headline counts it; a selected department or doctor reads all rows, as its table row does.
+ * place when a filter narrows them. No patient identifiers. Every open lead, the Pipeline card's and the
+ * page's own cohort alike (owner decision 2026-12-02).
  */
 function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
   const values: unknown[] = [];
@@ -608,13 +607,14 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,${leadChallenge("l.")} challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 AND ar.price IS NULL THEN 1 ELSE 0 END) page_unpriced,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,${leadChallenge("l.")} challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
   };
 }
 
 /**
- * The Pipeline page (owner-approved mockup, 2026-12-02). Its open leads are the page's own cohort
- * (ld.pipeline_page=1, as the Pipeline card and the UHID list), each tagged with what the page slices by:
+ * The Pipeline page (owner-approved mockup, 2026-12-02). Its open leads are every open advised lead (owner
+ * decision 2026-12-02: the same cohort as the Pipeline card, the UHID list and the Conversion page's
+ * period pipeline, whoever the doctor), each tagged with what the page slices by:
  * - pf_period: advised (consult date) in the chosen dates. The page's Pipeline is these; "Overall
  *   pipeline till date" is every open lead whatever its date (today's Pipeline card).
  * - pf_track: never, no call ever attempted (no call-centre row with a completed or attempted
@@ -662,7 +662,7 @@ function focusScope(
  lead_vp AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date>current_date-${LEAD_LIFE_DAYS} GROUP BY 1,2,3),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}`,
-    from: `FROM p c JOIN scope s ON s.op=c.op LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(c.doc_unit)) AND ld.k=LOWER(c.doctor) LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(c.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) LEFT JOIN calls cl ON cl.uhid=TRIM(c.uhid::varchar) AND cl.k=${docKeyOf("c.doctor")} AND cl.d=c.cons_date::date LEFT JOIN lead_vp vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(c.doc_unit)) AND d.k=LOWER(c.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(c.arpd_unit)) AND ar.dept=d.dept WHERE ld.pipeline_page=1`,
+    from: `FROM p c JOIN scope s ON s.op=c.op LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(c.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) LEFT JOIN calls cl ON cl.uhid=TRIM(c.uhid::varchar) AND cl.k=${docKeyOf("c.doctor")} AND cl.d=c.cons_date::date LEFT JOIN lead_vp vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(c.doc_unit)) AND d.k=LOWER(c.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(c.arpd_unit)) AND ar.dept=d.dept`,
   };
 }
 /** One grouped read of the page's open leads by every dimension it slices by. No patient identifiers. */
@@ -695,7 +695,7 @@ export function pipelineFocusListSql(
     .map((flag) => ` AND ${flag}=1`)
     .join("");
   const where =
-    ` AND ${scope.period} AND ${FOCUS.track}=${bind(focus.track)}::varchar${steps}` +
+    ` WHERE ${scope.period} AND ${FOCUS.track}=${bind(focus.track)}::varchar${steps}` +
     (focus.band === "all"
       ? ""
       : ` AND ${FOCUS.band}=${bind(focus.band)}::varchar`) +
@@ -2737,15 +2737,10 @@ export function createSectionLoader(source: AggregateSource) {
             text(r, "doctor"),
             text(r, "challenge"),
             text(r, "band"),
-            num(r, "on_page"),
             num(r, "leads"),
             num(r, "value_l"),
             num(r, "age_days"),
             num(r, "estimate_yes"),
-            num(r, "page_leads"),
-            num(r, "page_value_l"),
-            num(r, "page_age_days"),
-            num(r, "page_estimate_yes"),
           ])
         : null;
       if (rows) {
@@ -2793,28 +2788,8 @@ export function createSectionLoader(source: AggregateSource) {
         unavailable.pipelineAssignments = unavailable.pipelineEstimates =
           FAILED;
       if (cardFilter) {
-        // A selected department or doctor reads all its rows; otherwise the page's own cohort.
-        const labelled = !!(
-          cardFilter.department ||
-          cardFilter.doctor ||
-          cardFilter.doctors?.length
-        );
-        // One group can hold several captured doctors, only some on the page: its own counts say which.
-        const kept = cube
-          ?.filter((r) => matches(r, cardFilter))
-          .map((r) =>
-            labelled
-              ? r
-              : {
-                  ...r,
-                  leads: r.page_leads,
-                  value_l: r.page_value_l,
-                  unpriced: r.page_unpriced,
-                  age_days: r.page_age_days,
-                  estimate_yes: r.page_estimate_yes,
-                },
-          )
-          .filter((r) => labelled || (num(r, "leads") ?? 0) > 0);
+        // Every open lead the filter keeps, as the unfiltered card counts them (owner decision 2026-12-02).
+        const kept = cube?.filter((r) => matches(r, cardFilter));
         const open = pipelineCards(kept ?? null, {});
         const leads = open.pipeline;
         const band = (...names: string[]) =>

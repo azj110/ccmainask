@@ -188,7 +188,7 @@ it("shows the Compliance billed and captured (K01/K02, every specialty) on the c
   expect(page.db.compliance).toMatchObject({ billed: 100, captured: 90 });
 });
 
-it("gives drill rows the same page rule as the counts: pipeline filtered, lost every specialty", async () => {
+it("gives drill rows the same rule as the counts: every doctor, pipeline and lost alike", async () => {
   const f = metricFixture("2026-04-01");
   try {
     f.insert("doc", [
@@ -208,21 +208,18 @@ it("gives drill rows the same page rule as the counts: pipeline filtered, lost e
       ]);
     }
     const { facts } = (await createMetricsLoader(f.source)(filter)).units[0];
-    // Pipeline and older-open keep the Pipeline page (A only); Lost counts all four doctors.
-    expect(facts).toMatchObject({ pipeline: 1, olderOpen: 1, lost: 4 });
+    // Owner decision 2026-12-02: the pipeline and older-open count every doctor, as Lost does.
+    expect(facts).toMatchObject({ pipeline: 4, olderOpen: 4, lost: 4 });
     const statements: string[] = [];
-    const drill = createDrillLoader(async (sql) => {
+    const drill = createDrillLoader(async (sql, values) => {
       statements.push(sql);
-      return [];
+      return f.source(sql, values);
     });
-    for (const kind of ["pipeline", "olderOpen", "lost"])
-      await drill(filter, kind, 1, 10, false);
-    for (const sql of statements) expect(sql).toContain("LEFT JOIN (SELECT");
-    expect(statements[0]).toContain("ld.pipeline_page=1");
-    expect(statements[1]).toContain("ld.pipeline_page=1");
-    expect(statements[2]).not.toContain("ld.pipeline_page=1");
-    expect(statements[2]).not.toContain("ld.k IS NOT NULL");
-    expect(statements[2]).toContain("1=1");
+    for (const kind of ["pipeline", "olderOpen", "lost"]) {
+      const list = await drill(filter, kind, 1, 10, false);
+      expect(list.rows).toHaveLength(4);
+    }
+    for (const sql of statements) expect(sql).not.toContain("pipeline_page");
     expect(statements[0]).toContain("care.opd_captured_ultimate");
   } finally {
     f.close();

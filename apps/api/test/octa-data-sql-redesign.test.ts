@@ -190,14 +190,15 @@ it("a failed statement blanks only its own metrics", async () => {
     const noLabels = (
       await createMetricsLoader(failing("label_profile"))(filter)
     ).units[0];
-    // Without the label profile the Pipeline page's filter and K21 can't be applied.
-    for (const id of ["C6", "X4"])
-      expect(noLabels.metrics[id]).toMatchObject({
-        value: null,
-        status: "unavailable",
-        reason: "Aggregate source query failed",
-      });
-    // Window lead metrics count every specialty (K08-K13): they don't need labels.
+    // Without the label profile K21 can't be applied.
+    expect(noLabels.metrics.X4).toMatchObject({
+      value: null,
+      status: "unavailable",
+      reason: "Aggregate source query failed",
+    });
+    // Lead metrics, the pipeline included (owner decision 2026-12-02), count every specialty: no labels needed.
+    expect(noLabels.metrics.C6.status).toBe("available");
+    expect(noLabels.metrics.C6.value).toEqual(noVisits.metrics.C6.value);
     expect(noLabels.metrics.C7.status).toBe("available");
     expect(noLabels.metrics.C7.value).toBe(noVisits.metrics.C7.value);
     expect(noLabels.metrics.C3.value).toBe(3);

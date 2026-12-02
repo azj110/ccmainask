@@ -6,7 +6,6 @@ import {
   CONVERSION_SERVICES,
   emrCapture,
   LEAD_ARPD_SELECT,
-  LEAD_DOC_SELECT,
   LEAD_LABEL_SELECT,
   LEAD_PAYOR,
   BILL_PAYOR,
@@ -755,10 +754,6 @@ function listStatement(
     list === undefined
       ? ""
       : ` AND ${expression} IN (${list.map((v) => `${bind(v)}::varchar`).join(",")})`;
-  // HIS admissions are every admission, whoever the doctor: the Recon list compares all of them.
-  const anyDoctor = labelled || filter.pageCohort === "all" || kind === "recon";
-  // The summary's page filter, so rows reconcile with the counts: Lost uses the 11-specialty filter,
-  // the pipeline also needs department_bi. A selected doctor bypasses it, as in the engine.
   const literal = (text: string) => `'${text.replace(/'/g, "''")}'`;
   // COPC leads count under Banjara on the cards, and read visits of both, so they do here too.
   const unitKey = (key: string) => {
@@ -803,8 +798,6 @@ function listStatement(
       ? ""
       : // Compliance's lists split captures by their bill's payor, as its cards do (owner decision).
         ` AND ${payorIs(filter.payor, kind === "captured" || kind === "capNotBilled" ? BILL_PAYOR : LEAD_PAYOR)}`;
-  // Funnel and lost lists hold every specialty, as their cards do; the pipeline keeps its page rule.
-  const page = open ? "ld.pipeline_page=1" : "1=1";
   const dates = open
     ? kind === "olderOpen"
       ? "c.cons_date::date <= current_date-90"
@@ -991,8 +984,7 @@ function listStatement(
       ? mapped.relation(filter, bind)
       : mapped?.relation;
   const scope = `FROM ${relation ?? "care.opd_captured_ultimate c"}
-      JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))
-      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${labelJoin}${visitPayor}${coverage}${
+      JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))${labelJoin}${visitPayor}${coverage}${
         forSummary
           ? `
       LEFT JOIN (${LEAD_PRICE_DOC_SELECT}) price_doc ON price_doc.doc_unit=pu.doc_unit AND price_doc.k=LOWER(c.doctor)
@@ -1000,16 +992,18 @@ function listStatement(
           : ""
       }
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
-      AND (${doctor}::varchar IS NOT NULL OR ${anyDoctor ? "1=1" : page})
       AND ${capturedImport("c.")}
       AND ${
         filter.doctorKeys
-          ? `(${Object.entries(filter.doctorKeys)
+          ? // Resolved spellings of the selected doctor: the doctor stays bound, as the other branch.
+            `(${doctor}::varchar IS NOT NULL AND (${Object.entries(
+              filter.doctorKeys,
+            )
               .map(
                 ([docUnit, spellings]) =>
                   `(pu.doc_unit=LOWER(${bind(docUnit)}::varchar) AND LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) IN (${spellings.map((s) => `LOWER(REGEXP_REPLACE(TRIM(${bind(s)}::varchar),' +',' '))`).join(",")}))`,
               )
-              .join(" OR ")})`
+              .join(" OR ")}))`
           : `(${doctor}::varchar IS NULL OR c.doctor=${doctor})`
       }
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))

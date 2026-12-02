@@ -308,13 +308,9 @@ const admissionDoctor = (field: string) =>
 const NUMERIC_UHID = "'^[0-9]{1,18}$'";
 const numericUhid = (field: string) =>
   `CASE WHEN REGEXP_INSTR(TRIM(${field}::varchar),${NUMERIC_UHID})>0 THEN CAST(TRIM(${field}::varchar) AS BIGINT) END`;
-// PBI's page filter is Not(doc[department_bi] In ...), which keeps a blank specialty and the
-// blank dimension row of an unmapped doctor (regular relationship: opvisit/admission -> doc.op_doc).
-const eligible = (field: string) =>
-  `(${field} IS NULL OR ${field} NOT IN (${excluded}))`;
 /**
  * KPI sheet K21 (OP to IP without ER, ideal logic): the ten departments it filters from admissions and
- * OP billed. The Pipeline page keeps its own eleven (EXCLUDED_SPECIALTIES, with Emergency And Acute Care).
+ * OP billed (EXCLUDED_SPECIALTIES less Emergency And Acute Care).
  */
 const K21_EXCLUDED = quoted([
   ...EXCLUDED_SPECIALTIES.filter((s) => s !== "Emergency And Acute Care"),
@@ -335,18 +331,14 @@ export const k21Admitting = (label: string | null) =>
     .map((s) => s.toLowerCase())
     .includes(label.trim().toLowerCase());
 
-// Report pages Conversion - Admission and Admission Lead Lost carry the 11-specialty filter; page
-// Pipeline adds Not(doc[bi_Doc] In null), where model bi_Doc is physical department_bi. It reaches
-// opd_captured over doctor -> doc.octa_doc (relationships.tmdl:52-55), a many-to-many and therefore
-// limited relationship: no blank row, so a doctor absent from doc is dropped, and a doctor survives
-// if any of its doc rows does. That differs from visits and admissions on purpose.
-export const LEAD_DOC_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE ${eligible("LOWER(bi_doc)")} GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)`;
+// Owner decision 2026-12-02: the pipeline counts every open advised lead, on every page and in every
+// read alike (not only the doctors PBI's Pipeline page kept: department_bi mapped, admitting department).
+// A lead whose doctor has no mapped label sits on the "(unmapped)" row of department and doctor tables.
 /**
  * The page tables' department and doctor label per captured doctor: one single mapped value or
  * nothing, so a list narrowed by a label holds exactly the rows that table row counted.
  */
 export const LEAD_LABEL_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(REGEXP_REPLACE(TRIM(octa_doc),' +',' ')) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doctor FROM care.doc GROUP BY 1,2`;
-export const LEAD_PAGE_DOCTORS = `lead_doc AS (${LEAD_DOC_SELECT})`;
 
 /**
  * Every unit's PBI report filters doc[bi_Doc] is not (Blank) on all pages, and model bi_Doc is the

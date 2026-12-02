@@ -23,7 +23,6 @@ import {
   linacAdvice,
   masterUhid,
   USG_BILL,
-  LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
   BILL_PAYOR,
   CENSUS_PAYOR_JOIN,
@@ -338,35 +337,6 @@ export const pipelineAgeBuckets = (
 // Marked lost by the source, or aged out at 90 days (cohort.lostLead, spec D-50/D-53).
 const LOST = lostLead();
 
-const LEAD_PAGE_FACTS = [
-  "leadCaptured",
-  "advised",
-  "admitted",
-  "lost",
-  "agedOut",
-  "medical",
-  "surgical",
-  "olderOpen",
-  "slms",
-  "stale",
-  "unpriced",
-];
-const LEAD_PAGE_METRICS = [
-  "C5",
-  "U5",
-  "D3",
-  "C6",
-  "U7",
-  "D4",
-  "U6",
-  "C7",
-  "U8",
-  "D6",
-  "C9",
-  "U10",
-  "G9",
-  "U11",
-];
 /** Lead facts and metrics read from the report window, not the undated pipeline snapshot. */
 const WINDOW_LEAD_FACTS = [
   "leadCaptured",
@@ -723,7 +693,8 @@ const GRAIN_COLUMNS = [
  * report (a window), open (the undated pipeline snapshot, period -1, current read only) and capture
  * (the ER lookback that gates the headline, without doctor, case mix or payor).
  * Aggregates only; the pipeline has no report-date predicate. PRD v1.1 / D-19: calendar age >=14,
- * unaffected by SLM calls. Owner 2026-11-02: operational pipeline <90 days. Spec D-50/D-53 (owner 2026-11-19):
+ * unaffected by SLM calls. Owner 2026-11-02: operational pipeline <90 days; owner 2026-12-02: every open
+ * advised lead, whoever the doctor (no Pipeline page doctor filter). Spec D-50/D-53 (owner 2026-11-19):
  * a lead the source still holds open at 90 days or more is Lost, reason Aged out (cohort.lostLead),
  * alongside the source's own lost marks and 60/90-day expirations; older_open counts the same leads
  * as an as-on-today snapshot. U12 is sliced by doc[department_bi] and doc[bi_Doc]: physical bi_doc and
@@ -763,7 +734,6 @@ function leadsSql(
     : LEAD_COLUMNS;
   // KPI sheet K08-K13: every specialty. A user narrows by the Department filter (and its saved views).
   const leadPage = "1";
-  const pipelinePage = filter.doctor ? "1=1" : "ld.pipeline_page=1";
   const report = "kind='report' AND lead_page=1";
   const pipe = "kind='open' AND cons_date::date > current_date-90";
   const age = "current_date-cons_date::date";
@@ -771,7 +741,6 @@ function leadsSql(
     `CASE WHEN COUNT(${column})=COUNT(*) AND COUNT(DISTINCT LOWER(${column}))=1 THEN MIN(INITCAP(${column})) END ${alias}`;
   return {
     sql: `WITH ${scope},${windows},${admissionDoctor.cte}${payor.cte}
- ${LEAD_PAGE_DOCTORS},
  ${MAPPED_DOCTORS},
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)),
  ${arpdCte("SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd WHERE LOWER(TRIM(unit)) IN (SELECT arpd_unit FROM scope) GROUP BY LOWER(TRIM(unit)),LOWER(TRIM(odep))", snapshot ? inputs : undefined, filter.unitKeys, (v) => ctx.bind(v))},
@@ -780,8 +749,8 @@ function leadsSql(
  ranges AS (SELECT DISTINCT s.unit_key,w.period_id,'report'::varchar kind,w.f,w.t FROM scope s CROSS JOIN windows w
  UNION ALL SELECT unit_key,period_id,'capture'::varchar,f,t FROM capture_bounds${gap ? `\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'payor_gap'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'bill'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w` : ""}${snapshot ? `\n UNION ALL SELECT DISTINCT unit_key,-1,'open'::varchar,${ctx.bind("1900-01-01")}::date,current_date FROM scope` : ""}),
  scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${emrCapture("c.")} THEN 1 ELSE 0 END emr,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${LEAD_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND ${payorIs(filter.payor as "CTI" | "Non-CTI", BILL_PAYOR)} THEN 1 ELSE 0 END` : "0"} bill_cohort FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
- j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,CASE WHEN ${countedDoctor("ml")} THEN 1 ELSE 0 END doc_mapped,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) ${mappedLeadJoin("v.doc_unit", "v.doctor")}${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
- WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (r.kind='bill' AND v.bill_cohort=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0 AND ${pipelinePage})))),
+ j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,CASE WHEN ${countedDoctor("ml")} THEN 1 ELSE 0 END doc_mapped,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t ${mappedLeadJoin("v.doc_unit", "v.doctor")}${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
+ WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (r.kind='bill' AND v.bill_cohort=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0)))),
  a AS (SELECT unit_key,period_id,kind,
  ${
    grain
@@ -1513,16 +1482,8 @@ export function createMetricsLoader(source: AggregateSource) {
       )
         ? QUERY_FAILED
         : HEADLINE_MAPPING_BLOCKER;
-      // Unmapped labels still stop the Pipeline page's own filter (department_bi). The window's
-      // lead metrics count every specialty now (KPI sheet K08-K13), so labels no longer blank them.
-      const labelsBlockLeads = !filter.doctor && labels === "unmapped";
-      if (labelsBlockLeads)
-        for (const k of Object.keys(facts))
-          if (
-            (k.startsWith("pipeline") || LEAD_PAGE_FACTS.includes(k)) &&
-            !WINDOW_LEAD_FACTS.includes(k)
-          )
-            facts[k] = null;
+      // Lead metrics, the pipeline included (owner decision 2026-12-02), count every specialty and
+      // every doctor, so unmapped labels never blank them.
       // Nothing loaded for this unit and window is not a zero. The pipeline is an undated snapshot, so stays.
       // A selected doctor with no rows is a real zero, so this reads only the unit as a whole.
       const feedAbsent =
@@ -1974,11 +1935,6 @@ export function createMetricsLoader(source: AggregateSource) {
         headlineNote && headline.status === "available"
           ? { ...headline, note: headlineNote }
           : headline;
-      if (labelsBlockLeads)
-        set(
-          LEAD_PAGE_METRICS.filter((id) => !WINDOW_LEAD_METRICS.includes(id)),
-          unavailable(labelBlocker, "unavailable"),
-        );
       if (feedAbsent) {
         for (const k of WINDOW_LEAD_FACTS) facts[k] = null;
         set(

@@ -4436,8 +4436,8 @@ const CUBE_AGE_BANDS = {
   "31–60 days": ["31-60"],
   "61–89 days": ["61-89"],
 };
-/* The Pipeline page behind the page filters, recounted from one grouped read of the open leads.
-   A selected department or doctor reads all its rows, as its table row and its list do. */
+/* The Pipeline page behind the page filters, recounted from one grouped read of every open lead.
+   Row: [slm, department, doctor, challenge, band, leads, value ₹ L, days open summed, estimate yes]. */
 function pipelineView() {
   const p = DB.pipeline;
   const dept = pf("pipe-dept"),
@@ -4466,26 +4466,21 @@ function pipelineView() {
     "pipeline",
     onlySet({ department: dept, doctor: doc, age, challenge: chal }),
   );
-  const labelled = dept || doc;
-  // A group can hold several captured doctors, only some on the page: read its own page counts.
-  const rows = p.cube
-    .filter(
-      (r) =>
-        (!dept || r[1] === dept) &&
-        (!doc || r[2] === doc) &&
-        (!age || CUBE_AGE_BANDS[age]?.includes(r[4])) &&
-        (!chal || r[3] === chal),
-    )
-    .map((r) => (labelled ? r : [...r.slice(0, 6), r[10], r[11], r[12], r[13]]))
-    .filter((r) => labelled || r[6] > 0);
-  const leads = (list) => list.reduce((n, r) => n + (r[6] ?? 0), 0);
+  const rows = p.cube.filter(
+    (r) =>
+      (!dept || r[1] === dept) &&
+      (!doc || r[2] === doc) &&
+      (!age || CUBE_AGE_BANDS[age]?.includes(r[4])) &&
+      (!chal || r[3] === chal),
+  );
+  const leads = (list) => list.reduce((n, r) => n + (r[5] ?? 0), 0);
   const value = (list) => {
-    const v = list.map((r) => r[7]).filter(Number.isFinite);
+    const v = list.map((r) => r[6]).filter(Number.isFinite);
     return v.length ? v.reduce((n, x) => n + x, 0) : null;
   };
   const avgAge = (list) => {
     const n = leads(list);
-    return n ? round1(list.reduce((t, r) => t + (r[8] ?? 0), 0) / n) : null;
+    return n ? round1(list.reduce((t, r) => t + (r[7] ?? 0), 0) / n) : null;
   };
   const vol = leads(rows),
     totalValue = value(rows);
@@ -4503,7 +4498,7 @@ function pipelineView() {
     .sort((a, b) => (b[4] ?? -1) - (a[4] ?? -1) || b[3] - a[3]);
   const challenges = new Map();
   rows.forEach((r) =>
-    challenges.set(r[3], (challenges.get(r[3]) || 0) + (r[6] ?? 0)),
+    challenges.set(r[3], (challenges.get(r[3]) || 0) + (r[5] ?? 0)),
   );
   return {
     ...p,

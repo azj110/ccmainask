@@ -116,7 +116,7 @@ const route = (sql: string): Rows => {
         pipeline_window: 3,
       },
     ];
-  if (sql.includes(" on_page,"))
+  if (sql.includes(" band,COUNT(*) leads,"))
     return [
       {
         slm: "Synthetic SLM",
@@ -633,7 +633,7 @@ describe("one failed query blanks only its own tables (item 8)", () => {
       (sql) =>
         sql.includes(") slm,") &&
         !sql.includes("SUM(is_open)") &&
-        !sql.includes(" on_page,"),
+        !sql.includes(" band,COUNT(*) leads,"),
     ).load("pipeline", filter);
     expect(Object.keys(b.unavailable).sort()).toEqual([
       "pipelineAssignments",

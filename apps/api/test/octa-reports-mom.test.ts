@@ -212,7 +212,7 @@ describe("the Reports section reads its month-on-month grid", () => {
             revenue_known: 0,
           },
         ];
-      if (sql.includes(" on_page,"))
+      if (sql.includes(" band,COUNT(*) leads,"))
         return [
           {
             department: "Cardiology",

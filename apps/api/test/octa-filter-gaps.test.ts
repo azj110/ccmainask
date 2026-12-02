@@ -64,8 +64,8 @@ const NON_CTI = ["ESI/CGHS Credit", "ESI/CGHS Cash", "Something new"];
 
 /**
  * One lead per payor case in every list. Returns the UHIDs each group must hold, so the proof is the
- * rows themselves and not only their count. Every case also has a dental lead: the Pipeline page's
- * filter drops it from pipeline and older-open, while Lost holds every specialty (KPI sheet K12).
+ * rows themselves and not only their count. Every case also has a dental lead, held by every list:
+ * Lost holds every specialty (KPI sheet K12), the pipeline every open lead (owner decision 2026-12-02).
  */
 function seed(
   fixture: ReturnType<typeof metricFixture>,
@@ -112,21 +112,8 @@ function seed(
     visit(otherDate, "CASH PATIENT", "2020-01-01");
     const dentalCti = lead("dental-cti", "INSURANCE", "D");
     const dentalNon = lead("dental-non", "ESI/CGHS Credit", "D");
-    const allSpecialties = kind === "lost";
-    const ctiRows = [
-      ...cti,
-      surgical,
-      viaVisit,
-      ...(allSpecialties ? [dentalCti] : []),
-    ];
-    const nonRows = [
-      ...nonCti,
-      leadWins,
-      none,
-      twoTypes,
-      otherDate,
-      ...(allSpecialties ? [dentalNon] : []),
-    ];
+    const ctiRows = [...cti, surgical, viaVisit, dentalCti];
+    const nonRows = [...nonCti, leadWins, none, twoTypes, otherDate, dentalNon];
     expected[kind] = {
       CTI: ctiRows,
       "Non-CTI": nonRows,

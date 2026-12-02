@@ -130,10 +130,11 @@ const LEADS: Lead[] = [
     payor: "Cash Patient",
     slm: "Asha",
   },
-  // Not open: converted, aged out, and a doctor off the Pipeline page.
+  // Not open: converted and aged out.
   { uhid: "U10", doctor: "Dr Heart", age: 5, converted: 1 },
   { uhid: "U11", doctor: "Dr Heart", age: 95 },
   { uhid: "U12", doctor: "Dr Chest", age: 3, type: "MM", payor: null, slm: "" },
+  // Open, though its doctor is in a non-admitting department: every open lead counts (2026-12-02).
   {
     uhid: "U13",
     doctor: "Dr Skin",
@@ -223,19 +224,19 @@ describe("the Pipeline page's grouped read", () => {
   it("counts the period's open leads, and every open lead as today's pipeline", async () => {
     const p = await read();
     const rows = p.rows as FocusRow[];
-    // U1–U8 and U12: advised in the dates, open today, on the page.
-    expect(total(rows)).toBe(9);
-    // Plus U9, advised before the dates. Converted, aged-out and off-page leads are in neither.
-    expect(p.overall.leads).toBe(10);
-    // ₹ L, priced leads only: U5 (orthopaedics) has no ARPD.
+    // U1–U8, U12 and U13: advised in the dates, open today, whoever the doctor.
+    expect(total(rows)).toBe(10);
+    // Plus U9, advised before the dates. Converted and aged-out leads are in neither.
+    expect(p.overall.leads).toBe(11);
+    // ₹ L, priced leads only: U5 (orthopaedics) and U13 (dermatology) have no ARPD.
     expect(p.overall.valueL).toBeCloseTo(6 * 1.5 + 3 * 0.5, 6);
-    expect(p.overall.unpriced).toBe(1);
+    expect(p.overall.unpriced).toBe(2);
     expect(p.highValueL).toBe(1.5);
   });
   it("splits never worked from under work on any attempted or completed call", async () => {
     const rows = (await read()).rows as FocusRow[];
     // U2's call is on another consult date; U12's has no disposition.
-    expect(total(rows, (r) => r[0] === "never")).toBe(5);
+    expect(total(rows, (r) => r[0] === "never")).toBe(6);
     expect(total(rows, (r) => r[0] === "under")).toBe(4);
     const under = rows.filter((r) => r[0] === "under");
     expect(new Set(under.map((r) => r[7]))).toEqual(
@@ -254,8 +255,8 @@ describe("the Pipeline page's grouped read", () => {
     // Under work: U1 U3 U5 U7 › CTI drops U3 (no payor) › all surgical (DC counts) › CONGO
     // (cardiology, orthopaedics) › ₹1.5 L+ drops U5 (no ARPD).
     expect(steps("under")).toEqual([4, 3, 3, 3, 2]);
-    // Never worked: U2 U4 U6 U8 U12 › CTI drops U12 › surgical drops U2 › CONGO drops U4.
-    expect(steps("never").slice(0, 4)).toEqual([5, 4, 3, 2]);
+    // Never worked: U2 U4 U6 U8 U12 U13 › CTI drops U12 › surgical drops U2 › CONGO drops U4, U13.
+    expect(steps("never").slice(0, 4)).toEqual([6, 5, 4, 2]);
   });
   it("bands days in the pipeline at under 1, 1–7, 8–14, 15–30 and over 30", async () => {
     const rows = (await read()).rows as FocusRow[];
@@ -266,17 +267,18 @@ describe("the Pipeline page's grouped read", () => {
       "8-14": band("8-14"),
       "15-30": band("15-30"),
       "30+": band("30+"),
-    }).toEqual({ "0": 1, "1-7": 3, "8-14": 2, "15-30": 2, "30+": 1 });
+    }).toEqual({ "0": 1, "1-7": 4, "8-14": 2, "15-30": 2, "30+": 1 });
     // Days summed for the average age; the source's two Not marked spellings are one challenge.
     expect(total(rows, (r) => r[6] === "Not marked")).toBe(1);
     expect(rows.reduce((n, r) => n + r[11], 0)).toBe(
-      0 + 1 + 7 + 8 + 14 + 15 + 30 + 31 + 3,
+      0 + 1 + 7 + 8 + 14 + 15 + 30 + 31 + 3 + 2,
     );
   });
   it("binds the dates and reads only the calls and visits an open lead can match", () => {
     const { sql, values } = pipelineFocusSql(filter);
     expect(values).toEqual(expect.arrayContaining([filter.from, filter.to]));
-    expect(sql).toContain("ld.pipeline_page=1");
+    // Every open lead: no Pipeline page doctor filter (owner decision 2026-12-02).
+    expect(sql).not.toContain("pipeline_page");
     expect(sql).toContain(
       "FROM care.call_center_data WHERE date::date>current_date-90",
     );
@@ -322,6 +324,7 @@ describe("the Pipeline page's patient list", () => {
     ]);
     expect((await list("never.0.1-7")).map((r) => r.uhid).sort()).toEqual([
       "U12",
+      "U13",
       "U2",
     ]);
     expect(
@@ -330,7 +333,7 @@ describe("the Pipeline page's patient list", () => {
       ),
     ).toEqual(["U1"]);
     // A never-worked lead has no challenge to narrow by.
-    expect((await list("never.0.all", { challenge: "Cost" })).length).toBe(5);
+    expect((await list("never.0.all", { challenge: "Cost" })).length).toBe(6);
     expect(
       (await list("never.0.all", { slm: "(unassigned)" })).map((r) => r.uhid),
     ).toEqual(["U12"]);
@@ -465,17 +468,17 @@ describe("the Pipeline page", () => {
   it("shows the period's pipeline beside today's, and the never-worked share of it", async () => {
     const { run } = await page();
     const t = text(run(""));
-    expect(t).toContain("Pipeline 9 ₹9.0 L");
-    expect(t).toContain("Overall pipeline till date: 10 (₹10.5 L)");
-    expect(t).toContain("Never worked 5 ₹5.5 L 56% of the pipeline");
+    expect(t).toContain("Pipeline 10 ₹9.0 L");
+    expect(t).toContain("Overall pipeline till date: 11 (₹10.5 L)");
+    expect(t).toContain("Never worked 6 ₹5.5 L 60% of the pipeline");
     expect(t).toContain("Under work 4 ₹3.5 L at least one call attempted");
   });
   it("narrows each focus row by the one above it, and adds value for leads under work", async () => {
     const { run } = await page();
     let t = text(run("pfTrack('never')"));
-    expect(t).toContain("Never worked 5 · ₹5.5 L Total in this bucket");
-    expect(t).toContain("CTI 4 · ₹5.0 L");
-    expect(t).toContain("CTI › Surgical 3 · ₹3.5 L");
+    expect(t).toContain("Never worked 6 · ₹5.5 L Total in this bucket");
+    expect(t).toContain("CTI 5 · ₹5.0 L");
+    expect(t).toContain("CTI › Surgical 4 · ₹3.5 L");
     expect(t).toContain("CTI › Surgical › CONGO 2 · ₹3.0 L");
     expect(t).not.toContain("₹1.5 L+");
     expect(t).not.toContain("Why they're stuck");

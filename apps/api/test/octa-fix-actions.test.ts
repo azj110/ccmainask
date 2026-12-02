@@ -1068,7 +1068,7 @@ describe("#10 #11 list and section reads", () => {
       expect(result.reason).toBeTruthy();
     },
   );
-  it("narrows by the tables' labels, bypassing the page cohort as a doctor does", async () => {
+  it("narrows by the tables' labels; the pipeline holds every open lead either way", async () => {
     const { sql, values } = await read("pipeline", {
       deptLabel: "Cardiology",
       doctorLabel: "Synthetic A",
@@ -1078,8 +1078,8 @@ describe("#10 #11 list and section reads", () => {
     );
     expect(sql).toContain("COALESCE(lm.department,'(unmapped)')=");
     expect(sql).toContain("COALESCE(lm.doctor,'(unmapped)')=");
-    expect(sql).not.toContain("ld.pipeline_page=1");
-    expect((await read("pipeline")).sql).toContain("ld.pipeline_page=1");
+    expect(sql).not.toContain("pipeline_page");
+    expect((await read("pipeline")).sql).not.toContain("pipeline_page");
   });
   it("narrows by SLM, Top 5 service and advice flag, each on the lists it fits", async () => {
     const slm = await read("lost", { slm: "Synthetic SLM" });
@@ -1106,7 +1106,7 @@ describe("#10 #11 list and section reads", () => {
     const rows: unknown[][] = [];
     const source = vi.fn(async (sql: string) => {
       rows.push([sql]);
-      if (sql.includes(" on_page,"))
+      if (sql.includes(" band,COUNT(*) leads,"))
         return [
           {
             slm: "S",
@@ -1114,15 +1114,10 @@ describe("#10 #11 list and section reads", () => {
             doctor: "Dr",
             challenge: "C",
             band: "14",
-            on_page: 1,
             leads: 3,
             value_l: 1.5,
             age_days: 42,
             estimate_yes: 1,
-            page_leads: 3,
-            page_value_l: 1.5,
-            page_age_days: 42,
-            page_estimate_yes: 1,
           },
         ];
       return [];
@@ -1130,16 +1125,14 @@ describe("#10 #11 list and section reads", () => {
     const r = await createSectionLoader(source)("pipeline", filter as never);
     const pipeline = (r.patch.db as { pipeline: Record<string, unknown> })
       .pipeline;
-    expect(pipeline.cube).toEqual([
-      ["S", "D", "Dr", "C", "14", 1, 3, 1.5, 42, 1, 3, 1.5, 42, 1],
-    ]);
+    expect(pipeline.cube).toEqual([["S", "D", "Dr", "C", "14", 3, 1.5, 42, 1]]);
     expect(pipeline.challenges).toEqual([["C", 3]]);
     // Plus the page's own funnel read (owner-approved mockup, 2026-12-02).
     expect(rows.length).toBeLessThanOrEqual(4);
   });
   it("leaves the cube null, not empty, when its read fails", async () => {
     const r = await createSectionLoader(async (sql: string) => {
-      if (sql.includes(" on_page,")) throw new Error("failed");
+      if (sql.includes(" band,COUNT(*) leads,")) throw new Error("failed");
       return [];
     })("pipeline", filter as never);
     expect(
@@ -1402,71 +1395,12 @@ const conversionPayload = (p: never) => {
       Neurology: [["Dr C", 100, null, null, 30, 30, 10, 33.3, 2, 20, 1, 10]],
     },
   });
+  // [slm, department, doctor, challenge, band, leads, value ₹ L, days open summed, estimate yes]
   db.pipeline.cube = [
-    [
-      "S1",
-      "Cardiology",
-      "Dr A",
-      "Not marked",
-      "0-7",
-      1,
-      4,
-      2,
-      20,
-      1,
-      4,
-      2,
-      20,
-      1,
-    ],
-    [
-      "S1",
-      "Cardiology",
-      "Dr A",
-      "Estimate",
-      "15-30",
-      1,
-      6,
-      3,
-      120,
-      6,
-      6,
-      3,
-      120,
-      6,
-    ],
-    [
-      "S2",
-      "Neurology",
-      "Dr C",
-      "Not marked",
-      "14",
-      0,
-      2,
-      null,
-      28,
-      0,
-      0,
-      null,
-      0,
-      0,
-    ],
-    [
-      "S2",
-      "Neurology",
-      "Dr C",
-      "Estimate",
-      "61-89",
-      1,
-      3,
-      1,
-      210,
-      1,
-      3,
-      1,
-      210,
-      1,
-    ],
+    ["S1", "Cardiology", "Dr A", "Not marked", "0-7", 4, 2, 20, 1],
+    ["S1", "Cardiology", "Dr A", "Estimate", "15-30", 6, 3, 120, 6],
+    ["S2", "Neurology", "Dr C", "Not marked", "14", 2, null, 28, 0],
+    ["S2", "Neurology", "Dr C", "Estimate", "61-89", 3, 1, 210, 1],
   ];
   db.pipeline.vol = 15;
   db.pipeline.slmRows = [];
@@ -1563,10 +1497,11 @@ describe("#11 Pipeline filters", () => {
     expect(p.estimate).toEqual({ yes: 1, no: 4 });
     expect(p.avgAge).toBeCloseTo(47.6, 1);
   });
-  it("counts the page's cohort when no department or doctor is chosen", () => {
+  it("counts every open lead when no department or doctor is chosen", () => {
     const ui = bootWith(conversionPayload);
     setFilter(ui, "pipeline", { "pipe-chal": "Not marked" });
-    expect(ui.run("pipelineView().ageBuckets.reduce((n,b)=>n+b[1],0)")).toBe(4);
+    // Dr A's 4 and Dr C's 2: no Pipeline page doctor filter (owner decision 2026-12-02).
+    expect(ui.run("pipelineView().ageBuckets.reduce((n,b)=>n+b[1],0)")).toBe(6);
   });
   it("reads Not available, never zero, when the grouped read failed", () => {
     const ui = bootWith(((p: { db: { pipeline: Record<string, unknown> } }) => {

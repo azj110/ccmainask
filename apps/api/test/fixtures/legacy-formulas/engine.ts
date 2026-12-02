@@ -239,7 +239,8 @@ const LEAD_DOC_JOIN = (alias: string) =>
 const LEAD_PAGE =
   // KPI sheet K08-K13: every specialty; the page's Department filter narrows.
   "1 lead_page";
-const PIPELINE_PAGE = "($9::varchar IS NOT NULL OR ld.pipeline_page=1)";
+// Owner decision 2026-12-02: the pipeline counts every open advised lead, whoever the doctor.
+const PIPELINE_PAGE = "1=1";
 const DOCTOR_SCOPE = "($9::varchar IS NULL OR sd.op_doc IS NOT NULL)";
 // PBI's bi_Doc-not-blank page filter: billed and captured drop doctors care.doc lists without a
 // department_bi. A doctor with no care.doc row counts, on the unmapped row (owner decision).
@@ -664,7 +665,8 @@ export function createMetricsLoader(source: AggregateSource) {
         number(row, "headline_label_excluded"),
         number(row, "headline_label_variant"),
       );
-      const labelsBlockLeads = !filter.doctor && labels === "unmapped";
+      // Owner decision 2026-12-02: the pipeline counts every open lead, so labels never blank it.
+      const labelsBlockLeads = false as boolean;
       // Window lead metrics count every specialty (KPI sheet K08-K13); only the Pipeline page's
       // own filter still needs the labels.
       if (labelsBlockLeads)
