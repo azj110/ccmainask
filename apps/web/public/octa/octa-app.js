@@ -646,8 +646,9 @@ function octaGoCore(v, opts = {}) {
   syncTrendPanels();
   syncBackBtn();
   if (!opts.keepScroll) scrollViewTop();
-  // MTD-by-default indicator on date-filtered content pages; Command Center already has one at Unit vitals
-  if (!["reports", "settings", "pipeline"].includes(v)) {
+  // MTD-by-default indicator on date-filtered content pages; Command Center already has one at Unit vitals.
+  // Not on Conversion: its report header shows the dates themselves (review 2026-12-02).
+  if (!["reports", "settings", "pipeline", "conversion"].includes(v)) {
     const view = document.getElementById("view-" + v);
     const st = view && view.querySelector(".sec-title");
     if (st && !st.querySelector(".mtd-tag")) {

@@ -246,9 +246,9 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     );
   });
 
-  it("does not tag Pipeline as month-to-date", () => {
+  it("does not tag Pipeline or the Conversion report as month-to-date", () => {
     expect(source).toContain(
-      '!["reports", "settings", "pipeline"].includes(v)',
+      '!["reports", "settings", "pipeline", "conversion"].includes(v)',
     );
   });
 
