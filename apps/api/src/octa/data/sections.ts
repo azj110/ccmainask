@@ -53,6 +53,7 @@ import {
   SHEET_NON_ADMITTING,
 } from "./overview.js";
 import { shiftMonth, type AggregateSource, type DataFilter } from "./engine.js";
+import type { PipelineFocus } from "./drill-filter.js";
 
 /**
  * Page tables the engine has no aggregate for. Each statement groups every
@@ -547,6 +548,141 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
  SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,${leadChallenge("l.")} challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 AND ar.price IS NULL THEN 1 ELSE 0 END) page_unpriced,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
+  };
+}
+
+/**
+ * The Pipeline page (owner-approved mockup, 2026-12-02). Its open leads are the page's own cohort
+ * (ld.pipeline_page=1, as the Pipeline card and the UHID list), each tagged with what the page slices by:
+ * - pf_period: advised (consult date) in the chosen dates. The page's Pipeline is these; "Overall
+ *   pipeline till date" is every open lead whatever its date (today's Pipeline card).
+ * - pf_track: never, no call ever attempted (no call-centre row with a completed or attempted
+ *   disposition on the lead's UHID, doctor and consult date, as the Never-called list, drill.ts);
+ *   under, at least one.
+ * - pf_cti: the lead's payor (LEAD_PAYOR, the payor filter's rule) is CTI.
+ * - pf_surgical: the Case Mix rule, admission type Surgery or DC.
+ * - pf_congo: the doctor's one care.doc specialty is a CONGO line (the Specialty filter's rule).
+ * - pf_high: the lead's value, its department's ARPD (K16), is PIPELINE_HIGH_VALUE or more.
+ * - pf_band: days since the consult date.
+ * A call record carries the lead's consult date, and an open lead is under 90 days old, so only the
+ * last 90 days of calls and visits can match.
+ */
+export const PIPELINE_HIGH_VALUE = 150000;
+const FOCUS_CONGO = OVERVIEW_LINES.filter((l) => l.group === "congo")
+  .flatMap((l) => l.labels)
+  .map((label) => `'${label.replace(/'/g, "''")}'`)
+  .join(",");
+const FOCUS_AGE = "current_date-c.cons_date::date";
+const FOCUS = {
+  track: "CASE WHEN cl.uhid IS NULL THEN 'never' ELSE 'under' END",
+  cti: `CASE WHEN ${payorIs("CTI", LEAD_PAYOR)} THEN 1 ELSE 0 END`,
+  surgical: "CASE WHEN c.admissiontype IN ('Surgery','DC') THEN 1 ELSE 0 END",
+  congo: `CASE WHEN LOWER(TRIM(m.department)) IN (${FOCUS_CONGO}) THEN 1 ELSE 0 END`,
+  high: `CASE WHEN ar.price>=${PIPELINE_HIGH_VALUE} THEN 1 ELSE 0 END`,
+  band: `CASE WHEN ${FOCUS_AGE}<1 THEN '0' WHEN ${FOCUS_AGE}<=7 THEN '1-7' WHEN ${FOCUS_AGE}<=14 THEN '8-14' WHEN ${FOCUS_AGE}<=30 THEN '15-30' ELSE '30+' END`,
+  challenge: leadChallenge("c."),
+  slm: "COALESCE(NULLIF(TRIM(c.assigned),''),'(unassigned)')",
+};
+function focusScope(
+  filter: DataFilter,
+  values: unknown[],
+  inputs: SavedInputs | undefined,
+  callLast: boolean,
+) {
+  const { ctes, bind } = scopeCtes(filter, values);
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  return {
+    bind,
+    period: `c.cons_date::date BETWEEN ${f}::date AND ${t}::date`,
+    sql: `${ctes},
+ p AS (SELECT * FROM leads WHERE ${OPEN}),
+ calls AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d${callLast ? ",MAX(LEFT(activity_date,19)) call_last" : ""} FROM care.call_center_data WHERE date::date>current_date-${LEAD_LIFE_DAYS} AND (${CALL_DONE} OR ${CALL_TRIED}) GROUP BY 1,2,3),
+ lead_vp AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date>current_date-${LEAD_LIFE_DAYS} GROUP BY 1,2,3),
+ price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
+ ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}`,
+    from: `FROM p c JOIN scope s ON s.op=c.op LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(c.doc_unit)) AND ld.k=LOWER(c.doctor) LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(c.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) LEFT JOIN calls cl ON cl.uhid=TRIM(c.uhid::varchar) AND cl.k=${docKeyOf("c.doctor")} AND cl.d=c.cons_date::date LEFT JOIN lead_vp vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(c.doc_unit)) AND d.k=LOWER(c.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(c.arpd_unit)) AND ar.dept=d.dept WHERE ld.pipeline_page=1`,
+  };
+}
+/** One grouped read of the page's open leads by every dimension it slices by. No patient identifiers. */
+export function pipelineFocusSql(filter: DataFilter, inputs?: SavedInputs) {
+  const values: unknown[] = [];
+  const scope = focusScope(filter, values, inputs, false);
+  return {
+    values,
+    sql: `${scope.sql}
+ SELECT CASE WHEN ${scope.period} THEN 1 ELSE 0 END pf_period,${FOCUS.track} pf_track,${FOCUS.cti} pf_cti,${FOCUS.surgical} pf_surgical,${FOCUS.congo} pf_congo,${FOCUS.high} pf_high,${FOCUS.band} pf_band,${FOCUS.challenge} pf_challenge,${FOCUS.slm} pf_slm,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${FOCUS_AGE})::float) age_days ${scope.from} GROUP BY 1,2,3,4,5,6,7,8,9 ORDER BY 1,2,3,4,5,6,7,8,9`,
+  };
+}
+/**
+ * The patients behind one focus of the page, highest value first: the same FROM and WHERE as the
+ * grouped read, narrowed by the focus, so a list always holds what its row counts. Names and remarks
+ * only with patient detail.
+ */
+export function pipelineFocusListSql(
+  filter: DataFilter & { challenge?: string; slm?: string },
+  focus: PipelineFocus,
+  patientDetail: boolean,
+  limit: number,
+  inputs?: SavedInputs,
+) {
+  const values: unknown[] = [];
+  const scope = focusScope(filter, values, inputs, true);
+  const { bind } = scope;
+  const steps = [FOCUS.cti, FOCUS.surgical, FOCUS.congo, FOCUS.high]
+    .slice(0, focus.depth)
+    .map((flag) => ` AND ${flag}=1`)
+    .join("");
+  const where =
+    ` AND ${scope.period} AND ${FOCUS.track}=${bind(focus.track)}::varchar${steps}` +
+    (focus.band === "all"
+      ? ""
+      : ` AND ${FOCUS.band}=${bind(focus.band)}::varchar`) +
+    (filter.challenge === undefined || focus.track !== "under"
+      ? ""
+      : ` AND ${FOCUS.challenge}=${bind(filter.challenge)}::varchar`) +
+    (filter.slm === undefined
+      ? ""
+      : ` AND ${FOCUS.slm}=${bind(filter.slm)}::varchar`);
+  const shown = (expression: string) =>
+    patientDetail ? expression : "NULL::varchar";
+  return {
+    values,
+    sql: `${scope.sql}
+ SELECT ${shown("TRIM(c.uhid::varchar)")} uhid,${shown("c.name")} name,c.cons_date::date date,c.location unit,COALESCE(m.department,c.department) department,COALESCE(m.doctor,c.doctor) doctor,${FOCUS.slm} slm,CASE WHEN ${FOCUS.cti}=1 THEN 'CTI' ELSE 'Non-CTI' END payor,${FOCUS_AGE} lead_age,ar.price/1e5 value_l,cl.call_last last_attempt,${FOCUS.challenge} challenge,${shown("c.note")} remarks ${scope.from}${where} ORDER BY ar.price DESC NULLS LAST,${FOCUS_AGE} DESC,c.uhid LIMIT ${bind(limit)}`,
+  };
+}
+
+/**
+ * The page's slices, compact: rows hold the period's leads only, as [track, cti, surgical, congo,
+ * high, band, challenge, slm, leads, value ₹ L (priced leads only, null when none is), unpriced, days
+ * open summed]; the browser adds them up for every card, focus row, band, challenge and SLM. overall
+ * is every open lead, whatever its date.
+ */
+export function pipelineFocusPatch(rows: Row[]) {
+  const period = rows.filter((r) => num(r, "pf_period") === 1);
+  const overall = pricedValue(rows);
+  return {
+    highValueL: PIPELINE_HIGH_VALUE / 1e5,
+    overall: {
+      leads: rows.reduce((n, r) => n + (num(r, "leads") ?? 0), 0),
+      valueL: overall.valueL,
+      unpriced: overall.unpriced,
+    },
+    rows: period.map((r) => [
+      text(r, "pf_track"),
+      num(r, "pf_cti"),
+      num(r, "pf_surgical"),
+      num(r, "pf_congo"),
+      num(r, "pf_high"),
+      text(r, "pf_band"),
+      text(r, "pf_challenge"),
+      text(r, "pf_slm"),
+      num(r, "leads"),
+      num(r, "value_l"),
+      num(r, "unpriced"),
+      num(r, "age_days"),
+    ]),
   };
 }
 
@@ -1534,6 +1670,7 @@ export function createSectionLoader(source: AggregateSource) {
       conversion: ["departmentTables"],
       advised: ["advisedDetail", "advisedProcedures"],
       pipeline: [
+        "pipelineFocus",
         "pipelineAssignments",
         "pipelineEstimates",
         "pipelineChallenges",
@@ -2427,9 +2564,15 @@ export function createSectionLoader(source: AggregateSource) {
       return finish({ advised: { detail } });
     }
     if (section === "pipeline") {
+      // The page's own read first: the tables below it only back other pages' filters and lists.
+      const focus = await read(pipelineFocusSql(filter, inputs));
       const rows = await read(pipelineSql(filter, inputs));
       const cube = await read(pipelineCubeSql(filter, inputs));
       const pipeline: Record<string, unknown> = await caseMixPatch();
+      if (focus) {
+        pipeline.focus = pipelineFocusPatch(focus);
+        available.push("pipelineFocus");
+      } else unavailable.pipelineFocus = FAILED;
       // Null, not empty: a failed read must not read as a filter that matched nothing.
       pipeline.cube = cube
         ? cube.map((r) => [

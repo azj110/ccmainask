@@ -60,10 +60,13 @@ import {
   narrowingFits,
   procedureSchema,
   pipelineAgeBounds,
+  parsePipelineFocus,
   reasonGroupSchema,
   uhidsSchema,
   type DrillFilter,
+  type PipelineFocus,
 } from "./drill-filter.js";
+import { pipelineFocusListSql } from "./sections.js";
 import { UNIT_BY_KEY, UNITS } from "../units.js";
 
 /** Oct 16 sign-off, every popup and export; labels are what the user reads. */
@@ -1410,6 +1413,123 @@ async function fromListSource<R extends SourceRows | DrillResult>(
     } as unknown as R;
   }
 }
+/** The Pipeline page's patient list: what each row shows, in order. */
+export const PIPELINE_FOCUS_COLUMNS = [
+  { key: "uhid", label: "UHID" },
+  { key: "name", label: "Patient" },
+  { key: "department", label: "Department" },
+  { key: "doctor", label: "Doctor" },
+  { key: "payor", label: "Payor" },
+  { key: "leadAge", label: "Days open" },
+  { key: "valueL", label: "Value (₹ L)" },
+  { key: "lastAttempt", label: "Last attempt" },
+  { key: "reason", label: "Challenge" },
+  { key: "remarks", label: "Last comment" },
+  { key: "date", label: "Advised on" },
+  { key: "slm", label: "SLM" },
+] as const;
+const PIPELINE_FOCUS_KEYS: readonly string[] = [
+  "from",
+  "to",
+  "unitKeys",
+  "payor",
+  "casemix",
+  "base",
+  "specialty",
+  "doctor",
+  "doctorKeys",
+  "slmScope",
+  "focus",
+  "challenge",
+  "slm",
+];
+const isoDay = (value: unknown) =>
+  value instanceof Date
+    ? [
+        value.getFullYear(),
+        String(value.getMonth() + 1).padStart(2, "0"),
+        String(value.getDate()).padStart(2, "0"),
+      ].join("-")
+    : (value ?? null);
+/**
+ * The patients behind one focus of the Pipeline page (sections.pipelineFocusListSql), highest value
+ * first, read on demand. Same scope, masking and audit as every list: the route's checks run first.
+ */
+function loadPipelineFocus(
+  filter: DrillFilter,
+  pageSize: number,
+  patientDetail: boolean,
+): Promise<DrillResult> {
+  let focus: PipelineFocus;
+  try {
+    if (
+      Object.keys(filter).some((key) => !PIPELINE_FOCUS_KEYS.includes(key)) ||
+      filter.focus === undefined ||
+      (filter.challenge !== undefined &&
+        !challengeSchema.safeParse(filter.challenge).success) ||
+      (filter.slm !== undefined && !labelSchema.safeParse(filter.slm).success)
+    )
+      throw new Error("Invalid drill request");
+    focus = parsePipelineFocus(filter.focus);
+    // Dates, units, payor and case mix: the same checks as every other list.
+    validate(
+      {
+        from: filter.from,
+        to: filter.to,
+        unitKeys: filter.unitKeys,
+        payor: filter.payor,
+        casemix: filter.casemix,
+        base: filter.base,
+      },
+      "pipeline",
+      patientDetail,
+    );
+  } catch (error) {
+    return Promise.reject(error as Error);
+  }
+  return fromListSource("pipelineFocus", filter, async (source, resolved) => {
+    const base = { columns: [...PIPELINE_FOCUS_COLUMNS], page: 1, pageSize };
+    try {
+      const inputs = await savedInputs(resolved.unitKeys);
+      const { sql, values } = pipelineFocusListSql(
+        resolved,
+        focus,
+        patientDetail,
+        pageSize + 1,
+        inputs,
+      );
+      const rows = (await source(sql, values)).map((r) => ({
+        uhid: patientDetail ? (r.uhid ?? null) : null,
+        name: patientDetail ? (r.name ?? null) : null,
+        date: isoDay(r.date),
+        unit: r.unit ?? null,
+        department: r.department ?? null,
+        doctor: r.doctor ?? null,
+        slm: r.slm ?? null,
+        payor: r.payor ?? null,
+        leadAge: r.lead_age == null ? null : Number(r.lead_age),
+        valueL: r.value_l == null ? null : Number(r.value_l),
+        lastAttempt: r.last_attempt ?? null,
+        reason: r.challenge ?? null,
+        remarks: patientDetail ? (r.remarks ?? null) : null,
+      }));
+      return {
+        ...base,
+        rows: rows.slice(0, pageSize),
+        hasMore: rows.length > pageSize,
+        status: "available",
+      };
+    } catch {
+      return {
+        ...base,
+        rows: [],
+        hasMore: false,
+        status: "unavailable",
+        reason: "Drill source unavailable",
+      };
+    }
+  });
+}
 /** Lazy source: imports and unsupported requests never fetch credentials or touch Redshift. */
 export const loadDrill = (
   filter: DrillFilter,
@@ -1435,6 +1555,11 @@ export const loadDrill = (
     pageSize > 500
   )
     return Promise.reject(new Error("Invalid drill request"));
+  // One page, highest value first: the list route's popup narrowing never reaches it.
+  if (kind === "pipelineFocus")
+    return list || page !== 1
+      ? Promise.reject(new Error("Invalid drill request"))
+      : loadPipelineFocus(filter, pageSize, patientDetail);
   try {
     validate(narrowed, kind, patientDetail);
   } catch (error) {
