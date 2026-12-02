@@ -35,6 +35,7 @@ import {
   payorIs,
   VISIT_PAYOR,
   LEAD_PAYOR,
+  k21Admitting,
 } from "./cohort.js";
 import { serviceCoverage } from "./saved-inputs.js";
 import { LIST_LEADS, LIVE_LEADS, withLeadSource } from "./lead-source.js";
@@ -52,7 +53,12 @@ import {
   overviewPriorMonth,
   SHEET_NON_ADMITTING,
 } from "./overview.js";
-import { shiftMonth, type AggregateSource, type DataFilter } from "./engine.js";
+import {
+  headlineDepartmentSql,
+  shiftMonth,
+  type AggregateSource,
+  type DataFilter,
+} from "./engine.js";
 
 /**
  * Page tables the engine has no aggregate for. Each statement groups every
@@ -175,6 +181,35 @@ export function pricedValue(
     note: unpricedNote(unpriced, departments),
   };
 }
+/** The pipeline-for-the-dates read's open and lost columns, for pricedValue. */
+const PERIOD_OPEN = {
+  leads: "open_leads",
+  value: "open_value_l",
+  unpriced: "open_unpriced",
+};
+const PERIOD_LOST = {
+  leads: "lost_leads",
+  value: "lost_value_l",
+  unpriced: "lost_unpriced",
+};
+/** Rows of [department, doctor, payor group, open leads, their ₹ L, unpriced, lost, ₹ L, unpriced]. */
+export const periodPipelinePatch = (period: Row[]) => ({
+  rows: period.map((r) => [
+    text(r, "department"),
+    text(r, "doctor"),
+    text(r, "payor_group"),
+    num(r, "open_leads") ?? 0,
+    num(r, "open_value_l"),
+    num(r, "open_unpriced") ?? 0,
+    num(r, "lost_leads") ?? 0,
+    num(r, "lost_value_l"),
+    num(r, "lost_unpriced") ?? 0,
+  ]),
+  leads: period.reduce((n, r) => n + (num(r, "open_leads") ?? 0), 0),
+  value: pricedValue(period, PERIOD_OPEN).valueL,
+  valueNote: pricedValue(period, PERIOD_OPEN).note,
+  lostValue: pricedValue(period, PERIOD_LOST).valueL,
+});
 export const unpricedNote = (unpriced: number, departments: string[]) =>
   unpriced
     ? `Excludes ${unpriced} open lead${unpriced === 1 ? "" : "s"} in ${departments.length === 1 ? "a department" : "departments"} with no ARPD${departments.length ? ` (${departments.join(", ")})` : ""}`
@@ -419,7 +454,7 @@ export function specialtyPeerRate(
  * KPI sheet K25: advised leads by lead source in the window, per table department and doctor so the
  * page filters narrow it. A blank source is its own "Not marked" segment, never dropped.
  */
-function leadSourceSql(filter: DataFilter) {
+export function leadSourceSql(filter: DataFilter) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
   const f = bind(filter.from),
@@ -528,6 +563,32 @@ function pipelineSql(filter: DataFilter, inputs?: SavedInputs) {
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
  SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,AVG((current_date-l.cons_date::date)::float) avg_age,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN 1 ELSE 0 END) stale,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN ar.price END)/1e5 stale_value_l,AVG(CASE WHEN current_date-l.cons_date::date>=14 THEN (current_date-l.cons_date::date)::float END) stale_avg_age FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+
+/**
+ * The Conversion page's pipeline for the picked dates (owner decision 2026-12-02): leads advised in the
+ * dates that are still open today, neither converted nor lost (cohort.lostLead, the 90-day age-out
+ * included), so advised − converted − lost of the very same leads. Their lost leads beside them, priced
+ * alike. Per department, doctor and payor group, so the page's filters, the CTI / Non-CTI split and the
+ * top doctors all recount from one read. A lead's group is its own payor (LEAD_PAYOR, the CTI filter's
+ * rule for leads), looked up on its consult date's visit; the visit read is the picked dates' only.
+ * Value is ARPD × leads, priced as the Pipeline card prices its leads (K16 / K17).
+ */
+export function periodPipelineSql(filter: DataFilter, inputs?: SavedInputs) {
+  const values: unknown[] = [];
+  const { ctes, bind } = scopeCtes(filter, values);
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  const lost = lostLead("l.");
+  const group = `CASE WHEN ${payorIs("CTI", LEAD_PAYOR.replaceAll("c.admission_payor", "l.admission_payor"))} THEN 'CTI' ELSE 'Non-CTI' END`;
+  return {
+    values,
+    sql: `${ctes},
+ vpw AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3),
+ price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
+ ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
+ SELECT ${DEPARTMENT} department,${DOCTOR} doctor,${group} payor_group,SUM(CASE WHEN ${lost} THEN 0 ELSE 1 END) open_leads,SUM(CASE WHEN ${lost} THEN NULL ELSE ar.price END)/1e5 open_value_l,SUM(CASE WHEN ${lost} THEN 0 WHEN ar.price IS NULL THEN 1 ELSE 0 END) open_unpriced,SUM(CASE WHEN ${lost} THEN 1 ELSE 0 END) lost_leads,SUM(CASE WHEN ${lost} THEN ar.price END)/1e5 lost_value_l,SUM(CASE WHEN ${lost} AND ar.price IS NULL THEN 1 ELSE 0 END) lost_unpriced FROM leads l JOIN scope s ON s.op=l.op ${LEAD_JOIN} LEFT JOIN vpw vp ON vp.fam=s.fam AND vp.r=TRIM(l.uhid::varchar) AND vp.dt=l.cons_date LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date AND l.admission=1 AND COALESCE(l."admission converted",0)<>1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -2055,20 +2116,22 @@ export function createSectionLoader(source: AggregateSource) {
       if (!matrix) return blocked(tables.conversion, FAILED);
       available.push("departmentTables");
       const pipeline = await caseMixPatch();
-      // K25: a failure here blanks only the lead-source chart.
-      const sourceRows = await read(leadSourceSql(filter));
-      const sourceKept = sourceRows
-        ? cardFilter
-          ? sourceRows.filter((r) => matches(r, cardFilter))
-          : sourceRows
-        : null;
-      const leadSource = sourceKept
-        ? [...by(sourceKept, "source")]
-            .map(([name, rows]) => [name, total(rows, "advised") ?? 0] as const)
-            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-        : null;
-      if (leadSource) available.push("leadSource");
-      else unavailable.leadSource = FAILED;
+      // The Lead Source chart left the page (review 2026-12-02), so its read is no longer made here.
+      // The pipeline for the picked dates, with its CTI split and doctors: a failure blanks only those.
+      const period = await read(periodPipelineSql(filter, inputs));
+      if (period) available.push("periodPipeline");
+      else unavailable.periodPipeline = FAILED;
+      // OP to IP's three variants by department; a failure blanks only the two without-figures.
+      // HIS admissions have no case mix, so under one there is nothing to read (as the matrix's).
+      const opipRows =
+        filter.casemix === "All"
+          ? await read(headlineDepartmentSql(filter))
+          : null;
+      if (opipRows) available.push("opipVariants");
+      else unavailable.opipVariants = FAILED;
+      const opipOf = new Map(
+        (opipRows ?? []).map((r) => [text(r, "department"), r] as const),
+      );
       // K18: a failure here blanks only the Spillover column.
       const spill = await read(spilloverSql(filter));
       if (spill) available.push("spillover");
@@ -2095,6 +2158,9 @@ export function createSectionLoader(source: AggregateSource) {
         const lost = total(rows, "lost");
         // The rows' own HIS admissions (blank under a case mix: no admission field narrows by it).
         const hisAdm = total(rows, "his_adm");
+        const periodRows = period
+          ? period.filter((r) => matches(r, cardFilter))
+          : null;
         cards = {
           billed,
           captured,
@@ -2106,6 +2172,17 @@ export function createSectionLoader(source: AggregateSource) {
           convPct: round1(pct(admitted, advised)),
           lost,
           lostPct: round1(pct(lost, advised)),
+          // The picked dates' pipeline: advised − converted − lost of the same rows (review 2026-12-02).
+          periodPipeline:
+            advised === null || admitted === null || lost === null
+              ? null
+              : advised - admitted - lost,
+          periodPipelineValueL: periodRows
+            ? pricedValue(periodRows, PERIOD_OPEN).valueL
+            : null,
+          lostValueL: periodRows
+            ? pricedValue(periodRows, PERIOD_LOST).valueL
+            : null,
           ...pipelineCards(
             await read(pipelineCubeSql(filter, inputs)),
             cardFilter,
@@ -2169,12 +2246,70 @@ export function createSectionLoader(source: AggregateSource) {
           }),
         ]),
       );
+      // OP to IP's variants for one department's rows (review 2026-12-02): overall is HIS admissions ÷
+      // billed; K21's without ER and the admitting-specialty one with ER only for an admitting department.
+      const opipVariants = (
+        dept: string,
+        billed: number | null,
+        hisAdm: number | null,
+      ) => {
+        const r = opipOf.get(dept);
+        const admitting = k21Admitting(dept);
+        return {
+          overall: pct(hisAdm, billed),
+          noEr:
+            !opipRows || !admitting
+              ? null
+              : pct(r ? (num(r, "headline_admitted") ?? 0) : 0, billed),
+          admitting:
+            !opipRows || !admitting
+              ? null
+              : pct(r ? (num(r, "admitting_admitted") ?? 0) : 0, billed),
+        };
+      };
+      // The selection's own: the admitting departments' admissions over their billed.
+      const admittingRows = matrix.filter((r) =>
+        k21Admitting(text(r, "department")),
+      );
+      const admittingBilled =
+        lostOpBase || maskOpdVolume ? null : sum(admittingRows, "billed");
+      const opipTotals = opipRows
+        ? {
+            noEr: pct(
+              opipRows
+                .filter((r) => k21Admitting(text(r, "department")))
+                .reduce((n, r) => n + (num(r, "headline_admitted") ?? 0), 0),
+              admittingBilled,
+            ),
+            admitting: pct(
+              opipRows
+                .filter((r) => k21Admitting(text(r, "department")))
+                .reduce((n, r) => n + (num(r, "admitting_admitted") ?? 0), 0),
+              admittingBilled,
+            ),
+          }
+        : { noEr: null, admitting: null };
       return finish({
         db: {
           pipeline,
           conversion: {
-            ...(leadSource ? { leadSource } : {}),
             deptDoctors,
+            // Rows of [department, doctor, payor group, open leads, their ₹ L, unpriced, lost, ₹ L, unpriced].
+            periodPipeline: period ? periodPipelinePatch(period) : null,
+            opipVariants: {
+              available: !!opipRows,
+              ...opipTotals,
+              depts: Object.fromEntries(
+                [...by(matrix, "department")].map(([name, rows]) => {
+                  const billed =
+                    lostOpBase || maskOpdVolume ? null : sum(rows, "billed");
+                  return [
+                    name,
+                    opipVariants(name, billed, sum(rows, "his_adm")),
+                  ];
+                }),
+              ),
+            },
             pipelineValue: pipelineValue && {
               valueL: pipelineValue.valueL,
               note: pipelineValue.note,
@@ -2430,6 +2565,11 @@ export function createSectionLoader(source: AggregateSource) {
       const rows = await read(pipelineSql(filter, inputs));
       const cube = await read(pipelineCubeSql(filter, inputs));
       const pipeline: Record<string, unknown> = await caseMixPatch();
+      // The headline tiles' pipeline for the picked dates (review 2026-12-02), the Conversion page's read.
+      const period = await read(periodPipelineSql(filter, inputs));
+      pipeline.period = period ? periodPipelinePatch(period) : null;
+      if (period) available.push("periodPipeline");
+      else unavailable.periodPipeline = FAILED;
       // Null, not empty: a failed read must not read as a filter that matched nothing.
       pipeline.cube = cube
         ? cube.map((r) => [

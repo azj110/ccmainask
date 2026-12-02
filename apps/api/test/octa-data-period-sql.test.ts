@@ -406,7 +406,15 @@ it.each([
     // Deliberate change since build/formulas: a window with no source rows is unavailable, not a zero.
     // Everything else, including that window's other metrics, must still match exactly.
     const same = (a: MetricsUnit[], b: MetricsUnit[]) => {
-      const [now, then] = [strip(a), strip(b)];
+      // Added since build/formulas (review 2026-12-02): the admitting specialties' admissions with ER,
+      // a new fact the frozen statements never read. Its own values are tested in octa-review-1202.
+      const dropNew = (v: unknown): unknown =>
+        JSON.parse(
+          JSON.stringify(v, (k, x) =>
+            k === "admittingAdmitted" ? undefined : x,
+          ),
+        );
+      const [now, then] = [strip(dropNew(a) as MetricsUnit[]), strip(b)];
       // Deliberate since build/formulas (owner decision 2026-12-01): compliance is matched ÷ billed,
       // the billed rows with a capture on the recon key. The denominator is unchanged; the numerator
       // is the matched fact and never exceeds it. Hand-worked values: the test after this one.

@@ -697,6 +697,15 @@ export function buildPayload(
       lostPct: factSeries((u) =>
         pct(u.facts.lost ?? null, u.facts.advised ?? null),
       ),
+      // The Conversion trend pop-up's counts (review 2026-12-02): each rate above is one of these over
+      // another, so a quarter is its months' counts added, never an average of monthly rates.
+      advised: factSeries((u) => u.facts.advised ?? null),
+      admitted: factSeries((u) => u.facts.admitted ?? null),
+      lost: factSeries((u) => u.facts.lost ?? null),
+      hisAdm: factSeries((u) => u.facts.hisAdm ?? null),
+      headlineAdmitted: factSeries((u) => u.facts.headlineAdmitted ?? null),
+      headlineBilled: factSeries((u) => u.facts.headlineBilled ?? null),
+      admittingAdmitted: factSeries((u) => u.facts.admittingAdmitted ?? null),
     };
     // USG has no Command Center card; its monthly rate pools the same way the cards' do.
     const usgSeries = factSeries((u) => u.facts.usgPct ?? null);
@@ -1077,6 +1086,27 @@ export function buildPayload(
       filter.base === "op"
         ? homeScorecard.history.opipNoER
         : unavailableSeries(),
+    // Counts behind the trend pop-up (review 2026-12-02). Leads read: matched, captured, advised,
+    // admitted and lost. Headline read (always the OP base's figures): HIS admissions with ER (K20's
+    // numerator), K21's without ER, and the admitting specialties' with ER, over K21's billed.
+    matched: homeScorecard.history.matched,
+    captured: homeScorecard.history.captured,
+    advised: homeScorecard.history.advised,
+    admitted: homeScorecard.history.admitted,
+    lost: homeScorecard.history.lost,
+    ...(filter.base === "op"
+      ? {
+          hisAdm: homeScorecard.history.hisAdm,
+          headlineAdmitted: homeScorecard.history.headlineAdmitted,
+          headlineBilled: homeScorecard.history.headlineBilled,
+          admittingAdmitted: homeScorecard.history.admittingAdmitted,
+        }
+      : {
+          hisAdm: unavailableSeries(),
+          headlineAdmitted: unavailableSeries(),
+          headlineBilled: unavailableSeries(),
+          admittingAdmitted: unavailableSeries(),
+        }),
   };
   const ageBuckets = pipelineAgeBuckets(f);
   const moveHospital = Array.isArray(home.metrics.U11?.value)

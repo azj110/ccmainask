@@ -322,6 +322,18 @@ const K21_EXCLUDED = quoted([
 ]);
 const k21Eligible = (field: string) =>
   `(${field} IS NULL OR ${field} NOT IN (${K21_EXCLUDED}))`;
+/** A department label K21 keeps in OP to IP (an unmapped one included), as k21Eligible tests it. */
+export const k21Admitting = (label: string | null) =>
+  label === null ||
+  label === "(unmapped)" ||
+  !(
+    [
+      ...EXCLUDED_SPECIALTIES.filter((s) => s !== "Emergency And Acute Care"),
+      ...EXCLUDED_LABEL_ALIASES,
+    ] as string[]
+  )
+    .map((s) => s.toLowerCase())
+    .includes(label.trim().toLowerCase());
 
 // Report pages Conversion - Admission and Admission Lead Lost carry the 11-specialty filter; page
 // Pipeline adds Not(doc[bi_Doc] In null), where model bi_Doc is physical department_bi. It reaches
@@ -445,6 +457,12 @@ export function headlineCtes(admissions: string): string {
  FROM er_attribution a),
  headline_admissions AS (SELECT a.*,CASE WHEN ${k21Eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND er_only=0 AND attribution_unknown=0 THEN 1 ELSE 0 END eligible FROM classified_admissions a)`;
 }
+
+/**
+ * OP to IP without non-admitting specialties, ER kept (review 2026-12-02): a headline_admissions row K21
+ * would count but for its ER rule. K21's specialty list, dialysis and OPP left out, ER admissions in.
+ */
+export const ADMITTING_ADMISSION = `${k21Eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS')`;
 
 export const HEADLINE_MAPPING_BLOCKER =
   "Power BI exclusions recovered; care.doc op_doc→bi_doc (PBI department_bi) and octa_doc→op_doc / octa_dep→op_dep mappings or source coverage unavailable";

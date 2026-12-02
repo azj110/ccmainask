@@ -42,6 +42,7 @@ import {
   visitPayorSelect,
   VISIT_PAYOR,
   MASTER_PAYOR,
+  ADMITTING_ADMISSION,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { LIST_LEADS, withLeadSource, type LeadSource } from "./lead-source.js";
@@ -630,17 +631,46 @@ function headlineSql(filter: DataFilter, periods: Period[]): Statement {
     ? `,
  admission_feed AS (SELECT s.unit_key,w.period_id,COUNT(*) admission_feed_rows FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t WHERE a.admissiondate BETWEEN ${lo} AND ${hi} GROUP BY s.unit_key,w.period_id)`
     : "";
-  const totals = `SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown${filtered ? "" : ",COUNT(*) admission_feed_rows"} FROM headline_admissions GROUP BY unit_key,period_id`;
+  const totals = `SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN registrationno END) admitting_admitted,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown${filtered ? "" : ",COUNT(*) admission_feed_rows"} FROM headline_admissions GROUP BY unit_key,period_id`;
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
  ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}${feed},
  ${
    filtered
      ? `h AS (${totals}),
- a AS (SELECT f.unit_key,f.period_id,f.admission_feed_rows,h.headline_admission_rows,h.headline_admitted,h.his_adm,h.er_only,h.admission_unknown FROM admission_feed f LEFT JOIN h ON h.unit_key=f.unit_key AND h.period_id=f.period_id)`
+ a AS (SELECT f.unit_key,f.period_id,f.admission_feed_rows,h.headline_admission_rows,h.headline_admitted,h.admitting_admitted,h.his_adm,h.er_only,h.admission_unknown FROM admission_feed f LEFT JOIN h ON h.unit_key=f.unit_key AND h.period_id=f.period_id)`
      : `a AS (${totals})`
  }
- ${ctx.filled(["headline_admission_rows", "headline_admitted", "his_adm", "er_only", "admission_unknown", "admission_feed_rows"])}`,
+ ${ctx.filled(["headline_admission_rows", "headline_admitted", "admitting_admitted", "his_adm", "er_only", "admission_unknown", "admission_feed_rows"])}`,
+    values: ctx.values,
+  };
+}
+
+/**
+ * The Conversion report's OP to IP variants by department (review 2026-12-02), on headlineSql's own
+ * admissions and rules for the picked dates: HIS admissions (dialysis out, K20's numerator), K21's
+ * (no ER, admitting specialties) and the admitting specialties' with ER kept. A department is the
+ * admitting doctor's single care.doc label, as the department table's; anything else is unmapped.
+ */
+export function headlineDepartmentSql(filter: DataFilter): Statement {
+  const ctx = new StatementContext(filter, [
+    { from: filter.from, to: filter.to },
+  ]);
+  const scope = ctx.scope(["loc", "adm"]);
+  const windows = ctx.windows();
+  const { lo, hi } = ctx.bounds();
+  const doctor = ctx.doctorScope("a.doctorname");
+  const company =
+    filter.payor === "All"
+      ? { cte: "", join: "" }
+      : {
+          cte: `${COMPANY_TYPE},`,
+          join: "LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(a.companyname))",
+        };
+  return {
+    sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
+ ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}
+ SELECT COALESCE(INITCAP(headline_specialty),'(unmapped)') department,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN registrationno END) admitting_admitted FROM headline_admissions GROUP BY 1 ORDER BY 1`,
     values: ctx.values,
   };
 }
@@ -1296,6 +1326,7 @@ export function createMetricsLoader(source: AggregateSource) {
           "admitted",
           "hisAdm",
           "headlineAdmitted",
+          "admittingAdmitted",
           "revenueL",
           "pipeline",
           "olderOpen",
@@ -1372,6 +1403,8 @@ export function createMetricsLoader(source: AggregateSource) {
         admitted: "admitted",
         hisAdm: "his_adm",
         headlineAdmitted: "headline_admitted",
+        // OP to IP without non-admitting specialties, ER admissions kept (review 2026-12-02).
+        admittingAdmitted: "admitting_admitted",
         revenueL: "revenue_l",
         pipeline: "pipeline",
         olderOpen: "older_open",
@@ -1574,7 +1607,10 @@ export function createMetricsLoader(source: AggregateSource) {
           );
       // KPI sheet: on the OP base, OP to IP is K20 (with ER) = K19 / K01. K21 (without ER) is the
       // sheet's ideal logic, the headline rule: headlineAdmitted / headlineBilled, read in payload.ts.
-      if (!headlineReady) facts.headlineAdmitted = null;
+      if (!headlineReady) {
+        facts.headlineAdmitted = null;
+        facts.admittingAdmitted = null;
+      }
       set(
         ["G1", "C1", "U1", "D2"],
         filter.base === "advised"

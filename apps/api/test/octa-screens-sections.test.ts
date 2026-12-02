@@ -231,9 +231,10 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
       const one = loader();
       await one.load(section, { ...filter, unitKeys: ["hitech"] });
       expect(all.source.mock.calls.length).toBe(one.source.mock.calls.length);
-      // Conversion reads five: the table, lead source, K18 spillover, case mix and the pipeline the
-      // table's as-on-today columns come from.
-      expect(all.source.mock.calls.length).toBeLessThanOrEqual(5);
+      // Conversion reads six: the table, K18 spillover, case mix, the pipeline the table's
+      // as-on-today columns come from, the pipeline for the dates and OP to IP's variants by
+      // department (review 2026-12-02; the lead source chart left the page).
+      expect(all.source.mock.calls.length).toBeLessThanOrEqual(6);
     }
   });
   it("binds every value and scopes only the selected units", async () => {
@@ -256,11 +257,13 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
   it("never reports a dated cohort for the pipeline snapshot", async () => {
     const { source, load } = loader();
     await load("pipeline", filter);
-    for (const [, params] of source.mock.calls as unknown as [
+    // The headline's pipeline for the picked dates (review 2026-12-02) is the one dated read.
+    for (const [sql, params] of source.mock.calls as unknown as [
       string,
       unknown[],
     ][])
-      expect(params).not.toContain(filter.from);
+      if (!sql.includes(" open_leads,"))
+        expect(params).not.toContain(filter.from);
   });
 });
 
