@@ -12,7 +12,8 @@ import {
   pipelineFocusSchema,
   type DrillFilter,
 } from "../src/octa/data/drill-filter.js";
-import { loadDrill } from "../src/octa/data/drill.js";
+import { loadDrill, loadExport } from "../src/octa/data/drill.js";
+import { DATASETS, exportMeta } from "../src/octa/platform/datasets.js";
 import {
   createMetricsLoader,
   type DataFilter,
@@ -504,5 +505,47 @@ describe("the Pipeline page", () => {
     t = text(run("pfAge(0); pfChal(PF.chals.indexOf('Cost'))"));
     expect(t).toContain("Who holds them: 3 patients");
     expect(t).toContain("Under work › Cost");
+  });
+});
+
+describe("the patient list's download", () => {
+  it("is an audited Pipeline-page export, named by its focus and advice dates", () => {
+    expect(DATASETS.pipelineFocus).toEqual({
+      label: "Pipeline patient list",
+      page: "pipeline",
+      shape: "patient",
+    });
+    const meta = exportMeta({
+      title: "Pipeline patient list",
+      dataset: "pipelineFocus",
+      filter: {
+        ...filter,
+        focus: "under.3.15-30",
+        challenge: "Cost",
+        slm: "Asha",
+      },
+      status: "available",
+    });
+    expect(meta).toContain(
+      `Period: Advised ${filter.from} to ${filter.to}, still open on ${meta.at(-1)!.replace("Generated: ", "").replace(" IST", "")}`,
+    );
+    const filters = meta.find((l) => l.startsWith("Filters: "))!;
+    expect(filters).toContain(
+      "Focus=Under work > CTI > Surgical > CONGO, 15-30 days",
+    );
+    expect(filters).toContain("Challenge=Cost");
+    expect(filters).toContain("SLM=Asha");
+  });
+  it("reads nothing without a valid focus, or with a filter the list can't honor", async () => {
+    await expect(
+      loadExport({ ...filter }, "pipelineFocus", true),
+    ).rejects.toThrow("Invalid drill request");
+    await expect(
+      loadExport(
+        { ...filter, focus: "under.0.all", uhids: ["U1"] },
+        "pipelineFocus",
+        true,
+      ),
+    ).rejects.toThrow("Invalid drill request");
   });
 });

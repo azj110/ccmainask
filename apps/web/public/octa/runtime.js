@@ -2991,13 +2991,18 @@
     "mom",
     "opportunity",
     "custom",
+    "pipelineFocus",
   ];
   async function exportView(kind, scope = {}, format = "xlsx", ticks = {}) {
     if (!me.profile.exportAndEmail || me.profile.role === "doctor")
       throw new Error("Export is not authorized");
     if (!EXPORT_KINDS.includes(kind) || (format === "pdf" && kind !== "custom"))
       throw new Error("This file can't be prepared for this selection.");
-    const filters = actionFilters(kind, scope);
+    // The Pipeline page's list carries its own focus, challenge and SLM; no page filter applies to it.
+    const filters =
+      kind === "pipelineFocus"
+        ? { ...window.OCTA_RENDER.filters(), ...scope }
+        : actionFilters(kind, scope);
     const q = filterQuery(filters);
     if (filters.department !== undefined && !q.has("unit"))
       throw new Error("Choose one authorized unit for department export");
@@ -3019,6 +3024,7 @@
       ...(filters.department !== undefined
         ? { department: filters.department }
         : {}),
+      ...(kind === "pipelineFocus" ? { focus: scope.focus } : {}),
       // The server refuses one of these on a list it can't narrow, so no broader file.
       ...narrowingOf(filters),
       // Ticks narrow the file as they do the email; the server audits a count only.
@@ -3038,15 +3044,19 @@
       "Records may change while the file is prepared, so it can differ slightly from the screen.",
       ...(kind === "lost"
         ? ["Dates here are consultation dates, not the date the lead was lost."]
-        : asOnToday
+        : kind === "pipelineFocus"
           ? [
-              "This is today's open list" +
-                (kind === "pipeline"
-                  ? " (under 90 days)"
-                  : " (90 days or more)") +
-                ". The date filter does not change it.",
+              "Patients advised in the chosen dates and still open today, at the focus on screen, highest value first.",
             ]
-          : []),
+          : asOnToday
+            ? [
+                "This is today's open list" +
+                  (kind === "pipeline"
+                    ? " (under 90 days)"
+                    : " (90 days or more)") +
+                  ". The date filter does not change it.",
+              ]
+            : []),
       "This download is recorded in the audit log.",
     ];
     // A custom report or a PDF is a report, not a patient list.
@@ -4548,6 +4558,9 @@
       return true;
     },
     userId: () => window.OCTA_PRINCIPAL?.userId ?? null,
+    // Whether this viewer may download a list (exportView's own check, asked before drawing a button).
+    canExport: () =>
+      !!me?.profile?.exportAndEmail && me.profile.role !== "doctor",
     // The Pipeline page's patient list at one focus (drill kind pipelineFocus), highest value first.
     pipelineFocusList: async ({ focus, challenge, slm }) => {
       if (!me.profile.patientDetail)

@@ -21,6 +21,7 @@ import {
   narrowingFields,
   narrowingFits,
   narrowingOf,
+  pipelineFocusSchema,
   uhidsSchema,
 } from "../data/drill-filter.js";
 import { UNIT_BY_KEY } from "../units.js";
@@ -57,6 +58,8 @@ const inputSchema = z
     doctor: z.string().trim().min(1).max(200).optional(),
     ageSubset: ageSubsetSchema.optional(),
     department: departmentSchema.optional(),
+    /** The Pipeline page's patient list (kind pipelineFocus) only, and always with it. */
+    focus: pipelineFocusSchema.optional(),
     ...narrowingFields,
     /** Ticked rows, or those unticked after Select All. Only narrow; audited as a count. */
     uhids: uhidsSchema.optional(),
@@ -184,6 +187,7 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           (q.department !== undefined &&
             (units.length !== 1 || !DEPARTMENT_KINDS.includes(q.kind))) ||
           !narrowingFits(q.kind, q) ||
+          (q.kind === "pipelineFocus") !== (q.focus !== undefined) ||
           // A ticked row is a patient: only a patient list, read with patient detail, can have one.
           ((q.uhids !== undefined || q.exceptUhids !== undefined) &&
             (q.kind === "custom" ||
@@ -252,6 +256,8 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
             q.deptLabels !== undefined ||
             q.listDepartments !== undefined,
           ...(q.ageSubset ? { ageSubset: q.ageSubset } : {}),
+          // A focus is the page's own fixed vocabulary, never patient data.
+          ...(q.focus ? { focus: q.focus } : {}),
           // Free text stays out of audit details, as for doctor and department.
           ...(q.challenge !== undefined ? { challengeScoped: true } : {}),
           ...(q.procedure !== undefined ? { procedureScoped: true } : {}),
@@ -288,6 +294,7 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           ...(q.doctor ? { doctor: q.doctor } : {}),
           ...(q.department !== undefined ? { department: q.department } : {}),
           ...(q.ageSubset ? { ageSubset: q.ageSubset } : {}),
+          ...(q.focus ? { focus: q.focus } : {}),
           ...narrowingOf(q),
           ...(q.uhids !== undefined ? { uhids: q.uhids } : {}),
           ...(q.exceptUhids !== undefined

@@ -4751,6 +4751,24 @@ function pfOpen(i) {
       }),
   );
 }
+/** The open list as a file, through the audited export: every patient of the focus, not only those shown. */
+function pfDownload() {
+  const v = pfView();
+  if (!PF.slm || !v || !window.OCTA?.exportView) return;
+  const list = PF.list;
+  return window.OCTA.exportView("pipelineFocus", {
+    focus: `${PF.track}.${v.depth}.${PF.age}`,
+    ...(v.chal === "all" ? {} : { challenge: v.chal }),
+    slm: PF.slm,
+  }).catch((e) => {
+    if (PF.list !== list) return;
+    PF.list = {
+      ...list,
+      note: e?.message || "This file can't be prepared right now.",
+    };
+    pfRedraw();
+  });
+}
 function pfListHtml(v) {
   const L = PF.list;
   if (!PF.slm || !L) return "";
@@ -4781,8 +4799,12 @@ function pfListHtml(v) {
           L.hasMore
             ? `Showing the ${pfFmt(L.rows.length)} highest-value patients of ${pfFmt(n)}`
             : `All ${pfFmt(L.rows.length)} patients shown`
-        } · patients advised in these dates and still open today</div>`;
-  return `<div class="card pf-panel pf-list"><div class="pf-ph"><h3>Patient list · ${octaText(PF.slm)} · ${pfFmt(n)} patients, highest value first</h3><button type="button" class="mx-action" onclick="pfClose()">Close list</button></div>${body}${foot}</div>`;
+        } · patients advised in these dates and still open today${L.note ? " · " + octaText(L.note) : ""}</div>`;
+  const download =
+    L.status === "ok" && L.rows.length && window.OCTA?.canExport?.()
+      ? '<button type="button" class="mx-action" onclick="pfDownload()">⬇ Download Excel</button>'
+      : "";
+  return `<div class="card pf-panel pf-list"><div class="pf-ph"><h3>Patient list · ${octaText(PF.slm)} · ${pfFmt(n)} patients, highest value first</h3><span class="pf-actions">${download}<button type="button" class="mx-action" onclick="pfClose()">Close list</button></span></div>${body}${foot}</div>`;
 }
 function renderPipeline() {
   const root = document.getElementById("view-pipeline");
@@ -14238,6 +14260,7 @@ Object.assign(window, {
   pfChal,
   pfOpen,
   pfClose,
+  pfDownload,
   clearPipePreset,
   workNowStale,
   octaWorkNow,

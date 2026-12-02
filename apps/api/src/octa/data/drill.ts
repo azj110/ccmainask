@@ -716,10 +716,13 @@ export const loadExport = (
   filter: DrillFilter,
   kind: string,
   patientDetail: boolean,
-) =>
-  fromListSource(kind, filter, (source, resolved) =>
-    createExportLoader(source)(resolved, kind, patientDetail),
-  );
+): Promise<SourceRows> =>
+  // The Pipeline page's patient list: its own read, every row of the focus, highest value first.
+  kind === "pipelineFocus"
+    ? loadPipelineFocus(filter, EXPORT_MAX_ROWS, patientDetail, true)
+    : fromListSource(kind, filter, (source, resolved) =>
+        createExportLoader(source)(resolved, kind, patientDetail),
+      );
 
 /** The list's FROM and WHERE, one text for its rows and its tiles, so the two can't disagree. */
 function listStatement(
@@ -1454,12 +1457,16 @@ const isoDay = (value: unknown) =>
 /**
  * The patients behind one focus of the Pipeline page (sections.pipelineFocusListSql), highest value
  * first, read on demand. Same scope, masking and audit as every list: the route's checks run first.
+ * file: the export's one bounded read (EXPORT_MAX_ROWS and an overflow sentinel), its columns named.
  */
 function loadPipelineFocus(
   filter: DrillFilter,
   pageSize: number,
   patientDetail: boolean,
-): Promise<DrillResult> {
+  file = false,
+): Promise<
+  DrillResult & { fields?: readonly { key: string; label: string }[] }
+> {
   let focus: PipelineFocus;
   try {
     if (
@@ -1495,7 +1502,7 @@ function loadPipelineFocus(
         resolved,
         focus,
         patientDetail,
-        pageSize + 1,
+        (file ? EXPORT_MAX_ROWS : pageSize) + 1,
         inputs,
       );
       const rows = (await source(sql, values)).map((r) => ({
@@ -1513,6 +1520,14 @@ function loadPipelineFocus(
         reason: r.challenge ?? null,
         remarks: patientDetail ? (r.remarks ?? null) : null,
       }));
+      if (file)
+        return {
+          ...base,
+          rows,
+          hasMore: false,
+          status: "available",
+          fields: PIPELINE_FOCUS_COLUMNS,
+        };
       return {
         ...base,
         rows: rows.slice(0, pageSize),

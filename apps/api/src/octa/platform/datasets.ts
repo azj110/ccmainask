@@ -11,6 +11,12 @@ import type { Cell } from "./xlsx.js";
 export const DATASETS = {
   pipeline: { label: "Pipeline UHID list", page: "pipeline", shape: "patient" },
   olderOpen: { label: "Older open leads", page: "pipeline", shape: "patient" },
+  // The Pipeline page's patient list at one focus (owner-approved mockup, 2026-12-02).
+  pipelineFocus: {
+    label: "Pipeline patient list",
+    page: "pipeline",
+    shape: "patient",
+  },
   lost: { label: "Lost leads", page: "conversion", shape: "patient" },
   recon: {
     label: "Admission reconciliation",
@@ -387,6 +393,23 @@ export async function loadDatasetTable(r: DatasetRequest): Promise<Table> {
 }
 
 const AS_ON_TODAY: readonly string[] = ["pipeline", "olderOpen"];
+/** A Pipeline focus in the page's words: "Under work › CTI › Surgical, 15-30 days". */
+const focusLabel = (text: string) => {
+  const [track, depth, band] = text.split(".");
+  return [
+    [
+      track === "never" ? "Never worked" : "Under work",
+      ...["CTI", "Surgical", "CONGO", "Rs 1.5 L+"].slice(0, Number(depth)),
+    ].join(" > "),
+    band === "all"
+      ? "all ages"
+      : band === "0"
+        ? "under 1 day"
+        : band === "30+"
+          ? "over 30 days"
+          : `${band} days`,
+  ].join(", ");
+};
 
 /** The workbook's internal header lines: title, unit, period, every applied filter, data status. */
 export function exportMeta(input: {
@@ -419,6 +442,7 @@ export function exportMeta(input: {
     ...(f.doctorLabels !== undefined
       ? [`Doctors=${f.doctorLabels.join(", ")}`]
       : []),
+    ...(f.focus !== undefined ? [`Focus=${focusLabel(f.focus)}`] : []),
     ...(f.slm !== undefined ? [`SLM=${f.slm}`] : []),
     ...(f.service !== undefined ? [`Service=${f.service}`] : []),
     ...(f.adviceFlag !== undefined ? [`Advised for=${f.adviceFlag}`] : []),
@@ -452,7 +476,9 @@ export function exportMeta(input: {
     `Unit: ${f.unitKeys.map((key) => UNIT_BY_KEY.get(key)!.label).join(", ")}`,
     AS_ON_TODAY.includes(input.dataset)
       ? `Period: As on ${today} (open position; the date filter does not apply)`
-      : `Period: ${f.from} to ${f.to}`,
+      : input.dataset === "pipelineFocus"
+        ? `Period: Advised ${f.from} to ${f.to}, still open on ${today}`
+        : `Period: ${f.from} to ${f.to}`,
     `Filters: ${filters.join("; ")}`,
     `Generated: ${today} IST`,
     ...(input.status === "partial"

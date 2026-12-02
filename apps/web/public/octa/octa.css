@@ -7940,3 +7940,7 @@ button.pf-card:hover {
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
+.pf-actions {
+  display: flex;
+  gap: 8px;
+}
