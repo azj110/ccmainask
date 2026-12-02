@@ -2657,7 +2657,7 @@ function renderConversion() {
           list: "convPeriodList()",
           value2:
             fmtIN(per.valueL, " L", "₹") +
-            (per.valueNote ? octaCaveat(per.valueNote) : ""),
+            (per.valueNote ? octaCaveatShort(per.valueNote) : ""),
           pct: ofAdvised(octaPctText(ratioPct(per.leads, k.advised))),
           sub: `Total pipeline as on today: <button type="button" class="lnk" onclick="event.stopPropagation();funnelStage('pipeline','Pipeline, as on today')">${fmtIN(per.today)}</button>${Number.isFinite(per.todayValueL) ? " · " + fmtIN(per.todayValueL, " L", "₹") : ""}`,
         })}
@@ -2666,7 +2666,11 @@ function renderConversion() {
           trend: "lost",
           value: fmtIN(cv.leadLost.vol),
           list: "funnelStage('lost','Lost')",
-          value2: fmtIN(per.lostValueL, " L", "₹"),
+          // Every lost lead in a department with no ARPD: no ₹ figure, and the card says why.
+          value2:
+            per.lostValueL == null && cv.leadLost.vol > 0
+              ? '<span class="octa-noarpd">No ARPD</span>'
+              : fmtIN(per.lostValueL, " L", "₹"),
           pct: ofAdvised(octaPctText(cv.leadLost.pct)),
           tone: convTone(
             cv.leadLost.pct,
@@ -6462,6 +6466,21 @@ function octaCaveat(note) {
         octaText(note) +
         "</span>"
     : "";
+}
+/* A card's caveat as one short line; the full note shows on hover and to screen readers. */
+function octaCaveatShort(note) {
+  if (!note) return "";
+  const n = /Excludes (\d+) open lead/.exec(note);
+  const short = n ? n[1] + " without ARPD" : "see note";
+  return (
+    '<span class="octa-caveat" tabindex="0" title="' +
+    octaText(note) +
+    '" aria-label="' +
+    octaText(note) +
+    '" style="display:block;margin-top:3px;font-size:11px;font-weight:400;line-height:1.3;color:#92400e;cursor:help">⚠ ' +
+    short +
+    "</span>"
+  );
 }
 function opipNoteOf(unitName) {
   return (

@@ -7944,3 +7944,6 @@ button.pf-card:hover {
   display: flex;
   gap: 8px;
 }
+
+/* Lost card: no ₹ figure because none of its leads has an ARPD. */
+.octa-noarpd{font-size:13px;font-weight:600;color:#92400e}
