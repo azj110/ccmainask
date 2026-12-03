@@ -86,11 +86,16 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   c.admission_payor, c.estimate_payors, c.estimate, c.estimatevalue AS estimate_value, c.admission_rev, c.total_rev,
   c.challenge, c.lead_probability, c.lead_disposition, c.call_disposition, c.last_activity_date, c.source,
   CASE WHEN COALESCE(c.rank_in_concat,1)=1 THEN 0 ELSE 1 END AS is_duplicate,
+  -- Compliance before its 1 Dec 2026 cut-over counts captures (ccmain capturedImport); the pipeline
+  -- before PIPELINE_CUTOVER counts only Pipeline-page doctors' leads (ccmain pipelineLead).
+  CASE WHEN c.rank_in_concat=1 AND COALESCE(LOWER(TRIM(c."captured by")),'') NOT IN ('purnika','sachin') THEN 1 ELSE 0 END AS counts_as_capture,
+  CASE WHEN c.cons_date::date >= '2026-12-01' OR COALESCE(pd.pipeline_page,0)=1 THEN 1 ELSE 0 END AS counts_in_pipeline,
   c.opp, c.ctscan AS ct, c.usg, c."x-ray" AS xray, c.lab, c.mri, c.petct, c.pharmacy, c.followupdate AS follow_up_date,
   c."opp converted" AS opp_converted, c."ct converted" AS ct_converted, c."usg converted" AS usg_converted,
   c."x-ray converted" AS xray_converted, c."lab converted" AS lab_converted, c."mri converted" AS mri_converted,
   c."pharmacy converted" AS pharmacy_converted
-FROM care.octa_list_leads c JOIN cc_ai.unit_map u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location));
+FROM care.octa_list_leads c JOIN cc_ai.unit_map u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location))
+LEFT JOIN (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE (LOWER(bi_doc) IS NULL OR LOWER(bi_doc) NOT IN ('anaesthesiology','dental','dermatology','endocrinology','nuclear medicine','oncology/haematology','ophthalmology','physiotherapy','psychiatry','radiation oncology','emergency and acute care','diabetology')) GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)) pd ON pd.doc_unit=LOWER(TRIM(u.doctor_master_unit)) AND pd.k=LOWER(c.doctor);
 
 -- Billing lines (care.master), patient details left out. payor_type scheme-aware.
 CREATE OR REPLACE VIEW cc_ai.billing AS

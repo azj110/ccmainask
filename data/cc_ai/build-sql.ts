@@ -19,6 +19,9 @@ import {
   SCHEME_NAME_PATTERN,
   VISIT_PAYOR,
   agedOutLead,
+  capturedImport,
+  LEAD_DOC_SELECT,
+  PIPELINE_CUTOVER,
   leadAdmissionType,
   leadLostReason,
   lostLead,
@@ -126,11 +129,16 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   c.admission_payor, c.estimate_payors, c.estimate, c.estimatevalue AS estimate_value, c.admission_rev, c.total_rev,
   c.challenge, c.lead_probability, c.lead_disposition, c.call_disposition, c.last_activity_date, c.source,
   CASE WHEN COALESCE(c.rank_in_concat,1)=1 THEN 0 ELSE 1 END AS is_duplicate,
+  -- Compliance before its 1 Dec 2026 cut-over counts captures (ccmain capturedImport); the pipeline
+  -- before PIPELINE_CUTOVER counts only Pipeline-page doctors' leads (ccmain pipelineLead).
+  CASE WHEN ${capturedImport("c.")} THEN 1 ELSE 0 END AS counts_as_capture,
+  CASE WHEN c.cons_date::date >= '${PIPELINE_CUTOVER}' OR COALESCE(pd.pipeline_page,0)=1 THEN 1 ELSE 0 END AS counts_in_pipeline,
   c.opp, c.ctscan AS ct, c.usg, c."x-ray" AS xray, c.lab, c.mri, c.petct, c.pharmacy, c.followupdate AS follow_up_date,
   c."opp converted" AS opp_converted, c."ct converted" AS ct_converted, c."usg converted" AS usg_converted,
   c."x-ray converted" AS xray_converted, c."lab converted" AS lab_converted, c."mri converted" AS mri_converted,
   c."pharmacy converted" AS pharmacy_converted
-FROM care.octa_list_leads c JOIN ${U} u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location));
+FROM care.octa_list_leads c JOIN ${U} u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location))
+LEFT JOIN (${LEAD_DOC_SELECT}) pd ON pd.doc_unit=LOWER(TRIM(u.doctor_master_unit)) AND pd.k=LOWER(c.doctor);
 
 -- Billing lines (care.master), patient details left out. payor_type scheme-aware.
 CREATE OR REPLACE VIEW cc_ai.billing AS
@@ -266,7 +274,7 @@ ${[30, 90].map((w) => `  INSERT INTO cc_ai.cohort_next ${cohortA1(w)};`).join("\
     FROM cc_ai.admission_next WHERE doctor_key <> '' GROUP BY 1, 2, 3),
   d AS (SELECT unit_key, doctor_key, DATE_TRUNC('month', consult_date)::date month_start, MAX(doctor) doctor, MAX(department) specialty,
       SUM(admission_advised) advised, SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) advice_converted,
-      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) advice_open
+      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) advice_open
     FROM cc_ai.advice_next WHERE is_duplicate=0 AND doctor_key <> '' GROUP BY 1, 2, 3),
   k AS (SELECT unit_key, doctor_key, month_start FROM o UNION SELECT unit_key, doctor_key, month_start FROM a UNION SELECT unit_key, doctor_key, month_start FROM d)
   SELECT k.unit_key, um.conversion_unit_key, k.doctor_key, k.month_start, COALESCE(o.doctor, a.doctor, d.doctor) doctor, COALESCE(a.specialty, o.specialty, d.specialty) specialty,
@@ -302,7 +310,7 @@ ${[30, 90].map((w) => `  INSERT INTO cc_ai.cohort_next ${cohortA1(w)};`).join("\
     FROM cc_ai.admission_next WHERE COALESCE(specialty, '') <> '' GROUP BY 1, 2, 3),
   d AS (SELECT unit_key, department specialty, DATE_TRUNC('month', consult_date)::date month_start,
       SUM(admission_advised) advised, SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) advice_converted,
-      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) advice_open
+      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) advice_open
     FROM cc_ai.advice_next WHERE is_duplicate=0 AND COALESCE(department, '') <> '' GROUP BY 1, 2, 3),
   k AS (SELECT unit_key, specialty, month_start FROM o UNION SELECT unit_key, specialty, month_start FROM a UNION SELECT unit_key, specialty, month_start FROM d)
   SELECT k.unit_key, um.conversion_unit_key, k.specialty, k.month_start,
@@ -323,7 +331,7 @@ ${[30, 90].map((w) => `  INSERT INTO cc_ai.cohort_next ${cohortA1(w)};`).join("\
       DATE_TRUNC('month', consult_date)::date month_start, COUNT(*) advised,
       SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) converted, SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) lost,
       SUM(CASE WHEN lead_outcome='Aged out' THEN 1 ELSE 0 END) aged_out, SUM(CASE WHEN lead_outcome='Closed, not counted as lost' THEN 1 ELSE 0 END) closed_not_counted,
-      SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) open_leads
+      SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) open_leads
     FROM cc_ai.advice_next WHERE admission_advised=1 AND is_duplicate=0 AND COALESCE(TRIM(slm), '') <> '' GROUP BY 1, 2, 3, 5, 6, 7),
   act AS (SELECT ticket_id, MIN(event_ist) first_action FROM cc_ai.octa_activity
     WHERE actor IS NOT NULL AND event_type NOT IN ('ticketcreated', 'DuplicateUpdate') GROUP BY 1),

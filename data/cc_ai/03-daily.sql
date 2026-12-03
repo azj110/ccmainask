@@ -119,7 +119,7 @@ BEGIN
     FROM cc_ai.admission_next WHERE doctor_key <> '' GROUP BY 1, 2, 3),
   d AS (SELECT unit_key, doctor_key, DATE_TRUNC('month', consult_date)::date month_start, MAX(doctor) doctor, MAX(department) specialty,
       SUM(admission_advised) advised, SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) advice_converted,
-      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) advice_open
+      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) advice_open
     FROM cc_ai.advice_next WHERE is_duplicate=0 AND doctor_key <> '' GROUP BY 1, 2, 3),
   k AS (SELECT unit_key, doctor_key, month_start FROM o UNION SELECT unit_key, doctor_key, month_start FROM a UNION SELECT unit_key, doctor_key, month_start FROM d)
   SELECT k.unit_key, um.conversion_unit_key, k.doctor_key, k.month_start, COALESCE(o.doctor, a.doctor, d.doctor) doctor, COALESCE(a.specialty, o.specialty, d.specialty) specialty,
@@ -155,7 +155,7 @@ BEGIN
     FROM cc_ai.admission_next WHERE COALESCE(specialty, '') <> '' GROUP BY 1, 2, 3),
   d AS (SELECT unit_key, department specialty, DATE_TRUNC('month', consult_date)::date month_start,
       SUM(admission_advised) advised, SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) advice_converted,
-      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) advice_open
+      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) advice_open
     FROM cc_ai.advice_next WHERE is_duplicate=0 AND COALESCE(department, '') <> '' GROUP BY 1, 2, 3),
   k AS (SELECT unit_key, specialty, month_start FROM o UNION SELECT unit_key, specialty, month_start FROM a UNION SELECT unit_key, specialty, month_start FROM d)
   SELECT k.unit_key, um.conversion_unit_key, k.specialty, k.month_start,
@@ -176,7 +176,7 @@ BEGIN
       DATE_TRUNC('month', consult_date)::date month_start, COUNT(*) advised,
       SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) converted, SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) lost,
       SUM(CASE WHEN lead_outcome='Aged out' THEN 1 ELSE 0 END) aged_out, SUM(CASE WHEN lead_outcome='Closed, not counted as lost' THEN 1 ELSE 0 END) closed_not_counted,
-      SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) open_leads
+      SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) open_leads
     FROM cc_ai.advice_next WHERE admission_advised=1 AND is_duplicate=0 AND COALESCE(TRIM(slm), '') <> '' GROUP BY 1, 2, 3, 5, 6, 7),
   act AS (SELECT ticket_id, MIN(event_ist) first_action FROM cc_ai.octa_activity
     WHERE actor IS NOT NULL AND event_type NOT IN ('ticketcreated', 'DuplicateUpdate') GROUP BY 1),

@@ -13,6 +13,7 @@ import {
 import { rank, type MemoryEntry, type MemoryStore } from "./memory.js";
 import { TOPICS, TOPIC_KEYS } from "./rulebook.js";
 import { ToolInputError } from "./tools.js";
+import { COMPLIANCE_CUTOVER } from "../octa/data/capture-keys.js";
 
 /**
  * The connector's context, memory and data tools (owner decisions 3 Dec 2026): Command Center's
@@ -186,7 +187,7 @@ export const DATA_TOOLS: ToolDef[] = [
 DATA_TOOLS.splice(5, 0, {
   name: "kpi_summary",
   description:
-    "Headline KPIs for any dates and units, fast: OPD billed, captured, compliance %, advised, advice %, OCTA converted %, admissions, OP to IP %. Prefer over get_kpis. Compliance = billed visits with a matching OCTA capture, as the dashboard.",
+    "Headline KPIs for any dates and units, fast: OPD billed, captured, compliance %, advised, advice %, OCTA converted %, admissions, OP to IP %. Prefer over get_kpis. Compliance as the dashboard: captures before 1 Dec 2026, matched billed visits from then.",
   inputSchema: {
     type: "object",
     properties: {
@@ -474,11 +475,11 @@ export function kpiSummarySql(args: Args): string {
     payor === "All"
       ? ""
       : ` JOIN (SELECT unit_key, uhid, visit_date, MIN(payor_group) payor_group FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}' GROUP BY 1, 2, 3) v ON v.unit_key=a.unit_key AND v.uhid=a.uhid AND v.visit_date=a.consult_date AND v.payor_group=${lit(payor)}`;
-  return `WITH o AS (SELECT unit_key u, COUNT(*) opd_billed, SUM(is_captured) captured FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
-c AS (SELECT a.unit_key u, SUM(a.admission_advised) advised, SUM(CASE WHEN a.admission_advised=1 AND a.octa_converted=1 THEN 1 ELSE 0 END) converted FROM cc_ai.advice a${visitPayor} WHERE a.is_duplicate=0 AND a.unit_key IN (${units}) AND a.consult_date BETWEEN '${from}' AND '${to}' GROUP BY 1),
+  return `WITH o AS (SELECT unit_key u, COUNT(*) opd_billed, SUM(CASE WHEN visit_date >= '${COMPLIANCE_CUTOVER}' THEN is_captured ELSE 0 END) matched_visits FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
+c AS (SELECT a.unit_key u, SUM(CASE WHEN a.consult_date < '${COMPLIANCE_CUTOVER}' THEN a.counts_as_capture ELSE 0 END) captured_pre, SUM(a.admission_advised) advised, SUM(CASE WHEN a.admission_advised=1 AND a.octa_converted=1 THEN 1 ELSE 0 END) converted FROM cc_ai.advice a${visitPayor} WHERE a.is_duplicate=0 AND a.unit_key IN (${units}) AND a.consult_date BETWEEN '${from}' AND '${to}' GROUP BY 1),
 ad AS (SELECT unit_key u, COUNT(*) admissions FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND unit_key IN (${units}) AND admission_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1)
-SELECT o.u AS unit, o.opd_billed, o.captured, ROUND(100.0 * o.captured / NULLIF(o.opd_billed, 0), 1) AS compliance_pct,
-COALESCE(c.advised, 0) AS advised, ROUND(100.0 * COALESCE(c.advised, 0) / NULLIF(o.captured, 0), 1) AS advice_pct,
+SELECT o.u AS unit, o.opd_billed, o.matched_visits + COALESCE(c.captured_pre, 0) AS captured, ROUND(100.0 * (o.matched_visits + COALESCE(c.captured_pre, 0)) / NULLIF(o.opd_billed, 0), 1) AS compliance_pct,
+COALESCE(c.advised, 0) AS advised, ROUND(100.0 * COALESCE(c.advised, 0) / NULLIF(o.matched_visits + COALESCE(c.captured_pre, 0), 0), 1) AS advice_pct,
 COALESCE(c.converted, 0) AS octa_converted, ROUND(100.0 * COALESCE(c.converted, 0) / NULLIF(c.advised, 0), 1) AS advised_conversion_pct,
 COALESCE(ad.admissions, 0) AS admissions, ROUND(100.0 * COALESCE(ad.admissions, 0) / NULLIF(o.opd_billed, 0), 1) AS op_to_ip_pct
 FROM o LEFT JOIN c ON c.u=o.u LEFT JOIN ad ON ad.u=o.u ORDER BY 1`;
@@ -500,7 +501,7 @@ export function pipelineSql(args: Args): string {
   return `SELECT unit_key AS unit, TO_CHAR(consult_date, 'YYYY-MM') AS month, ${col}COUNT(*) AS advised,
 SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) AS converted, SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) AS lost,
 SUM(CASE WHEN lead_outcome='Aged out' THEN 1 ELSE 0 END) AS aged_out, SUM(CASE WHEN lead_outcome='Closed, not counted as lost' THEN 1 ELSE 0 END) AS closed_not_counted,
-SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) AS open_leads, ROUND(100.0 * SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) / COUNT(*), 1) AS converted_pct
+SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) AS open_leads, ROUND(100.0 * SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) / COUNT(*), 1) AS converted_pct
 FROM cc_ai.advice WHERE admission_advised=1 AND is_duplicate=0 AND unit_key IN (${units}) AND consult_date >= '${lo}' AND consult_date < '${hi}'
 GROUP BY 1, 2${by === "none" ? "" : ", 3"} ORDER BY 1, 2${by === "none" ? "" : ", 4 DESC"}`;
 }

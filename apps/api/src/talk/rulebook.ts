@@ -44,7 +44,7 @@ lead_outcome: Converted (OCTA converted flag), Lost (marked lost with a counted 
 OCTA's converted flag also counts advice to patients already admitted; a check against HIS admissions can read lower.
 ${DEFINITIONS.casemix}`,
   kpis:
-    "Compliance: billed OPD visits with an OCTA capture on the same unit, UHID, date and doctor ÷ billed (opd_visit.is_captured; owner decision 1 Dec 2026).\n" +
+    "Compliance (owner decision 3 Dec 2026): before 1 Dec 2026 captures ÷ billed (advice.counts_as_capture, can pass 100%); from 1 Dec billed visits with a capture on the same unit, UHID, date and doctor (opd_visit.is_captured); split by day. Pipeline before 1 Dec counts only Pipeline-page doctors (advice.counts_in_pipeline). CTI / Non-CTI applies on every page.\n" +
     Object.entries(DEFINITIONS)
       .map(([k, v]) => `- ${k}: ${v}`)
       .join("\n"),
