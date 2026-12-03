@@ -1,0 +1,47 @@
+# cc_ai: the Claude connector's view of the data
+
+Read-only views over `care.*` and `octa.*`, with Command Center's own rules applied. The views are generated from ccmain's `units.ts` and `cohort.ts`, so they follow every update ccmainask takes from ccmain. Nothing existing in Redshift is created, altered or refreshed. ccmain is read-only for this work (owner, 3 Dec 2026).
+
+| View                                                          | From                         | Notes                                                                                                                                         |
+| ------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unit_map`                                                    | ccmain `units.ts`            | 11 units, how each source spells them; COPC rolls into Banjara for conversion (`conversion_unit_key`)                                         |
+| `company_type` (materialised, auto refresh)                   | `care.master`                | company name → billing type, as ccmain's `COMPANY_TYPE`                                                                                       |
+| `opd_visit`                                                   | `care.opvisit`               | consults with specialty, doctor, consult type, scheme-aware `payor_type`, `payor_group` CTI / Non-CTI                                         |
+| `admission`                                                   | `care.admission_report`      | `is_er` (admitted from Emergency), `has_er_number`, `is_dialysis`, `is_opp`, payor from the company's billing type                            |
+| `advice`                                                      | `care.opd_captured_ultimate` | advice, SLM, outcome (Converted / Lost / Aged out / Closed, not counted as lost / Open), lost reason, estimate, service flags; `is_duplicate` |
+| `billing`                                                     | `care.master`                | bill lines with payor, amounts, doctors; patient details left out                                                                             |
+| `emr_advice`                                                  | `care.emr`                   | advice flags only, no clinical free text                                                                                                      |
+| `octa_ticket`, `octa_activity`, `octa_call`, `octa_staff_day` | `octa.*`                     | ticket stage/status, events, calls, staff by day; free-text notes and event detail left out                                                   |
+| `data_status`                                                 | all                          | latest date in each source                                                                                                                    |
+
+**DPDP:** UHID is shown (owner, 3 Dec 2026). Patient name, phone, email, age, date of birth, address and clinical free text are never selected.
+
+## Parity checked against Command Center (read-only, 3 Dec 2026)
+
+| Check                                                                                                         | cc_ai  | Command Center / Power BI    |
+| ------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------- |
+| Hitech City, Mar 2026, OPD visits                                                                             | 10,127 | 10,127                       |
+| Hitech City, Mar 2026, admissions excl. OPP and dialysis                                                      | 1,408  | 1,408                        |
+| Hitech City, Mar 2026, advised (`is_duplicate=0`)                                                             | 1,110  | 1,110                        |
+| Oct 2026 CTI consults: Hitech 8,676; Banjara + COPC 16,743; Malakpet 2,430; Musheerabad 2,373; Nampally 4,415 | same   | the 2 Dec Hyderabad analysis |
+
+Known gap: about 62,000 OCTA tickets (Hitech's) have a blank `unit` in `octa.ticket`, so `octa_ticket.unit_key` is empty for them; use `advice` for unit-level lead counts.
+
+## Run order (each step needs the owner's go-ahead)
+
+1. `npx tsx data/cc_ai/build-sql.ts` (regenerates `01-views.sql` after any ccmain update)
+2. As the cluster admin: `01-views.sql`, then `02-access.sql` (reader password from SSM)
+3. WLM queue for `cc_ai_readers` in the cluster parameter group
+4. Undo: `99-undo.sql`
+
+## Keeping each person's Claude usage low (token budget)
+
+Each user pays with their own Claude plan, so the connector is built to send Claude as little as possible:
+
+- **Answers are computed on the server.** Fixed tools (`op_to_ip`, `cti_admissions`, `pipeline`, `doctor_impact`, `volume_trend`, `get_kpis`) return a small table of finished numbers, not rows.
+- **`query_data` returns compact results.** It returns CSV, not JSON: column names once, numbers rounded. It shows the first 200 rows plus the total count, and tells Claude to aggregate in SQL rather than read rows. Asking for more is an explicit choice.
+- **Context is loaded on demand.** The server instructions are a few lines. The rulebook is split into topics, and `get_context(topic)` returns only the topic asked for.
+- **Tool descriptions are short.** The view catalogue is a single short tool result, not part of every request.
+- **Memory recall is ranked and capped.** `recall` returns the five most relevant notes, not the whole memory.
+- **Repeated questions are cheap.** Results are cached under the SQL and the data load, so a repeat costs no Redshift time. It still costs the tokens of the answer, but that answer is already small.
+- **Users are encouraged to:** start a new chat per topic, and ask for totals and trends before patient lists.
