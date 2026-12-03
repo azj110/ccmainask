@@ -318,7 +318,7 @@ describe("Claude connector", () => {
       method: "tools/call",
       params: { name: "define", arguments: { term: "opip" } },
     }).expect(200);
-    expect(def.body.result.content[0].text).toContain("headline admitted");
+    expect(def.body.result.content[0].text).toContain("K21");
     const badDate = await rpc(app, token, {
       jsonrpc: "2.0",
       id: 4,

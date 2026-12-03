@@ -5,6 +5,11 @@ import {
   SCHEME_NAME_PATTERN,
 } from "../octa/data/cohort.js";
 import { DEFINITIONS } from "./definitions.js";
+import {
+  ANALYST_HEADER,
+  ANALYST_RULES,
+  ANALYST_TOPICS,
+} from "./analyst-context.js";
 
 /**
  * The connector's standing context: only Command Center's own rules and KPI definitions (owner decision
@@ -16,17 +21,22 @@ const unitLines = UNITS.map(
     `- ${u.key}: ${u.label} (${u.cluster})${u.conversionInto ? `; conversion unit ${u.conversionInto}` : ""}${u.master ? "" : "; no billing feed"}`,
 ).join("\n");
 
+const list = (...keys: string[]) =>
+  keys.map((k) => `- ${k}: ${DEFINITIONS[k]}`).join("\n");
+
 export const TOPICS: Record<string, string> = {
   start: `CARE Hospitals: Command Center connector. OPD, OP to IP, OCTA advice and leads, billing, for CARE units only.
 How to work:
-1. Every rule and definition is Command Center's (ccmain code and metric spec); never invent one. Load a topic only when the question needs it: units, payor, conversion, leads, kpis, data.
+1. Every rule and definition is Command Center's (ccmain code and metric spec); never invent one. Load a topic only when the question needs it: units, payor, conversion, leads, kpis, services, data.
 2. Before solving a question, recall(question): the team may already have an approved decision or a worked query.
 3. Prefer the fixed tools (kpi_summary, op_to_ip, volume_trend, pipeline, doctor_impact, doctor_trend, specialty_compare, slm_performance) over SQL; use query_data for anything else. A 'still running' answer is collected with get_result.
 4. Aggregate in SQL; ask for totals and trends before patient lists.
 5. Always say unit, dates and base.
 6. Data is D-1: tables are rebuilt each morning; refresh_log gives the dates they run to.
 7. When the user states a rule, decision or finding worth keeping: remember(scope me) for them; remember(scope team) proposes it to the team, and it is shared only after an admin approves it.
-8. Use the 'About you' part below to tailor answers; when you learn more about the user, call update_profile.`,
+8. Use the 'About you' part below to tailor answers; when you learn more about the user, call update_profile.
+9. How to analyse and answer: the analyst topics method (business and driver tree), metrics, terms, diagnose and causes (why a number moved), standards, plan (strategy), answers (how to write), playbook (fast paths), limits (data history, unit rules, privacy). Load the ones the question needs.
+${ANALYST_RULES}`,
   units: `Units (unit_key: label):\n${unitLines}\nconversion_unit_key is Command Center's conversion unit (units.ts conversionInto). Only CARE units are in the data.`,
   payor: `CTI / Non-CTI exactly as Command Center's code (cohort.ts) defines it.
 CTI company types: ${CTI_PAYOR_TYPES.join(", ")}. Every other type is Non-CTI, and so is an unknown (blank) type.
@@ -39,9 +49,19 @@ In the tables: opd_visit.headline_eligible = a headline billed visit; admission.
 ${DEFINITIONS.lost}
 ${DEFINITIONS.pipeline}
 lead_outcome (cohort.ts): Converted, Lost (lostLead), Aged out (agedOutLead), Not counted (closed as lost with a reason lostLead leaves out), Open. counts_in_pipeline = Command Center's pipeline cohort (before ${PIPELINE_CUTOVER} only Pipeline-page doctors).`,
-  kpis: Object.entries(DEFINITIONS)
-    .map(([k, v]) => `- ${k}: ${v}`)
-    .join("\n"),
+  // Lost and pipeline are in leads, CTI in payor; services have their own topic (4,000-character cap).
+  kpis: list(
+    "opd",
+    "compliance",
+    "advrate",
+    "opip",
+    "nonadmitting",
+    "admissions",
+    "arpd",
+    "revenue",
+    "congo",
+  ),
+  services: list("window", "pet", "ct", "mri", "pharm", "lab"),
   data: `query_data reads schema cc_ai only (unqualified names work). Tables and views:
 - unit_map(unit_key, unit, cluster, conversion_unit_key, ...source spellings)
 - opd_visit(unit_key, unit, cluster, conversion_unit_key, visit_date, uhid, encounter_no, opip, sex, doctor_code, doctor, doctor_name_raw, specialty, case_type, consult_type, company_name, company_type, payor_type, payor_group, is_captured, headline_eligible, department_label, doctor_label)
@@ -59,5 +79,10 @@ doctor_label and department_label are Command Center's care.doc mapping ('(unmap
 Analysts see real UHIDs; everyone else reads the same objects with UHIDs hashed (same patient, same code) and no billing lines (see About you). Patient name, phone, age and address are never available.
 SQL tips: Redshift; avoid aliases that are reserved words (month, year, date, user, open); use DATE_TRUNC('month', d) and TO_CHAR(d, 'YYYY-MM'); filter billing by date and unit first.`,
 };
+
+for (const [k, v] of Object.entries(ANALYST_TOPICS))
+  TOPICS[k] = `${ANALYST_HEADER}
+
+${v}`;
 
 export const TOPIC_KEYS = Object.keys(TOPICS);

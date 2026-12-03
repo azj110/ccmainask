@@ -45,7 +45,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "get_context",
     description:
-      "Command Center's rules and definitions, one topic at a time. Call topic 'start' once per chat. Topics: start, units, payor, conversion, leads, kpis, data (the SQL views), team (latest team notes).",
+      "Command Center's rules and the analyst method, one topic at a time. Call 'start' once per chat. Rules: units, payor, conversion, leads, kpis, services, data (SQL tables), team (approved notes). Analyst: method, metrics, terms, diagnose, causes, standards, plan, answers, playbook, limits.",
     inputSchema: {
       type: "object",
       properties: { topic: { type: "string", enum: [...TOPIC_KEYS, "team"] } },
