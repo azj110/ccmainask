@@ -113,25 +113,31 @@ SELECT u.unit_key, u.unit, u.cluster, e.encounterdate::date AS encounter_date, T
 FROM care.emr e JOIN cc_ai.unit_map u ON LOWER(TRIM(e.facilityname))=LOWER(TRIM(u.admission_facility));
 
 -- OCTA work: tickets, activity, calls, staff by day. Free-text notes and event detail are left out.
+-- CARE Hospitals only (owner, 3 Dec 2026): a ticket is kept when its unit is a CARE unit, or its unit
+-- is blank (Hitech's tickets) and the patient is in CARE's own advice data. Activity and calls follow
+-- the kept tickets; staff rows follow CARE locations.
 CREATE OR REPLACE VIEW cc_ai.octa_ticket AS
 SELECT t.ticket_id, TRIM(t.uhid::varchar) AS uhid, t.unit AS octa_unit, u.unit_key, u.unit,
   DATEADD(minute,330,t.ticket_date_utc)::date AS ticket_date, t.stage_name, t.substage_code, t.status, t.probability,
   t.specialty, UPPER(REGEXP_REPLACE(TRIM(t.doctor_name),' +',' ')) AS doctor, t.admission_advice,
   t.assigned_names, t.creator_name, DATEADD(minute,330,t.modified_utc) AS modified_ist, t.last_activity
-FROM octa.ticket t LEFT JOIN cc_ai.unit_map u ON LOWER(TRIM(t.unit))=LOWER(TRIM(u.octa_location));
+FROM octa.ticket t LEFT JOIN cc_ai.unit_map u ON LOWER(TRIM(t.unit))=LOWER(TRIM(u.octa_location))
+WHERE u.unit_key IS NOT NULL
+   OR (NULLIF(TRIM(t.unit),'') IS NULL AND TRIM(t.uhid::varchar) IN (
+        SELECT TRIM(c.uhid::varchar) FROM care.opd_captured_ultimate c JOIN cc_ai.unit_map cu ON LOWER(TRIM(c.location))=LOWER(TRIM(cu.octa_location))));
 
 CREATE OR REPLACE VIEW cc_ai.octa_activity AS
 SELECT ticket_id, event_type, DATEADD(minute,330,event_ts_utc) AS event_ist, event_date_ist AS event_date, actor, status_to
-FROM octa.activity_event;
+FROM octa.activity_event WHERE ticket_id IN (SELECT ticket_id FROM cc_ai.octa_ticket);
 
 CREATE OR REPLACE VIEW cc_ai.octa_call AS
 SELECT call_id, ticket_id, DATEADD(minute,330,call_utc) AS call_ist, call_date_ist AS call_date, total_duration_sec, has_recording
-FROM octa.call;
+FROM octa.call WHERE ticket_id IN (SELECT ticket_id FROM cc_ai.octa_ticket);
 
 CREATE OR REPLACE VIEW cc_ai.octa_staff_day AS
-SELECT snapshot_date, rep_id, full_name AS staff_name, role, location AS octa_location, unit_id,
-  lead_assignment_count, lead_assigned_count, DATEADD(minute,330,last_login_utc) AS last_login_ist, logged
-FROM octa.representative_daily;
+SELECT r.snapshot_date, r.rep_id, r.full_name AS staff_name, r.role, r.location AS octa_location, u.unit_key, r.unit_id,
+  r.lead_assignment_count, r.lead_assigned_count, DATEADD(minute,330,r.last_login_utc) AS last_login_ist, r.logged
+FROM octa.representative_daily r JOIN cc_ai.unit_map u ON LOWER(TRIM(r.location))=LOWER(TRIM(u.octa_location));
 
 -- How fresh each source is.
 CREATE OR REPLACE VIEW cc_ai.data_status AS

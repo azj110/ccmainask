@@ -14,6 +14,8 @@ Read-only views over `care.*` and `octa.*`, with Command Center's own rules appl
 | `octa_ticket`, `octa_activity`, `octa_call`, `octa_staff_day` | `octa.*`                     | ticket stage/status, events, calls, staff by day; free-text notes and event detail left out                                                   |
 | `data_status`                                                 | all                          | latest date in each source                                                                                                                    |
 
+**CARE Hospitals only:** every view is limited to CARE's 11 units (the `unit_map` from ccmain). OCTA tickets are kept when their unit is a CARE unit, or the unit is blank (Hitech) and the patient is in CARE's advice data. Activity and calls follow those tickets, and staff rows follow CARE locations. The reader cannot read any other schema (`med`, `medanta`, `paras`, `sharda`, `star`, `aster`, `public`) and has no SELECT on any `care` or `octa` table. Checked 3 Dec 2026: 491,542 CARE tickets, 21 non-CARE left out.
+
 **DPDP:** UHID is shown (owner, 3 Dec 2026). Patient name, phone, email, age, date of birth, address and clinical free text are never selected.
 
 ## Parity checked against Command Center (read-only, 3 Dec 2026)
