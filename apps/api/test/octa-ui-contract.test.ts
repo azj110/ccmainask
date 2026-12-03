@@ -1,4 +1,4 @@
-import { LEAD_PAYOR } from "../src/octa/data/cohort.js";
+import { BILL_PAYOR } from "../src/octa/data/cohort.js";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
@@ -1326,7 +1326,7 @@ it("sends scoped filters only, reads unmasked for the role and applies the globa
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadPipeUhid();
   expect(source.drill.mock.calls.at(-1)![0]).toContain(
-    `${LEAD_PAYOR})),'') IN (`,
+    `${BILL_PAYOR})),'') IN (`,
   );
   expect(ui.blobs).toHaveLength(1);
 });
@@ -1614,7 +1614,7 @@ it("never clears the global payor with empty legacy lost filters", async () => {
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadLostList();
   expect(source.drill.mock.calls.at(-1)![0]).toContain(
-    `${LEAD_PAYOR})),'') IN (`,
+    `${BILL_PAYOR})),'') IN (`,
   );
   expect(ui.blobs).toHaveLength(1);
   await ui.context.openLostModal();

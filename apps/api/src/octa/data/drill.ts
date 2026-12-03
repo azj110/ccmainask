@@ -9,7 +9,6 @@ import {
   LEAD_LABEL_SELECT,
   pipelineDoctorJoin,
   pipelineLead,
-  LEAD_PAYOR,
   BILL_PAYOR,
   CENSUS_PAYOR_JOIN,
   LEAD_PRICE_DOC_SELECT,
@@ -801,8 +800,8 @@ function listStatement(
   const payor =
     filter.payor === "All"
       ? ""
-      : // Compliance's lists split captures by their bill's payor, as its cards do (owner decision).
-        ` AND ${payorIs(filter.payor, kind === "captured" || kind === "capNotBilled" ? BILL_PAYOR : LEAD_PAYOR)}`;
+      : // Every list splits by Compliance's payor rule, as the cards do (owner decision 2026-12-03).
+        ` AND ${payorIs(filter.payor, BILL_PAYOR)}`;
   const dates = open
     ? kind === "olderOpen"
       ? "c.cons_date::date <= current_date-90"

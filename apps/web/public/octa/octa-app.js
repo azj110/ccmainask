@@ -6787,11 +6787,11 @@ let gstate = {
   datePreset: "Custom range",
 };
 /*
- * CTI / Non-CTI: off until the payor data and its mapping are in place. Captured leads carry no
- * payor of their own (admission_payor lands only after admission billing), so a lead without a
- * same-day OPD bill has none, and the split overstates Non-CTI. Flip to true once it is mapped.
+ * CTI / Non-CTI on every page (owner decision 2026-12-03): the CARE payor mapping landed on 1 Dec and
+ * every page now splits by Compliance's rule (the bill's payor, the lead's own, then the census), so a
+ * lead without a same-day OPD bill is no longer Non-CTI by default.
  */
-const PAYOR_GROUPS_READY = false;
+const PAYOR_GROUPS_READY = true;
 /* Owner decision (approved build): Compliance counts captures by their bill's payor, the same basis
    as OPD billed, so CTI and Non-CTI work there. Every other page keeps the lock. */
 const PAYOR_GROUP_VIEWS = ["compliance"];

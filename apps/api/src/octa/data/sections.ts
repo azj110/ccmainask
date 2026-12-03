@@ -36,7 +36,6 @@ import {
   mappedVisitJoin,
   payorIs,
   VISIT_PAYOR,
-  LEAD_PAYOR,
   k21Admitting,
   ADMITTING_ADMISSION,
   headlineCtes,
@@ -299,11 +298,12 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
   const payorJoin =
     payor === "All"
       ? ""
-      : `LEFT JOIN visit_payor vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date${filter.payorBasis === "bill" ? ` ${CENSUS_PAYOR_JOIN}` : ""}`;
+      : `LEFT JOIN visit_payor vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date ${CENSUS_PAYOR_JOIN}`;
   const payorWhere =
     payor === "All"
       ? ""
-      : ` AND ${payorIs(payor, filter.payorBasis === "bill" ? BILL_PAYOR : LEAD_PAYOR)}`;
+      : // Every page splits by Compliance's payor rule (owner decision 2026-12-03).
+        ` AND ${payorIs(payor, BILL_PAYOR)}`;
   // An SLM's own leads only (DataFilter.slmScope, set from the profile by the data route).
   const slmWhere = filter.slmScope
     ? ` AND LOWER(TRIM(c.assigned))=LOWER(TRIM(${bind(filter.slmScope)}::varchar))`
@@ -586,7 +586,7 @@ function pipelineSql(filter: DataFilter, inputs?: SavedInputs) {
  * included), and in the pipeline's cohort (cohort.pipelineLead: a lead advised before PIPELINE_CUTOVER
  * counts only under the Pipeline page doctor rule it was reported under; owner 2026-12-03). Their lost leads beside them, priced
  * alike. Per department, doctor and payor group, so the page's filters, the CTI / Non-CTI split and the
- * top doctors all recount from one read. A lead's group is its own payor (LEAD_PAYOR, the CTI filter's
+ * top doctors all recount from one read. A lead's group is its own payor (BILL_PAYOR, the CTI filter's
  * rule for leads), looked up on its consult date's visit; the visit read is the picked dates' only.
  * Value is ARPD × leads, priced as the Pipeline card prices its leads (K16 / K17).
  */
@@ -596,14 +596,15 @@ export function periodPipelineSql(filter: DataFilter, inputs?: SavedInputs) {
   const f = bind(filter.from),
     t = bind(filter.to);
   const lost = lostLead("l.");
-  const group = `CASE WHEN ${payorIs("CTI", LEAD_PAYOR.replaceAll("c.admission_payor", "l.admission_payor"))} THEN 'CTI' ELSE 'Non-CTI' END`;
+  // The CTI / Non-CTI split by Compliance's payor rule (owner decision 2026-12-03).
+  const group = `CASE WHEN ${payorIs("CTI", BILL_PAYOR.replaceAll("c.admission_payor", "l.admission_payor"))} THEN 'CTI' ELSE 'Non-CTI' END`;
   return {
     values,
     sql: `${ctes},
  vpw AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT ${DEPARTMENT} department,${DOCTOR} doctor,${group} payor_group,SUM(CASE WHEN ${lost} THEN 0 WHEN ${PIPELINE_LEAD} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${lost} THEN NULL WHEN ${PIPELINE_LEAD} THEN ar.price END)/1e5 open_value_l,SUM(CASE WHEN ${lost} THEN 0 WHEN NOT ${PIPELINE_LEAD} THEN 0 WHEN ar.price IS NULL THEN 1 ELSE 0 END) open_unpriced,SUM(CASE WHEN ${lost} THEN 1 ELSE 0 END) lost_leads,SUM(CASE WHEN ${lost} THEN ar.price END)/1e5 lost_value_l,SUM(CASE WHEN ${lost} AND ar.price IS NULL THEN 1 ELSE 0 END) lost_unpriced FROM leads l JOIN scope s ON s.op=l.op ${LEAD_JOIN} LEFT JOIN vpw vp ON vp.fam=s.fam AND vp.r=TRIM(l.uhid::varchar) AND vp.dt=l.cons_date ${PIPELINE_DOCTOR_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date AND l.admission=1 AND COALESCE(l."admission converted",0)<>1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT ${DEPARTMENT} department,${DOCTOR} doctor,${group} payor_group,SUM(CASE WHEN ${lost} THEN 0 WHEN ${PIPELINE_LEAD} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${lost} THEN NULL WHEN ${PIPELINE_LEAD} THEN ar.price END)/1e5 open_value_l,SUM(CASE WHEN ${lost} THEN 0 WHEN NOT ${PIPELINE_LEAD} THEN 0 WHEN ar.price IS NULL THEN 1 ELSE 0 END) open_unpriced,SUM(CASE WHEN ${lost} THEN 1 ELSE 0 END) lost_leads,SUM(CASE WHEN ${lost} THEN ar.price END)/1e5 lost_value_l,SUM(CASE WHEN ${lost} AND ar.price IS NULL THEN 1 ELSE 0 END) lost_unpriced FROM leads l JOIN scope s ON s.op=l.op ${LEAD_JOIN} LEFT JOIN vpw vp ON vp.fam=s.fam AND vp.r=TRIM(l.uhid::varchar) AND vp.dt=l.cons_date ${CENSUS_PAYOR_JOIN.replaceAll("c.uhid", "l.uhid")} ${PIPELINE_DOCTOR_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date AND l.admission=1 AND COALESCE(l."admission converted",0)<>1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -653,7 +654,7 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
  * - pf_track: never, no call ever attempted (no call-centre row with a completed or attempted
  *   disposition on the lead's UHID, doctor and consult date, as the Never-called list, drill.ts);
  *   under, at least one.
- * - pf_cti: the lead's payor (LEAD_PAYOR, the payor filter's rule) is CTI.
+ * - pf_cti: the lead's payor (BILL_PAYOR, the payor filter's rule) is CTI.
  * - pf_surgical: the Case Mix rule, admission type Surgery or DC.
  * - pf_congo: the doctor's one care.doc specialty is a CONGO line (the Specialty filter's rule).
  * - pf_high: the lead's value, its department's ARPD (K16), is PIPELINE_HIGH_VALUE or more.
@@ -669,7 +670,7 @@ const FOCUS_CONGO = OVERVIEW_LINES.filter((l) => l.group === "congo")
 const FOCUS_AGE = "current_date-c.cons_date::date";
 const FOCUS = {
   track: "CASE WHEN cl.uhid IS NULL THEN 'never' ELSE 'under' END",
-  cti: `CASE WHEN ${payorIs("CTI", LEAD_PAYOR)} THEN 1 ELSE 0 END`,
+  cti: `CASE WHEN ${payorIs("CTI", BILL_PAYOR)} THEN 1 ELSE 0 END`,
   surgical: "CASE WHEN c.admissiontype IN ('Surgery','DC') THEN 1 ELSE 0 END",
   congo: `CASE WHEN LOWER(TRIM(m.department)) IN (${FOCUS_CONGO}) THEN 1 ELSE 0 END`,
   high: `CASE WHEN ar.price>=${PIPELINE_HIGH_VALUE} THEN 1 ELSE 0 END`,
@@ -695,7 +696,7 @@ function focusScope(
  lead_vp AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date>current_date-${LEAD_LIFE_DAYS} GROUP BY 1,2,3),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}`,
-    from: `FROM p c JOIN scope s ON s.op=c.op LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(c.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) LEFT JOIN calls cl ON cl.uhid=TRIM(c.uhid::varchar) AND cl.k=${docKeyOf("c.doctor")} AND cl.d=c.cons_date::date LEFT JOIN lead_vp vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(c.doc_unit)) AND d.k=LOWER(c.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(c.arpd_unit)) AND ar.dept=d.dept`,
+    from: `FROM p c JOIN scope s ON s.op=c.op LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(c.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) LEFT JOIN calls cl ON cl.uhid=TRIM(c.uhid::varchar) AND cl.k=${docKeyOf("c.doctor")} AND cl.d=c.cons_date::date LEFT JOIN lead_vp vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date ${CENSUS_PAYOR_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(c.doc_unit)) AND d.k=LOWER(c.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(c.arpd_unit)) AND ar.dept=d.dept`,
   };
 }
 /** One grouped read of the page's open leads by every dimension it slices by. No patient identifiers. */

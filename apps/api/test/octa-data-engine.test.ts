@@ -1,4 +1,4 @@
-import { LEAD_PAYOR } from "../src/octa/data/cohort.js";
+import { BILL_PAYOR } from "../src/octa/data/cohort.js";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { UNIT_BY_KEY, UNITS } from "../src/octa/units.js";
@@ -188,7 +188,7 @@ describe("OCTA metric engine", () => {
     const text = statements.join("\n");
     for (const leg of [
       "o.comptype",
-      LEAD_PAYOR,
+      BILL_PAYOR,
       "ct.t",
       'm."company type"',
     ].slice(0, 3))

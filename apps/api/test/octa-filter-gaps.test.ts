@@ -102,9 +102,10 @@ function seed(
     const viaVisit = lead("via-visit");
     visit(viaVisit, "CASH PATIENT");
     const nonCti = NON_CTI.map((payor, i) => lead(`non-${i}`, payor));
-    // admission_payor wins over a CTI visit.
-    const leadWins = lead("lead-wins", "ESI/CGHS Credit");
-    visit(leadWins, "CASH PATIENT");
+    // A same-day bill's payor wins over the lead's own (Compliance's rule on every page, owner
+    // decision 2026-12-03): an ESI/CGHS lead billed as cash that day is CTI.
+    const billWins = lead("bill-wins", "ESI/CGHS Credit");
+    visit(billWins, "CASH PATIENT");
     const none = lead("no-payor");
     const twoTypes = lead("two-types");
     visit(twoTypes, "CASH PATIENT");
@@ -113,8 +114,8 @@ function seed(
     visit(otherDate, "CASH PATIENT", "2020-01-01");
     const dentalCti = lead("dental-cti", "INSURANCE", "D");
     const dentalNon = lead("dental-non", "ESI/CGHS Credit", "D");
-    const ctiRows = [...cti, surgical, viaVisit, dentalCti];
-    const nonRows = [...nonCti, leadWins, none, twoTypes, otherDate, dentalNon];
+    const ctiRows = [...cti, surgical, viaVisit, billWins, dentalCti];
+    const nonRows = [...nonCti, none, twoTypes, otherDate, dentalNon];
     expected[kind] = {
       CTI: ctiRows,
       "Non-CTI": nonRows,

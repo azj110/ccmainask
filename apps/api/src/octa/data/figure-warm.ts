@@ -128,12 +128,13 @@ function tasksFor(
   unitKeys: string[],
   window: { from: string; to: string },
   sections: readonly SectionPage[] = WARM_SECTIONS,
+  payor: DataFilter["payor"] = "All",
 ): WarmTask[] {
-  const tag = `${unitKeys.length > 2 ? "all" : unitKeys[0]} ${window.from}`;
+  const tag = `${unitKeys.length > 2 ? "all" : unitKeys[0]} ${window.from}${payor === "All" ? "" : " " + payor}`;
   const filter = (base: "op" | "advised"): DataFilter => ({
     ...window,
     unitKeys,
-    payor: "All",
+    payor,
     casemix: "All",
     base,
   });
@@ -290,6 +291,13 @@ export function warmPlan(
     // SLMs open their own pages daily; each read is small next to a whole unit's.
     ...slms.slice(0, WARM_MAX_SLMS).flatMap((slm) => slmTasksFor(slm, current)),
     banjaraOnly(current),
+    // CTI and Non-CTI are on every page (owner decision 2026-12-03): this month's for every hospital,
+    // so the first payor view of the day is not a cold read. After every page's All.
+    ...(lists[0]
+      ? (["CTI", "Non-CTI"] as const).flatMap((payor) =>
+          tasksFor(lists[0]!, current, WARM_SECTIONS, payor),
+        )
+      : []),
     ...later,
     banjaraOnly(last),
   ];
