@@ -1078,8 +1078,12 @@ describe("#10 #11 list and section reads", () => {
     );
     expect(sql).toContain("COALESCE(lm.department,'(unmapped)')=");
     expect(sql).toContain("COALESCE(lm.doctor,'(unmapped)')=");
-    expect(sql).not.toContain("pipeline_page");
-    expect((await read("pipeline")).sql).not.toContain("pipeline_page");
+    // Every open lead from 1 Dec 2026; before it the Pipeline page doctor rule (owner 2026-12-03).
+    const rule =
+      "(c.cons_date::date >= '2026-12-01' OR COALESCE(ld.pipeline_page,0)=1)";
+    expect(sql).toContain(rule);
+    expect((await read("pipeline")).sql).toContain(rule);
+    expect((await read("lost")).sql).not.toContain("pipeline_page");
   });
   it("narrows by SLM, Top 5 service and advice flag, each on the lists it fits", async () => {
     const slm = await read("lost", { slm: "Synthetic SLM" });

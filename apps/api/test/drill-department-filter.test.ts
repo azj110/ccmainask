@@ -148,6 +148,8 @@ beforeEach(() => {
         )
         .replace(/::(?:date|varchar|integer)(?:\(800\))?/g, "")
         .replace(/\bcurrent_date\b/g, "1000")
+        // Day numbers here: every lead is after the pipeline's 1 Dec 2026 cut-over (cohort.pipelineLead).
+        .replace(/'2026-12-01'/g, "0")
         .replace(/\$(\d+)/g, (_, n) => {
           const value = params[Number(n) - 1];
           args.push(

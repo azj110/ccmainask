@@ -1,4 +1,5 @@
 import { loadExport, EXPORT_MAX_ROWS } from "../data/drill.js";
+import { RULES_CUTOVER } from "../data/cohort.js";
 import type { DrillFilter } from "../data/drill-filter.js";
 import { loadMetrics } from "../data/engine.js";
 import { buildPayload, FLASH_HEADERS } from "../data/payload.js";
@@ -337,6 +338,17 @@ async function payloadGrid(
       : { headers: payload.opp?.leakHeaders, rows: payload.opp?.leak };
 }
 
+/**
+ * Which rows a Flash or MoM file holds (owner decision 2026-12-03: reported periods do not change).
+ * A file whose dates end before RULES_CUTOVER keeps the rows it was reported with, the engine's lead
+ * grain (mapped doctors with captured leads, as before the 2 Dec change); a file reaching the cut-over
+ * holds the Reports page's rows. Decided per file by its last day, not split by day: a row's rates,
+ * LMTD comparison, month columns and as-on-today pipeline come from one read of the whole window, so
+ * two halves could not be added back into one row.
+ */
+export const reportsPageRows = (filter: { to: string }) =>
+  filter.to >= RULES_CUTOVER;
+
 /** Payload report grids are data-lane owned. Until they are populated these exports fail closed. */
 async function reportTable(
   dataset: "flash" | "mom" | "opportunity",
@@ -350,7 +362,9 @@ async function reportTable(
   let grid: { headers: unknown; rows: unknown };
   try {
     grid =
-      dataset !== "opportunity" && filter.doctor === undefined
+      dataset !== "opportunity" &&
+      filter.doctor === undefined &&
+      reportsPageRows(filter)
         ? await reportsSectionGrid(dataset, filter, profile)
         : await payloadGrid(dataset, filter, profile);
   } catch {

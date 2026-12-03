@@ -546,7 +546,8 @@ const leadFixture = () => {
       converted,
       lead(doctor, "2", { lost: 1, reason: "LAMA" }),
       lead(doctor, "3", { advised: 0 }),
-      lead(doctor, "4", { date: daysAgo(5) }),
+      // Open, advised on or after the pipeline's 1 Dec 2026 cut-over (every doctor's lead counts).
+      lead(doctor, "4", { date: daysAgo(1) }),
       lead(doctor, "5", { date: daysAgo(120) }),
     ]);
   }
@@ -576,8 +577,13 @@ it("counts every specialty on lead metrics (K08-K13), the pipeline included", as
   expect(metrics.D3).toMatchObject({ numerator: 10, denominator: 15 });
   // Med/surg is a split of admitted, so it must still add up to it.
   expect(metrics.C9.value).toEqual({ medical: 5, surgical: 0 });
-  // Owner decision 2026-12-02: every open lead, whoever the doctor (A, N, M, Dental D, "Not In Doc").
-  expect(metrics.C6.value).toMatchObject({ volume: 5, olderOpen: 5 });
+  // Owner decision 2026-12-02: every open lead, whoever the doctor (A, N, M, Dental D, "Not In Doc"),
+  // advised from 1 Dec 2026. Older open leads advised before it keep the Pipeline page doctor rule
+  // (owner decision 2026-12-03): A and M only, until 120 days ago is itself December.
+  expect(metrics.C6.value).toMatchObject({
+    volume: 5,
+    olderOpen: daysAgo(120) >= "2026-12-01" ? 5 : 2,
+  });
   expect(metrics.U7.value).toMatchObject({ volume: 5 });
 });
 
@@ -592,7 +598,7 @@ it("keeps the Compliance page off the specialty filter, but on PBI's bi_Doc filt
   expect(facts.captured).toBe(12);
   // Owner decision 2026-12-01: compliance is matched ÷ billed, never 12 / 4. Bills 1 and 2 (OP A)
   // meet A's captures of UHID 1 and 2 on 10 March, bill 3 (OP D) meets D's UHID 3. Bill 4 has only
-  // D's capture of UHID 4 dated five days ago (another date), and the other doctors' captures of
+  // D's capture of UHID 4 dated a day ago (another date), and the other doctors' captures of
   // UHIDs 1-3 are on another doctor: no match. So 3 of 4, though 12 were captured.
   expect(facts.matched).toBe(3);
   expect(metrics.C4).toMatchObject({

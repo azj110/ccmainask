@@ -2560,14 +2560,10 @@ function convPeriodFigures(cv) {
       todayValueL: cv.pipelineValueL,
       rows,
     };
-  const residual = [k.advised, k.admitted, cv.leadLost.vol].every(
-    Number.isFinite,
-  )
-    ? k.advised - k.admitted - cv.leadLost.vol
-    : null;
   return {
-    // Advised − converted − lost of the dates' own advised leads: what is still open today.
-    leads: residual,
+    /* The dates' own advised leads still open today, in the pipeline's cohort (owner decision
+       2026-12-03: before 1 Dec 2026 only the Pipeline page's doctors), as the server counts them. */
+    leads: pp && Number.isFinite(pp.leads) ? pp.leads : null,
     valueL: pp ? pp.value : null,
     valueNote: pp ? pp.valueNote : null,
     lostValueL: cv.leadLost.valueLacs,

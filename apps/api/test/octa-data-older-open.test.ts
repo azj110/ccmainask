@@ -68,6 +68,18 @@ it.each([null, undefined, "", "bad", 0])(
 it("executes emitted age/status predicates on synthetic day 89/90/91, future and Lost rows", async () => {
   // The summary runs its emitted SQL over the same synthetic rows the drill predicates see below.
   const f = metricFixture("2026-11-02");
+  // A Pipeline page doctor: these leads are advised before the 1 Dec 2026 cut-over (cohort.pipelineLead).
+  f.insert("doc", [
+    [
+      "HITECH",
+      "Synthetic Doctor",
+      "Synthetic Doctor",
+      "Cardiology",
+      "Dr S",
+      "c",
+      "c",
+    ],
+  ]);
   f.insert("opd_captured_ultimate", [
     leadRow("hitech", "Synthetic Doctor", "1", { date: "2026-08-05 23:59:59" }),
     leadRow("hitech", "Synthetic Doctor", "2", { date: "2026-08-04 23:59:59" }),

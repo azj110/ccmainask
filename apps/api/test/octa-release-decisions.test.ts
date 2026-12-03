@@ -189,7 +189,9 @@ it("shows the Compliance billed and captured (K01/K02, every specialty) on the c
 });
 
 it("gives drill rows the same rule as the counts: every doctor, pipeline and lost alike", async () => {
-  const f = metricFixture("2026-04-01");
+  // Open and lost leads advised after the pipeline's 1 Dec 2026 cut-over; the older open ones before it.
+  const f = metricFixture("2027-04-01");
+  const april: DataFilter = { ...filter, from: "2027-03-01", to: "2027-03-31" };
   try {
     f.insert("doc", [
       ["HITECH", "OP A", "A", "Cardiology", "Dr A", "R", "R"],
@@ -198,29 +200,28 @@ it("gives drill rows the same rule as the counts: every doctor, pipeline and los
     ]);
     for (const doctor of ["A", "N", "D", "Not In Doc"]) {
       f.insert("opd_captured_ultimate", [
-        leadRow("hitech", doctor, "o" + doctor, { date: "2026-03-20" }),
-        leadRow("hitech", doctor, "x" + doctor, { date: "2025-11-01" }),
+        leadRow("hitech", doctor, "o" + doctor, { date: "2027-03-20" }),
+        leadRow("hitech", doctor, "x" + doctor, { date: "2026-11-01" }),
         leadRow("hitech", doctor, "l" + doctor, {
-          date: "2026-03-20",
+          date: "2027-03-20",
           lost: 1,
           reason: "LAMA",
         }),
       ]);
     }
-    const { facts } = (await createMetricsLoader(f.source)(filter)).units[0];
-    // Owner decision 2026-12-02: the pipeline and older-open count every doctor, as Lost does.
-    expect(facts).toMatchObject({ pipeline: 4, olderOpen: 4, lost: 4 });
-    const statements: string[] = [];
-    const drill = createDrillLoader(async (sql, values) => {
-      statements.push(sql);
-      return f.source(sql, values);
-    });
-    for (const kind of ["pipeline", "olderOpen", "lost"]) {
-      const list = await drill(filter, kind, 1, 10, false);
-      expect(list.rows).toHaveLength(4);
+    const { facts } = (await createMetricsLoader(f.source)(april)).units[0];
+    // Owner decision 2026-12-02: the pipeline counts every doctor, as Lost does. Older open leads
+    // advised before 1 Dec 2026 keep the Pipeline page doctor rule (owner decision 2026-12-03): A only.
+    expect(facts).toMatchObject({ pipeline: 4, olderOpen: 1, lost: 4 });
+    const drill = createDrillLoader(f.source);
+    for (const [kind, n] of [
+      ["pipeline", 4],
+      ["olderOpen", 1],
+      ["lost", 4],
+    ] as const) {
+      const list = await drill(april, kind, 1, 10, false);
+      expect(list.rows).toHaveLength(n);
     }
-    for (const sql of statements) expect(sql).not.toContain("pipeline_page");
-    expect(statements[0]).toContain("care.opd_captured_ultimate");
   } finally {
     f.close();
   }
