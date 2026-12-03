@@ -326,9 +326,41 @@ export const k21Admitting = (label: string | null) =>
     label.trim().toLowerCase(),
   );
 
-// Owner decision 2026-12-02: the pipeline counts every open advised lead, on every page and in every
-// read alike (not only the doctors PBI's Pipeline page kept: department_bi mapped, admitting department).
-// A lead whose doctor has no mapped label sits on the "(unmapped)" row of department and doctor tables.
+// PBI's page filter is Not(doc[department_bi] In ...), which keeps a blank specialty and the
+// blank dimension row of an unmapped doctor (regular relationship: opvisit/admission -> doc.op_doc).
+const eligible = (field: string) =>
+  `(${field} IS NULL OR ${field} NOT IN (${excluded}))`;
+// PBI page Pipeline: the 11-specialty filter plus Not(doc[bi_Doc] In null), where model bi_Doc is
+// physical department_bi. It reaches opd_captured over doctor -> doc.octa_doc (relationships.tmdl:52-55),
+// a many-to-many and therefore limited relationship: no blank row, so a doctor absent from doc is
+// dropped, and a doctor survives if any of its doc rows does.
+export const LEAD_DOC_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE ${eligible("LOWER(bi_doc)")} GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)`;
+/**
+ * The pipeline's one cohort rule, shared by every pipeline read (owner decisions 2026-12-02 and
+ * 2026-12-03). From PIPELINE_CUTOVER every open advised lead counts, whoever the doctor (the
+ * "(unmapped)" rows hold leads with no mapped label). A lead advised (consult date) before it keeps
+ * the Pipeline page doctor rule it was reported under: its doctor is a care.doc doctor with a
+ * department_bi in an admitting department (LEAD_DOC_SELECT's pipeline_page=1). Periods before the
+ * cut-over therefore read exactly as reported; no selected doctor or department bypasses the rule, so
+ * every page shows the same pipeline for the same dates.
+ */
+/**
+ * Owner decision 2026-12-03: figures for periods before this date were reported and must not change,
+ * so the 2 Dec rule changes apply from it: the pipeline's cohort (pipelineLead) and the Flash and MoM
+ * files' rows (platform/datasets.ts reportTable).
+ */
+export const RULES_CUTOVER = "2026-12-01";
+export const PIPELINE_CUTOVER = RULES_CUTOVER;
+/** The join that tags a lead with its doctor's Pipeline page flag, as alias.pipeline_page. */
+export const pipelineDoctorJoin = (
+  alias: string,
+  docUnit: string,
+  doctor: string,
+) =>
+  `LEFT JOIN (${LEAD_DOC_SELECT}) ${alias} ON ${alias}.doc_unit=${docUnit} AND ${alias}.k=LOWER(${doctor})`;
+/** True when a lead counts in the pipeline: on or after the cut-over, or a Pipeline page doctor's. */
+export const pipelineLead = (consDate: string, alias: string) =>
+  `(${consDate}::date >= '${PIPELINE_CUTOVER}' OR COALESCE(${alias}.pipeline_page,0)=1)`;
 /**
  * The page tables' department and doctor label per captured doctor: one single mapped value or
  * nothing, so a list narrowed by a label holds exactly the rows that table row counted.

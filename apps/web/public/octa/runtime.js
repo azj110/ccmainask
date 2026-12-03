@@ -632,7 +632,13 @@
     (view === "advised" && permitted("conversion")) ||
     // The tables under the Command Center's cards, on every level.
     (view === "overview" && !!me?.pages?.includes("command-center"));
-  async function loadViewSection(view) {
+  function loadViewSection(view) {
+    return trackBusy(loadViewSectionNow(view));
+  }
+  const failedParts = (r) =>
+    Object.values(r?.unavailable || {}).filter((v) => v === "Not available")
+      .length;
+  async function loadViewSectionNow(view) {
     const p = payload;
     if (!p || !SECTION_VIEWS.includes(view) || !sectionPermitted(view)) return;
     if (
@@ -646,6 +652,7 @@
     loaded.set(view, null);
     const id = generation;
     let result;
+    let url = "";
     try {
       const selected = window.OCTA_RENDER.filters();
       const q = filterQuery({
@@ -655,15 +662,12 @@
           ? selected.casemix
           : "All",
       });
-      const url = api + "/section/" + view + "?" + q;
+      url = api + "/section/" + view + "?" + q;
       result = await requestOnceMore(url);
       validate({ ...p, sectionCheck: result });
       // On a range nobody has read yet, the busy cluster can run a section's later statements out
       // of the request's time, and those tables come back Not available. The statements that
       // finished are cached, so one quiet retry a few seconds later usually completes the rest.
-      const failedParts = (r) =>
-        Object.values(r.unavailable || {}).filter((v) => v === "Not available")
-          .length;
       if (failedParts(result)) {
         const wait =
           typeof window.OCTA_RETRY_MS === "number"
@@ -711,20 +715,105 @@
     // Reasons a read can recover from, not a target nobody has approved.
     if (Object.values(result.unavailable || {}).includes("Not available")) {
       // Stays marked until Retry: this page's own render would otherwise ask again at once.
-      problem(
-        "section:" + view,
-        VIEW_NAMES[view] || view,
-        (VIEW_NAMES[view] || "This page's") + " tables didn't load.",
-        () => {
-          loaded.delete(view);
-          return loadViewSection(view);
-        },
-      );
+      const raise = () =>
+        problem(
+          "section:" + view,
+          VIEW_NAMES[view] || view,
+          (VIEW_NAMES[view] || "This page's") + " tables didn't load.",
+          () => {
+            loaded.delete(view);
+            return loadViewSection(view);
+          },
+        );
+      // Tables that ran out of time are being read in the background: ask again until they are in,
+      // and only then say they didn't load.
+      const alive = () => id === generation && sections.get(payload) === loaded;
+      if (!url) raise();
+      else
+        void trackBusy(
+          fillUntil({
+            alive,
+            current: result,
+            missing: failedParts,
+            ask: async () => {
+              const again = await request(url);
+              validate({ ...p, sectionCheck: again });
+              return again;
+            },
+            apply: async (again) => {
+              loaded.set(view, again);
+              applySection(payload, again);
+              if (activeView() === view)
+                await window.OCTA_RENDER(payload, { view }).catch(fail);
+            },
+          }).then((left) => {
+            if (left && alive()) raise();
+          }),
+        );
     }
     if (activeView() === view)
       await window.OCTA_RENDER(payload, { view }).catch(fail);
   }
   // Another page's table for this one: applied when it lands, then this page redraws.
+  // While a page's later figures are still on their way, a "Loading figures…" pill says so
+  // (review 2026-12-03): a card that reads "Not available" until then looked like no data.
+  let busyCount = 0;
+  function syncBusyPill() {
+    if (
+      typeof document === "undefined" ||
+      typeof document.getElementById !== "function" ||
+      typeof document.createElement !== "function" ||
+      typeof document.body?.appendChild !== "function"
+    )
+      return;
+    let pill = document.getElementById("octa-loading-pill");
+    if (!pill && busyCount > 0) {
+      pill = document.createElement("div");
+      pill.id = "octa-loading-pill";
+      pill.setAttribute("role", "status");
+      pill.setAttribute("aria-live", "polite");
+      pill.innerHTML =
+        '<span class="olp-spin" aria-hidden="true"></span>Loading figures…';
+      document.body.appendChild(pill);
+    }
+    if (pill) pill.hidden = busyCount === 0;
+  }
+  // A read that ran out of time on the server is read again there in the background (backfill.ts), so
+  // asking again a little later finds more of it. The loader stays up meanwhile (review 2026-12-03:
+  // "put a loader on screen if the entire dashboard is not updated"). About three minutes at most.
+  const fillTries = () =>
+    typeof window.OCTA_FILL_TRIES === "number" ? window.OCTA_FILL_TRIES : 18;
+  const fillWait = () =>
+    typeof window.OCTA_FILL_MS === "number" ? window.OCTA_FILL_MS : 10000;
+  async function fillUntil({ alive, current, missing, ask, apply }) {
+    let left = missing(current);
+    for (let i = 0, tries = fillTries(); i < tries && left > 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, fillWait()));
+      if (!alive()) return 0;
+      let again;
+      try {
+        again = await ask();
+      } catch (e) {
+        if (e.status === 401) return 0;
+        continue;
+      }
+      if (!alive()) return 0;
+      const now = missing(again);
+      if (now < left) {
+        await apply(again);
+        left = now;
+      }
+    }
+    return left;
+  }
+  function trackBusy(promise) {
+    busyCount++;
+    syncBusyPill();
+    return Promise.resolve(promise).finally(() => {
+      busyCount = Math.max(0, busyCount - 1);
+      syncBusyPill();
+    });
+  }
   async function loadOtherSection(view) {
     const p = payload,
       viewing = activeView();
@@ -776,7 +865,7 @@
   }
   async function loadLate(p, filters, parts) {
     const id = generation;
-    const failed = [];
+    let failed = [];
     // Until these settle, and if they fail, the notice with Retry speaks for trends.
     p.meta.lateSettled = false;
     // Applied in order, fetched two at a time: the next part is on its way while this one is drawn.
@@ -787,7 +876,7 @@
       q.set("detail", part.detail);
       if (part.part) q.set("part", part.part);
       // Never rejects: a prefetched answer may wait a while before it is looked at.
-      return requestOnceMore(api + "/payload?" + q).then(
+      return trackBusy(requestOnceMore(api + "/payload?" + q)).then(
         (late) => {
           try {
             validate({ ...p, lateCheck: late });
@@ -819,6 +908,36 @@
       }
       await window.OCTA_RENDER(p, { view: activeView() }).catch(fail);
       if (id !== generation || payload !== p) return;
+    }
+    // Parts that ran out of time: asked again until they are in (fillUntil), loader up meanwhile.
+    if (failed.length) {
+      let waiting = failed;
+      const left = await trackBusy(
+        fillUntil({
+          alive: () => id === generation && payload === p,
+          current: waiting,
+          missing: (parts) => parts.length,
+          ask: async () => {
+            const still = [];
+            for (const part of waiting) {
+              const late = await fetchLate(part);
+              if (late === SESSION_LOST)
+                throw Object.assign(new Error("session"), { status: 401 });
+              if (id !== generation || payload !== p) return waiting;
+              if (late?.status === "available") applyLate(p, late);
+              else still.push(part);
+            }
+            return still;
+          },
+          apply: async (still) => {
+            waiting = still;
+            await window.OCTA_RENDER(p, { view: activeView() }).catch(fail);
+          },
+        }),
+      );
+      if (id !== generation || payload !== p) return;
+      if (!left) failed = [];
+      else failed = waiting;
     }
     p.meta.lateSettled = !failed.some((x) => x.detail === "history");
     if (p.meta.lateSettled)
@@ -865,6 +984,28 @@
     pendingLate.delete(p);
     return loadLate(p, filters, p.meta.late || []);
   }
+  // The headline figures that ran out of time: asked again, and the page redrawn on the fuller answer.
+  async function fillCore(p, filters) {
+    let current = p;
+    const q = filterQuery(filters);
+    q.set("detail", "core");
+    await fillUntil({
+      alive: () => payload === current,
+      current: p,
+      missing: (x) => Number(x?.meta?.incomplete) || 0,
+      ask: async () => validate(await request(api + "/payload?" + q)),
+      apply: async (fresh) => {
+        payload = fresh;
+        current = fresh;
+        pendingLate.set(fresh, filters);
+        if (fresh.meta.sourceStatus !== "source_unavailable") {
+          problems.delete("core");
+          show("");
+        }
+        await window.OCTA_RENDER(fresh, { view: activeView() }).catch(fail);
+      },
+    });
+  }
   async function refetch(filters = {}) {
     const id = ++generation;
     controller?.abort();
@@ -887,6 +1028,7 @@
       if (id !== generation) throw new DOMException("Superseded", "AbortError");
       payload = p;
       pendingLate.set(p, filters);
+      if (p.meta.incomplete) void trackBusy(fillCore(p, filters));
       show(
         p.meta.sourceStatus === "source_unavailable"
           ? "Not available. Figures below are not confirmed zero counts."

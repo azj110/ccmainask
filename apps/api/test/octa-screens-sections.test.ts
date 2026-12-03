@@ -1,4 +1,4 @@
-import { LEAD_PAYOR } from "../src/octa/data/cohort.js";
+import { BILL_PAYOR } from "../src/octa/data/cohort.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -233,8 +233,9 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
       expect(all.source.mock.calls.length).toBe(one.source.mock.calls.length);
       // Conversion reads six: the table, K18 spillover, case mix, the pipeline the table's
       // as-on-today columns come from, the pipeline for the dates and OP to IP's variants by
-      // department (review 2026-12-02; the lead source chart left the page).
-      expect(all.source.mock.calls.length).toBeLessThanOrEqual(6);
+      // department (review 2026-12-02; the lead source chart left the page), and every lead lost as
+      // on today for the Lost card (review 2026-12-03).
+      expect(all.source.mock.calls.length).toBeLessThanOrEqual(7);
     }
   });
   it("binds every value and scopes only the selected units", async () => {
@@ -652,7 +653,7 @@ describe("one failed query blanks only its own tables (item 8)", () => {
     const { source, load } = loader();
     const cti = await load("pipeline", { ...filter, payor: "CTI" });
     expect(cti.status).not.toBe("source_unavailable");
-    expect(String(source.mock.calls[0]?.[0])).toContain(LEAD_PAYOR);
+    expect(String(source.mock.calls[0]?.[0])).toContain(BILL_PAYOR);
     source.mockClear();
     const banjara = { ...filter, unitKeys: ["banjara"] };
     expect(conversionGap(banjara)).toMatch(/COPC/);

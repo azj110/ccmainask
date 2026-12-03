@@ -124,6 +124,8 @@ type Options = {
   fetch?: (path: string) => { status?: number; body: unknown } | undefined;
   expectRender?: boolean;
   slowSection?: Promise<void>;
+  /** How often a read that ran out of time is asked again (runtime.js fillUntil); none by default. */
+  fillTries?: number;
 };
 async function boot({
   role,
@@ -133,6 +135,7 @@ async function boot({
   fetch: custom,
   expectRender = true,
   slowSection,
+  fillTries = 0,
 }: Options) {
   const dom = makeDom([
     "command",
@@ -164,6 +167,8 @@ async function boot({
     location: { reload() {} },
     // The runtime's one quiet retry of a failed read, without its 3 s wait.
     OCTA_RETRY_MS: 0,
+    OCTA_FILL_TRIES: fillTries,
+    OCTA_FILL_MS: 0,
   }) as Record<string, unknown>;
   context.window = context;
   context.fetch = async (path: string) => {
@@ -765,6 +770,109 @@ describe("load order and degraded boot (items 8, 9)", () => {
     ).toHaveLength(2);
     // The second answer was complete, so no Retry is left on the page.
     expect(ui.page.children[0]!.children).toHaveLength(0);
+  });
+  // Review 2026-12-03: figures that ran out of time are read in the background (backfill.ts), so the
+  // page keeps asking, with its loader up, until they are in; only then would it say they didn't load.
+  it("keeps asking for a page's tables that ran out of time until they are in, loader up meanwhile", async () => {
+    let reads = 0;
+    const ui = await boot({
+      ...leader,
+      fillTries: 5,
+      fetch: (path) => {
+        if (!path.includes("/section/")) return undefined;
+        reads++;
+        return reads <= 3
+          ? {
+              body: {
+                status: "partial",
+                patch: {},
+                available: [],
+                unavailable: { complianceDepartments: "Not available" },
+              },
+            }
+          : undefined;
+      },
+    });
+    (ui.context.go as (v: string) => void)("compliance");
+    await vi.waitFor(() =>
+      expect(ui.rendered.at(-1)).toMatchObject({
+        depts: [["Synthetic", 1, 1]],
+      }),
+    );
+    expect(
+      ui.calls.filter((c) => c.includes("/section/compliance?")),
+    ).toHaveLength(4);
+    expect(ui.page.children[0]!.textContent).toBe("");
+    const pill = ui.document.getElementById("octa-loading-pill");
+    if (pill) await vi.waitFor(() => expect(pill.hidden).toBe(true));
+  });
+  it("says a page's tables didn't load only after asking again has run out", async () => {
+    const ui = await boot({
+      ...leader,
+      fillTries: 2,
+      fetch: (path) =>
+        path.includes("/section/")
+          ? {
+              body: {
+                status: "partial",
+                patch: {},
+                available: [],
+                unavailable: { complianceDepartments: "Not available" },
+              },
+            }
+          : undefined,
+    });
+    (ui.context.go as (v: string) => void)("compliance");
+    await vi.waitFor(() =>
+      expect(ui.page.children[0]!.textContent).toContain(
+        "Compliance tables didn't load.",
+      ),
+    );
+    // First read, its quick retry, then two more asks.
+    expect(
+      ui.calls.filter((c) => c.includes("/section/compliance?")),
+    ).toHaveLength(4);
+  });
+  it("asks again for headline figures that ran out of time and redraws on the fuller answer", async () => {
+    let cores = 0;
+    const ui = await boot({
+      ...leader,
+      fillTries: 5,
+      fetch: (path) => {
+        if (!path.includes("detail=core")) return undefined;
+        cores++;
+        return {
+          body: payload({
+            meta: {
+              schemaVersion: "v21.1",
+              sourceStatus: "partial",
+              detail: "core",
+              ...(cores === 1 ? { incomplete: 2 } : {}),
+            },
+            cmdKpis: [
+              { key: "compliance", currentValue: cores === 1 ? null : 61 },
+            ],
+          }),
+        };
+      },
+    });
+    await vi.waitFor(() =>
+      expect(
+        (ui.rendered.at(-1)!.payload!.cmdKpis as { currentValue: number }[])[0]!
+          .currentValue,
+      ).toBe(61),
+    );
+    expect(cores).toBe(2);
+  });
+  it("asks again for a trend part that ran out of time before saying it is not available", async () => {
+    let leads = 0;
+    const ui = await boot({
+      ...leader,
+      fillTries: 5,
+      fetch: lateFetch((path) => path.includes("part=leads") && ++leads <= 3),
+    });
+    await vi.waitFor(() => expect(cards(ui).compliance!.series).toEqual([50]));
+    expect(ui.page.children[0]!.textContent).not.toContain("Trend history");
   });
   it("does not offer Retry for a table nobody can load yet", async () => {
     const ui = await boot({

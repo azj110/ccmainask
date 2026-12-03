@@ -13,6 +13,29 @@ vi.mock("../src/octa/data/drill.js", () => ({
   loadExport: vi.fn(),
   EXPORT_MAX_ROWS: 10000,
 }));
+// The Conversion report file reads the page's section (review 2026-12-03); never the real source.
+vi.mock("../src/octa/data/sections.js", async (original) => ({
+  ...(await original<typeof import("../src/octa/data/sections.js")>()),
+  loadSection: vi.fn(async () => ({
+    status: "available",
+    available: [],
+    unavailable: {},
+    patch: {
+      db: {
+        conversion: {
+          // [doctor, billed, his_adm, OP to IP %, captured, capture %, advised, advised %, admitted,
+          //  conversion %, lost, lost %, spillover]
+          deptDoctors: {
+            "Synthetic Dept": [
+              ["Synthetic Doctor", 20, 2, 10, 10, 50, 5, 50, 2, 40, 1, 20, 0],
+            ],
+          },
+          periodPipeline: null,
+        },
+      },
+    },
+  })),
+}));
 vi.mock("../src/octa/data/engine.js", async (original) => ({
   ...(await original<typeof import("../src/octa/data/engine.js")>()),
   loadMetrics: vi.fn(async () => ({
@@ -245,10 +268,12 @@ describe("POST /actions/compose", () => {
       200,
     );
     expect(
-      r.body.messages.map((m: { recipient: { email: string }; rowCount: number }) => [
-        m.recipient.email,
-        m.rowCount,
-      ]),
+      r.body.messages.map(
+        (m: { recipient: { email: string }; rowCount: number }) => [
+          m.recipient.email,
+          m.rowCount,
+        ],
+      ),
     ).toEqual([["b@synthetic.test", 3]]);
     // SYN-B1's SLM A has no slmName on staff: its department (B Dept) maps to B too.
     expect(r.body.messages[0].send.selection.filters.ownItems).toBe(true);

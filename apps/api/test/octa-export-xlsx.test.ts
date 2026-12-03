@@ -10,6 +10,7 @@ import { loadMetrics } from "../src/octa/data/engine.js";
 import { readSheet } from "./xlsx-reader.js";
 import { leadRow, metricFixture } from "./fixtures/metric-sqlite.js";
 import { UNIT_BY_KEY } from "../src/octa/units.js";
+import { reportsPageRows } from "../src/octa/platform/datasets.js";
 
 vi.mock("../src/octa/data/drill.js", () => ({
   loadExport: vi.fn(),
@@ -36,6 +37,30 @@ vi.mock("../src/octa/data/engine.js", async (original) => ({
 }));
 const source = vi.mocked(loadExport);
 const metrics = vi.mocked(loadMetrics);
+/** Hitech, January 2026: Dr A (Cardiology) billed once and captured; Dr B (Neurology) billed twice. */
+const conversionFixture = () => {
+  const f = metricFixture("2026-01-31");
+  f.insert("doc", [
+    ["HITECH", "OP A", "dr.a", "Cardiology", "Dr A", "c", "c"],
+    ["HITECH", "OP B", "dr.b", "Neurology", "Dr B", "n", "n"],
+  ]);
+  const hitech = UNIT_BY_KEY.get("hitech")!;
+  f.insert("opvisit", [
+    [hitech.opvisit, "2026-01-10", "1", "OP A", "CASH PATIENT"],
+    [hitech.opvisit, "2026-01-11", "2", "OP B", "CASH PATIENT"],
+    [hitech.opvisit, "2026-01-12", "3", "OP B", "CASH PATIENT"],
+  ]);
+  f.insert("opd_captured_ultimate", [
+    leadRow(hitech.captured, "dr.a", "1", { date: "2026-01-10" }),
+  ]);
+  sectionSource.read = f.source as never;
+  return {
+    close: () => {
+      sectionSource.read = null;
+      f.close();
+    },
+  };
+};
 const original = deps.db;
 
 const input = {
@@ -534,36 +559,42 @@ describe("datasets", () => {
     ],
   });
 
-  it("exports the conversion report from a server re-query", async () => {
-    metrics.mockResolvedValueOnce(
-      result({ status: "available", value: doctors }) as never,
-    );
-    const r = await send({ ...input, kind: "conversion" }).expect(200);
-    const { rows } = readSheet(r.body as Buffer);
-    const head = rows.findIndex((c) => c[0] === "Unit");
-    expect(rows[head]).toEqual([
-      "Unit",
-      "Department",
-      "Doctor",
-      "Captured",
-      "Advised",
-      "Advised %",
-      "Admitted",
-      "Conversion %",
-      "Lost",
-    ]);
-    expect(rows[head + 1]).toEqual([
-      "Hitech City",
-      "Synthetic Dept",
-      "Synthetic Doctor",
-      10,
-      5,
-      50,
-      2,
-      40,
-      1,
-    ]);
-    expect(metrics.mock.calls[0]![0].unitKeys).toEqual(["hitech"]);
+  it("exports the conversion report with every column the page shows (review 2026-12-03)", async () => {
+    const f = conversionFixture();
+    try {
+      const r = await send({ ...input, kind: "conversion" }).expect(200);
+      const { rows } = readSheet(r.body as Buffer);
+      const head = rows.findIndex((c) => c[0] === "Unit");
+      expect(rows[head]).toEqual([
+        "Unit",
+        "Department",
+        "Doctor",
+        "Captured",
+        "Advised",
+        "Advised %",
+        "Admitted",
+        "Conversion %",
+        "Lost",
+        "OPD Billed",
+        "Admitted (HIS)",
+        "OP to IP % (overall, with ER)",
+        "Capture %",
+        "Lost %",
+        "Spillover admissions",
+        "Pipeline (these dates)",
+        "Pipeline value (₹ lakhs, these dates)",
+      ]);
+      const at = (name: string) => rows[head]!.indexOf(name);
+      const drA = rows.find((c) => c[2] === "Dr A")!;
+      expect(drA.slice(0, 4)).toEqual(["Hitech City", "Cardiology", "Dr A", 1]);
+      expect(drA[at("OPD Billed")]).toBe(1);
+      const drB = rows.find((c) => c[2] === "Dr B")!;
+      expect(drB[at("OPD Billed")]).toBe(2);
+      expect(drB[at("Captured")]).toBe(0);
+      expect(metrics).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
   });
 
   it("explains an unavailable conversion source and releases nothing", async () => {
@@ -580,20 +611,22 @@ describe("datasets", () => {
 
   // Owner decision 2026-12-02: the files hold the Reports page's rows, so a doctor with OPD billed and
   // no captured lead is in them, with billed, pipeline and OP to IP filled.
+  // Owner decision 2026-12-03: from 1 Dec 2026 only, so these files are December's.
+  const december = { from: "2026-12-01", to: "2026-12-31" };
   const reportsFixture = () => {
-    const f = metricFixture("2026-01-31");
+    const f = metricFixture("2026-12-31");
     f.insert("doc", [
       ["HITECH", "OP A", "dr.a", "Cardiology", "Dr A", "c", "c"],
       ["HITECH", "OP B", "dr.b", "Neurology", "Dr B", "n", "n"],
     ]);
     const hitech = UNIT_BY_KEY.get("hitech")!;
     f.insert("opvisit", [
-      [hitech.opvisit, "2026-01-10", "1", "OP A", "CASH PATIENT"],
-      [hitech.opvisit, "2026-01-11", "2", "OP B", "CASH PATIENT"],
-      [hitech.opvisit, "2026-01-12", "3", "OP B", "CASH PATIENT"],
+      [hitech.opvisit, "2026-12-10", "1", "OP A", "CASH PATIENT"],
+      [hitech.opvisit, "2026-12-11", "2", "OP B", "CASH PATIENT"],
+      [hitech.opvisit, "2026-12-12", "3", "OP B", "CASH PATIENT"],
     ]);
     f.insert("opd_captured_ultimate", [
-      leadRow(hitech.captured, "dr.a", "1", { date: "2026-01-10" }),
+      leadRow(hitech.captured, "dr.a", "1", { date: "2026-12-10" }),
     ]);
     sectionSource.read = f.source as never;
     return f;
@@ -606,7 +639,7 @@ describe("datasets", () => {
     async (kind, billedHeader, pipelineHeader) => {
       const f = reportsFixture();
       try {
-        const r = await send({ ...input, kind }).expect(200);
+        const r = await send({ ...input, ...december, kind }).expect(200);
         const { rows } = readSheet(r.body as Buffer);
         const head = rows.findIndex((c) => c[0] === "Department");
         const at = (name: string) => rows[head]!.indexOf(name);
@@ -625,6 +658,29 @@ describe("datasets", () => {
       }
     },
   );
+
+  // Owner decision 2026-12-03: a file whose dates end before 1 Dec 2026 keeps the rows it was reported
+  // with, the engine's doctor rows (mapped doctors with captured leads), never the Reports section's.
+  it("exports a November flash from the engine's doctor rows, as reported", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "available", value: doctors }) as never,
+    );
+    const r = await send({
+      ...input,
+      kind: "flash",
+      from: "2026-11-01",
+      to: "2026-11-30",
+    });
+    // No section source is set: reading the Reports section would fail the file.
+    expect(r.status).toBe(200);
+    expect(metrics).toHaveBeenCalledTimes(1);
+  });
+  it("decides a file's rows by its last day: before 1 Dec the engine's, from it the Reports page's", () => {
+    expect(reportsPageRows({ to: "2026-11-30" })).toBe(false);
+    expect(reportsPageRows({ to: "2026-12-01" })).toBe(true);
+    // A file across the cut-over holds December days, so the Reports page's rows.
+    expect(reportsPageRows({ to: "2026-12-03" })).toBe(true);
+  });
 
   // OPP is out of launch scope.
   it.each(["opportunity"])(
@@ -656,38 +712,43 @@ describe("datasets", () => {
   );
 
   it("narrows a custom report to the chosen columns", async () => {
-    metrics.mockResolvedValueOnce(
-      result({ status: "available", value: doctors }) as never,
-    );
-    const r = await send({
-      ...input,
-      kind: "custom",
-      customSource: "conversion",
-      columns: ["Doctor", "Admitted"],
-    }).expect(200);
-    const { rows } = readSheet(r.body as Buffer);
-    const head = rows.findIndex((c) => c[0] === "Doctor");
-    expect(rows[head]).toEqual(["Doctor", "Admitted"]);
-    expect(rows[head + 1]).toEqual(["Synthetic Doctor", 2]);
+    const f = conversionFixture();
+    try {
+      const r = await send({
+        ...input,
+        kind: "custom",
+        customSource: "conversion",
+        columns: ["Doctor", "OPD Billed"],
+      }).expect(200);
+      const { rows } = readSheet(r.body as Buffer);
+      const head = rows.findIndex((c) => c[0] === "Doctor");
+      expect(rows[head]).toEqual(["Doctor", "OPD Billed"]);
+      expect(rows.slice(head + 1)).toEqual([
+        ["Dr A", 1],
+        ["Dr B", 2],
+      ]);
+    } finally {
+      f.close();
+    }
   });
 
   it("refuses unknown custom columns", async () => {
-    metrics.mockResolvedValueOnce(
-      result({ status: "available", value: doctors }) as never,
-    );
-    const r = await send({
-      ...input,
-      kind: "custom",
-      customSource: "conversion",
-      columns: ["Secret"],
-    });
-    expect(r.status).toBe(400);
+    const f = conversionFixture();
+    try {
+      const r = await send({
+        ...input,
+        kind: "custom",
+        customSource: "conversion",
+        columns: ["Secret"],
+      });
+      expect(r.status).toBe(400);
+    } finally {
+      f.close();
+    }
   });
 
   it("offers PDF for a custom report, audited, with its header lines", async () => {
-    metrics.mockResolvedValueOnce(
-      result({ status: "available", value: doctors }) as never,
-    );
+    const f = conversionFixture();
     const r = await send({
       ...input,
       format: "pdf",
@@ -700,7 +761,8 @@ describe("datasets", () => {
     );
     expect((r.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
     expect(actions()).toEqual(["octa.export.attempt", "octa.export.release"]);
-    expect(events.at(-1)!.detail).toMatchObject({ format: "pdf", rowCount: 1 });
+    expect(events.at(-1)!.detail).toMatchObject({ format: "pdf", rowCount: 2 });
+    f.close();
   });
 
   it("refuses PDF where the spec offers Excel only", async () => {

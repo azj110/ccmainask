@@ -26,6 +26,32 @@ vi.mock("../src/octa/data/drill.js", async (original) => ({
   ...(await original<typeof import("../src/octa/data/drill.js")>()),
   loadExport: vi.fn(),
 }));
+// The Conversion report file reads the page's section (review 2026-12-03); never the real source.
+vi.mock("../src/octa/data/sections.js", async (original) => ({
+  ...(await original<typeof import("../src/octa/data/sections.js")>()),
+  loadSection: vi.fn(async () => ({
+    status: "available",
+    available: [],
+    unavailable: {},
+    patch: {
+      db: {
+        conversion: {
+          // [doctor, billed, his_adm, OP to IP %, captured, capture %, advised, advised %, admitted,
+          //  conversion %, lost, lost %, spillover]
+          deptDoctors: {
+            "Synthetic Dept": [
+              ["Synthetic Doctor", 20, 2, 10, 10, 50, 5, 50, 2, 40, 1, 20, 0],
+            ],
+            "Other Dept": [
+              ["Other Doctor", 8, 1, 12.5, 4, 50, 2, 50, 1, 50, 0, 0, 0],
+            ],
+          },
+          periodPipeline: null,
+        },
+      },
+    },
+  })),
+}));
 vi.mock("../src/octa/data/engine.js", async (original) => ({
   ...(await original<typeof import("../src/octa/data/engine.js")>()),
   loadMetrics: vi.fn(async () => ({
@@ -1078,8 +1104,12 @@ describe("#10 #11 list and section reads", () => {
     );
     expect(sql).toContain("COALESCE(lm.department,'(unmapped)')=");
     expect(sql).toContain("COALESCE(lm.doctor,'(unmapped)')=");
-    expect(sql).not.toContain("pipeline_page");
-    expect((await read("pipeline")).sql).not.toContain("pipeline_page");
+    // Every open lead from 1 Dec 2026; before it the Pipeline page doctor rule (owner 2026-12-03).
+    const rule =
+      "(c.cons_date::date >= '2026-12-01' OR COALESCE(ld.pipeline_page,0)=1)";
+    expect(sql).toContain(rule);
+    expect((await read("pipeline")).sql).toContain(rule);
+    expect((await read("lost")).sql).not.toContain("pipeline_page");
   });
   it("narrows by SLM, Top 5 service and advice flag, each on the lists it fits", async () => {
     const slm = await read("lost", { slm: "Synthetic SLM" });

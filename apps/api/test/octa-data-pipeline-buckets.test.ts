@@ -92,6 +92,10 @@ it("uses calendar days for D-19 >=14 and D-52 boundaries; calls never reset age"
     return d.toISOString().slice(0, 10);
   };
   try {
+    // A Pipeline page doctor: these leads are advised before the 1 Dec 2026 cut-over (cohort.pipelineLead).
+    f.insert("doc", [
+      ["HITECH", "Doctor A", "Doctor A", "Cardiology", "Dr A", "c", "c"],
+    ]);
     f.insert(
       "opd_captured_ultimate",
       [-1, 0, 1, 2, 7, 8, 13, 14, 15, 30, 31, 60, 61, 89, 90, 91].map((age) =>

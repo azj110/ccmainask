@@ -7946,4 +7946,80 @@ button.pf-card:hover {
 }
 
 /* Lost card: no ₹ figure because none of its leads has an ARPD. */
-.octa-noarpd{font-size:13px;font-weight:600;color:#92400e}
+.octa-noarpd {
+  font-size: 13px;
+  font-weight: 600;
+  color: #92400e;
+}
+
+/* Lead Lost chart: patients who chose another hospital (review 2026-12-03). */
+.ch-foot.lost-moved {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line, #e5e7eb);
+  font-size: 13px;
+  color: var(--ink-2, #3f4a5a);
+}
+.ch-foot.lost-moved b {
+  color: var(--red, #d92d20);
+}
+
+/* Conversion report (review 2026-12-03): the Department column is as wide as its longest name,
+   not the table's spare width; headers sit in the middle of their cells. */
+.conv-grouped thead th {
+  vertical-align: middle;
+}
+.conv-grouped th.conv-first,
+.conv-grouped tbody td:first-child {
+  width: 1%;
+  white-space: nowrap;
+  text-align: left;
+}
+.conv-grouped th.conv-first {
+  padding-left: 16px;
+}
+.conv-grouped thead tr:last-child th {
+  text-align: center;
+  white-space: normal;
+  min-width: 84px;
+}
+
+/* Later figures still loading (review 2026-12-03). */
+#octa-loading-pill {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: #0b1f4d;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(8, 15, 26, 0.18);
+}
+#octa-loading-pill[hidden] {
+  display: none;
+}
+#octa-loading-pill .olp-spin {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: olp-spin 0.8s linear infinite;
+}
+@keyframes olp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #octa-loading-pill .olp-spin {
+    animation: none;
+  }
+}

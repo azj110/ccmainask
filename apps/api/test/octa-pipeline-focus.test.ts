@@ -26,19 +26,21 @@ import { metricFixture, statementGrid } from "./fixtures/metric-sqlite.js";
  * which leads are in the period's pipeline and which only in today's, who has never been called, the
  * cumulative CTI › surgical › CONGO › ₹1.5 L+ flags and the days-in-pipeline bands.
  */
-const TODAY = "2026-12-02";
+// After the 1 Dec 2026 cut-over, so every open lead counts whoever the doctor (cohort.pipelineLead);
+// octa-pipeline-every-lead.test.ts pins the rule before it.
+const TODAY = "2027-01-15";
+const day = (age: number) =>
+  new Date(Date.parse(`${TODAY}T00:00:00Z`) - age * 86400000)
+    .toISOString()
+    .slice(0, 10);
 const filter: DataFilter = {
-  from: "2026-11-01",
+  from: day(31),
   to: TODAY,
   unitKeys: ["hitech"],
   payor: "All",
   casemix: "All",
   base: "advised",
 };
-const day = (age: number) =>
-  new Date(Date.parse(`${TODAY}T00:00:00Z`) - age * 86400000)
-    .toISOString()
-    .slice(0, 10);
 type Lead = {
   uhid: string;
   doctor: string;
@@ -277,8 +279,10 @@ describe("the Pipeline page's grouped read", () => {
   it("binds the dates and reads only the calls and visits an open lead can match", () => {
     const { sql, values } = pipelineFocusSql(filter);
     expect(values).toEqual(expect.arrayContaining([filter.from, filter.to]));
-    // Every open lead: no Pipeline page doctor filter (owner decision 2026-12-02).
-    expect(sql).not.toContain("pipeline_page");
+    // Every open lead from 1 Dec 2026; the Pipeline page doctor rule only before it (2026-12-03).
+    expect(sql).toContain(
+      "(l.cons_date::date >= '2026-12-01' OR COALESCE(ld.pipeline_page,0)=1)",
+    );
     expect(sql).toContain(
       "FROM care.call_center_data WHERE date::date>current_date-90",
     );

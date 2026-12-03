@@ -474,14 +474,13 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
   };
   it("Compliance", async () => {
     const { cards } = await read("compliance", { department: "Cardiology" });
-    // Owner decision 2026-12-01: rate = matched ÷ billed. Bill 1 (10 March) meets dr.a's capture of
-    // UHID 1 that day; bill 2 (11 March) has only the capture of UHID 2 dated 20 March, another
-    // date, so 1 of 2 bills: 50%, though captured also reads 2.
+    // March 2026 is before the 1 Dec 2026 cut-over (owner decision 2026-12-03): the reported
+    // captured ÷ billed, 2 of 2. (From 1 Dec, matched ÷ billed would read 1 of 2.)
     expect(cards).toMatchObject({
       billed: 2,
       captured: 2,
-      matched: 1,
-      rate: 50,
+      matched: 2,
+      rate: 100,
       emr: 0,
       octa: 2,
     });
@@ -1014,7 +1013,8 @@ describe("review findings on the section reads", () => {
     });
   });
   it("a Pipeline tile counts every doctor a group holds, a non-admitting one too", async () => {
-    const f = metricFixture("2026-03-31");
+    // Leads advised after the pipeline's 1 Dec 2026 cut-over (cohort.pipelineLead).
+    const f = metricFixture("2026-12-31");
     f.insert("doc", [
       ["HITECH", "A", "dr.on", "Cardiology", "Same Label", "c", "c"],
       // Same label through a second key, in a non-admitting specialty: still counted (2026-12-02).
@@ -1025,9 +1025,9 @@ describe("review findings on the section reads", () => {
       [HITECH.arpd, "dental", 900000],
     ]);
     f.insert("opd_captured_ultimate", [
-      leadRow(HITECH.captured, "dr.on", "1", { date: "2026-03-10" }),
-      leadRow(HITECH.captured, "dr.off", "2", { date: "2026-03-10" }),
-      leadRow(HITECH.captured, "dr.off", "3", { date: "2026-03-11" }),
+      leadRow(HITECH.captured, "dr.on", "1", { date: "2026-12-10" }),
+      leadRow(HITECH.captured, "dr.off", "2", { date: "2026-12-10" }),
+      leadRow(HITECH.captured, "dr.off", "3", { date: "2026-12-11" }),
     ]);
     const list = await createListSummaryLoader(f.source)(
       march(),

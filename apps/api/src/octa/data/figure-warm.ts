@@ -9,7 +9,9 @@ import {
   type DataFilter,
   type MetricsPart,
   type PeriodRead,
+  validate as validateFilter,
 } from "./engine.js";
+import type { BackfillTask } from "./backfill.js";
 import {
   FRESH_MS,
   figureCache,
@@ -128,12 +130,13 @@ function tasksFor(
   unitKeys: string[],
   window: { from: string; to: string },
   sections: readonly SectionPage[] = WARM_SECTIONS,
+  payor: DataFilter["payor"] = "All",
 ): WarmTask[] {
-  const tag = `${unitKeys.length > 2 ? "all" : unitKeys[0]} ${window.from}`;
+  const tag = `${unitKeys.length > 2 ? "all" : unitKeys[0]} ${window.from}${payor === "All" ? "" : " " + payor}`;
   const filter = (base: "op" | "advised"): DataFilter => ({
     ...window,
     unitKeys,
-    payor: "All",
+    payor,
     casemix: "All",
     base,
   });
@@ -290,6 +293,13 @@ export function warmPlan(
     // SLMs open their own pages daily; each read is small next to a whole unit's.
     ...slms.slice(0, WARM_MAX_SLMS).flatMap((slm) => slmTasksFor(slm, current)),
     banjaraOnly(current),
+    // CTI and Non-CTI are on every page (owner decision 2026-12-03): this month's for every hospital,
+    // so the first payor view of the day is not a cold read. After every page's All.
+    ...(lists[0]
+      ? (["CTI", "Non-CTI"] as const).flatMap((payor) =>
+          tasksFor(lists[0]!, current, WARM_SECTIONS, payor),
+        )
+      : []),
     ...later,
     banjaraOnly(last),
   ];
@@ -784,4 +794,84 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   if (result.stopped === "finished" || result.stopped === "time")
     await noteDataRefresh(stamp, new Date());
   return finish();
+}
+
+/**
+ * One read a page could not finish in its time (backfill.ts), read here with a warm task's time, so the
+ * page's next ask finds it cached. Same stamp rules as the warm run; nothing else is read.
+ */
+export async function runBackfill(raw: unknown) {
+  const started = Date.now();
+  const task = raw as BackfillTask | null;
+  const done = (outcome: string, extra: Record<string, unknown> = {}) => {
+    const result = {
+      job: "backfill" as const,
+      outcome,
+      section: task?.section ?? null,
+      part: task?.metrics?.part ?? null,
+      units: task?.filter?.unitKeys ?? null,
+      from: task?.filter?.from ?? null,
+      to: task?.filter?.to ?? null,
+      ms: Date.now() - started,
+      ...extra,
+    };
+    console.log(JSON.stringify({ event: "octa_backfill_finished", ...result }));
+    return result;
+  };
+  if (
+    !task ||
+    typeof task !== "object" ||
+    !task.filter ||
+    (!task.section && !task.metrics) ||
+    (task.section && !SECTION_PAGES.includes(task.section))
+  )
+    return done("refused");
+  try {
+    validateFilter(task.filter);
+  } catch {
+    return done("refused");
+  }
+  const store = figureCache.store();
+  if (!store) return done("no_table");
+  const stamp = await warmSource
+    .connect(readDataStamp, {
+      budgetMs: TASK_BUDGET_MS,
+      statementMs: STATEMENT_MS,
+    })
+    .catch(() => null);
+  if (!stamp) return done("no_stamp");
+  await publishStamp(store, stamp, Date.now());
+  const inputs = await savedInputs(task.filter.unitKeys);
+  const run: (query: AggregateSource) => Promise<unknown> = task.section
+    ? sectionRead(task.section, task.filter, {
+        ...(task.options ?? {}),
+        inputs,
+      })
+    : metricsRead(
+        task.filter,
+        task.metrics!.periods,
+        task.metrics!.part,
+        inputs,
+      );
+  if (await readFromStamp(store, stamp, FRESH_MS, run))
+    return done("already_warm");
+  const tally: Tally = newTally();
+  let failure: string | null = null;
+  try {
+    await warmSource.connect(
+      (query) => run(readThrough(store, stamp, query, tally)),
+      { budgetMs: TASK_BUDGET_MS, statementMs: STATEMENT_MS },
+    );
+  } catch (error) {
+    tally.failures++;
+    failure = String((error as Error)?.message ?? error).slice(0, 160);
+  }
+  return done(tally.failures ? "failed" : "warmed", {
+    statements: {
+      read: tally.reads,
+      reused: tally.hits,
+      failed: tally.failures,
+    },
+    ...(failure ? { message: failure } : {}),
+  });
 }

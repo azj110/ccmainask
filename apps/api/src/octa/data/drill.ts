@@ -7,7 +7,8 @@ import {
   emrCapture,
   LEAD_ARPD_SELECT,
   LEAD_LABEL_SELECT,
-  LEAD_PAYOR,
+  pipelineDoctorJoin,
+  pipelineLead,
   BILL_PAYOR,
   CENSUS_PAYOR_JOIN,
   LEAD_PRICE_DOC_SELECT,
@@ -743,6 +744,9 @@ function listStatement(
   const doctor = bind(filter.doctor ?? null);
   const mix = bind(filter.casemix);
   const open = kind === "pipeline" || kind === "olderOpen";
+  // The pipeline's open-lead lists (and the SLM page's never-called and called lists of the same open
+  // leads) keep the pipeline's one cohort rule, cohort.pipelineLead, as their cards count it.
+  const pipelineCohort = open || kind === "neverCalled" || kind === "calls";
   const funnel = FUNNEL_LISTS.includes(kind);
   const labelled =
     filter.deptLabel !== undefined ||
@@ -796,8 +800,8 @@ function listStatement(
   const payor =
     filter.payor === "All"
       ? ""
-      : // Compliance's lists split captures by their bill's payor, as its cards do (owner decision).
-        ` AND ${payorIs(filter.payor, kind === "captured" || kind === "capNotBilled" ? BILL_PAYOR : LEAD_PAYOR)}`;
+      : // Every list splits by Compliance's payor rule, as the cards do (owner decision 2026-12-03).
+        ` AND ${payorIs(filter.payor, BILL_PAYOR)}`;
   const dates = open
     ? kind === "olderOpen"
       ? "c.cons_date::date <= current_date-90"
@@ -984,7 +988,12 @@ function listStatement(
       ? mapped.relation(filter, bind)
       : mapped?.relation;
   const scope = `FROM ${relation ?? "care.opd_captured_ultimate c"}
-      JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))${labelJoin}${visitPayor}${coverage}${
+      JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))${
+        pipelineCohort
+          ? `
+      ${pipelineDoctorJoin("ld", "pu.doc_unit", "c.doctor")}`
+          : ""
+      }${labelJoin}${visitPayor}${coverage}${
         forSummary
           ? `
       LEFT JOIN (${LEAD_PRICE_DOC_SELECT}) price_doc ON price_doc.doc_unit=pu.doc_unit AND price_doc.k=LOWER(c.doctor)
@@ -992,7 +1001,12 @@ function listStatement(
           : ""
       }
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
-      AND ${capturedImport("c.")}
+      AND ${capturedImport("c.")}${
+        pipelineCohort
+          ? `
+      AND ${pipelineLead("c.cons_date", "ld")}`
+          : ""
+      }
       AND ${
         filter.doctorKeys
           ? // Resolved spellings of the selected doctor: the doctor stays bound, as the other branch.

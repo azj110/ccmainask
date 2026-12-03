@@ -1985,6 +1985,12 @@ function openComplianceAction(kind) {
 function fstepFoot(o) {
   // A row with no figure only made every funnel card taller.
   const rows = [];
+  // Extra [label, value html] rows, first, under the same rule as Target (review 2026-12-03).
+  for (const [label, value] of o.extra || [])
+    if (value)
+      rows.push(
+        `<div class="fs-fl"><span class="ffk">${label}</span><span class="ffv">${value}</span></div>`,
+      );
   const missing = /Not available/.test(String(o.metaVal ?? "Not available"));
   if (o.metaLabel && !missing)
     rows.push(
@@ -2560,14 +2566,10 @@ function convPeriodFigures(cv) {
       todayValueL: cv.pipelineValueL,
       rows,
     };
-  const residual = [k.advised, k.admitted, cv.leadLost.vol].every(
-    Number.isFinite,
-  )
-    ? k.advised - k.admitted - cv.leadLost.vol
-    : null;
   return {
-    // Advised − converted − lost of the dates' own advised leads: what is still open today.
-    leads: residual,
+    /* The dates' own advised leads still open today, in the pipeline's cohort (owner decision
+       2026-12-03: before 1 Dec 2026 only the Pipeline page's doctors), as the server counts them. */
+    leads: pp && Number.isFinite(pp.leads) ? pp.leads : null,
     valueL: pp ? pp.value : null,
     valueNote: pp ? pp.valueNote : null,
     lostValueL: cv.leadLost.valueLacs,
@@ -2575,6 +2577,41 @@ function convPeriodFigures(cv) {
     todayValueL: cv.pipelineValueL,
     rows,
   };
+}
+/* The picked dates as the Pipeline card names them (review 2026-12-03): a whole month is "Nov 2026",
+   anything else its dates. */
+function convRangeLabel() {
+  const from = gstate.dateFrom,
+    to = gstate.dateTo;
+  if (!from || !to) return "";
+  const end = new Date(Number(to.slice(0, 4)), Number(to.slice(5, 7)), 0);
+  return from.slice(8) === "01" &&
+    from.slice(0, 7) === to.slice(0, 7) &&
+    Number(to.slice(8)) === end.getDate()
+    ? MON3[end.getMonth()] + " " + to.slice(0, 4)
+    : dpPretty(from, to);
+}
+/* A count against the same days last month, as a funnel footer value: "▲ 4.2%". */
+function convCountDelta(curr, prev) {
+  if (!Number.isFinite(curr) || !Number.isFinite(prev) || !prev) return "";
+  const d = ((curr - prev) / prev) * 100;
+  const flat = Math.abs(d) < 0.05;
+  return `<span class="delta-${flat ? "flat" : d > 0 ? "good" : "bad"}">${flat ? "→" : d > 0 ? "▲" : "▼"} ${octaFixed(Math.abs(d), 1)}%</span>`;
+}
+/* Every lead lost as on today, whatever its advice date, under the page's department and doctor
+   filters (review 2026-12-03): [count, ₹ L or null]. */
+function convLostToDate() {
+  const rows = DB.conversion.lostToDate;
+  if (!Array.isArray(rows)) return null;
+  const dept = pf("conv-dept"),
+    doc = pf("conv-doctor");
+  const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
+  const kept = rows.filter(
+    (r) =>
+      (many ? many.includes(r[0]) : !dept || r[0] === dept) &&
+      (!doc || r[1] === doc),
+  );
+  return [convSum(kept, 2), convPriced(kept, 3, 2)];
 }
 function renderConversion() {
   const cv = conversionView(),
@@ -2603,6 +2640,19 @@ function renderConversion() {
           foot: fstepFoot({
             metaLabel: "OPD Revenue",
             metaVal: fmtIN(cv.opdRevenueL, " L", "₹"),
+            // Against the same days last month, as Compliance's OPD Billed (review 2026-12-03).
+            extra: [
+              [
+                "vs last month",
+                cv.filtered
+                  ? ""
+                  : convCountDelta(
+                      k.billed,
+                      (CMD_KPIS || []).find((c) => c.key === "compliance")
+                        ?.previousDenominator,
+                    ),
+              ],
+            ],
           }),
         })}
         ${convStage({
@@ -2651,7 +2701,8 @@ function renderConversion() {
           }),
         })}
         ${convStage({
-          label: "Pipeline · these dates",
+          label:
+            "Pipeline" + (convRangeLabel() ? ` (${convRangeLabel()})` : ""),
           trend: "pipeline",
           value: fmtIN(per.leads),
           list: "convPeriodList()",
@@ -2659,7 +2710,14 @@ function renderConversion() {
             fmtIN(per.valueL, " L", "₹") +
             (per.valueNote ? octaCaveatShort(per.valueNote) : ""),
           pct: ofAdvised(octaPctText(ratioPct(per.leads, k.advised))),
-          sub: `Total pipeline as on today: <button type="button" class="lnk" onclick="event.stopPropagation();funnelStage('pipeline','Pipeline, as on today')">${fmtIN(per.today)}</button>${Number.isFinite(per.todayValueL) ? " · " + fmtIN(per.todayValueL, " L", "₹") : ""}`,
+          foot: fstepFoot({
+            extra: [
+              [
+                "Total pipeline as on today",
+                `<button type="button" class="lnk" onclick="event.stopPropagation();funnelStage('pipeline','Pipeline, as on today')">${fmtIN(per.today)}</button>${Number.isFinite(per.todayValueL) ? " · " + fmtIN(per.todayValueL, " L", "₹") : ""}`,
+              ],
+            ],
+          }),
         })}
         ${convStage({
           label: "Lost",
@@ -2682,6 +2740,20 @@ function renderConversion() {
             curr: cv.leadLost.pct,
             prev: prev(cv.trend?.lostPct),
             goodDir: "down",
+            extra: [
+              [
+                "Lost till date",
+                (() => {
+                  const t = convLostToDate();
+                  return t
+                    ? fmtIN(t[0]) +
+                        (Number.isFinite(t[1])
+                          ? " · " + fmtIN(t[1], " L", "₹")
+                          : "")
+                    : "";
+                })(),
+              ],
+            ],
           }),
         })}
       </div>
@@ -2710,7 +2782,15 @@ function renderConversion() {
     </div>
 
     <div class="grid conv-charts" style="margin-top:16px">
-      <div class="card chart-card"><div class="cc-head"><h3>Lead Lost Details</h3><button class="mx-action" onclick="openModal('leadlost')">Details</button></div><div class="ch-sub"><b style="color:var(--red)">${fmtIN(cv.leadLost.vol)} lost · ${octaPctText(cv.leadLost.pct)} · ${fmtIN(cv.leadLost.valueLacs, " L", "₹")}</b></div><div class="chart-box tall"><canvas id="ch-lost"></canvas></div></div>
+      <div class="card chart-card"><div class="cc-head"><h3>Lead Lost Details</h3><button class="mx-action" onclick="openModal('leadlost')">Details</button></div><div class="ch-sub"><b style="color:var(--red)">${fmtIN(cv.leadLost.vol)} lost · ${octaPctText(cv.leadLost.pct)} · ${fmtIN(cv.leadLost.valueLacs, " L", "₹")}</b></div><div class="chart-box tall"><canvas id="ch-lost"></canvas></div>${(() => {
+        const moved = (cv.leadLost.reasons || []).find(
+          (x) => x[0] === "Move to Another Hospital",
+        );
+        const n = moved ? Number(moved[1]) || 0 : 0;
+        return cv.leadLost.vol > 0
+          ? `<div class="ch-foot lost-moved"><b>${fmtIN(n)}</b> ${n === 1 ? "patient" : "patients"} chose another hospital · ${octaPctText(ratioPct(n, cv.leadLost.vol))} of lost</div>`
+          : "";
+      })()}</div>
       <div class="card chart-card"><div class="cc-head"><h3>Pipeline by CTI / Non-CTI</h3>${convModeSeg("cti")}</div><div class="ch-sub" id="ch-cti-sub"></div><div class="chart-box tall"><canvas id="ch-cti"></canvas></div></div>
       <div class="card chart-card"><div class="cc-head"><h3>Top 5 doctors by pipeline</h3>${convModeSeg("doc")}</div><div class="ch-sub" id="ch-doc-sub"></div><div class="chart-box tall"><canvas id="ch-topdoc"></canvas></div></div>
     </div>
@@ -6707,11 +6787,11 @@ let gstate = {
   datePreset: "Custom range",
 };
 /*
- * CTI / Non-CTI: off until the payor data and its mapping are in place. Captured leads carry no
- * payor of their own (admission_payor lands only after admission billing), so a lead without a
- * same-day OPD bill has none, and the split overstates Non-CTI. Flip to true once it is mapped.
+ * CTI / Non-CTI on every page (owner decision 2026-12-03): the CARE payor mapping landed on 1 Dec and
+ * every page now splits by Compliance's rule (the bill's payor, the lead's own, then the census), so a
+ * lead without a same-day OPD bill is no longer Non-CTI by default.
  */
-const PAYOR_GROUPS_READY = false;
+const PAYOR_GROUPS_READY = true;
 /* Owner decision (approved build): Compliance counts captures by their bill's payor, the same basis
    as OPD billed, so CTI and Non-CTI work there. Every other page keeps the lock. */
 const PAYOR_GROUP_VIEWS = ["compliance"];

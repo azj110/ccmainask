@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { headlineCtes, LEAD_PAYOR } from "../src/octa/data/cohort.js";
+import { headlineCtes, BILL_PAYOR } from "../src/octa/data/cohort.js";
 import { SHEET_NON_ADMITTING } from "../src/octa/data/overview.js";
 
 // Actual emitted predicates; only Redshift date/cast syntax is adapted.
@@ -343,7 +343,7 @@ it("applies one headline formula per unit, keeps COPC semantics and reads each d
       expect(statements).toHaveLength(3);
       for (const sql of statements)
         expect(sql).toContain(
-          `COALESCE(LOWER(TRIM(${LEAD_PAYOR})),'') ${payor === "CTI" ? "IN" : "NOT IN"} (`,
+          `COALESCE(LOWER(TRIM(${BILL_PAYOR})),'') ${payor === "CTI" ? "IN" : "NOT IN"} (`,
         );
     }
   }

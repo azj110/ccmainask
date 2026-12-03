@@ -1,4 +1,4 @@
-import { LEAD_PAYOR } from "../src/octa/data/cohort.js";
+import { BILL_PAYOR } from "../src/octa/data/cohort.js";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
@@ -33,7 +33,7 @@ const source = vi.hoisted(() => ({
   credentials: vi.fn(),
   connect: vi.fn(),
   end: vi.fn(),
-  /** Set by a test whose Flash and MoM files must find no Reports section source. */
+  /** Set by a test whose Flash, MoM and Conversion files must find no section source. */
   noReports: false,
 }));
 // Keep the default loadExport -> drillSource wiring intact. Only the pg I/O
@@ -70,8 +70,8 @@ vi.mock("../src/octa/data/sections.js", async (original) => {
   return {
     ...actual,
     loadSection: (...a: Parameters<typeof actual.loadSection>) =>
-      source.noReports && a[0] === "reports"
-        ? Promise.reject(new Error("no Reports source in this test"))
+      source.noReports && (a[0] === "reports" || a[0] === "conversion")
+        ? Promise.reject(new Error("no section source in this test"))
         : actual.loadSection(...a),
   };
 });
@@ -1326,7 +1326,7 @@ it("sends scoped filters only, reads unmasked for the role and applies the globa
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadPipeUhid();
   expect(source.drill.mock.calls.at(-1)![0]).toContain(
-    `${LEAD_PAYOR})),'') IN (`,
+    `${BILL_PAYOR})),'') IN (`,
   );
   expect(ui.blobs).toHaveLength(1);
 });
@@ -1614,7 +1614,7 @@ it("never clears the global payor with empty legacy lost filters", async () => {
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadLostList();
   expect(source.drill.mock.calls.at(-1)![0]).toContain(
-    `${LEAD_PAYOR})),'') IN (`,
+    `${BILL_PAYOR})),'') IN (`,
   );
   expect(ui.blobs).toHaveLength(1);
   await ui.context.openLostModal();

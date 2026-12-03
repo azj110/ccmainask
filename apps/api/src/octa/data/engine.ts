@@ -1,5 +1,6 @@
 import {
   CAPTURE_MATCHED,
+  COMPLIANCE_CUTOVER,
   captureKeysCte,
   captureMatchJoin,
 } from "./capture-keys.js";
@@ -23,8 +24,9 @@ import {
   linacAdvice,
   masterUhid,
   USG_BILL,
-  LEAD_PAYOR,
   BILL_PAYOR,
+  pipelineDoctorJoin,
+  pipelineLead,
   CENSUS_PAYOR_JOIN,
   lostReasonGroup,
   lostLead,
@@ -52,6 +54,7 @@ import {
 import { checkRequest } from "@aster/runtime";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
 import { readFigures, type Figures } from "./figure-cache.js";
+import { requestBackfill } from "./backfill.js";
 import { groupMatrixSql, specialtyPeerRate } from "./sections.js";
 import { SPECIALTIES, withSpecialty, type Specialty } from "./specialty.js";
 import {
@@ -510,7 +513,9 @@ class StatementContext {
         : "",
       mix === "Medical" ? "c.admissiontype='MM'" : "",
       mix === "Surgical" ? "c.admissiontype IN ('Surgery','DC')" : "",
-      !withPayor || this.filter.payor === "All" ? "" : this.payor(LEAD_PAYOR),
+      // Every page splits by Compliance's payor rule (owner decision 2026-12-03): the bill's, the
+      // lead's own, then the census, so a capture with no admission payor is not Non-CTI by default.
+      !withPayor || this.filter.payor === "All" ? "" : this.payor(BILL_PAYOR),
     ]
       .filter(Boolean)
       .join(" AND ");
@@ -558,7 +563,8 @@ function visitsSql(
         cte: `
  ${captureKeysCte("SELECT loc FROM scope", lo, hi)},`,
         join: ` ${captureMatchJoin("s.doc_unit", "s.loc")}`,
-        flag: `,CASE WHEN ${CAPTURE_MATCHED} THEN 1 ELSE 0 END has_capture`,
+        // From the cut-over only; the days before count their captures (leadsSql captured_pre).
+        flag: `,CASE WHEN ${CAPTURE_MATCHED} AND o.date::date >= '${COMPLIANCE_CUTOVER}' THEN 1 ELSE 0 END has_capture`,
         counts:
           "COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 AND has_capture=1 THEN registrationno END) capture_matched,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 AND has_capture=1 THEN registrationno END) conversion_matched",
       }
@@ -656,6 +662,8 @@ const LEAD_COLUMNS = [
   "lead_feed_rows",
   "row_count",
   "captured",
+  "captured_pre",
+  "captured_pre_own",
   "emr_captured",
   "lead_captured",
   "advised",
@@ -700,8 +708,8 @@ const GRAIN_COLUMNS = [
  * report (a window), open (the undated pipeline snapshot, period -1, current read only) and capture
  * (the ER lookback that gates the headline, without doctor, case mix or payor).
  * Aggregates only; the pipeline has no report-date predicate. PRD v1.1 / D-19: calendar age >=14,
- * unaffected by SLM calls. Owner 2026-11-02: operational pipeline <90 days; owner 2026-12-02: every open
- * advised lead, whoever the doctor (no Pipeline page doctor filter). Spec D-50/D-53 (owner 2026-11-19):
+ * unaffected by SLM calls. Owner 2026-11-02: operational pipeline <90 days; owner 2026-12-02/03: every open
+ * advised lead from cohort.PIPELINE_CUTOVER, the Pipeline page doctor rule before it (pipelineLead). Spec D-50/D-53 (owner 2026-11-19):
  * a lead the source still holds open at 90 days or more is Lost, reason Aged out (cohort.lostLead),
  * alongside the source's own lost marks and 60/90-day expirations; older_open counts the same leads
  * as an as-on-today snapshot. U12 is sliced by doc[department_bi] and doc[bi_Doc]: physical bi_doc and
@@ -727,7 +735,7 @@ function leadsSql(
   // Owner decision (approved build): under CTI or Non-CTI, captured counts each capture by its bill's
   // payor (the OPD visit's type, then BILL_PAYOR's fallbacks), as OPD billed does, on rows of their own
   // kind. Each capture is in exactly one group, so CTI + Non-CTI still equals All. Other lead figures
-  // keep LEAD_PAYOR.
+  // use the same rule (BILL_PAYOR, owner decision 2026-12-03).
   const captureKind = gap ? "bill" : "report";
   // With a filter on, no cohort rows does not mean no rows loaded, and counting the whole feed here
   // would double this statement's rows. Those reads use the feed's start date instead (see below).
@@ -755,9 +763,9 @@ function leadsSql(
  capture_bounds AS (SELECT s.unit_key,w.period_id,MIN(admissiondate)::date-45 f,MAX(admissiondate)::date t FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${admissionDoctor.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${admissionDoctor.where} GROUP BY s.unit_key,w.period_id),
  ranges AS (SELECT DISTINCT s.unit_key,w.period_id,'report'::varchar kind,w.f,w.t FROM scope s CROSS JOIN windows w
  UNION ALL SELECT unit_key,period_id,'capture'::varchar,f,t FROM capture_bounds${gap ? `\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'payor_gap'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'bill'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w` : ""}${snapshot ? `\n UNION ALL SELECT DISTINCT unit_key,-1,'open'::varchar,${ctx.bind("1900-01-01")}::date,current_date FROM scope` : ""}),
- scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${emrCapture("c.")} THEN 1 ELSE 0 END emr,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${LEAD_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND ${payorIs(filter.payor as "CTI" | "Non-CTI", BILL_PAYOR)} THEN 1 ELSE 0 END` : "0"} bill_cohort FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
- j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,CASE WHEN ${countedDoctor("ml")} THEN 1 ELSE 0 END doc_mapped,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t ${mappedLeadJoin("v.doc_unit", "v.doctor")}${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
- WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (r.kind='bill' AND v.bill_cohort=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0)))),
+ scan AS (SELECT s.unit_key,s.own,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${emrCapture("c.")} THEN 1 ELSE 0 END emr,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${BILL_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND ${payorIs(filter.payor as "CTI" | "Non-CTI", BILL_PAYOR)} THEN 1 ELSE 0 END` : "0"} bill_cohort FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
+ j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,CASE WHEN ${countedDoctor("ml")} THEN 1 ELSE 0 END doc_mapped,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t ${pipelineDoctorJoin("ld", "v.doc_unit", "v.doctor")} ${mappedLeadJoin("v.doc_unit", "v.doctor")}${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
+ WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (r.kind='bill' AND v.bill_cohort=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0 AND ${pipelineLead("v.cons_date", "ld")})))),
  a AS (SELECT unit_key,period_id,kind,
  ${
    grain
@@ -768,6 +776,8 @@ function leadsSql(
  COUNT(*) row_count,
  ${filtered ? "" : "SUM(CASE WHEN kind='report' THEN 1 ELSE 0 END) lead_feed_rows,"}
  COUNT(CASE WHEN kind='${captureKind}' AND doc_mapped=1 THEN uhid END) captured,
+ COUNT(CASE WHEN kind='${captureKind}' AND doc_mapped=1 AND cons_date::date < '${COMPLIANCE_CUTOVER}' THEN uhid END) captured_pre,
+ COUNT(CASE WHEN kind='${captureKind}' AND doc_mapped=1 AND own=1 AND cons_date::date < '${COMPLIANCE_CUTOVER}' THEN uhid END) captured_pre_own,
  COUNT(CASE WHEN kind='${captureKind}' AND doc_mapped=1 AND emr=1 THEN uhid END) emr_captured,
  COUNT(CASE WHEN ${report} THEN uhid END) lead_captured,
  SUM(CASE WHEN ${report} THEN admission ELSE 0 END) advised,
@@ -1000,7 +1010,7 @@ function logSourceFailure(kind: QueryKind, error: unknown): void {
   );
 }
 
-function validate(filter: DataFilter): void {
+export function validate(filter: DataFilter): void {
   const date = (s: string) =>
     typeof s === "string" &&
     /^\d{4}-\d{2}-\d{2}$/.test(s) &&
@@ -1412,6 +1422,14 @@ export function createMetricsLoader(source: AggregateSource) {
       };
       for (const [k, column] of Object.entries(fields))
         facts[k] = number(row, column);
+      // Compliance's cut-over (owner decision 2026-12-03): before 1 Dec 2026 the numerator is the
+      // captures (the reported formula), from it the billed visits with a capture. Split by day.
+      const capturedPre = number(row, "captured_pre");
+      const capturedPreOwn = number(row, "captured_pre_own");
+      if (facts.matched !== null && capturedPreOwn !== null)
+        facts.matched = facts.matched + capturedPreOwn;
+      if (facts.conversionMatched !== null && capturedPre !== null)
+        facts.conversionMatched = facts.conversionMatched + capturedPre;
       // A count over a window its feed has no rows in is not a zero, for a doctor or a payor either.
       const opFeedAbsent = number(row, "op_feed_rows") === 0;
       const admissionFeedAbsent = number(row, "admission_feed_rows") === 0;
@@ -2572,6 +2590,8 @@ export async function loadMetrics(
       ...(!part || part === "core"
         ? { after: (query: AggregateSource) => logDocConflicts(query, filter) }
         : {}),
+      short: () =>
+        requestBackfill({ filter, metrics: { periods: includePeriods, part } }),
     },
   );
   return figures ? { ...value, figures, generatedAt: figures.asOf } : value;

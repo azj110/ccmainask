@@ -44,19 +44,19 @@ vi.mock("../src/octa/platform-routes.js", () => ({
   }),
 }));
 
-const TODAY = "2026-04-01";
+const TODAY = "2027-04-01";
 const base: DataFilter = {
-  from: "2026-03-01",
-  to: "2026-03-31",
+  from: "2027-03-01",
+  to: "2027-03-31",
   unitKeys: ["hitech"],
   payor: "All",
   casemix: "All",
   base: "advised",
 };
 const STATES = [
-  ["lost", { date: "2026-03-20", lost: 1, reason: "LAMA" }],
-  ["pipeline", { date: "2026-03-20" }],
-  ["olderOpen", { date: "2025-11-01" }],
+  ["lost", { date: "2027-03-20", lost: 1, reason: "LAMA" }],
+  ["pipeline", { date: "2027-03-20" }],
+  ["olderOpen", { date: "2026-12-15" }],
 ] as const;
 const CARD = { lost: "lost", pipeline: "pipeline", olderOpen: "olderOpen" };
 const CTI = ["Corporate Credit", "corporate cash", " TPA Credit ", "INSURANCE"];
@@ -65,7 +65,8 @@ const NON_CTI = ["ESI/CGHS Credit", "ESI/CGHS Cash", "Something new"];
 /**
  * One lead per payor case in every list. Returns the UHIDs each group must hold, so the proof is the
  * rows themselves and not only their count. Every case also has a dental lead, held by every list:
- * Lost holds every specialty (KPI sheet K12), the pipeline every open lead (owner decision 2026-12-02).
+ * Lost holds every specialty (KPI sheet K12), the pipeline every open lead (owner decision 2026-12-02;
+ * every lead here is advised after the 1 Dec 2026 cut-over, cohort.pipelineLead).
  */
 function seed(
   fixture: ReturnType<typeof metricFixture>,
@@ -101,9 +102,10 @@ function seed(
     const viaVisit = lead("via-visit");
     visit(viaVisit, "CASH PATIENT");
     const nonCti = NON_CTI.map((payor, i) => lead(`non-${i}`, payor));
-    // admission_payor wins over a CTI visit.
-    const leadWins = lead("lead-wins", "ESI/CGHS Credit");
-    visit(leadWins, "CASH PATIENT");
+    // A same-day bill's payor wins over the lead's own (Compliance's rule on every page, owner
+    // decision 2026-12-03): an ESI/CGHS lead billed as cash that day is CTI.
+    const billWins = lead("bill-wins", "ESI/CGHS Credit");
+    visit(billWins, "CASH PATIENT");
     const none = lead("no-payor");
     const twoTypes = lead("two-types");
     visit(twoTypes, "CASH PATIENT");
@@ -112,8 +114,8 @@ function seed(
     visit(otherDate, "CASH PATIENT", "2020-01-01");
     const dentalCti = lead("dental-cti", "INSURANCE", "D");
     const dentalNon = lead("dental-non", "ESI/CGHS Credit", "D");
-    const ctiRows = [...cti, surgical, viaVisit, dentalCti];
-    const nonRows = [...nonCti, leadWins, none, twoTypes, otherDate, dentalNon];
+    const ctiRows = [...cti, surgical, viaVisit, billWins, dentalCti];
+    const nonRows = [...nonCti, none, twoTypes, otherDate, dentalNon];
     expected[kind] = {
       CTI: ctiRows,
       "Non-CTI": nonRows,
@@ -213,11 +215,11 @@ describe("drill payor filter reconciles with the cards", () => {
         ["BANJARA", "OP D", "D", "dental", "Dr D", "R", "R"],
       ]);
       fixture.insert("opvisit", [
-        ["COPC", "2026-03-20", "1", "OP A", "CASH PATIENT"],
+        ["COPC", "2027-03-20", "1", "OP A", "CASH PATIENT"],
       ]);
       fixture.insert("opd_captured_ultimate", [
         leadRow(banjara.captured, "A", "1", {
-          date: "2026-03-20",
+          date: "2027-03-20",
           lost: 1,
           reason: "LAMA",
         }),
@@ -460,21 +462,21 @@ describe("exports honor the on-screen filters", () => {
       ["HITECH", "OP A", "A", "Cardiology", "Dr A", "R", "R"],
     ]);
     fixture.insert("opd_captured_ultimate", [
-      lead("open-cost", { date: "2026-03-20", payor: "INSURANCE" }, "Cost"),
+      lead("open-cost", { date: "2027-03-20", payor: "INSURANCE" }, "Cost"),
       lead(
         "open-other",
-        { date: "2026-03-20", payor: "ESI/CGHS Credit" },
+        { date: "2027-03-20", payor: "ESI/CGHS Credit" },
         "Family",
       ),
-      lead("open-blank", { date: "2026-03-20" }),
-      lead("old-cost", { date: "2025-11-01" }, "Cost"),
-      lead("old-other", { date: "2025-11-01" }, "Family"),
+      lead("open-blank", { date: "2027-03-20" }),
+      lead("old-cost", { date: "2026-12-15" }, "Cost"),
+      lead("old-other", { date: "2026-12-15" }, "Family"),
       lead("lost-moved", {
-        date: "2026-03-20",
+        date: "2027-03-20",
         lost: 1,
         reason: "Chose another hospital - nearer",
       }),
-      lead("lost-other", { date: "2026-03-20", lost: 1, reason: "LAMA" }),
+      lead("lost-other", { date: "2027-03-20", lost: 1, reason: "LAMA" }),
     ]);
     f.source.mockReset().mockImplementation(fixture.source);
   });
@@ -540,7 +542,7 @@ describe("exports honor the on-screen filters", () => {
       for (const [reason, uhid] of REASONS) {
         const row = (id: string, doctor: string, payor?: string) =>
           leadRow("hitech", doctor, id, {
-            date: "2026-03-20",
+            date: "2027-03-20",
             lost: 1,
             reason,
             ...(payor ? { payor } : {}),
@@ -554,7 +556,7 @@ describe("exports honor the on-screen filters", () => {
       // Excluded from Lost altogether.
       fixture.insert("opd_captured_ultimate", [
         leadRow("hitech", "A", "duplicate", {
-          date: "2026-03-20",
+          date: "2027-03-20",
           lost: 1,
           reason: "Duplicate lead",
         }),
