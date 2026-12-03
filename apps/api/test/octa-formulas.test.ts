@@ -547,7 +547,8 @@ const leadFixture = () => {
       converted,
       lead(doctor, "2", { lost: 1, reason: "LAMA" }),
       lead(doctor, "3", { advised: 0 }),
-      lead(doctor, "4", { date: daysAgo(5) }),
+      // Open, advised on or after the pipeline's 1 Dec 2026 cut-over (every doctor's lead counts).
+      lead(doctor, "4", { date: daysAgo(1) }),
       lead(doctor, "5", { date: daysAgo(120) }),
     ]);
   }
@@ -577,8 +578,13 @@ it("counts every specialty on lead metrics (K08-K13), the pipeline included", as
   expect(metrics.D3).toMatchObject({ numerator: 10, denominator: 15 });
   // Med/surg is a split of admitted, so it must still add up to it.
   expect(metrics.C9.value).toEqual({ medical: 5, surgical: 0 });
-  // Owner decision 2026-12-02: every open lead, whoever the doctor (A, N, M, Dental D, "Not In Doc").
-  expect(metrics.C6.value).toMatchObject({ volume: 5, olderOpen: 5 });
+  // Owner decision 2026-12-02: every open lead, whoever the doctor (A, N, M, Dental D, "Not In Doc"),
+  // advised from 1 Dec 2026. Older open leads advised before it keep the Pipeline page doctor rule
+  // (owner decision 2026-12-03): A and M only, until 120 days ago is itself December.
+  expect(metrics.C6.value).toMatchObject({
+    volume: 5,
+    olderOpen: daysAgo(120) >= "2026-12-01" ? 5 : 2,
+  });
   expect(metrics.U7.value).toMatchObject({ volume: 5 });
 });
 

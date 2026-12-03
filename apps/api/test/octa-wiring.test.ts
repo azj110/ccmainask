@@ -1013,7 +1013,8 @@ describe("review findings on the section reads", () => {
     });
   });
   it("a Pipeline tile counts every doctor a group holds, a non-admitting one too", async () => {
-    const f = metricFixture("2026-03-31");
+    // Leads advised after the pipeline's 1 Dec 2026 cut-over (cohort.pipelineLead).
+    const f = metricFixture("2026-12-31");
     f.insert("doc", [
       ["HITECH", "A", "dr.on", "Cardiology", "Same Label", "c", "c"],
       // Same label through a second key, in a non-admitting specialty: still counted (2026-12-02).
@@ -1024,9 +1025,9 @@ describe("review findings on the section reads", () => {
       [HITECH.arpd, "dental", 900000],
     ]);
     f.insert("opd_captured_ultimate", [
-      leadRow(HITECH.captured, "dr.on", "1", { date: "2026-03-10" }),
-      leadRow(HITECH.captured, "dr.off", "2", { date: "2026-03-10" }),
-      leadRow(HITECH.captured, "dr.off", "3", { date: "2026-03-11" }),
+      leadRow(HITECH.captured, "dr.on", "1", { date: "2026-12-10" }),
+      leadRow(HITECH.captured, "dr.off", "2", { date: "2026-12-10" }),
+      leadRow(HITECH.captured, "dr.off", "3", { date: "2026-12-11" }),
     ]);
     const list = await createListSummaryLoader(f.source)(
       march(),

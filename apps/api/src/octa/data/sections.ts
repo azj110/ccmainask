@@ -23,6 +23,8 @@ import {
   emrCapture,
   HIS_DOCTOR,
   LEAD_LIFE_DAYS,
+  pipelineDoctorJoin,
+  pipelineLead,
   leadChallenge,
   LINAC_DEPARTMENT_SELECT,
   lostLead,
@@ -248,6 +250,15 @@ const FAILED = "Not available";
 // Lost is the source's lost marks and the leads aged out at 90 days (cohort.lostLead, D-50/D-53);
 // OPEN is what is left of the advised: neither won nor lost, under 90 days old.
 const OPEN = `admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-${LEAD_LIFE_DAYS} AND cons_date::date <= current_date`;
+// The pipeline's open leads: OPEN, and the pipeline's one cohort rule (cohort.pipelineLead: every lead
+// from PIPELINE_CUTOVER, the Pipeline page doctor rule before it). ld is that rule's doctor join.
+const PIPELINE_DOCTOR_JOIN = pipelineDoctorJoin(
+  "ld",
+  "LOWER(TRIM(l.doc_unit))",
+  "l.doctor",
+);
+const PIPELINE_LEAD = pipelineLead("l.cons_date", "ld");
+const OPEN_PIPELINE = `SELECT l.* FROM leads l ${PIPELINE_DOCTOR_JOIN} WHERE ${OPEN} AND ${PIPELINE_LEAD}`;
 
 /** COPC conversion rolls into Banjara, so neither half is a complete cohort alone. */
 export function conversionGap(filter: DataFilter): string | null {
@@ -562,7 +573,7 @@ function pipelineSql(filter: DataFilter, inputs?: SavedInputs) {
   return {
     values,
     sql: `${ctes},
- p AS (SELECT * FROM leads WHERE ${OPEN}),
+ p AS (${OPEN_PIPELINE}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
  SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,AVG((current_date-l.cons_date::date)::float) avg_age,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN 1 ELSE 0 END) stale,SUM(CASE WHEN current_date-l.cons_date::date>=14 THEN ar.price END)/1e5 stale_value_l,AVG(CASE WHEN current_date-l.cons_date::date>=14 THEN (current_date-l.cons_date::date)::float END) stale_avg_age FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3 ORDER BY 1,2,3`,
@@ -572,7 +583,8 @@ function pipelineSql(filter: DataFilter, inputs?: SavedInputs) {
 /**
  * The Conversion page's pipeline for the picked dates (owner decision 2026-12-02): leads advised in the
  * dates that are still open today, neither converted nor lost (cohort.lostLead, the 90-day age-out
- * included), so advised − converted − lost of the very same leads. Their lost leads beside them, priced
+ * included), and in the pipeline's cohort (cohort.pipelineLead: a lead advised before PIPELINE_CUTOVER
+ * counts only under the Pipeline page doctor rule it was reported under; owner 2026-12-03). Their lost leads beside them, priced
  * alike. Per department, doctor and payor group, so the page's filters, the CTI / Non-CTI split and the
  * top doctors all recount from one read. A lead's group is its own payor (LEAD_PAYOR, the CTI filter's
  * rule for leads), looked up on its consult date's visit; the visit read is the picked dates' only.
@@ -591,7 +603,7 @@ export function periodPipelineSql(filter: DataFilter, inputs?: SavedInputs) {
  vpw AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT ${DEPARTMENT} department,${DOCTOR} doctor,${group} payor_group,SUM(CASE WHEN ${lost} THEN 0 ELSE 1 END) open_leads,SUM(CASE WHEN ${lost} THEN NULL ELSE ar.price END)/1e5 open_value_l,SUM(CASE WHEN ${lost} THEN 0 WHEN ar.price IS NULL THEN 1 ELSE 0 END) open_unpriced,SUM(CASE WHEN ${lost} THEN 1 ELSE 0 END) lost_leads,SUM(CASE WHEN ${lost} THEN ar.price END)/1e5 lost_value_l,SUM(CASE WHEN ${lost} AND ar.price IS NULL THEN 1 ELSE 0 END) lost_unpriced FROM leads l JOIN scope s ON s.op=l.op ${LEAD_JOIN} LEFT JOIN vpw vp ON vp.fam=s.fam AND vp.r=TRIM(l.uhid::varchar) AND vp.dt=l.cons_date LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date AND l.admission=1 AND COALESCE(l."admission converted",0)<>1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT ${DEPARTMENT} department,${DOCTOR} doctor,${group} payor_group,SUM(CASE WHEN ${lost} THEN 0 WHEN ${PIPELINE_LEAD} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${lost} THEN NULL WHEN ${PIPELINE_LEAD} THEN ar.price END)/1e5 open_value_l,SUM(CASE WHEN ${lost} THEN 0 WHEN NOT ${PIPELINE_LEAD} THEN 0 WHEN ar.price IS NULL THEN 1 ELSE 0 END) open_unpriced,SUM(CASE WHEN ${lost} THEN 1 ELSE 0 END) lost_leads,SUM(CASE WHEN ${lost} THEN ar.price END)/1e5 lost_value_l,SUM(CASE WHEN ${lost} AND ar.price IS NULL THEN 1 ELSE 0 END) lost_unpriced FROM leads l JOIN scope s ON s.op=l.op ${LEAD_JOIN} LEFT JOIN vpw vp ON vp.fam=s.fam AND vp.r=TRIM(l.uhid::varchar) AND vp.dt=l.cons_date ${PIPELINE_DOCTOR_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date AND l.admission=1 AND COALESCE(l."admission converted",0)<>1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -625,7 +637,7 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
   return {
     values,
     sql: `${ctes},
- p AS (SELECT * FROM leads WHERE ${OPEN}),
+ p AS (${OPEN_PIPELINE}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
  SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,${leadChallenge("l.")} challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
@@ -678,7 +690,7 @@ function focusScope(
     bind,
     period: `c.cons_date::date BETWEEN ${f}::date AND ${t}::date`,
     sql: `${ctes},
- p AS (SELECT * FROM leads WHERE ${OPEN}),
+ p AS (${OPEN_PIPELINE}),
  calls AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d${callLast ? ",MAX(LEFT(activity_date,19)) call_last" : ""} FROM care.call_center_data WHERE date::date>current_date-${LEAD_LIFE_DAYS} AND (${CALL_DONE} OR ${CALL_TRIED}) GROUP BY 1,2,3),
  lead_vp AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date>current_date-${LEAD_LIFE_DAYS} GROUP BY 1,2,3),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
@@ -777,7 +789,7 @@ function caseMixSql(filter: DataFilter) {
     values,
     sql: `${ctes},
  c AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d FROM care.call_center_data WHERE date::date>current_date-90 AND (${CALL_DONE} OR ${CALL_TRIED}) GROUP BY 1,2,3)
- SELECT SUM(CASE WHEN admissiontype IN ('Surgery','DC') THEN 1 ELSE 0 END) surgical,SUM(CASE WHEN admissiontype='MM' THEN 1 ELSE 0 END) medical,SUM(CASE WHEN c.uhid IS NULL THEN 1 ELSE 0 END) never_called FROM leads l LEFT JOIN c ON c.uhid=TRIM(l.uhid::varchar) AND c.k=${docKeyOf("l.doctor")} AND c.d=l.cons_date::date WHERE ${OPEN}`,
+ SELECT SUM(CASE WHEN admissiontype IN ('Surgery','DC') THEN 1 ELSE 0 END) surgical,SUM(CASE WHEN admissiontype='MM' THEN 1 ELSE 0 END) medical,SUM(CASE WHEN c.uhid IS NULL THEN 1 ELSE 0 END) never_called FROM leads l LEFT JOIN c ON c.uhid=TRIM(l.uhid::varchar) AND c.k=${docKeyOf("l.doctor")} AND c.d=l.cons_date::date ${PIPELINE_DOCTOR_JOIN} WHERE ${OPEN} AND ${PIPELINE_LEAD}`,
   };
 }
 
@@ -874,8 +886,8 @@ function slmSql(filter: DataFilter) {
     // One reference to leads: a second would evaluate the captured view again. Grouped to
     // department and doctor so the page filters and each row's expansion read the same counts.
     sql: `${ctes},
- l AS (SELECT *,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} THEN 1 ELSE 0 END is_open FROM leads)
- SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-${LEAD_LIFE_DAYS} THEN 1 ELSE 0 END) pipeline_window FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ l AS (SELECT l.*,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} AND ${PIPELINE_LEAD} THEN 1 ELSE 0 END is_open,CASE WHEN ${PIPELINE_LEAD} THEN 1 ELSE 0 END pipeline_lead FROM leads l ${PIPELINE_DOCTOR_JOIN})
+ SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND pipeline_lead=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-${LEAD_LIFE_DAYS} THEN 1 ELSE 0 END) pipeline_window FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -2374,11 +2386,9 @@ export function createSectionLoader(source: AggregateSource) {
           convPct: round1(pct(admitted, advised)),
           lost,
           lostPct: round1(pct(lost, advised)),
-          // The picked dates' pipeline: advised − converted − lost of the same rows (review 2026-12-02).
-          periodPipeline:
-            advised === null || admitted === null || lost === null
-              ? null
-              : advised - admitted - lost,
+          // The picked dates' pipeline: their advised leads still open, in the pipeline's cohort
+          // (cohort.pipelineLead; from 1 Dec 2026 advised − converted − lost of the same rows).
+          periodPipeline: periodRows ? total(periodRows, "open_leads") : null,
           periodPipelineValueL: periodRows
             ? pricedValue(periodRows, PERIOD_OPEN).valueL
             : null,

@@ -10,6 +10,7 @@ import { loadMetrics } from "../src/octa/data/engine.js";
 import { readSheet } from "./xlsx-reader.js";
 import { leadRow, metricFixture } from "./fixtures/metric-sqlite.js";
 import { UNIT_BY_KEY } from "../src/octa/units.js";
+import { reportsPageRows } from "../src/octa/platform/datasets.js";
 
 vi.mock("../src/octa/data/drill.js", () => ({
   loadExport: vi.fn(),
@@ -610,20 +611,22 @@ describe("datasets", () => {
 
   // Owner decision 2026-12-02: the files hold the Reports page's rows, so a doctor with OPD billed and
   // no captured lead is in them, with billed, pipeline and OP to IP filled.
+  // Owner decision 2026-12-03: from 1 Dec 2026 only, so these files are December's.
+  const december = { from: "2026-12-01", to: "2026-12-31" };
   const reportsFixture = () => {
-    const f = metricFixture("2026-01-31");
+    const f = metricFixture("2026-12-31");
     f.insert("doc", [
       ["HITECH", "OP A", "dr.a", "Cardiology", "Dr A", "c", "c"],
       ["HITECH", "OP B", "dr.b", "Neurology", "Dr B", "n", "n"],
     ]);
     const hitech = UNIT_BY_KEY.get("hitech")!;
     f.insert("opvisit", [
-      [hitech.opvisit, "2026-01-10", "1", "OP A", "CASH PATIENT"],
-      [hitech.opvisit, "2026-01-11", "2", "OP B", "CASH PATIENT"],
-      [hitech.opvisit, "2026-01-12", "3", "OP B", "CASH PATIENT"],
+      [hitech.opvisit, "2026-12-10", "1", "OP A", "CASH PATIENT"],
+      [hitech.opvisit, "2026-12-11", "2", "OP B", "CASH PATIENT"],
+      [hitech.opvisit, "2026-12-12", "3", "OP B", "CASH PATIENT"],
     ]);
     f.insert("opd_captured_ultimate", [
-      leadRow(hitech.captured, "dr.a", "1", { date: "2026-01-10" }),
+      leadRow(hitech.captured, "dr.a", "1", { date: "2026-12-10" }),
     ]);
     sectionSource.read = f.source as never;
     return f;
@@ -636,7 +639,7 @@ describe("datasets", () => {
     async (kind, billedHeader, pipelineHeader) => {
       const f = reportsFixture();
       try {
-        const r = await send({ ...input, kind }).expect(200);
+        const r = await send({ ...input, ...december, kind }).expect(200);
         const { rows } = readSheet(r.body as Buffer);
         const head = rows.findIndex((c) => c[0] === "Department");
         const at = (name: string) => rows[head]!.indexOf(name);
@@ -655,6 +658,29 @@ describe("datasets", () => {
       }
     },
   );
+
+  // Owner decision 2026-12-03: a file whose dates end before 1 Dec 2026 keeps the rows it was reported
+  // with, the engine's doctor rows (mapped doctors with captured leads), never the Reports section's.
+  it("exports a November flash from the engine's doctor rows, as reported", async () => {
+    metrics.mockResolvedValueOnce(
+      result({ status: "available", value: doctors }) as never,
+    );
+    const r = await send({
+      ...input,
+      kind: "flash",
+      from: "2026-11-01",
+      to: "2026-11-30",
+    });
+    // No section source is set: reading the Reports section would fail the file.
+    expect(r.status).toBe(200);
+    expect(metrics).toHaveBeenCalledTimes(1);
+  });
+  it("decides a file's rows by its last day: before 1 Dec the engine's, from it the Reports page's", () => {
+    expect(reportsPageRows({ to: "2026-11-30" })).toBe(false);
+    expect(reportsPageRows({ to: "2026-12-01" })).toBe(true);
+    // A file across the cut-over holds December days, so the Reports page's rows.
+    expect(reportsPageRows({ to: "2026-12-03" })).toBe(true);
+  });
 
   // OPP is out of launch scope.
   it.each(["opportunity"])(
