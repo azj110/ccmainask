@@ -474,14 +474,13 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
   };
   it("Compliance", async () => {
     const { cards } = await read("compliance", { department: "Cardiology" });
-    // Owner decision 2026-12-01: rate = matched ÷ billed. Bill 1 (10 March) meets dr.a's capture of
-    // UHID 1 that day; bill 2 (11 March) has only the capture of UHID 2 dated 20 March, another
-    // date, so 1 of 2 bills: 50%, though captured also reads 2.
+    // March 2026 is before the 1 Dec 2026 cut-over (owner decision 2026-12-03): the reported
+    // captured ÷ billed, 2 of 2. (From 1 Dec, matched ÷ billed would read 1 of 2.)
     expect(cards).toMatchObject({
       billed: 2,
       captured: 2,
-      matched: 1,
-      rate: 50,
+      matched: 2,
+      rate: 100,
       emr: 0,
       octa: 2,
     });

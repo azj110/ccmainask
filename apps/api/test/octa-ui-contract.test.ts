@@ -33,7 +33,7 @@ const source = vi.hoisted(() => ({
   credentials: vi.fn(),
   connect: vi.fn(),
   end: vi.fn(),
-  /** Set by a test whose Flash and MoM files must find no Reports section source. */
+  /** Set by a test whose Flash, MoM and Conversion files must find no section source. */
   noReports: false,
 }));
 // Keep the default loadExport -> drillSource wiring intact. Only the pg I/O
@@ -70,8 +70,8 @@ vi.mock("../src/octa/data/sections.js", async (original) => {
   return {
     ...actual,
     loadSection: (...a: Parameters<typeof actual.loadSection>) =>
-      source.noReports && a[0] === "reports"
-        ? Promise.reject(new Error("no Reports source in this test"))
+      source.noReports && (a[0] === "reports" || a[0] === "conversion")
+        ? Promise.reject(new Error("no section source in this test"))
         : actual.loadSection(...a),
   };
 });

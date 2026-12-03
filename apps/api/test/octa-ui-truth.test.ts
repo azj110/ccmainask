@@ -164,19 +164,28 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     expect(html).toContain(
       '<div id="svc-other" style="display:none;margin-top:16px"></div>',
     );
-    // The pipeline card is the dates' pipeline, with today's total under it.
-    expect(html).toContain("Pipeline · these dates");
-    expect(html).toContain("Total pipeline as on today:");
+    // The pipeline card is the dates' pipeline, named by them, with today's total in its footer
+    // (review 2026-12-03).
+    expect(html).toMatch(/Pipeline \([^)]+\)/);
+    expect(html).not.toContain("these dates<");
+    expect(html).toContain("Total pipeline as on today");
   });
 
-  it("no longer singles out patients moved to another hospital (review 2026-12-02)", () => {
+  it("says how many lost patients chose another hospital, from the lost reasons (review 2026-12-03)", () => {
     const { node, run } = boot((payload) => {
       payload.db.conversion.moveHospital.vol = 7;
+      payload.db.conversion.leadLost.vol = 10;
+      payload.db.conversion.leadLost.reasons = [
+        ["Move to Another Hospital", 4],
+        ["Personal reasons", 6],
+      ];
     });
     run("renderConversion()");
-    expect(node("view-conversion").innerHTML).not.toContain(
-      "moved to another hospital",
-    );
+    const html = node("view-conversion").innerHTML;
+    // From the chart's own reason rows, not the old separate tile.
+    expect(html).toContain("<b>4</b> patients chose another hospital");
+    expect(html).toContain("40.00% of lost");
+    expect(html).not.toContain("moved to another hospital");
   });
 
   it("offers challenge values only from source rows, and Payor as the global choices", () => {

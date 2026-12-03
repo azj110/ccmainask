@@ -58,6 +58,20 @@ export const captureMatchJoin = (docUnit: string, loc: string, visit = "o") =>
 /** True on a billed visit row joined by captureMatchJoin that has a capture. */
 export const CAPTURE_MATCHED = "ck.uhid IS NOT NULL";
 
+/**
+ * Compliance's cut-over (owner decision 2026-12-03). Months before December 2026 were reported with
+ * the old formula, captured ÷ billed, and must not change. So Compliance's numerator ("matched") is
+ * the captures consulted before this day plus the billed visits with a capture from this day on, and
+ * a range across the day is split by day. Billed is the same on both sides.
+ */
+export const COMPLIANCE_CUTOVER = "2026-12-01";
+/** A billed visit (alias visit) that counts in Compliance's numerator: captured, from the cut-over. */
+export const matchedVisit = (visit = "o") =>
+  `(${CAPTURE_MATCHED} AND ${visit}.date::date >= '${COMPLIANCE_CUTOVER}')`;
+/** A capture (its consult date expression) that counts in the numerator: one before the cut-over. */
+export const capturedBeforeCutover = (consDate: string) =>
+  `${consDate}::date < '${COMPLIANCE_CUTOVER}'`;
+
 /** The statement with its capture keys read inline, or from the stored table. */
 export const swapCaptureKeys = (sql: string, stored: boolean) =>
   sql.replace(STORED, (_, inline: string, encoded: string) =>

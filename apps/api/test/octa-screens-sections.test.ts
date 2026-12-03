@@ -233,8 +233,9 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
       expect(all.source.mock.calls.length).toBe(one.source.mock.calls.length);
       // Conversion reads six: the table, K18 spillover, case mix, the pipeline the table's
       // as-on-today columns come from, the pipeline for the dates and OP to IP's variants by
-      // department (review 2026-12-02; the lead source chart left the page).
-      expect(all.source.mock.calls.length).toBeLessThanOrEqual(6);
+      // department (review 2026-12-02; the lead source chart left the page), and every lead lost as
+      // on today for the Lost card (review 2026-12-03).
+      expect(all.source.mock.calls.length).toBeLessThanOrEqual(7);
     }
   });
   it("binds every value and scopes only the selected units", async () => {

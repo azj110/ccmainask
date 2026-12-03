@@ -216,6 +216,8 @@ export function patientTable(read: PatientRead, patientDetail: boolean): Table {
 
 const percent = (n: number, d: number) =>
   d === 0 ? null : Math.round((n / d) * 10000) / 100;
+// The Conversion report's columns, as the page shows them (review 2026-12-03: the file had only nine).
+// The first nine keep their names, so saved custom reports still find them.
 const DOCTOR_COLUMNS = [
   "Unit",
   "Department",
@@ -226,52 +228,105 @@ const DOCTOR_COLUMNS = [
   "Admitted",
   "Conversion %",
   "Lost",
+  "OPD Billed",
+  "Admitted (HIS)",
+  "OP to IP % (overall, with ER)",
+  "Capture %",
+  "Lost %",
+  "Spillover admissions",
+  "Pipeline (these dates)",
+  "Pipeline value (₹ lakhs, these dates)",
 ];
 
-async function doctorTable(filter: DrillFilter): Promise<Table> {
-  const result = await loadMetrics(filter).catch(() => {
+/**
+ * The Conversion report file: the page's own section, one row per doctor, every column the report has.
+ * As the data route reads that section: COPC's conversion comes with Banjara, its OPD volume masked
+ * unless the user may see COPC.
+ */
+async function doctorTable(
+  filter: DrillFilter,
+  profile: OctaProfile,
+): Promise<Table> {
+  const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
+  const unitKeys =
+    filter.unitKeys.includes("banjara") && !filter.unitKeys.includes(copc)
+      ? [...filter.unitKeys, copc]
+      : filter.unitKeys;
+  const section = await loadSection(
+    "conversion",
+    { ...filter, unitKeys },
+    {
+      maskOpdVolume:
+        unitKeys.includes(copc) && !profile.unitKeys.includes(copc),
+    },
+  ).catch(() => {
     throw unavailable("Conversion source unavailable");
   });
+  const conversion = (
+    section.patch.db as { conversion?: Record<string, unknown> } | undefined
+  )?.conversion;
+  const deptDoctors = conversion?.deptDoctors as
+    | Record<string, unknown[][]>
+    | undefined;
+  if (!deptDoctors)
+    throw unavailable(
+      "Department and doctor conversion is unavailable for this selection",
+    );
+  // The dates' pipeline by department and doctor: [dept, doctor, group, open, ₹ L, unpriced, ...].
+  const period = (
+    conversion?.periodPipeline as { rows?: unknown[][] } | null | undefined
+  )?.rows;
+  const open = new Map<string, { n: number; v: number | null }>();
+  for (const r of period ?? []) {
+    const key = `${r[0]}|${r[1]}`;
+    const was = open.get(key) ?? { n: 0, v: null };
+    const v = typeof r[4] === "number" ? r[4] : null;
+    open.set(key, {
+      n: was.n + (Number(r[3]) || 0),
+      v: v === null ? was.v : (was.v ?? 0) + v,
+    });
+  }
+  const label =
+    filter.unitKeys.length === 1
+      ? (UNITS.find((u) => u.key === filter.unitKeys[0])?.label ?? "")
+      : `${filter.unitKeys.length} hospitals`;
+  const cell = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? v : null;
   const rows: Cell[][] = [];
-  for (const key of filter.unitKeys) {
-    const unit = result.units.find((u) => u.key === key);
-    const metric = unit?.metrics.U12;
-    if (!unit || metric?.status !== "available" || !Array.isArray(metric.value))
-      throw unavailable(
-        metric?.reason ??
-          "Department and doctor conversion is unavailable for this selection",
-      );
-    for (const raw of metric.value as Record<string, unknown>[]) {
+  for (const [department, doctors] of Object.entries(deptDoctors)) {
+    if (
+      (filter.deptLabel !== undefined && department !== filter.deptLabel) ||
+      (filter.deptLabels !== undefined &&
+        !filter.deptLabels.includes(department))
+    )
+      continue;
+    for (const d of doctors) {
+      const doctor = String(d[0] ?? "");
       if (
-        (filter.deptLabel !== undefined &&
-          raw.department !== filter.deptLabel) ||
-        (filter.doctorLabel !== undefined &&
-          raw.doctor !== filter.doctorLabel) ||
-        (filter.deptLabels !== undefined &&
-          !filter.deptLabels.includes(String(raw.department))) ||
+        (filter.doctorLabel !== undefined && doctor !== filter.doctorLabel) ||
         (filter.doctorLabels !== undefined &&
-          !filter.doctorLabels.includes(String(raw.doctor)))
+          !filter.doctorLabels.includes(doctor))
       )
         continue;
-      const count = (name: string) => {
-        const value = raw[name];
-        if (typeof value !== "number" || !Number.isFinite(value))
-          throw unavailable();
-        return value;
-      };
-      const captured = count("captured"),
-        advised = count("advised"),
-        admitted = count("admitted");
+      const pipe = period ? open.get(`${department}|${doctor}`) : null;
       rows.push([
-        unit.label,
-        String(raw.department ?? ""),
-        String(raw.doctor ?? ""),
-        captured,
-        advised,
-        percent(advised, captured),
-        admitted,
-        percent(admitted, advised),
-        count("lost"),
+        label,
+        department,
+        doctor,
+        cell(d[4]),
+        cell(d[6]),
+        cell(d[7]),
+        cell(d[8]),
+        cell(d[9]),
+        cell(d[10]),
+        cell(d[1]),
+        cell(d[2]),
+        cell(d[3]),
+        cell(d[5]),
+        cell(d[11]),
+        cell(d[12]),
+        period ? (pipe?.n ?? 0) : null,
+        period ? (pipe?.v ?? null) : null,
       ]);
     }
   }
@@ -423,7 +478,7 @@ export async function loadDatasetTable(r: DatasetRequest): Promise<Table> {
           r.patientDetail,
         )
       : shape === "doctor"
-        ? await doctorTable(r.filter)
+        ? await doctorTable(r.filter, r.profile)
         : await reportTable(
             r.dataset as "flash" | "mom" | "opportunity",
             r.filter,

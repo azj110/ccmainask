@@ -632,7 +632,10 @@
     (view === "advised" && permitted("conversion")) ||
     // The tables under the Command Center's cards, on every level.
     (view === "overview" && !!me?.pages?.includes("command-center"));
-  async function loadViewSection(view) {
+  function loadViewSection(view) {
+    return trackBusy(loadViewSectionNow(view));
+  }
+  async function loadViewSectionNow(view) {
     const p = payload;
     if (!p || !SECTION_VIEWS.includes(view) || !sectionPermitted(view)) return;
     if (
@@ -725,6 +728,37 @@
       await window.OCTA_RENDER(payload, { view }).catch(fail);
   }
   // Another page's table for this one: applied when it lands, then this page redraws.
+  // While a page's later figures are still on their way, a "Loading figures…" pill says so
+  // (review 2026-12-03): a card that reads "Not available" until then looked like no data.
+  let busyCount = 0;
+  function syncBusyPill() {
+    if (
+      typeof document === "undefined" ||
+      typeof document.getElementById !== "function" ||
+      typeof document.createElement !== "function" ||
+      typeof document.body?.appendChild !== "function"
+    )
+      return;
+    let pill = document.getElementById("octa-loading-pill");
+    if (!pill && busyCount > 0) {
+      pill = document.createElement("div");
+      pill.id = "octa-loading-pill";
+      pill.setAttribute("role", "status");
+      pill.setAttribute("aria-live", "polite");
+      pill.innerHTML =
+        '<span class="olp-spin" aria-hidden="true"></span>Loading figures…';
+      document.body.appendChild(pill);
+    }
+    if (pill) pill.hidden = busyCount === 0;
+  }
+  function trackBusy(promise) {
+    busyCount++;
+    syncBusyPill();
+    return Promise.resolve(promise).finally(() => {
+      busyCount = Math.max(0, busyCount - 1);
+      syncBusyPill();
+    });
+  }
   async function loadOtherSection(view) {
     const p = payload,
       viewing = activeView();
@@ -787,7 +821,7 @@
       q.set("detail", part.detail);
       if (part.part) q.set("part", part.part);
       // Never rejects: a prefetched answer may wait a while before it is looked at.
-      return requestOnceMore(api + "/payload?" + q).then(
+      return trackBusy(requestOnceMore(api + "/payload?" + q)).then(
         (late) => {
           try {
             validate({ ...p, lateCheck: late });

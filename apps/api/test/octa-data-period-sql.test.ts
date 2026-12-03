@@ -415,21 +415,10 @@ it.each([
           ),
         );
       const [now, then] = [strip(dropNew(a) as MetricsUnit[]), strip(b)];
-      // Deliberate since build/formulas (owner decision 2026-12-01): compliance is matched ÷ billed,
-      // the billed rows with a capture on the recon key. The denominator is unchanged; the numerator
-      // is the matched fact and never exceeds it. Hand-worked values: the test after this one.
-      now.forEach((unit, i) => {
-        const was = then[i]!;
-        for (const id of ["C4", "U4"]) {
-          const [m, w] = [unit.metrics[id], was.metrics[id]];
-          if (m && typeof m.numerator === "number") {
-            expect(m.numerator).toBe(unit.facts.conversionMatched);
-            expect(m.denominator).toBe(w?.denominator);
-            expect(m.numerator).toBeLessThanOrEqual(m.denominator!);
-          }
-          delete unit.metrics[id];
-          delete was.metrics[id];
-        }
+      // Compliance (owner decisions 2026-12-01 and 2026-12-03): matched ÷ billed from 1 Dec 2026, and
+      // the reported captured ÷ billed before it. Every window here is before the cut-over, so C4 and U4
+      // are exactly what build/formulas returned. Only the new matched facts are left out.
+      now.forEach((unit) => {
         delete unit.facts.matched;
         delete unit.facts.conversionMatched;
         // The comparison table carries every unit's facts.
@@ -528,13 +517,14 @@ it.each([
   }
 });
 
-it("compliance is the billed rows with a capture over billed, never above 100% (owner, 2026-12-01)", async () => {
+it("compliance before 1 Dec 2026 is the reported captured ÷ billed (owner, 2026-12-03)", async () => {
   // Hitech, 29 Feb to 15 Mar 2024: three dates. Each date bills two mapped visits on its UHID
   // ("OP  Doctor" and "OP Doctor", one OCTA doctor) and one visit with no UHID (not billed), so
   // billed = 6. Captured = 8: two imported captures per date on that UHID (6), the 9999 lead and
   // its "Other doctor" copy (rank 2 and purnika's are not imported). Matched: both bills of a date
   // meet the date's capture key (UHID, date, Doctor A, cardiology); the two captures of one bill
-  // count it once and 9999 has no bill, so matched = 6 and compliance = 6 / 6 = 100%, not 8 / 6.
+  // count it once and 9999 has no bill, so the new formula would give 6 / 6. These dates are before
+  // the 1 Dec 2026 cut-over, so the numerator is the 8 captures: 8 / 6, as it was reported.
   const f = fixture();
   try {
     const result = await createMetricsLoader(f.source)(
@@ -552,14 +542,11 @@ it("compliance is the billed rows with a capture over billed, never above 100% (
     expect(hitech!.facts).toMatchObject({
       billed: 6,
       captured: 8,
-      matched: 6,
-      conversionMatched: 6,
+      matched: 8,
+      conversionMatched: 8,
     });
-    expect(hitech!.metrics.U4).toMatchObject({
-      numerator: 6,
-      denominator: 6,
-      value: 100,
-    });
+    expect(hitech!.metrics.U4).toMatchObject({ numerator: 8, denominator: 6 });
+    expect(hitech!.metrics.U4!.value).toBeCloseTo(133.33, 2);
     expect(f.errors).toEqual([]);
   } finally {
     f.close();

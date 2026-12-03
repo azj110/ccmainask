@@ -20,9 +20,9 @@ import {
 const HITECH = UNIT_BY_KEY.get("hitech")!;
 const BANJARA = UNIT_BY_KEY.get("banjara")!;
 const COPC = UNIT_BY_KEY.get("copc")!;
-const march = (over: Partial<DataFilter> = {}): DataFilter => ({
-  from: "2026-03-01",
-  to: "2026-03-31",
+const december = (over: Partial<DataFilter> = {}): DataFilter => ({
+  from: "2026-12-01",
+  to: "2026-12-31",
   unitKeys: ["hitech"],
   payor: "All",
   casemix: "All",
@@ -47,25 +47,25 @@ afterEach(() => {
  * Billed 4. Captured 2 + 1 + 1 + 1 + 3 = 8, twice the bills. Matched 2, so compliance 2 / 4 = 50%.
  */
 function hitech() {
-  const f = metricFixture("2026-03-31");
+  const f = metricFixture("2026-12-31");
   close = f.close;
   f.insert("doc", [
     ["HITECH", "OP A", "A", "Cardiology", "Dr A", "Raw A", "CARDIO"],
     ["HITECH", "OP B", "B", "Neurology", "Dr B", "Raw B", "NEURO"],
   ]);
   f.insert("opvisit", [
-    [HITECH.opvisit, "2026-03-10", "1", "OP A", "CASH PATIENT"],
-    [HITECH.opvisit, "2026-03-10", "2", "OP A", "CASH PATIENT"],
-    [HITECH.opvisit, "2026-03-11", "3", "OP A", "CASH PATIENT"],
-    [HITECH.opvisit, "2026-03-10", "4", "OP B", "CASH PATIENT"],
+    [HITECH.opvisit, "2026-12-10", "1", "OP A", "CASH PATIENT"],
+    [HITECH.opvisit, "2026-12-10", "2", "OP A", "CASH PATIENT"],
+    [HITECH.opvisit, "2026-12-11", "3", "OP A", "CASH PATIENT"],
+    [HITECH.opvisit, "2026-12-10", "4", "OP B", "CASH PATIENT"],
   ]);
-  const at = (doctor: string, uhid: string, date = "2026-03-10") =>
+  const at = (doctor: string, uhid: string, date = "2026-12-10") =>
     leadRow(HITECH.captured, doctor, uhid, { date });
   f.insert("opd_captured_ultimate", [
     at("A", "1"),
     at("A", "1"),
     at("B", "2"),
-    at("A", "3", "2026-03-12"),
+    at("A", "3", "2026-12-12"),
     at("B", "4"),
     at("A", "5"),
     at("A", "6"),
@@ -78,7 +78,7 @@ describe("compliance is matched ÷ billed", () => {
   it("counts a bill once however many captures it has, and never a capture on another doctor or date", async () => {
     const f = hitech();
     const [unit] = (
-      await createMetricsLoader(coveredBilling(f.source))(march(), false)
+      await createMetricsLoader(coveredBilling(f.source))(december(), false)
     ).units;
     expect(unit!.facts).toMatchObject({
       billed: 4,
@@ -99,21 +99,21 @@ describe("compliance is matched ÷ billed", () => {
     f.insert(
       "opd_captured_ultimate",
       Array.from({ length: 10 }, (_, i) =>
-        leadRow(HITECH.captured, "A", String(100 + i), { date: "2026-03-10" }),
+        leadRow(HITECH.captured, "A", String(100 + i), { date: "2026-12-10" }),
       ),
     );
     const [unit] = (
-      await createMetricsLoader(coveredBilling(f.source))(march(), false)
+      await createMetricsLoader(coveredBilling(f.source))(december(), false)
     ).units;
     expect(unit!.facts.captured).toBe(18);
     expect(unit!.metrics.U4).toMatchObject({ numerator: 2, value: 50 });
     // Even when every bill has its capture: bills 2 and 3 now match too, 4 / 4 = 100%, not 19 / 4.
     f.insert("opd_captured_ultimate", [
-      leadRow(HITECH.captured, "A", "2", { date: "2026-03-10" }),
-      leadRow(HITECH.captured, "A", "3", { date: "2026-03-11" }),
+      leadRow(HITECH.captured, "A", "2", { date: "2026-12-10" }),
+      leadRow(HITECH.captured, "A", "3", { date: "2026-12-11" }),
     ]);
     const [all] = (
-      await createMetricsLoader(coveredBilling(f.source))(march(), false)
+      await createMetricsLoader(coveredBilling(f.source))(december(), false)
     ).units;
     expect(all!.facts.captured).toBe(20);
     expect(all!.metrics.U4).toMatchObject({
@@ -125,7 +125,7 @@ describe("compliance is matched ÷ billed", () => {
 
   it("sends matched by department and doctor, beside billed, captured and EMR", async () => {
     const f = hitech();
-    const r = await createSectionLoader(f.source)("compliance", march());
+    const r = await createSectionLoader(f.source)("compliance", december());
     const c = (r.patch.db as { compliance: Record<string, unknown> })
       .compliance;
     // Cardiology (A): bills 1-3, matched 1 (bill 1); captured 2 + 1 + 3 = 6 (UHIDs 1, 1, 3, 5, 6, 7).
@@ -141,7 +141,7 @@ describe("compliance is matched ÷ billed", () => {
     // Filtered to Cardiology: 1 of 3 bills, 33.3%, though 6 were captured.
     const narrowed = await createSectionLoader(f.source)(
       "compliance",
-      march(),
+      december(),
       {
         cardFilter: { department: "Cardiology" },
       },
@@ -155,7 +155,7 @@ describe("compliance is matched ÷ billed", () => {
   });
 
   it("rolls COPC's matched into Banjara as its billed, and matches a bill only at its own hospital", async () => {
-    const f = metricFixture("2026-03-31");
+    const f = metricFixture("2026-12-31");
     close = f.close;
     f.insert("doc", [
       ["BANJARA", "OP A", "A", "Cardiology", "Dr A", "Raw A", "CARDIO"],
@@ -163,17 +163,17 @@ describe("compliance is matched ÷ billed", () => {
     // Banjara bills UHID 20 (captured at Banjara). COPC bills 21 (captured at COPC) and 22, whose
     // only capture is at Banjara: another unit's capture, so no match.
     f.insert("opvisit", [
-      [BANJARA.opvisit, "2026-03-10", "20", "OP A", "CASH PATIENT"],
-      [COPC.opvisit, "2026-03-10", "21", "OP A", "CASH PATIENT"],
-      [COPC.opvisit, "2026-03-10", "22", "OP A", "CASH PATIENT"],
+      [BANJARA.opvisit, "2026-12-10", "20", "OP A", "CASH PATIENT"],
+      [COPC.opvisit, "2026-12-10", "21", "OP A", "CASH PATIENT"],
+      [COPC.opvisit, "2026-12-10", "22", "OP A", "CASH PATIENT"],
     ]);
     f.insert("opd_captured_ultimate", [
-      leadRow(BANJARA.captured, "A", "20"),
-      leadRow(COPC.captured, "A", "21"),
-      leadRow(BANJARA.captured, "A", "22"),
+      leadRow(BANJARA.captured, "A", "20", { date: "2026-12-10" }),
+      leadRow(COPC.captured, "A", "21", { date: "2026-12-10" }),
+      leadRow(BANJARA.captured, "A", "22", { date: "2026-12-10" }),
     ]);
     const { units } = await createMetricsLoader(coveredBilling(f.source))(
-      march({ unitKeys: ["banjara", "copc"] }),
+      december({ unitKeys: ["banjara", "copc"] }),
       false,
     );
     const banjara = units.find((u) => u.key === "banjara")!;
@@ -188,6 +188,57 @@ describe("compliance is matched ÷ billed", () => {
       numerator: 2,
       denominator: 3,
       value: 66.67,
+    });
+  });
+});
+
+describe("compliance cut-over, 1 Dec 2026 (owner decision 2026-12-03)", () => {
+  let close = () => {};
+  afterEach(() => close());
+  it("counts days before 1 Dec the reported way (captured) and days from it as matched, in one figure", async () => {
+    const f = metricFixture("2026-12-31");
+    close = f.close;
+    f.insert("doc", [
+      ["HITECH", "OP A", "A", "Cardiology", "Dr A", "Raw A", "CARDIO"],
+    ]);
+    // 30 Nov: two bills, three captures (one with no bill). 1 Dec: two bills, one captured.
+    f.insert("opvisit", [
+      [HITECH.opvisit, "2026-11-30", "1", "OP A", "CASH PATIENT"],
+      [HITECH.opvisit, "2026-11-30", "2", "OP A", "CASH PATIENT"],
+      [HITECH.opvisit, "2026-12-01", "3", "OP A", "CASH PATIENT"],
+      [HITECH.opvisit, "2026-12-01", "4", "OP A", "CASH PATIENT"],
+    ]);
+    f.insert("opd_captured_ultimate", [
+      leadRow(HITECH.captured, "A", "1", { date: "2026-11-30" }),
+      leadRow(HITECH.captured, "A", "2", { date: "2026-11-30" }),
+      leadRow(HITECH.captured, "A", "9", { date: "2026-11-30" }),
+      leadRow(HITECH.captured, "A", "3", { date: "2026-12-01" }),
+    ]);
+    const load = (from: string, to: string) =>
+      createMetricsLoader(coveredBilling(f.source))(
+        december({ from, to }),
+        false,
+      );
+    // November alone: 3 captures over 2 bills, 150%, as reported.
+    const nov = (await load("2026-11-30", "2026-11-30")).units[0]!;
+    expect(nov.metrics.U4).toMatchObject({
+      numerator: 3,
+      denominator: 2,
+      value: 150,
+    });
+    // December alone: 1 of 2 bills captured.
+    const dec = (await load("2026-12-01", "2026-12-01")).units[0]!;
+    expect(dec.metrics.U4).toMatchObject({
+      numerator: 1,
+      denominator: 2,
+      value: 50,
+    });
+    // Across the day: 3 + 1 over 2 + 2.
+    const both = (await load("2026-11-30", "2026-12-01")).units[0]!;
+    expect(both.metrics.U4).toMatchObject({
+      numerator: 4,
+      denominator: 4,
+      value: 100,
     });
   });
 });
