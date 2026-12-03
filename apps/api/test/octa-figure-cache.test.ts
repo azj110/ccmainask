@@ -57,6 +57,7 @@ import {
   SECTION_PAGES,
 } from "../src/octa/data/sections.js";
 import { createScheduledEntry } from "../src/octa/platform/scheduled-entry.js";
+import { backfillDeps } from "../src/octa/data/backfill.js";
 import { deps, type Item } from "../src/octa/platform/store.js";
 import { UNITS, UNIT_BY_KEY } from "../src/octa/units.js";
 
@@ -1031,6 +1032,42 @@ describe("miss path", () => {
     cacheOff();
     const direct = await get(path);
     expect(figuresOnly(retry.body)).toEqual(figuresOnly(direct.body));
+  });
+  // Review 2026-12-03: the short read is handed to the backfill function, and the page is told to ask again.
+  it("hands a read that came back short to the backfill and says the page is incomplete", async () => {
+    cacheOn();
+    const sent: string[] = [];
+    const saved = { ...backfillDeps };
+    backfillDeps.env = {
+      OCTA_BACKFILL_FUNCTION: "aster-stage1-octa-backfill",
+      AWS_ACCESS_KEY_ID: "AKIDSYNTHETIC",
+      AWS_SECRET_ACCESS_KEY: "synthetic",
+    };
+    backfillDeps.send = async (_url, init) => {
+      sent.push(String(init.body));
+      return new Response(null, { status: 202 });
+    };
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      warehouse.fail = (sql) => sql.includes("lead_captured");
+      const first = await get(path);
+      expect(first.body.meta.incomplete).toBeGreaterThan(0);
+      expect(sent).toHaveLength(1);
+      expect(JSON.parse(sent[0]!)).toMatchObject({
+        octaScheduled: true,
+        job: "backfill",
+        task: {
+          filter: { unitKeys: ["hitech"], from: FROM, to: TO },
+          metrics: { part: "core" },
+        },
+      });
+      warehouse.fail = () => false;
+      const whole = await get(path);
+      expect(whole.body.meta.incomplete).toBeUndefined();
+      expect(sent).toHaveLength(1);
+    } finally {
+      Object.assign(backfillDeps, saved);
+    }
   });
   it("with the store down, the app answers from the source as if there were no cache", async () => {
     figureCache.store = () => ({

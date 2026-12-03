@@ -54,6 +54,7 @@ import {
 import { checkRequest } from "@aster/runtime";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
 import { readFigures, type Figures } from "./figure-cache.js";
+import { requestBackfill } from "./backfill.js";
 import { groupMatrixSql, specialtyPeerRate } from "./sections.js";
 import { SPECIALTIES, withSpecialty, type Specialty } from "./specialty.js";
 import {
@@ -1009,7 +1010,7 @@ function logSourceFailure(kind: QueryKind, error: unknown): void {
   );
 }
 
-function validate(filter: DataFilter): void {
+export function validate(filter: DataFilter): void {
   const date = (s: string) =>
     typeof s === "string" &&
     /^\d{4}-\d{2}-\d{2}$/.test(s) &&
@@ -2589,6 +2590,8 @@ export async function loadMetrics(
       ...(!part || part === "core"
         ? { after: (query: AggregateSource) => logDocConflicts(query, filter) }
         : {}),
+      short: () =>
+        requestBackfill({ filter, metrics: { periods: includePeriods, part } }),
     },
   );
   return figures ? { ...value, figures, generatedAt: figures.asOf } : value;

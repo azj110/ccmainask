@@ -7988,16 +7988,17 @@ button.pf-card:hover {
 #octa-loading-pill {
   position: fixed;
   top: 14px;
-  right: 18px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 60;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 14px;
+  padding: 9px 18px;
   border-radius: 999px;
   background: #0b1f4d;
   color: #fff;
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   box-shadow: 0 6px 18px rgba(8, 15, 26, 0.18);
 }

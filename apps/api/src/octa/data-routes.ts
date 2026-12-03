@@ -954,6 +954,13 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             ...payload.meta,
             detail: detailLevel,
             ...(sourceFailed ? { sourceStatus: "source_unavailable" } : {}),
+            // Some figures ran out of time and are being read in the background (backfill.ts):
+            // the page keeps its loader up and asks again.
+            // How many reads are still missing, so the page can tell a fuller answer.
+            ...(detailLevel !== "shell" &&
+            (sourceFailed || result.failed?.length)
+              ? { incomplete: sourceFailed ? 99 : result.failed!.length }
+              : {}),
           },
         });
       }),

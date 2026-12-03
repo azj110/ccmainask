@@ -390,6 +390,8 @@ export async function readFigures<T>(
     connect: <R>(work: (query: AggregateSource) => Promise<R>) => Promise<R>;
     /** Runs on the connection on a source read only. Its failure never counts. */
     after?: (query: AggregateSource) => Promise<unknown>;
+    /** A source read came back short: hand it to the backfill (backfill.ts). Never throws. */
+    short?: () => Promise<void>;
   },
 ): Promise<{ value: T; figures?: Figures }> {
   const direct = () =>
@@ -441,6 +443,7 @@ export async function readFigures<T>(
     thrown = error;
     failedRead = true;
   }
+  if (failedRead) await options.short?.().catch(() => {});
   if (!failedRead)
     return {
       value: live as T,

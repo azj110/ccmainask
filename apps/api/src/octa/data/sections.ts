@@ -6,6 +6,7 @@ import {
 } from "./capture-keys.js";
 import { withRedshift } from "../../redshift-source.js";
 import { readFigures, type Figures } from "./figure-cache.js";
+import { requestBackfill } from "./backfill.js";
 import {
   arpdCte,
   canonicalUnits,
@@ -3165,6 +3166,18 @@ export const loadSection = async (
           // A deadline must fail the next statement, not the request, so finished tables still return.
           { reserveMs: 1000 },
         ),
+      short: () =>
+        requestBackfill({
+          filter,
+          section,
+          options: {
+            ...(options.maskOpdVolume !== undefined
+              ? { maskOpdVolume: options.maskOpdVolume }
+              : {}),
+            ...(options.cardFilter ? { cardFilter: options.cardFilter } : {}),
+            ...(options.targets ? { targets: options.targets } : {}),
+          },
+        }),
     },
   );
   return figures ? { ...value, figures } : value;

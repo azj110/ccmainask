@@ -87,6 +87,11 @@ export function createScheduledEntry(
         // Loaded here so the reports' cold start and code path do not change.
         if (job === "warm")
           return (await import("../data/figure-warm.js")).runWarm();
+        // A page read that ran out of time (data/backfill.ts), on its own function.
+        if (job === "backfill")
+          return (await import("../data/figure-warm.js")).runBackfill(
+            (event as { task?: unknown }).task,
+          );
         // The patient lists' table, at its five daily times (9, 12, 15, 18, 21 IST).
         if (job === "list-leads") {
           const outcome = await (
