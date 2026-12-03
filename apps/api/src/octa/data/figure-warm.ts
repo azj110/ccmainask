@@ -823,12 +823,21 @@ export async function runBackfill(raw: unknown) {
   }
   const store = figureCache.store();
   if (!store) return done("no_table");
-  const stamp = await warmSource
-    .connect(readDataStamp, {
-      budgetMs: TASK_BUDGET_MS,
-      statementMs: STATEMENT_MS,
-    })
-    .catch(() => null);
+  // The refresh swaps its tables in by drop and rename, so the stamp can be missing for a moment:
+  // wait and ask again, as the warm run does (review 2026-12-03: two Banjara reads lost this way).
+  let stamp: string | null = null;
+  for (let attempt = 1; attempt <= STAMP_ATTEMPTS && !stamp; attempt++) {
+    stamp = await warmSource
+      .connect(readDataStamp, {
+        budgetMs: TASK_BUDGET_MS,
+        statementMs: STATEMENT_MS,
+      })
+      .catch(() => null);
+    if (!stamp && attempt < STAMP_ATTEMPTS)
+      await new Promise((resolve) =>
+        setTimeout(resolve, warmTiming.stampRetryMs),
+      );
+  }
   if (!stamp) return done("no_stamp");
   await publishStamp(store, stamp, Date.now());
   const inputs = await savedInputs(task.filter.unitKeys);
