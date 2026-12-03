@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   SqlRejected,
+  StillRunning,
   cachedRunner,
   checkCcAiSql,
   compact,
@@ -13,6 +14,8 @@ import {
   unitKeys,
   volumeReport,
   volumeSql,
+  kpiSummarySql,
+  excludeSpecialties,
 } from "../src/talk/connector-data.js";
 import {
   rank,
@@ -144,7 +147,7 @@ describe("analysis tools build their SQL from Command Center's units", () => {
       ],
     };
     expect(volumeReport(table, "quarter")).toBe(
-      "hitech: 2026-Q1 100 | 2026-Q2 121 · CAGR +21.0% per quarter",
+      "hitech: 2026-01+3mo 100 | 2026-04+3mo 121 · CAGR +21.0% per quarter",
     );
     expect(volumeReport(table, "month")).toContain(
       "change +21.0% (2026-01 → 2026-06)",
@@ -246,5 +249,67 @@ describe("context and memory", () => {
       { userId: "u1", memory, run: null },
     );
     expect(recalled).toContain("SQL: SELECT 1 AS n FROM cc_ai.advice");
+  });
+});
+
+describe("long queries and new options", () => {
+  it("answers a long query with a ticket and collects it with get_result", async () => {
+    const memory = {
+      add: async (e: object) => ({ ...e, id: "1", at: "" }) as never,
+      list: async () => [],
+      remove: async () => "deleted" as const,
+    };
+    const id = "0b8c7a1e-1111-2222-3333-444455556666";
+    const ctx = {
+      userId: "u",
+      memory,
+      run: async () => {
+        throw new StillRunning(id);
+      },
+      resume: async () => ({
+        columns: ["unit", "month", "n"],
+        rows: [
+          ["hitech", "2026-01", 10],
+          ["hitech", "2026-02", 12],
+        ],
+      }),
+    };
+    const first = await callDataTool(
+      "volume_trend",
+      {
+        units: ["hitech"],
+        from_month: "2026-01",
+        to_month: "2026-02",
+        measure: "opd",
+      },
+      ctx,
+    );
+    const ticket = /ticket "([^"]+)"/.exec(first)![1]!;
+    expect(ticket).toBe(`${id}|volume:month:2026-01`);
+    expect(await callDataTool("get_result", { ticket }, ctx)).toContain(
+      "change +20.0%",
+    );
+  });
+
+  it("kpi_summary and specialty exclusion build safe SQL", () => {
+    const k = kpiSummarySql({
+      units: ["hitech"],
+      from: "2026-03-01",
+      to: "2026-03-31",
+      payor: "CTI",
+    });
+    expect(k).toContain("is_duplicate=0");
+    expect(k).toContain("v.payor_group='CTI'");
+    expect(excludeSpecialties(["oncology"])).toBe(
+      " AND specialty NOT LIKE '%ONCOLOGY%'",
+    );
+    expect(() => excludeSpecialties(["x'; drop"])).toThrow();
+    expect(() =>
+      kpiSummarySql({
+        units: ["hitech"],
+        from: "2026-03-31",
+        to: "2026-03-01",
+      }),
+    ).toThrow();
   });
 });

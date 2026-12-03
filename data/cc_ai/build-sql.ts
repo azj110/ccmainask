@@ -87,7 +87,8 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
 FROM care.admission_report a JOIN ${U} u ON LOWER(TRIM(a.facility))=LOWER(TRIM(u.admission_facility))
 LEFT JOIN cc_ai.company_type ct ON ct.company_key=LOWER(TRIM(a.companyname));
 
--- OCTA prescription capture and advice (care.opd_captured_ultimate). Lead outcome per Command Center:
+-- OCTA prescription capture and advice: care.octa_list_leads, ccmain's stored copy of care.opd_captured_ultimate
+-- (rebuilt by ccmain at 9, 12, 3, 6 and 9 IST; reading the view directly takes ~30 s). Lead outcome per Command Center:
 -- converted, lost (marked lost with a counted reason, or aged out after 90 days), else open (pipeline).
 -- Command Center counts is_duplicate=0 only (Hitech City, Mar 2026: 1,110 advised of 1,134 rows).
 CREATE OR REPLACE VIEW cc_ai.advice AS
@@ -110,7 +111,7 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   c."opp converted" AS opp_converted, c."ct converted" AS ct_converted, c."usg converted" AS usg_converted,
   c."x-ray converted" AS xray_converted, c."lab converted" AS lab_converted, c."mri converted" AS mri_converted,
   c."pharmacy converted" AS pharmacy_converted
-FROM care.opd_captured_ultimate c JOIN ${U} u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location));
+FROM care.octa_list_leads c JOIN ${U} u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location));
 
 -- Billing lines (care.master), patient details left out. payor_type scheme-aware.
 CREATE OR REPLACE VIEW cc_ai.billing AS
@@ -147,7 +148,7 @@ SELECT t.ticket_id, TRIM(t.uhid::varchar) AS uhid, t.unit AS octa_unit, u.unit_k
 FROM octa.ticket t LEFT JOIN ${U} u ON LOWER(TRIM(t.unit))=LOWER(TRIM(u.octa_location))
 WHERE u.unit_key IS NOT NULL
    OR (NULLIF(TRIM(t.unit),'') IS NULL AND TRIM(t.uhid::varchar) IN (
-        SELECT TRIM(c.uhid::varchar) FROM care.opd_captured_ultimate c JOIN ${U} cu ON LOWER(TRIM(c.location))=LOWER(TRIM(cu.octa_location))));
+        SELECT TRIM(c.uhid::varchar) FROM care.octa_list_leads c JOIN ${U} cu ON LOWER(TRIM(c.location))=LOWER(TRIM(cu.octa_location))));
 
 CREATE OR REPLACE VIEW cc_ai.octa_activity AS
 SELECT ticket_id, event_type, DATEADD(minute,330,event_ts_utc) AS event_ist, event_date_ist AS event_date, actor, status_to
@@ -166,7 +167,7 @@ FROM octa.representative_daily r JOIN ${U} u ON LOWER(TRIM(r.location))=LOWER(TR
 CREATE OR REPLACE VIEW cc_ai.data_status AS
 SELECT 'opd_visit' AS source, MAX("date")::date AS latest_date FROM care.opvisit
 UNION ALL SELECT 'admission', MAX(admissiondate)::date FROM care.admission_report
-UNION ALL SELECT 'advice', MAX(cons_date)::date FROM care.opd_captured_ultimate
+UNION ALL SELECT 'advice', MAX(cons_date)::date FROM care.octa_list_leads
 UNION ALL SELECT 'billing', MAX("invoice date")::date FROM care.master
 UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';
 `;

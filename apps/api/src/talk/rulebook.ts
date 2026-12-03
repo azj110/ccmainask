@@ -21,7 +21,8 @@ export const TOPICS: Record<string, string> = {
 How to work:
 1. Rules and definitions are Command Center's. Load a topic only when the question needs it: units, payor, conversion, leads, kpis, data.
 2. Before solving a question, recall(question): the team may already have a decision or a worked query.
-3. Prefer the fixed tools (op_to_ip, volume_trend, pipeline, doctor_impact, get_kpis) over writing SQL; use query_data for anything else.
+3. Prefer the fixed tools (kpi_summary, op_to_ip, volume_trend, pipeline, doctor_impact) over writing SQL; use query_data for anything else. A 'still running' answer is collected with get_result.
+7. A unit's first OPD-feed month is partial (Banjara, COPC, Malakpet, Musheerabad: feed starts late May 2026); compare from June. Last year's months are not in the data.
 4. Aggregate in SQL; ask for totals and trends before patient lists.
 5. When the user states a rule, decision or finding worth keeping, remember it (scope team for everyone, me for personal).
 6. Always say unit, dates and base. Say when a 90-day window is not yet complete.`,
@@ -40,9 +41,11 @@ ${DEFINITIONS.pipeline}
 lead_outcome: Converted (OCTA converted flag), Lost (marked lost with a counted reason), Aged out (open after ${LEAD_LIFE_DAYS} days), Closed, not counted as lost (duplicate / wrong prescription / no further treatment), Open (pipeline).
 OCTA's converted flag also counts advice to patients already admitted; a check against HIS admissions can read lower.
 ${DEFINITIONS.casemix}`,
-  kpis: Object.entries(DEFINITIONS)
-    .map(([k, v]) => `- ${k}: ${v}`)
-    .join("\n"),
+  kpis:
+    "Compliance: before 1 Dec 2026 captured ÷ OPD billed (can pass 100%); from 1 Dec billed visits with a capture on the same unit, UHID, date and doctor ÷ billed; a range across 1 Dec is split by day (owner decision 3 Dec 2026).\n" +
+    Object.entries(DEFINITIONS)
+      .map(([k, v]) => `- ${k}: ${v}`)
+      .join("\n"),
   data: `query_data reads schema cc_ai only (unqualified names work). Views:
 - unit_map(unit_key, unit, cluster, conversion_unit_key, ...source spellings)
 - opd_visit(unit_key, unit, cluster, conversion_unit_key, visit_date, uhid, encounter_no, opip, sex, doctor_code, doctor, specialty, case_type, consult_type, company_name, company_type, payor_type, payor_group)
@@ -53,7 +56,8 @@ ${DEFINITIONS.casemix}`,
 - octa_ticket(ticket_id, uhid, octa_unit, unit_key, unit, ticket_date, stage_name, substage_code, status, probability, specialty, doctor, admission_advice, assigned_names, creator_name, modified_ist, last_activity)  -- Hitech tickets have no unit; use advice for unit counts
 - octa_activity(ticket_id, event_type, event_ist, event_date, actor, status_to); octa_call(call_id, ticket_id, call_ist, call_date, total_duration_sec, has_recording); octa_staff_day(snapshot_date, rep_id, staff_name, role, octa_location, unit_id, lead_assignment_count, lead_assigned_count, last_login_ist, logged)
 - data_status(source, latest_date)
-UHID is visible; patient name, phone, age and address are not available.`,
+UHID is visible; patient name, phone, age and address are not available.
+SQL tips: Redshift; avoid aliases that are reserved words (month, year, date, user, open); use DATE_TRUNC('month', d) and TO_CHAR(d, 'YYYY-MM'); filter billing by date and unit first.`,
 };
 
 export const TOPIC_KEYS = Object.keys(TOPICS);

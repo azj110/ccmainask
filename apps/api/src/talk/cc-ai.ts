@@ -21,6 +21,17 @@ const CACHE_MS = 30 * 60_000;
 const CACHE_ENTRIES = 100;
 
 export class SqlRejected extends Error {}
+/** A query still running when the request must answer; get_result collects it later by id. */
+export class StillRunning extends Error {
+  constructor(readonly id: string) {
+    super("still running");
+  }
+}
+/**
+ * How long one request waits for Redshift. The API Lambda has 25 s and API Gateway 29 s, so a
+ * longer query answers with its id instead of timing out (StillRunning).
+ */
+export const SOFT_WAIT_MS = 17_000;
 
 const FORBIDDEN =
   /\b(insert|update|delete|merge|drop|alter|create|grant|revoke|truncate|copy|unload|call|execute|prepare|set|reset|vacuum|analyze|lock|pg_[a-z_]*|stl_[a-z_]*|stv_[a-z_]*|svl_[a-z_]*|svv_[a-z_]*|sys_[a-z_]*|information_schema|care|octa|public|ttd_raw|ttd_rules|med|medanta|paras|sharda|star|aster)\b/i;
@@ -64,29 +75,23 @@ export function ccAiConfig(
 }
 
 export type Table = { columns: string[]; rows: unknown[][] };
-/** Runs one checked statement; tests swap in a fake. */
+/** Runs one checked statement; tests swap in a fake. May throw StillRunning. */
 export type Runner = (sql: string) => Promise<Table>;
+/** Collects a statement started earlier (by id). May throw StillRunning again. */
+export type Resumer = (id: string) => Promise<Table>;
 
 const fieldValue = (f: Field): unknown =>
   f.isNull
     ? null
     : (f.longValue ?? f.doubleValue ?? f.stringValue ?? f.booleanValue ?? null);
 
-export function redshiftRunner(
+export function redshiftData(
   config: CcAiConfig,
   client = new RedshiftDataClient({ region: config.region }),
-): Runner {
-  return async (sql) => {
-    const started = await client.send(
-      new ExecuteStatementCommand({
-        ClusterIdentifier: config.clusterIdentifier,
-        Database: config.database,
-        DbUser: config.dbUser,
-        Sql: sql,
-      }),
-    );
-    const id = started.Id!;
-    const deadline = Date.now() + 120_000;
+  waitMs = SOFT_WAIT_MS,
+): { run: Runner; resume: Resumer } {
+  const collect: Resumer = async (id) => {
+    const deadline = Date.now() + waitMs;
     for (;;) {
       const d = await client.send(new DescribeStatementCommand({ Id: id }));
       if (d.Status === "FINISHED") break;
@@ -94,7 +99,7 @@ export function redshiftRunner(
         throw new SqlRejected(
           `Query failed: ${(d.Error ?? "unknown error").slice(0, 300)}`,
         );
-      if (Date.now() > deadline) throw new SqlRejected("Query took too long.");
+      if (Date.now() > deadline) throw new StillRunning(id);
       await new Promise((r) => setTimeout(r, 400));
     }
     let columns: string[] = [];
@@ -110,6 +115,24 @@ export function redshiftRunner(
       token = page.NextToken;
     } while (token);
     return { columns, rows };
+  };
+  return {
+    async run(sql) {
+      const started = await client.send(
+        new ExecuteStatementCommand({
+          ClusterIdentifier: config.clusterIdentifier,
+          Database: config.database,
+          DbUser: config.dbUser,
+          Sql: sql,
+        }),
+      );
+      return collect(started.Id!);
+    },
+    resume: (id) => {
+      if (!/^[0-9a-f-]{36}$/.test(id))
+        throw new SqlRejected("Unknown query id.");
+      return collect(id);
+    },
   };
 }
 

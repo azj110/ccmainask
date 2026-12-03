@@ -16,7 +16,7 @@ import {
   callAnalystTool,
 } from "./connector-analyst.js";
 import { DATA_TOOLS, DATA_TOOL_NAMES, callDataTool } from "./connector-data.js";
-import type { Runner } from "./cc-ai.js";
+import type { Resumer, Runner } from "./cc-ai.js";
 import type { MemoryStore } from "./memory.js";
 
 /**
@@ -50,7 +50,7 @@ export type TalkOptions = {
    */
   publicBase?: string;
   /** Open SQL over cc_ai as cc_ai_reader; null until the warehouse is connected. */
-  ccAi: Runner | null;
+  ccAi: { run: Runner; resume: Resumer } | null;
 };
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -59,7 +59,7 @@ const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 export const CONNECTOR_INSTRUCTIONS =
   "Command Center for CARE Hospitals (OPD to admission, OCTA advice and leads, billing; 11 units). " +
   "At the start of a chat call get_context(start) once; load other topics only when a question needs them. " +
-  "Call recall before working a question out from scratch. Prefer op_to_ip, volume_trend, pipeline, doctor_impact and get_kpis; use query_data (cc_ai views) for anything else and aggregate in SQL. " +
+  "Call recall before working a question out from scratch. Prefer kpi_summary (any dates, fast), op_to_ip, volume_trend, pipeline and doctor_impact; get_kpis and compare_units are the dashboard's own reads and can be slow. Use query_data (cc_ai views) for anything else and aggregate in SQL. If a tool says 'still running', call get_result with its ticket. " +
   "State only numbers the tools return; say unit, dates and base, and whether a 90-day window is complete. " +
   "When the user gives a rule, decision or finding worth keeping, remember it (scope team or me). " +
   `${INSTRUCTIONS.split(". ").slice(-1)[0]}`;
@@ -438,7 +438,8 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                     const result = await callDataTool(name, params.arguments, {
                       userId: me.userId,
                       memory: options.memory,
-                      run: options.ccAi,
+                      run: options.ccAi?.run ?? null,
+                      resume: options.ccAi?.resume,
                     });
                     console.log(
                       JSON.stringify({

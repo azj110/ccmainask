@@ -3,8 +3,10 @@ import {
   DEFAULT_ROWS,
   MAX_ROWS,
   SqlRejected,
+  StillRunning,
   checkCcAiSql,
   compact,
+  type Resumer,
   type Runner,
   type Table,
 } from "./cc-ai.js";
@@ -29,8 +31,21 @@ const UNIT_ARG = {
   description:
     "Unit keys, or a cluster (hyderabad, andhra-pradesh, odisha, central), or all.",
 };
+const EXCLUDE_ARG = {
+  type: "array",
+  items: { type: "string", maxLength: 40 },
+  maxItems: 10,
+  description:
+    'Leave out specialties whose name contains any of these words, e.g. ["ONCOLOGY"]; applies to consults and admissions.',
+};
 
-export const DATA_TOOLS = [
+type ToolDef = {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+};
+
+export const DATA_TOOLS: ToolDef[] = [
   {
     name: "get_context",
     description:
@@ -108,6 +123,7 @@ export const DATA_TOOLS = [
         analysis: { type: "integer", enum: [1, 2] },
         window_days: { type: "integer", enum: [21, 30, 45, 60, 90] },
         payor: { type: "string", enum: ["CTI", "All"] },
+        exclude_specialties: EXCLUDE_ARG,
       },
       required: ["units", "from_month", "to_month"],
       additionalProperties: false,
@@ -116,7 +132,7 @@ export const DATA_TOOLS = [
   {
     name: "volume_trend",
     description:
-      "OPD consult or admission volumes by unit, by month or quarter (monthly average), with growth: CAGR per period for quarters, first-to-last change for months. Admissions leave out OPP and dialysis.",
+      "OPD consult or admission volumes by unit, by month or by 3-month period from from_month (monthly average), with growth: CAGR per period for quarters, first-to-last change for months. Admissions leave out OPP and dialysis.",
     inputSchema: {
       type: "object",
       properties: {
@@ -126,6 +142,7 @@ export const DATA_TOOLS = [
         measure: { type: "string", enum: ["opd", "admissions"] },
         payor: { type: "string", enum: ["All", "CTI", "Non-CTI"] },
         grain: { type: "string", enum: ["month", "quarter"] },
+        exclude_specialties: EXCLUDE_ARG,
       },
       required: ["units", "from_month", "to_month", "measure"],
       additionalProperties: false,
@@ -168,12 +185,41 @@ export const DATA_TOOLS = [
   },
 ];
 
+DATA_TOOLS.splice(5, 0, {
+  name: "kpi_summary",
+  description:
+    "Command Center's headline KPIs for any dates, fast: OPD billed, captured, compliance %, advised, advice %, OCTA converted and advised conversion %, admissions (OPP and dialysis out) and OP to IP % on the OP base, by unit. Use instead of get_kpis/compare_units for custom dates or many units. Compliance is Command Center's formula before 1 Dec 2026 (captured ÷ billed, can pass 100%); from 1 Dec Command Center counts billed visits with a matching capture, which this tool does not yet apply.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      units: UNIT_ARG,
+      from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      to: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      payor: { type: "string", enum: ["All", "CTI", "Non-CTI"] },
+    },
+    required: ["units", "from", "to"],
+    additionalProperties: false,
+  },
+});
+DATA_TOOLS.push({
+  name: "get_result",
+  description:
+    "Collect a long query that answered 'still running' (pass its ticket). Wait a few seconds between tries.",
+  inputSchema: {
+    type: "object",
+    properties: { ticket: { type: "string", maxLength: 120 } },
+    required: ["ticket"],
+    additionalProperties: false,
+  },
+});
+
 export const DATA_TOOL_NAMES = new Set(DATA_TOOLS.map((t) => t.name));
 
 export type DataContext = {
   userId: string;
   memory: MemoryStore;
   run: Runner | null;
+  resume?: Resumer;
 };
 
 type Args = Record<string, unknown>;
@@ -224,14 +270,32 @@ export function unitKeys(raw: unknown, conversion: boolean): string[] {
 }
 const inList = (keys: string[]) => keys.map(lit).join(",");
 
+/** " AND specialty NOT LIKE '%ONCOLOGY%' ..." for the given words (letters, spaces, & . / - only). */
+export function excludeSpecialties(raw: unknown, col = "specialty"): string {
+  const words = Array.isArray(raw) ? raw.map(String) : [];
+  return words
+    .map((w) => w.trim().toUpperCase())
+    .filter(Boolean)
+    .map((w) => {
+      if (!/^[A-Z &./-]{2,40}$/.test(w))
+        throw new ToolInputError(
+          `exclude_specialties: "${w}" is not a specialty word.`,
+        );
+      return ` AND ${col} NOT LIKE ${lit(`%${w}%`)}`;
+    })
+    .join("");
+}
+
 export function opToIpSql(args: Args): string {
   const { lo, hi } = span(args);
   const units = inList(unitKeys(args.units, true));
   const win = Number(args.window_days ?? 90);
   const cti = (args.payor ?? "CTI") === "CTI";
-  const consultPayor = cti ? " AND payor_group='CTI'" : "";
-  const adm = `SELECT conversion_unit_key u, uhid, admission_date ad, is_er, specialty, payor_group FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND conversion_unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < DATEADD(day, ${win}, '${hi}'::date)`;
-  const status = `CASE WHEN DATEADD(day, ${win}, LAST_DAY(d.m)) <= (SELECT MAX(admission_date) FROM cc_ai.admission) THEN 'complete' ELSE 'window open' END AS window_status`;
+  const ex = excludeSpecialties(args.exclude_specialties);
+  const consultPayor = `${cti ? " AND payor_group='CTI'" : ""}${ex}`;
+  const adm = `SELECT conversion_unit_key u, uhid, admission_date ad, is_er, specialty, payor_group FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND conversion_unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < DATEADD(day, ${win}, '${hi}'::date)${ex}`;
+  // A unit's first OPD-feed month is part of a month (Banjara, COPC, Malakpet, Musheerabad: late May 2026).
+  const status = `CASE WHEN (SELECT MIN(visit_date) FROM cc_ai.opd_visit f WHERE f.conversion_unit_key=d.u) > d.m THEN 'partial month: OPD feed starts ' || TO_CHAR((SELECT MIN(visit_date) FROM cc_ai.opd_visit f WHERE f.conversion_unit_key=d.u), 'DD Mon YYYY') WHEN DATEADD(day, ${win}, LAST_DAY(d.m)) <= (SELECT MAX(admission_date) FROM cc_ai.admission) THEN 'complete' ELSE 'window open' END AS window_status`;
   if (Number(args.analysis ?? 2) === 1)
     return `WITH c AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date) m, uhid, visit_date d, specialty FROM cc_ai.opd_visit WHERE conversion_unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${consultPayor}),
 a AS (${adm}),
@@ -255,7 +319,7 @@ export function volumeSql(args: Args): string {
   const { lo, hi } = span(args);
   const units = inList(unitKeys(args.units, false));
   const payor = String(args.payor ?? "All");
-  const p = payor === "All" ? "" : ` AND payor_group=${lit(payor)}`;
+  const p = `${payor === "All" ? "" : ` AND payor_group=${lit(payor)}`}${excludeSpecialties(args.exclude_specialties)}`;
   return args.measure === "admissions"
     ? `SELECT unit_key AS unit, TO_CHAR(admission_date, 'YYYY-MM') AS month, COUNT(*) AS n FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`
     : `SELECT unit_key AS unit, TO_CHAR(visit_date, 'YYYY-MM') AS month, COUNT(*) AS n FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`;
@@ -265,7 +329,11 @@ const pct = (v: number) =>
   `${v >= 0 ? "+" : ""}${(Math.round(v * 1000) / 10).toFixed(1)}%`;
 
 /** Months or calendar quarters (monthly average), with CAGR per quarter or first-to-last change. */
-export function volumeReport(table: Table, grain: string): string {
+export function volumeReport(
+  table: Table,
+  grain: string,
+  start?: string,
+): string {
   const byUnit = new Map<string, [string, number][]>();
   for (const [u, m, n] of table.rows)
     byUnit.set(String(u), [
@@ -276,14 +344,16 @@ export function volumeReport(table: Table, grain: string): string {
   for (const [u, months] of byUnit) {
     let points: [string, number][] = months;
     if (grain === "quarter") {
-      const q = new Map<string, number[]>();
+      // Three-month periods counted from the first month asked for (Dec–Feb, Mar–May, ...).
+      const q = new Map<string, [string, number[]]>();
+      const first = start ?? months[0]?.[0] ?? "";
       for (const [m, n] of months) {
-        const [y, mm] = m.split("-").map(Number);
-        const k = `${y}-Q${Math.ceil(mm / 3)}`;
-        q.set(k, [...(q.get(k) ?? []), n]);
+        const i = Math.floor((monthsBetween(first, m) - 1) / 3);
+        const [from, vals] = q.get(String(i)) ?? [m, []];
+        q.set(String(i), [from, [...vals, n]]);
       }
-      points = [...q].map(([k, v]) => [
-        `${k}${v.length < 3 ? ` (${v.length} mo)` : ""}`,
+      points = [...q.values()].map(([from, v]) => [
+        `${from}+${v.length}mo`,
         Math.round(v.reduce((a, b) => a + b, 0) / v.length),
       ]);
     }
@@ -300,6 +370,41 @@ export function volumeReport(table: Table, grain: string): string {
     );
   }
   return lines.join("\n") || "No rows.";
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Command Center's headline KPIs for any dates (parity: Hitech City, Mar 2026 = 10,127 / 9,138 / 1,110 / 830 / 1,408). */
+export function kpiSummarySql(args: Args): string {
+  const from = String(args.from ?? "");
+  const to = String(args.to ?? "");
+  if (!DAY.test(from) || !DAY.test(to) || to < from)
+    throw new ToolInputError(
+      "from and to must be dates like 2026-10-01, from first.",
+    );
+  const units = inList(unitKeys(args.units, false));
+  const payor = String(args.payor ?? "All");
+  const pg = payor === "All" ? "" : ` AND payor_group=${lit(payor)}`;
+  const visitPayor =
+    payor === "All"
+      ? ""
+      : ` JOIN (SELECT unit_key, uhid, visit_date, MIN(payor_group) payor_group FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}' GROUP BY 1, 2, 3) v ON v.unit_key=a.unit_key AND v.uhid=a.uhid AND v.visit_date=a.consult_date AND v.payor_group=${lit(payor)}`;
+  return `WITH o AS (SELECT unit_key u, COUNT(*) opd_billed FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
+c AS (SELECT a.unit_key u, COUNT(*) captured, SUM(a.admission_advised) advised, SUM(CASE WHEN a.admission_advised=1 AND a.octa_converted=1 THEN 1 ELSE 0 END) converted FROM cc_ai.advice a${visitPayor} WHERE a.is_duplicate=0 AND a.unit_key IN (${units}) AND a.consult_date BETWEEN '${from}' AND '${to}' GROUP BY 1),
+ad AS (SELECT unit_key u, COUNT(*) admissions FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND unit_key IN (${units}) AND admission_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1)
+SELECT o.u AS unit, o.opd_billed, COALESCE(c.captured, 0) AS captured, ROUND(100.0 * COALESCE(c.captured, 0) / NULLIF(o.opd_billed, 0), 1) AS compliance_pct,
+COALESCE(c.advised, 0) AS advised, ROUND(100.0 * COALESCE(c.advised, 0) / NULLIF(c.captured, 0), 1) AS advice_pct,
+COALESCE(c.converted, 0) AS octa_converted, ROUND(100.0 * COALESCE(c.converted, 0) / NULLIF(c.advised, 0), 1) AS advised_conversion_pct,
+COALESCE(ad.admissions, 0) AS admissions, ROUND(100.0 * COALESCE(ad.admissions, 0) / NULLIF(o.opd_billed, 0), 1) AS op_to_ip_pct
+FROM o LEFT JOIN c ON c.u=o.u LEFT JOIN ad ON ad.u=o.u ORDER BY 1`;
+}
+
+/** How a finished table is shown; travels in a get_result ticket so any Lambda can finish it. */
+function present(table: Table, fmt: string): string {
+  const [kind, a, b] = fmt.split(":");
+  if (kind === "volume")
+    return volumeReport(table, a ?? "month", b || undefined);
+  return compact(table, Number(a) || DEFAULT_ROWS);
 }
 
 export function pipelineSql(args: Args): string {
@@ -344,12 +449,15 @@ export async function callDataTool(
   ctx: DataContext,
 ): Promise<string> {
   const args = (rawArgs ?? {}) as Args;
-  const run = async (sql: string) => {
+  /** Runs and presents; a long query answers with a ticket for get_result instead of timing out. */
+  const answer = async (sql: string, fmt: string) => {
     if (!ctx.run)
       throw new ToolInputError("The data warehouse is not connected yet.");
     try {
-      return await ctx.run(sql);
+      return present(await ctx.run(sql), fmt);
     } catch (e) {
+      if (e instanceof StillRunning)
+        return `Still running. Call get_result with ticket "${e.id}|${fmt}" in about 10 seconds.`;
       if (e instanceof SqlRejected) throw new ToolInputError(e.message);
       throw e;
     }
@@ -412,7 +520,6 @@ export async function callDataTool(
         if (e instanceof SqlRejected) throw new ToolInputError(e.message);
         throw e;
       }
-      const table = await run(sql);
       const question = String(args.question ?? "")
         .trim()
         .slice(0, 300);
@@ -426,19 +533,34 @@ export async function callDataTool(
             sql,
           })
           .catch(() => undefined);
-      return compact(table, Number(args.max_rows ?? DEFAULT_ROWS));
+      return answer(sql, `csv:${Number(args.max_rows ?? DEFAULT_ROWS)}`);
     }
     case "op_to_ip":
-      return compact(await run(opToIpSql(args)), MAX_ROWS);
+      return answer(opToIpSql(args), `csv:${MAX_ROWS}`);
     case "volume_trend":
-      return volumeReport(
-        await run(volumeSql(args)),
-        String(args.grain ?? "month"),
+      return answer(
+        volumeSql(args),
+        `volume:${String(args.grain ?? "month") === "quarter" ? "quarter" : "month"}:${month(args.from_month, "from_month")}`,
       );
     case "pipeline":
-      return compact(await run(pipelineSql(args)), 500);
+      return answer(pipelineSql(args), "csv:500");
     case "doctor_impact":
-      return compact(await run(doctorImpactSql(args)), 60);
+      return answer(doctorImpactSql(args), "csv:60");
+    case "kpi_summary":
+      return answer(kpiSummarySql(args), "csv:100");
+    case "get_result": {
+      const [id, ...fmt] = String(args.ticket ?? "").split("|");
+      if (!ctx.resume || !id)
+        throw new ToolInputError("No query to collect for that ticket.");
+      try {
+        return present(await ctx.resume(id), fmt.join("|") || "csv:200");
+      } catch (e) {
+        if (e instanceof StillRunning)
+          return "Still running. Call get_result with the same ticket in about 10 seconds.";
+        if (e instanceof SqlRejected) throw new ToolInputError(e.message);
+        throw e;
+      }
+    }
     default:
       throw new ToolInputError(`Unknown tool ${name}`);
   }
