@@ -17,6 +17,8 @@ import {
   kpiSummarySql,
   excludeSpecialties,
   doctorTrendSql,
+  specialtySql,
+  slmSql,
 } from "../src/talk/connector-data.js";
 import {
   rank,
@@ -334,5 +336,36 @@ describe("long queries and new options", () => {
         to: "2026-03-01",
       }),
     ).toThrow();
+  });
+});
+
+describe("specialty and SLM tools", () => {
+  it("read the daily tables, with a compare mode for specialties", () => {
+    const one = specialtySql({
+      units: ["hitech"],
+      from_month: "2026-10",
+      to_month: "2026-10",
+    });
+    expect(one).toContain("FROM cc_ai.specialty_month");
+    expect(one).toContain("cti_consults");
+    const cmp = specialtySql({
+      units: ["banjara", "copc"],
+      from_month: "2026-06",
+      to_month: "2026-08",
+      compare_from: "2026-09",
+      compare_to: "2026-10",
+      payor: "All",
+    });
+    expect(cmp).toContain("/ 3.0");
+    expect(cmp).toContain("/ 2.0");
+    expect(cmp).toContain("SUM(CASE WHEN month_start >= '2026-09-01'");
+    const slm = slmSql({
+      units: ["copc"],
+      from_month: "2026-10",
+      to_month: "2026-10",
+      by_month: true,
+    });
+    expect(slm).toContain("FROM cc_ai.slm_month");
+    expect(slm).toContain("open_never_worked");
   });
 });

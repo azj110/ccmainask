@@ -299,6 +299,8 @@ describe("Claude connector", () => {
         "pipeline",
         "doctor_impact",
         "doctor_trend",
+        "specialty_compare",
+        "slm_performance",
         "update_profile",
         "get_result",
         "my_units",

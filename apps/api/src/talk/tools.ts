@@ -64,7 +64,7 @@ export const TOOLS = [
   {
     name: "get_kpis",
     description:
-      "Command Center KPIs for one unit, or all the user's units pooled, for a date range: compliance, admission advice, OP to IP, PET/CT/MRI, pharmacy, lab, plus OPD, admissions, lost, pipeline. Each with previous period, numerator and denominator.",
+      "The dashboard's own KPI cards for one unit or pooled, incl. PET/CT/MRI, pharmacy, lab, lost, pipeline, with previous period. Can be slow; prefer kpi_summary.",
     inputSchema: {
       type: "object",
       properties: {
@@ -80,7 +80,7 @@ export const TOOLS = [
   {
     name: "compare_units",
     description:
-      "One KPI for every unit the user may see, side by side, current and previous period. Use for rankings and league tables.",
+      "The dashboard's one KPI for every unit, current vs previous period. Can be slow; prefer kpi_summary.",
     inputSchema: {
       type: "object",
       properties: {

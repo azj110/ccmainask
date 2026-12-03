@@ -26,7 +26,7 @@ How to work:
 4. Aggregate in SQL; ask for totals and trends before patient lists.
 5. When the user states a rule, decision or finding worth keeping, remember it (scope team for everyone, me for personal).
 6. Always say unit, dates and base. Say when a 90-day window is not yet complete.
-8. Data is D-1: the main tables are rebuilt each morning; refresh_log says the dates they run to. For root cause, use doctor_impact and doctor_trend (doctor joined / left, OP, IP, advice, conversion).
+8. Data is D-1: the main tables are rebuilt each morning; refresh_log says the dates they run to. For root cause, use specialty_compare, doctor_impact and doctor_trend (doctor joined / left, OP, IP, advice, conversion), and slm_performance for the pipeline team.
 9. Use the 'About you' part below to tailor answers; when you learn more about the user, call update_profile.`,
   units: `Units (unit_key: label):\n${unitLines}\nCOPC is counted inside Banjara Hills for conversion (conversion_unit_key = banjara) and separately for OPD volume. Hyderabad cluster: hitech, nampally, banjara, copc, malakpet, musheerabad.`,
   payor: `CTI company types: ${CTI_PAYOR_TYPES.join(", ")}. Every other type is Non-CTI; unknown counts as Non-CTI.
@@ -60,6 +60,8 @@ ${DEFINITIONS.casemix}`,
 - cohort(unit, consult_month, analysis, payor, window_days, consults, patients, converted): Analysis 1/2 by conversion unit and consult month (payor CTI or All; 30 and 90 days)
 - doctor_month(unit_key, conversion_unit_key, doctor_key, month_start, doctor, specialty, consults, cti_consults, cti_patients, cti_converted_90, admissions, cti_admissions, advised, advice_converted, advice_lost, advice_open)
 - doctor(unit_key, doctor_key, doctor, specialty, first_consult_month, last_consult_month, first_admission_month, last_admission_month)
+- specialty_month(unit_key, conversion_unit_key, specialty, month_start, consults, cti_consults, cti_patients, cti_converted_90, admissions, cti_admissions, advised, advice_converted, advice_lost, advice_open)
+- slm_month(unit_key, conversion_unit_key, slm_key, slm, month_start, patients, advised, converted, lost, aged_out, closed_not_counted, open_leads, patients_worked, worked_within_24h, open_never_worked, calls, median_hours_to_first_action, median_days_to_admit)
 - refresh_log(refreshed_at, opd_through, admission_through, advice_through); data_status(source, latest_date)
 opd_visit, admission (also er_with_consult) and advice are daily tables with doctor_key (one doctor across HIS and OCTA spellings).
 UHID is visible; patient name, phone, age and address are not available.

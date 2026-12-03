@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS cc_ai.advice (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.cohort (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.doctor_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.doctor (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.specialty_month (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.slm_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.refresh_log (placeholder SMALLINT);
 
 CREATE OR REPLACE PROCEDURE cc_ai.refresh_daily() SECURITY DEFINER AS $$
@@ -111,6 +113,71 @@ BEGIN
     MIN(CASE WHEN admissions > 0 THEN month_start END) first_admission_month, MAX(CASE WHEN admissions > 0 THEN month_start END) last_admission_month
   FROM cc_ai.doctor_month_next GROUP BY 1, 2;
 
+  -- Specialty by month: HIS consult / admission specialty, with OCTA advice by department of the same name.
+  DROP TABLE IF EXISTS cc_ai.specialty_month_next;
+  CREATE TABLE cc_ai.specialty_month_next SORTKEY(unit_key, month_start) AS
+  WITH o AS (SELECT unit_key, specialty, DATE_TRUNC('month', visit_date)::date month_start,
+      COUNT(*) consults, SUM(CASE WHEN payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, COUNT(DISTINCT CASE WHEN payor_group='CTI' THEN uhid END) cti_patients
+    FROM cc_ai.opd_visit_next WHERE COALESCE(specialty, '') <> '' GROUP BY 1, 2, 3),
+  ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1)),
+  conv AS (SELECT v.unit_key, v.specialty, DATE_TRUNC('month', v.visit_date)::date month_start, COUNT(DISTINCT v.uhid) cti_converted_90
+    FROM cc_ai.opd_visit_next v JOIN ok ON ok.u=v.conversion_unit_key AND ok.uhid=v.uhid AND ok.ad BETWEEN v.visit_date AND DATEADD(day, 90, v.visit_date)
+    WHERE v.payor_group='CTI' AND COALESCE(v.specialty, '') <> '' GROUP BY 1, 2, 3),
+  a AS (SELECT unit_key, specialty, DATE_TRUNC('month', admission_date)::date month_start,
+      SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_admissions
+    FROM cc_ai.admission_next WHERE COALESCE(specialty, '') <> '' GROUP BY 1, 2, 3),
+  d AS (SELECT unit_key, department specialty, DATE_TRUNC('month', consult_date)::date month_start,
+      SUM(admission_advised) advised, SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) advice_converted,
+      SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) advice_open
+    FROM cc_ai.advice_next WHERE is_duplicate=0 AND COALESCE(department, '') <> '' GROUP BY 1, 2, 3),
+  k AS (SELECT unit_key, specialty, month_start FROM o UNION SELECT unit_key, specialty, month_start FROM a UNION SELECT unit_key, specialty, month_start FROM d)
+  SELECT k.unit_key, um.conversion_unit_key, k.specialty, k.month_start,
+    COALESCE(o.consults, 0) consults, COALESCE(o.cti_consults, 0) cti_consults, COALESCE(o.cti_patients, 0) cti_patients, COALESCE(conv.cti_converted_90, 0) cti_converted_90,
+    COALESCE(a.admissions, 0) admissions, COALESCE(a.cti_admissions, 0) cti_admissions,
+    COALESCE(d.advised, 0) advised, COALESCE(d.advice_converted, 0) advice_converted, COALESCE(d.advice_lost, 0) advice_lost, COALESCE(d.advice_open, 0) advice_open
+  FROM k JOIN cc_ai.unit_map um ON um.unit_key=k.unit_key
+  LEFT JOIN o ON o.unit_key=k.unit_key AND o.specialty=k.specialty AND o.month_start=k.month_start
+  LEFT JOIN conv ON conv.unit_key=k.unit_key AND conv.specialty=k.specialty AND conv.month_start=k.month_start
+  LEFT JOIN a ON a.unit_key=k.unit_key AND a.specialty=k.specialty AND a.month_start=k.month_start
+  LEFT JOIN d ON d.unit_key=k.unit_key AND d.specialty=k.specialty AND d.month_start=k.month_start;
+
+  -- SLM by advice month: outcomes (Command Center counting, duplicates out), work on the patient's OCTA
+  -- ticket (a named person's action, not creation or duplicate merges), calls, and days from advice to admission.
+  DROP TABLE IF EXISTS cc_ai.slm_month_next;
+  CREATE TABLE cc_ai.slm_month_next SORTKEY(unit_key, month_start) AS
+  WITH adv AS (SELECT unit_key, conversion_unit_key, LOWER(TRIM(slm)) slm_key, MAX(slm) slm, uhid, consult_date,
+      DATE_TRUNC('month', consult_date)::date month_start, COUNT(*) advised,
+      SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) converted, SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) lost,
+      SUM(CASE WHEN lead_outcome='Aged out' THEN 1 ELSE 0 END) aged_out, SUM(CASE WHEN lead_outcome='Closed, not counted as lost' THEN 1 ELSE 0 END) closed_not_counted,
+      SUM(CASE WHEN lead_outcome='Open' THEN 1 ELSE 0 END) open_leads
+    FROM cc_ai.advice_next WHERE admission_advised=1 AND is_duplicate=0 AND COALESCE(TRIM(slm), '') <> '' GROUP BY 1, 2, 3, 5, 6, 7),
+  act AS (SELECT ticket_id, MIN(event_ist) first_action FROM cc_ai.octa_activity
+    WHERE actor IS NOT NULL AND event_type NOT IN ('ticketcreated', 'DuplicateUpdate') GROUP BY 1),
+  calls AS (SELECT ticket_id, COUNT(*) calls FROM cc_ai.octa_call GROUP BY 1),
+  work AS (SELECT a.unit_key, a.slm_key, a.uhid, a.consult_date, MIN(act.first_action) first_action, SUM(COALESCE(calls.calls, 0)) calls
+    FROM adv a LEFT JOIN cc_ai.octa_ticket t ON t.uhid=a.uhid AND t.ticket_date BETWEEN a.consult_date AND DATEADD(day, 3, a.consult_date)
+    LEFT JOIN act ON act.ticket_id=t.ticket_id LEFT JOIN calls ON calls.ticket_id=t.ticket_id GROUP BY 1, 2, 3, 4),
+  adm AS (SELECT a.unit_key, a.slm_key, a.uhid, a.consult_date, MIN(DATEDIFF(day, a.consult_date, x.admission_date)) days_to_admit
+    FROM adv a JOIN cc_ai.admission_next x ON x.conversion_unit_key=a.conversion_unit_key AND x.uhid=a.uhid
+      AND x.admission_date BETWEEN a.consult_date AND DATEADD(day, 90, a.consult_date) AND x.is_dialysis=0 AND x.is_opp=0
+    WHERE a.converted > 0 GROUP BY 1, 2, 3, 4),
+  p AS (SELECT a.*, w.first_action, w.calls, m.days_to_admit,
+      CASE WHEN w.first_action IS NULL THEN NULL ELSE GREATEST(DATEDIFF(hour, a.consult_date, w.first_action), 0) END hours_to_first_action
+    FROM adv a LEFT JOIN work w ON w.unit_key=a.unit_key AND w.slm_key=a.slm_key AND w.uhid=a.uhid AND w.consult_date=a.consult_date
+    LEFT JOIN adm m ON m.unit_key=a.unit_key AND m.slm_key=a.slm_key AND m.uhid=a.uhid AND m.consult_date=a.consult_date),
+  med AS (SELECT unit_key, slm_key, month_start, MEDIAN(hours_to_first_action) median_hours_to_first_action FROM p WHERE hours_to_first_action IS NOT NULL GROUP BY 1, 2, 3),
+  medd AS (SELECT unit_key, slm_key, month_start, MEDIAN(days_to_admit) median_days_to_admit FROM p WHERE days_to_admit IS NOT NULL GROUP BY 1, 2, 3)
+  SELECT p.unit_key, MAX(p.conversion_unit_key) conversion_unit_key, p.slm_key, MAX(p.slm) slm, p.month_start,
+    COUNT(*) patients, SUM(p.advised) advised, SUM(p.converted) converted, SUM(p.lost) lost, SUM(p.aged_out) aged_out,
+    SUM(p.closed_not_counted) closed_not_counted, SUM(p.open_leads) open_leads,
+    SUM(CASE WHEN p.first_action IS NOT NULL THEN 1 ELSE 0 END) patients_worked,
+    SUM(CASE WHEN p.hours_to_first_action <= 24 THEN 1 ELSE 0 END) worked_within_24h,
+    SUM(CASE WHEN p.open_leads > 0 AND p.first_action IS NULL THEN 1 ELSE 0 END) open_never_worked,
+    SUM(p.calls) calls, MAX(med.median_hours_to_first_action) median_hours_to_first_action, MAX(medd.median_days_to_admit) median_days_to_admit
+  FROM p LEFT JOIN med ON med.unit_key=p.unit_key AND med.slm_key=p.slm_key AND med.month_start=p.month_start
+  LEFT JOIN medd ON medd.unit_key=p.unit_key AND medd.slm_key=p.slm_key AND medd.month_start=p.month_start
+  GROUP BY p.unit_key, p.slm_key, p.month_start;
+
   DROP TABLE IF EXISTS cc_ai.refresh_log_next;
   CREATE TABLE cc_ai.refresh_log_next AS
   SELECT GETDATE() AS refreshed_at, (SELECT MAX(visit_date) FROM cc_ai.opd_visit_next) AS opd_through,
@@ -146,6 +213,16 @@ BEGIN
   ALTER TABLE cc_ai.doctor_next RENAME TO doctor;
   DROP TABLE cc_ai.doctor_old;
   GRANT SELECT ON cc_ai.doctor TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.specialty_month_old;
+  ALTER TABLE cc_ai.specialty_month RENAME TO specialty_month_old;
+  ALTER TABLE cc_ai.specialty_month_next RENAME TO specialty_month;
+  DROP TABLE cc_ai.specialty_month_old;
+  GRANT SELECT ON cc_ai.specialty_month TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.slm_month_old;
+  ALTER TABLE cc_ai.slm_month RENAME TO slm_month_old;
+  ALTER TABLE cc_ai.slm_month_next RENAME TO slm_month;
+  DROP TABLE cc_ai.slm_month_old;
+  GRANT SELECT ON cc_ai.slm_month TO GROUP cc_ai_readers;
   DROP TABLE IF EXISTS cc_ai.refresh_log_old;
   ALTER TABLE cc_ai.refresh_log RENAME TO refresh_log_old;
   ALTER TABLE cc_ai.refresh_log_next RENAME TO refresh_log;

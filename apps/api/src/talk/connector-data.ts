@@ -24,13 +24,11 @@ const MONTH = { type: "string", pattern: "^\\d{4}-\\d{2}$" };
 const UNIT_KEYS = UNITS.map((u) => u.key);
 const UNIT_ARG = {
   type: "array",
-  items: {
-    type: "string",
-    enum: [...UNIT_KEYS, ...CLUSTERS.map((c) => c.key), "all"],
-  },
-  description:
-    "Unit keys, or a cluster (hyderabad, andhra-pradesh, odisha, central), or all.",
+  items: { type: "string", maxLength: 40 },
+  description: "Unit keys, a cluster or all.",
 };
+/** One unit key; checked on the server, so the list is not repeated in every tool (token budget). */
+const ONE_UNIT = { type: "string", maxLength: 40, description: "Unit key" };
 const EXCLUDE_ARG = {
   type: "array",
   items: { type: "string", maxLength: 40 },
@@ -113,7 +111,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "op_to_ip",
     description:
-      "OP to IP by unit and consult month, computed on the server. analysis 2 (default): unique consult patients admitted at the unit within window_days (any payor; ER only with a non-Emergency consult 0–45 days before). analysis 1: CTI admissions in the consult's specialty ÷ consults in admitting specialties. Says whether each month's window is complete.",
+      "OP to IP by unit and consult month. analysis 2 (default): consult patients admitted within window_days, any payor, ER only with a consult in 45 days. analysis 1: CTI admissions in the consult's specialty. Flags incomplete windows.",
     inputSchema: {
       type: "object",
       properties: {
@@ -132,7 +130,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "volume_trend",
     description:
-      "OPD consult or admission volumes by unit, by month or by 3-month period from from_month (monthly average), with growth: CAGR per period for quarters, first-to-last change for months. Admissions leave out OPP and dialysis.",
+      "OPD or admission volumes by unit, monthly or 3-month periods from from_month, with CAGR (quarters) or change (months).",
     inputSchema: {
       type: "object",
       properties: {
@@ -171,7 +169,7 @@ export const DATA_TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        unit: { type: "string", enum: UNIT_KEYS },
+        unit: ONE_UNIT,
         base_from: MONTH,
         base_to: MONTH,
         compare_from: MONTH,
@@ -208,12 +206,47 @@ DATA_TOOLS.push({
   inputSchema: {
     type: "object",
     properties: {
-      unit: { type: "string", enum: UNIT_KEYS },
+      unit: ONE_UNIT,
       doctor: { type: "string", maxLength: 80 },
       from_month: MONTH,
       to_month: MONTH,
     },
     required: ["unit", "doctor", "from_month", "to_month"],
+    additionalProperties: false,
+  },
+});
+DATA_TOOLS.push({
+  name: "specialty_compare",
+  description:
+    "Specialty performance: consults, admissions, 90-day conversion, OCTA advised and converted by specialty. With compare_from/to: compare vs base, biggest falls and gains.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      units: UNIT_ARG,
+      from_month: MONTH,
+      to_month: MONTH,
+      compare_from: MONTH,
+      compare_to: MONTH,
+      payor: { type: "string", enum: ["CTI", "All"] },
+      top: { type: "integer", minimum: 3, maximum: 40 },
+    },
+    required: ["units", "from_month", "to_month"],
+    additionalProperties: false,
+  },
+});
+DATA_TOOLS.push({
+  name: "slm_performance",
+  description:
+    "SLM performance: advised, converted / lost / open %, patients worked and within 24 h, open never worked, calls, median hours to first action and days to admission. by month optional.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      units: UNIT_ARG,
+      from_month: MONTH,
+      to_month: MONTH,
+      by_month: { type: "boolean" },
+    },
+    required: ["units", "from_month", "to_month"],
     additionalProperties: false,
   },
 });
@@ -225,11 +258,7 @@ DATA_TOOLS.push({
     type: "object",
     properties: {
       role: { type: "string", maxLength: 120 },
-      focus_units: {
-        type: "array",
-        items: { type: "string", enum: UNIT_KEYS },
-        maxItems: 11,
-      },
+      focus_units: UNIT_ARG,
       interests: { type: "string", maxLength: 600 },
       answer_style: { type: "string", maxLength: 300 },
     },
@@ -492,6 +521,51 @@ FROM r LEFT JOIN cc_ai.doctor d ON d.unit_key=${lit(unit)} AND d.doctor_key=r.do
 WHERE fall <= ${top} OR gain <= ${Math.ceil(top / 2)} ORDER BY ip_change`;
 }
 
+/** Specialty totals for a period, or compare period against base (monthly averages). */
+export function specialtySql(args: Args): string {
+  const b = span(args);
+  const units = inList(unitKeys(args.units, false));
+  const cti = (args.payor ?? "CTI") === "CTI";
+  const op = cti ? "cti_consults" : "consults";
+  const ip = cti ? "cti_admissions" : "admissions";
+  const top = Math.min(40, Math.max(3, Number(args.top ?? 15)));
+  const conv = (lo: string, hi: string) =>
+    `ROUND(100.0 * SUM(CASE WHEN month_start >= '${lo}' AND month_start < '${hi}' THEN cti_converted_90 ELSE 0 END) / NULLIF(SUM(CASE WHEN month_start >= '${lo}' AND month_start < '${hi}' THEN cti_patients ELSE 0 END), 0), 1)`;
+  if (!args.compare_from)
+    return `SELECT specialty, SUM(${op}) AS consults, SUM(${ip}) AS admissions, ${conv(b.lo, b.hi)} AS conv90_pct,
+  SUM(advised) AS advised, ROUND(100.0 * SUM(advice_converted) / NULLIF(SUM(advised), 0), 1) AS advised_conv_pct, SUM(advice_open) AS open_leads
+FROM cc_ai.specialty_month WHERE unit_key IN (${units}) AND month_start >= '${b.lo}' AND month_start < '${b.hi}'
+GROUP BY 1 ORDER BY 2 DESC LIMIT ${top}`;
+  const c = span(args, "compare_from", "compare_to");
+  const nb = monthsBetween(b.f, b.t);
+  const nc = monthsBetween(c.f, c.t);
+  const avg = (col: string, x: { lo: string; hi: string }, n: number) =>
+    `ROUND(SUM(CASE WHEN month_start >= '${x.lo}' AND month_start < '${x.hi}' THEN ${col} ELSE 0 END) / ${n}.0, 1)`;
+  return `WITH j AS (SELECT specialty, ${avg(op, b, nb)} op_base, ${avg(op, c, nc)} op_cmp, ${avg(ip, b, nb)} ip_base, ${avg(ip, c, nc)} ip_cmp,
+  ${avg("advised", b, nb)} advised_base, ${avg("advised", c, nc)} advised_cmp, ${conv(b.lo, b.hi)} conv90_base_pct, ${conv(c.lo, c.hi)} conv90_cmp_pct
+FROM cc_ai.specialty_month WHERE unit_key IN (${units}) AND ((month_start >= '${b.lo}' AND month_start < '${b.hi}') OR (month_start >= '${c.lo}' AND month_start < '${c.hi}')) GROUP BY 1)
+SELECT specialty, op_base, op_cmp, ROUND(op_cmp - op_base, 1) op_change, ip_base, ip_cmp, ROUND(ip_cmp - ip_base, 1) ip_change, advised_base, advised_cmp, conv90_base_pct, conv90_cmp_pct
+FROM j ORDER BY ABS(ip_cmp - ip_base) DESC, ABS(op_cmp - op_base) DESC LIMIT ${top}`;
+}
+
+/** SLM work and outcomes from the daily slm_month table. */
+export function slmSql(args: Args): string {
+  const { lo, hi } = span(args);
+  const units = inList(unitKeys(args.units, false));
+  const m = args.by_month === true;
+  const g = m
+    ? "unit_key, slm, TO_CHAR(month_start, 'YYYY-MM')"
+    : "unit_key, slm";
+  return `SELECT unit_key AS unit, slm${m ? ", TO_CHAR(month_start, 'YYYY-MM') AS month" : ""}, SUM(patients) AS patients, SUM(advised) AS advised,
+  ROUND(100.0 * SUM(converted) / NULLIF(SUM(advised), 0), 1) AS converted_pct, ROUND(100.0 * SUM(lost) / NULLIF(SUM(advised), 0), 1) AS lost_pct,
+  SUM(open_leads) AS open_leads, SUM(open_never_worked) AS open_never_worked,
+  ROUND(100.0 * SUM(patients_worked) / NULLIF(SUM(patients), 0), 1) AS worked_pct, ROUND(100.0 * SUM(worked_within_24h) / NULLIF(SUM(patients), 0), 1) AS worked_24h_pct,
+  SUM(calls) AS calls, ROUND(SUM(median_hours_to_first_action * patients_worked) / NULLIF(SUM(CASE WHEN median_hours_to_first_action IS NOT NULL THEN patients_worked END), 0), 0) AS hours_to_first_action,
+  ROUND(SUM(median_days_to_admit * converted) / NULLIF(SUM(CASE WHEN median_days_to_admit IS NOT NULL THEN converted END), 0), 1) AS days_to_admit
+FROM cc_ai.slm_month WHERE unit_key IN (${units}) AND month_start >= '${lo}' AND month_start < '${hi}'
+GROUP BY ${g} ORDER BY 1, ${m ? "2, 3" : "4 DESC"}`;
+}
+
 /** One doctor (name contains the words given) month by month at a unit, from the daily doctor table. */
 export function doctorTrendSql(args: Args): string {
   const unit = String(args.unit ?? "");
@@ -644,6 +718,10 @@ ${await aboutYou(ctx)}`;
       return answer(pipelineSql(args), "csv:500");
     case "doctor_impact":
       return answer(doctorImpactSql(args), "csv:60");
+    case "specialty_compare":
+      return answer(specialtySql(args), "csv:60");
+    case "slm_performance":
+      return answer(slmSql(args), "csv:300");
     case "doctor_trend":
       return answer(doctorTrendSql(args), "csv:200");
     case "update_profile": {
