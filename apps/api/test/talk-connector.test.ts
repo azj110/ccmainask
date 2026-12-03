@@ -242,6 +242,8 @@ describe("Claude connector", () => {
       code_challenge: challenge,
       code_challenge_method: "S256",
     });
+    // The form posts to the full public address, so a copy served under /uat/ keeps its stage.
+    expect(page.text).toMatch(/action="https:\/\/[^"]+\/oauth\/authorize"/);
     const sealed = /name="request" value="([^"]+)"/.exec(page.text)![1]!;
     const res = await request(app)
       .post("/oauth/authorize")

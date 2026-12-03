@@ -91,7 +91,12 @@ const esc = (s: string) =>
       ]!,
   );
 
-function loginPage(request: string, clientName: string, error?: string) {
+function loginPage(
+  action: string,
+  request: string,
+  clientName: string,
+  error?: string,
+) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect to Command Center</title>
 <style>body{font-family:system-ui,sans-serif;background:#f5f6f8;color:#1c2330;margin:0;display:grid;place-items:center;min-height:100vh}
@@ -101,8 +106,8 @@ label{display:block;font-size:13px;margin:12px 0 4px}input{width:100%;box-sizing
 button{margin-top:18px;width:100%;padding:11px;border:0;border-radius:8px;background:#1f4fd1;color:#fff;font-size:14px;cursor:pointer}
 .err{color:#b42318;font-size:13px;margin-top:10px}</style></head><body><main>
 <h1>Connect ${esc(clientName)} to Command Center</h1>
-<p>Sign in with your Command Center account. The assistant will see the same figures you see on the dashboard, for your units only. No patient details are shared.</p>
-<form method="post" action="/oauth/authorize">
+<p>Sign in with your Command Center account. The assistant can read CARE Hospitals' Command Center data and analyse it (UHIDs included; never names, phone numbers, ages or addresses).</p>
+<form method="post" action="${esc(action)}">
 <input type="hidden" name="request" value="${esc(request)}">
 <label for="u">User ID, email or phone</label><input id="u" name="username" autocomplete="username" required>
 <label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
@@ -234,7 +239,9 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
       n: client.n,
       exp: now() + REQUEST_SECONDS,
     } satisfies AuthRequest);
-    res.type("html").send(loginPage(request, client.n));
+    res
+      .type("html")
+      .send(loginPage(`${base}/oauth/authorize`, request, client.n));
   });
 
   app.post(
@@ -264,7 +271,12 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
           .status(400)
           .type("html")
           .send(
-            loginPage(token, pending.n, "Enter your user ID and password."),
+            loginPage(
+              `${base}/oauth/authorize`,
+              token,
+              pending.n,
+              "Enter your user ID and password.",
+            ),
           );
         return;
       }
@@ -279,7 +291,9 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
         res
           .status(401)
           .type("html")
-          .send(loginPage(token, pending.n, message));
+          .send(
+            loginPage(`${base}/oauth/authorize`, token, pending.n, message),
+          );
         return;
       }
       const code = codes.seal({
