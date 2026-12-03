@@ -107,8 +107,31 @@ export async function runParity(
     casemix: "All",
     base: "op",
   });
+  // The engine reports a unit that rolls into another (COPC into Banjara) inside that unit, so the
+  // connector's figures are added up the same way before comparing.
+  const rolled = new Map(
+    UNITS.filter((u) => u.conversionInto && keys.includes(u.key)).map((u) => [
+      u.key,
+      u.conversionInto!,
+    ]),
+  );
+  for (const [from, into] of rolled) {
+    const a = connector.get(from);
+    const b = connector.get(into);
+    if (a && b)
+      connector.set(
+        into,
+        b.map((v, i) =>
+          ["opd_billed", "captured", "advised", "admissions"].includes(
+            kpi.columns[i]!,
+          )
+            ? Number(v) + Number(a[i])
+            : v,
+        ),
+      );
+  }
   const rows: ParityRow[] = [];
-  for (const key of keys) {
+  for (const key of keys.filter((k) => !rolled.has(k))) {
     const metrics = all[key];
     const mine = connector.get(key);
     for (const [field, pick] of FIELDS)
