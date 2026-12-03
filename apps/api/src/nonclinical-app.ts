@@ -720,8 +720,15 @@ export function createNonclinicalApp(
     ccAi: (() => {
       const c = ccAiConfig(process.env);
       if (!c) return null;
-      const d = redshiftData(c);
-      return { run: cachedRunner(d.run), resume: d.resume };
+      const full = redshiftData(c);
+      const masked = redshiftData({
+        ...c,
+        dbUser: c.maskedDbUser ?? "cc_ai_reader_m",
+      });
+      return {
+        full: { run: cachedRunner(full.run), resume: full.resume },
+        masked: { run: cachedRunner(masked.run), resume: masked.resume },
+      };
     })(),
     allowedOrigin: config.allowedOrigin,
     allowedHost: config.allowedHost,

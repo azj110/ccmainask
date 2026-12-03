@@ -163,6 +163,21 @@ describe("own UAT stack", () => {
       ...base,
       connector: { redshiftClusterId: "arete1", redshiftDatabase: "dev" },
     });
+    // Slim: only the copy's own jobs run (no warm-ups, reports, WhatsApp ticks or deploy warm-up).
+    const rules = Object.keys(t.findResources("AWS::Events::Rule"));
+    for (const gone of [
+      "WarmAfterRefresh",
+      "WarmFallback",
+      "ScheduledWorkHourly",
+      "WhatsAppTriggerTick",
+    ])
+      expect(
+        rules.some((k) => k.startsWith(gone)),
+        gone,
+      ).toBe(false);
+    expect(Object.keys(t.findResources("Custom::OctaWarmAfterDeploy"))).toEqual(
+      [],
+    );
     // The lists' table schedule is gone; every function only reads ccmain's shared tables.
     expect(
       Object.keys(t.findResources("AWS::Events::Rule")).some((k) =>
@@ -184,6 +199,20 @@ describe("own UAT stack", () => {
     expect(JSON.stringify(t.toJSON())).toContain(
       "dbuser:arete1/cc_ai_refresher",
     );
+    expect(JSON.stringify(t.toJSON())).toContain(
+      "dbuser:arete1/cc_ai_reader_m",
+    );
+    // Nightly parity at 10:30 IST with an alarm on gaps or a stale refresh.
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(0 5 * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({ octaScheduled: true, job: "cc-ai-parity" }),
+        }),
+      ]),
+    });
+    t.resourceCountIs("AWS::CloudWatch::Alarm", 1);
+    t.resourceCountIs("AWS::SNS::Topic", 1);
     // The D-1 tables are rebuilt daily at 09:45 IST.
     t.hasResourceProperties("AWS::Events::Rule", {
       ScheduleExpression: "cron(15 4 * * ? *)",

@@ -50,7 +50,12 @@ export type TalkOptions = {
    */
   publicBase?: string;
   /** Open SQL over cc_ai as cc_ai_reader; null until the warehouse is connected. */
-  ccAi: { run: Runner; resume: Resumer } | null;
+  ccAi: {
+    /** Analysts: cc_ai_reader on schema cc_ai (real UHIDs). */
+    full: { run: Runner; resume: Resumer };
+    /** Everyone else: cc_ai_reader_m on schema cc_ai_m (hashed UHIDs). */
+    masked: { run: Runner; resume: Resumer };
+  } | null;
 };
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -448,8 +453,14 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                       userId: me.userId,
                       displayName: me.displayName,
                       memory: options.memory,
-                      run: options.ccAi?.run ?? null,
-                      resume: options.ccAi?.resume,
+                      run:
+                        (me.analyst ? options.ccAi?.full : options.ccAi?.masked)
+                          ?.run ?? null,
+                      resume: (me.analyst
+                        ? options.ccAi?.full
+                        : options.ccAi?.masked
+                      )?.resume,
+                      schema: me.analyst ? "cc_ai" : "cc_ai_m",
                     });
                     console.log(
                       JSON.stringify({

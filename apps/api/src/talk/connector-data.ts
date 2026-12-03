@@ -186,7 +186,7 @@ export const DATA_TOOLS: ToolDef[] = [
 DATA_TOOLS.splice(5, 0, {
   name: "kpi_summary",
   description:
-    "Headline KPIs for any dates and units, fast: OPD billed, captured, compliance %, advised, advice %, OCTA converted %, admissions, OP to IP %. Prefer over get_kpis. Compliance uses the pre-1-Dec-2026 formula (can pass 100%).",
+    "Headline KPIs for any dates and units, fast: OPD billed, captured, compliance %, advised, advice %, OCTA converted %, admissions, OP to IP %. Prefer over get_kpis. Compliance = billed visits with a matching OCTA capture, as the dashboard.",
   inputSchema: {
     type: "object",
     properties: {
@@ -285,7 +285,17 @@ export type DataContext = {
   memory: MemoryStore;
   run: Runner | null;
   resume?: Resumer;
+  /**
+   * "cc_ai" for analysts (real UHIDs); "cc_ai_m" for everyone else: the same objects with hashed
+   * UHIDs and no line-level billing (owner, 4 Dec 2026).
+   */
+  schema?: "cc_ai" | "cc_ai_m";
 };
+
+/** Points SQL written for cc_ai at the user's schema. */
+export function forSchema(sql: string, schema: string | undefined): string {
+  return schema === "cc_ai_m" ? sql.replace(/\bcc_ai\./g, "cc_ai_m.") : sql;
+}
 
 type Args = Record<string, unknown>;
 const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -464,11 +474,11 @@ export function kpiSummarySql(args: Args): string {
     payor === "All"
       ? ""
       : ` JOIN (SELECT unit_key, uhid, visit_date, MIN(payor_group) payor_group FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}' GROUP BY 1, 2, 3) v ON v.unit_key=a.unit_key AND v.uhid=a.uhid AND v.visit_date=a.consult_date AND v.payor_group=${lit(payor)}`;
-  return `WITH o AS (SELECT unit_key u, COUNT(*) opd_billed FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
-c AS (SELECT a.unit_key u, COUNT(*) captured, SUM(a.admission_advised) advised, SUM(CASE WHEN a.admission_advised=1 AND a.octa_converted=1 THEN 1 ELSE 0 END) converted FROM cc_ai.advice a${visitPayor} WHERE a.is_duplicate=0 AND a.unit_key IN (${units}) AND a.consult_date BETWEEN '${from}' AND '${to}' GROUP BY 1),
+  return `WITH o AS (SELECT unit_key u, COUNT(*) opd_billed, SUM(is_captured) captured FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
+c AS (SELECT a.unit_key u, SUM(a.admission_advised) advised, SUM(CASE WHEN a.admission_advised=1 AND a.octa_converted=1 THEN 1 ELSE 0 END) converted FROM cc_ai.advice a${visitPayor} WHERE a.is_duplicate=0 AND a.unit_key IN (${units}) AND a.consult_date BETWEEN '${from}' AND '${to}' GROUP BY 1),
 ad AS (SELECT unit_key u, COUNT(*) admissions FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND unit_key IN (${units}) AND admission_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1)
-SELECT o.u AS unit, o.opd_billed, COALESCE(c.captured, 0) AS captured, ROUND(100.0 * COALESCE(c.captured, 0) / NULLIF(o.opd_billed, 0), 1) AS compliance_pct,
-COALESCE(c.advised, 0) AS advised, ROUND(100.0 * COALESCE(c.advised, 0) / NULLIF(c.captured, 0), 1) AS advice_pct,
+SELECT o.u AS unit, o.opd_billed, o.captured, ROUND(100.0 * o.captured / NULLIF(o.opd_billed, 0), 1) AS compliance_pct,
+COALESCE(c.advised, 0) AS advised, ROUND(100.0 * COALESCE(c.advised, 0) / NULLIF(o.captured, 0), 1) AS advice_pct,
 COALESCE(c.converted, 0) AS octa_converted, ROUND(100.0 * COALESCE(c.converted, 0) / NULLIF(c.advised, 0), 1) AS advised_conversion_pct,
 COALESCE(ad.admissions, 0) AS admissions, ROUND(100.0 * COALESCE(ad.admissions, 0) / NULLIF(o.opd_billed, 0), 1) AS op_to_ip_pct
 FROM o LEFT JOIN c ON c.u=o.u LEFT JOIN ad ON ad.u=o.u ORDER BY 1`;
@@ -592,7 +602,7 @@ async function aboutYou(ctx: DataContext): Promise<string> {
   const notes = mine.filter((e) => e.kind === "personal").slice(0, 5);
   const asked = mine.filter((e) => e.kind === "query").slice(0, 5);
   const lines = [
-    `About you: ${ctx.displayName ?? ctx.userId} (${ctx.userId}).`,
+    `About you: ${ctx.displayName ?? ctx.userId} (${ctx.userId}). ${ctx.schema === "cc_ai_m" ? "UHIDs are shown hashed (the same patient always has the same code); line-level billing needs Analyst access." : "Analyst access: real UHIDs and billing lines."}`,
     profile && Object.keys(profile).length
       ? `Profile: ${Object.entries(profile)
           .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
@@ -622,8 +632,12 @@ export async function callDataTool(
   const answer = async (sql: string, fmt: string) => {
     if (!ctx.run)
       throw new ToolInputError("The data warehouse is not connected yet.");
+    if (ctx.schema === "cc_ai_m" && /\bbilling\b/i.test(sql))
+      throw new ToolInputError(
+        "Line-level billing is available to analysts only. Ask an admin for Analyst access, or ask for totals another way.",
+      );
     try {
-      return present(await ctx.run(sql), fmt);
+      return present(await ctx.run(forSchema(sql, ctx.schema)), fmt);
     } catch (e) {
       if (e instanceof StillRunning)
         return `Still running. Call get_result with ticket "${e.id}|${fmt}" in about 10 seconds.`;

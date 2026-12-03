@@ -100,6 +100,12 @@ export function createScheduledEntry(
           const { startDailyRefresh } = await import("../../talk/cc-ai.js");
           return { job, statementId: await startDailyRefresh(env) };
         }
+        // Nightly parity of the connector's cc_ai figures against this engine (talk/parity.ts).
+        if (job === "cc-ai-parity") {
+          const { runParity } = await import("../../talk/parity.js");
+          const r = await runParity(env);
+          return { job, checked: r.checked, gaps: r.gaps, stale: r.stale };
+        }
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {

@@ -6,6 +6,8 @@ import {
   RemovalPolicy,
   Stack,
   aws_apigateway as api,
+  aws_cloudwatch as cloudwatch,
+  aws_cloudwatch_actions as cwActions,
   aws_cloudfront as cf,
   aws_cloudfront_origins as origins,
   aws_dynamodb as ddb,
@@ -15,6 +17,8 @@ import {
   aws_lambda as lambda,
   aws_logs as logs,
   aws_s3 as s3,
+  aws_sns as sns,
+  aws_sns_subscriptions as subs,
   type StackProps,
 } from "aws-cdk-lib";
 import type { Construct } from "constructs";
@@ -47,7 +51,12 @@ export type OwnUatInputs = {
    * the site password, open SQL reads schema cc_ai as cc_ai_reader through IAM, and the copy never
    * rebuilds ccmain's shared care.* tables (no list-leads schedule; warm-ups only read).
    */
-  connector?: { redshiftClusterId: string; redshiftDatabase: string };
+  connector?: {
+    redshiftClusterId: string;
+    redshiftDatabase: string;
+    /** Optional: who gets the parity / stale-refresh alarm (SNS email, confirmed by the recipient). */
+    alertEmail?: string;
+  };
 };
 
 const REGION = "ap-south-1";
@@ -275,6 +284,7 @@ export class OwnUatStack extends Stack {
           actions: ["redshift:GetClusterCredentials"],
           resources: [
             `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_READER}`,
+            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_READER}_m`,
             `${cluster}:dbname:${i.connector.redshiftClusterId}/${i.connector.redshiftDatabase}`,
           ],
         }),
@@ -317,6 +327,7 @@ export class OwnUatStack extends Stack {
               CC_AI_CLUSTER_ID: i.connector.redshiftClusterId,
               CC_AI_DATABASE: i.connector.redshiftDatabase,
               CC_AI_DB_USER: CC_AI_READER,
+              CC_AI_DB_USER_MASKED: `${CC_AI_READER}_m`,
               CONNECTOR_PUBLIC_URL: `https://${distribution.distributionDomainName}/uat`,
             }
           : {}),
@@ -332,6 +343,10 @@ export class OwnUatStack extends Stack {
       }),
     });
     const warmRole = role("WarmRole");
+    const warmLogs = new logs.LogGroup(this, "WarmLogs", {
+      retention: logs.RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
     if (i.connector) {
       // The daily D-1 rebuild: start CALL cc_ai.refresh_daily() as cc_ai_refresher (it may run that only).
       const cluster = `arn:aws:redshift:${REGION}:${account}`;
@@ -340,6 +355,7 @@ export class OwnUatStack extends Stack {
           actions: ["redshift:GetClusterCredentials"],
           resources: [
             `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_REFRESHER}`,
+            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_READER}`,
             `${cluster}:dbname:${i.connector.redshiftClusterId}/${i.connector.redshiftDatabase}`,
           ],
         }),
@@ -351,6 +367,21 @@ export class OwnUatStack extends Stack {
         }),
       );
     }
+    if (i.connector)
+      warmRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: [
+            "redshift-data:DescribeStatement",
+            "redshift-data:GetStatementResult",
+          ],
+          resources: ["*"],
+          conditions: {
+            StringEquals: {
+              "redshift-data:statement-owner-iam-userid": "${aws:userid}",
+            },
+          },
+        }),
+      );
     const warmFn = new lambda.Function(this, "WarmFunction", {
       functionName: names.warmFunction,
       runtime: lambda.Runtime.NODEJS_24_X,
@@ -362,10 +393,7 @@ export class OwnUatStack extends Stack {
       reservedConcurrentExecutions: 1,
       role: warmRole,
       environment: baseEnv,
-      logGroup: new logs.LogGroup(this, "WarmLogs", {
-        retention: logs.RetentionDays.ONE_MONTH,
-        removalPolicy: RemovalPolicy.DESTROY,
-      }),
+      logGroup: warmLogs,
     });
 
     // ---- API: root and {proxy+}, ANY, Lambda proxy; stage "uat", throttled.
@@ -388,10 +416,15 @@ export class OwnUatStack extends Stack {
     // refresh job, so this copy only reads it: warm at :55, with a :20 fallback. A warm-up also
     // rebuilds the patient lists' own table, care.octa_list_leads, if its last scheduled rebuild
     // (below) was missed.
-    for (const [logical, minute] of [
-      ["WarmAfterRefresh", "55"],
-      ["WarmFallback", "20"],
-    ] as const)
+    // The connector copy keeps only its own jobs (D-1 refresh, parity check): no dashboard warm-ups,
+    // and no scheduled reports or WhatsApp sends that would repeat what ccmain already sends.
+    const slim = !!i.connector;
+    for (const [logical, minute] of slim
+      ? []
+      : ([
+          ["WarmAfterRefresh", "55"],
+          ["WarmFallback", "20"],
+        ] as const))
       new events.Rule(this, logical, {
         schedule: events.Schedule.cron({ minute }),
         targets: [
@@ -420,6 +453,50 @@ export class OwnUatStack extends Stack {
           }),
         ],
       });
+    // Nightly parity at 10:30 IST, after the refresh: cc_ai against Command Center's own engine for
+    // last month, per unit; a gap or a stale refresh logs cc_ai_parity_mismatch, which raises the alarm.
+    if (i.connector) {
+      new events.Rule(this, "CcAiParity", {
+        schedule: events.Schedule.cron({ minute: "0", hour: "5" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "cc-ai-parity",
+            }),
+            retryAttempts: 0,
+          }),
+        ],
+      });
+      const mismatch = new logs.MetricFilter(this, "CcAiParityMismatch", {
+        logGroup: warmLogs,
+        filterPattern: logs.FilterPattern.literal('"cc_ai_parity_mismatch"'),
+        metricNamespace: "AsterConnector",
+        metricName: `ParityMismatch-${i.suffix}`,
+        metricValue: "1",
+      });
+      const alerts = new sns.Topic(this, "ConnectorAlerts", {
+        displayName: `Command Center connector (${i.suffix})`,
+      });
+      if (i.connector.alertEmail)
+        alerts.addSubscription(
+          new subs.EmailSubscription(i.connector.alertEmail),
+        );
+      new cloudwatch.Alarm(this, "CcAiParityAlarm", {
+        alarmDescription:
+          "The connector's cc_ai figures differ from Command Center's engine, or the D-1 refresh is stale.",
+        metric: mismatch.metric({
+          statistic: "Sum",
+          period: Duration.hours(6),
+        }),
+        threshold: 1,
+        evaluationPeriods: 1,
+        comparisonOperator:
+          cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      }).addAlarmAction(new cwActions.SnsAction(alerts));
+      new CfnOutput(this, "ConnectorAlertsTopic", { value: alerts.topicArn });
+    }
     if (!i.connector)
       new events.Rule(this, "ListLeadsRefresh", {
         schedule: events.Schedule.cron({ minute: "30", hour: "3,6,9,12,15" }),
@@ -435,43 +512,47 @@ export class OwnUatStack extends Stack {
       });
 
     // ---- Scheduled reports, follow-up nudges and alerts (platform/scheduler.ts): hourly, on the hour.
-    new events.Rule(this, "ScheduledWorkHourly", {
-      schedule: events.Schedule.cron({ minute: "0" }),
-      targets: [
-        new targets.LambdaFunction(warmFn, {
-          event: events.RuleTargetInput.fromObject({
-            octaScheduled: true,
-            job: "scheduled",
+    if (!slim)
+      new events.Rule(this, "ScheduledWorkHourly", {
+        schedule: events.Schedule.cron({ minute: "0" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "scheduled",
+            }),
+            retryAttempts: 0,
           }),
-          retryAttempts: 0,
-        }),
-      ],
-    });
+        ],
+      });
     // ---- WhatsApp triggers (phase 2): the engine wakes every 15 minutes and decides what is due.
-    new events.Rule(this, "WhatsAppTriggerTick", {
-      schedule: events.Schedule.cron({ minute: "*/15" }),
-      targets: [
-        new targets.LambdaFunction(warmFn, {
-          event: events.RuleTargetInput.fromObject({
-            octaScheduled: true,
-            job: "triggers",
+    if (!slim)
+      new events.Rule(this, "WhatsAppTriggerTick", {
+        schedule: events.Schedule.cron({ minute: "*/15" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "triggers",
+            }),
+            retryAttempts: 0,
           }),
-          retryAttempts: 0,
-        }),
-      ],
-    });
+        ],
+      });
 
     // ---- First load after every deploy: CloudFormation calls the warm Lambda once per release
     // (a new artifactSha256 is an Update). The Lambda answers CloudFormation before it warms, so
     // the stack never waits on the warm-up; the API's first page then reads a filled cache.
-    const warmAfterDeploy = new CfnResource(this, "WarmAfterDeploy", {
-      type: "Custom::OctaWarmAfterDeploy",
-      properties: {
-        ServiceToken: warmFn.functionArn,
-        Release: i.artifactSha256,
-      },
-    });
-    warmAfterDeploy.node.addDependency(apiFn);
+    if (!slim) {
+      const warmAfterDeploy = new CfnResource(this, "WarmAfterDeploy", {
+        type: "Custom::OctaWarmAfterDeploy",
+        properties: {
+          ServiceToken: warmFn.functionArn,
+          Release: i.artifactSha256,
+        },
+      });
+      warmAfterDeploy.node.addDependency(apiFn);
+    }
 
     new CfnOutput(this, "SiteUrl", { value: appUrl });
     new CfnOutput(this, "AdmissionStoreArn", {

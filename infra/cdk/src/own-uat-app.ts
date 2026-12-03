@@ -35,6 +35,9 @@ new OwnUatStack(
           connector: {
             redshiftClusterId: connectorCluster.trim(),
             redshiftDatabase: required("connectorDatabase"),
+            ...(typeof app.node.tryGetContext("alertEmail") === "string"
+              ? { alertEmail: String(app.node.tryGetContext("alertEmail")) }
+              : {}),
           },
         }
       : {}),

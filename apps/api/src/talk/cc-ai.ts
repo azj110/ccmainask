@@ -59,6 +59,8 @@ export type CcAiConfig = {
   clusterIdentifier: string;
   database: string;
   dbUser: string;
+  /** Reads schema cc_ai_m (hashed UHIDs, no line-level billing): every user who is not an analyst. */
+  maskedDbUser?: string;
   region: string;
 };
 
@@ -70,6 +72,7 @@ export function ccAiConfig(
     clusterIdentifier: env.CC_AI_CLUSTER_ID,
     database: env.CC_AI_DATABASE,
     dbUser: env.CC_AI_DB_USER ?? "cc_ai_reader",
+    maskedDbUser: env.CC_AI_DB_USER_MASKED ?? "cc_ai_reader_m",
     region: env.AWS_REGION ?? "ap-south-1",
   };
 }

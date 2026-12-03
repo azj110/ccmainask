@@ -14,10 +14,37 @@ CREATE TABLE IF NOT EXISTS cc_ai.specialty_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.slm_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.refresh_log (placeholder SMALLINT);
 
+CREATE SCHEMA IF NOT EXISTS cc_ai_secret;
+CREATE TABLE IF NOT EXISTS cc_ai_secret.salt (salt VARCHAR(64));
+INSERT INTO cc_ai_secret.salt SELECT MD5(RANDOM()::varchar || GETDATE()::varchar || RANDOM()::varchar) WHERE NOT EXISTS (SELECT 1 FROM cc_ai_secret.salt);
+CREATE SCHEMA IF NOT EXISTS cc_ai_m;
+CREATE GROUP cc_ai_readers_m;
+CREATE USER cc_ai_reader_m PASSWORD DISABLE IN GROUP cc_ai_readers_m;
+ALTER USER cc_ai_reader_m SET statement_timeout TO 120000;
+ALTER USER cc_ai_reader_m SET search_path TO cc_ai_m;
+REVOKE ALL ON SCHEMA public FROM cc_ai_reader_m;
+GRANT USAGE ON SCHEMA cc_ai_m TO GROUP cc_ai_readers_m;
+
 CREATE OR REPLACE PROCEDURE cc_ai.refresh_daily() SECURITY DEFINER AS $$
+DECLARE
+  mask_c RECORD;
+  mask_cols VARCHAR(65535);
+  mask_all VARCHAR(65535);
+  mask_part VARCHAR(65535);
+  mask_prev VARCHAR(128);
+  mask_salt VARCHAR(64);
+  mask_n INTEGER;
+  mask_i INTEGER;
 BEGIN
   DROP TABLE IF EXISTS cc_ai.opd_visit_next;
-  CREATE TABLE cc_ai.opd_visit_next DISTKEY(uhid) SORTKEY(visit_date) AS SELECT * FROM cc_ai.v_opd_visit;
+  DROP TABLE IF EXISTS cc_ai.capture_keys_next;
+  CREATE TABLE cc_ai.capture_keys_next DISTKEY(uhid) AS SELECT loc, du, uhid, d, k FROM (SELECT DISTINCT ck.loc,hd.du,ck.uhid,ck.d,hd.k FROM (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,LOWER(REGEXP_REPLACE(TRIM(x.doctor),' +',' ')) doc,LOWER(TRIM(x.department)) dep FROM care.captured_leads_summary x WHERE x.rank_in_concat=1 AND COALESCE(LOWER(TRIM(x."captured by")),'') NOT IN ('purnika','sachin') AND x.cons_date::date >= DATEADD(month,-15,DATE_TRUNC('month',CURRENT_DATE))) ck JOIN (SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept,MAX(LOWER(TRIM(octa_dep))) odep FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2) hd ON LOWER(REGEXP_REPLACE(TRIM(hd.octa),' +',' '))=ck.doc AND hd.odep=ck.dep) q;
+  CREATE TABLE cc_ai.opd_visit_next DISTKEY(uhid) SORTKEY(visit_date) AS
+  SELECT v.*, CASE WHEN ck.uhid IS NOT NULL THEN 1 ELSE 0 END AS is_captured
+  FROM cc_ai.v_opd_visit v JOIN cc_ai.unit_map um ON um.unit_key=v.unit_key
+  LEFT JOIN cc_ai.capture_keys_next ck ON ck.loc=LOWER(TRIM(um.octa_location)) AND ck.du=LOWER(TRIM(um.doctor_master_unit))
+    AND ck.uhid=v.uhid AND ck.d=v.visit_date AND ck.k=LOWER(v.doctor);
+  DROP TABLE cc_ai.capture_keys_next;
 
   -- er_with_consult: an Emergency admission with a non-Emergency consult at the unit 0-45 days before
   -- (Command Center's ER rule), worked out once a day.
@@ -228,6 +255,35 @@ BEGIN
   ALTER TABLE cc_ai.refresh_log_next RENAME TO refresh_log;
   DROP TABLE cc_ai.refresh_log_old;
   GRANT SELECT ON cc_ai.refresh_log TO GROUP cc_ai_readers;
+
+  -- One pass over the catalogue (Redshift allows one open cursor), then one statement set per object.
+  SELECT salt INTO mask_salt FROM cc_ai_secret.salt LIMIT 1;
+  mask_prev := '';
+  mask_cols := '';
+  mask_all := '';
+  FOR mask_c IN SELECT table_name::varchar AS tn, column_name::varchar AS cn FROM information_schema.columns
+      WHERE table_schema = 'cc_ai' AND table_name IN ('unit_map', 'opd_visit', 'admission', 'advice', 'cohort', 'doctor_month', 'doctor', 'specialty_month', 'slm_month', 'refresh_log', 'emr_advice', 'octa_ticket', 'octa_activity', 'octa_call', 'octa_staff_day', 'data_status')
+      ORDER BY table_name, ordinal_position LOOP
+    IF mask_c.tn <> mask_prev AND mask_prev <> '' THEN
+      mask_all := mask_all || mask_prev || '^' || mask_cols || '~';
+      mask_cols := '';
+    END IF;
+    mask_prev := mask_c.tn;
+    mask_cols := mask_cols || CASE WHEN mask_cols = '' THEN '' ELSE ', ' END ||
+      CASE WHEN mask_c.cn = 'uhid' THEN 'SUBSTRING(MD5(uhid || ' || quote_literal(mask_salt) || '), 1, 16) AS uhid' ELSE quote_ident(mask_c.cn) END;
+  END LOOP;
+  mask_all := mask_all || mask_prev || '^' || mask_cols || '~';
+  mask_n := REGEXP_COUNT(mask_all, '~');
+  FOR mask_i IN 1..mask_n LOOP
+    mask_part := SPLIT_PART(mask_all, '~', mask_i);
+    mask_prev := SPLIT_PART(mask_part, '^', 1);
+    mask_cols := SPLIT_PART(mask_part, '^', 2);
+    EXECUTE 'DROP TABLE IF EXISTS cc_ai_m.' || mask_prev || '_next';
+    EXECUTE 'CREATE TABLE cc_ai_m.' || mask_prev || '_next AS SELECT ' || mask_cols || ' FROM cc_ai.' || mask_prev;
+    EXECUTE 'DROP TABLE IF EXISTS cc_ai_m.' || mask_prev;
+    EXECUTE 'ALTER TABLE cc_ai_m.' || mask_prev || '_next RENAME TO ' || mask_prev;
+    EXECUTE 'GRANT SELECT ON cc_ai_m.' || mask_prev || ' TO GROUP cc_ai_readers_m';
+  END LOOP;
 END;
 $$ LANGUAGE plpgsql;
 

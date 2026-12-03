@@ -44,7 +44,7 @@ lead_outcome: Converted (OCTA converted flag), Lost (marked lost with a counted 
 OCTA's converted flag also counts advice to patients already admitted; a check against HIS admissions can read lower.
 ${DEFINITIONS.casemix}`,
   kpis:
-    "Compliance: before 1 Dec 2026 captured ÷ OPD billed (can pass 100%); from 1 Dec billed visits with a capture on the same unit, UHID, date and doctor ÷ billed; a range across 1 Dec is split by day (owner decision 3 Dec 2026).\n" +
+    "Compliance: billed OPD visits with an OCTA capture on the same unit, UHID, date and doctor ÷ billed (opd_visit.is_captured; owner decision 1 Dec 2026).\n" +
     Object.entries(DEFINITIONS)
       .map(([k, v]) => `- ${k}: ${v}`)
       .join("\n"),
@@ -54,7 +54,7 @@ ${DEFINITIONS.casemix}`,
 - admission(unit_key, unit, cluster, conversion_unit_key, admission_date, uhid, encounter_no, specialty, doctor, admission_from, is_er, has_er_number, is_dialysis, is_opp, company_name, company_type, payor_type, payor_group)
 - advice(unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, department, doctor, captured_by, slm, admission_advised, advice_type, case_mix, octa_converted, octa_lost, lead_outcome, counted_lost, lost_reason, admission_payor, estimate_payors, estimate, estimate_value, admission_rev, total_rev, challenge, lead_probability, lead_disposition, call_disposition, last_activity_date, source, is_duplicate, opp, ct, usg, xray, lab, mri, petct, pharmacy, follow_up_date, *_converted)
 - billing(unit_key, unit, cluster, conversion_unit_key, uhid, encounter_no, opip, invoice_date, admission_date, discharge_date, los, revenue_head, department, sub_department, service_name, under_package, package_name, advising_doctor, rendering_doctor, consulting_doctor, consulting_specialty, admission_billing_category, service_billing_category, company_name, company_type, payor_type, payor_group, gross_amount, discount, net_amount, state)  -- ~14 M rows: always filter by date and unit
-- emr_advice(unit_key, unit, cluster, encounter_date, uhid, doctor, department, lab_advised, ct_scan_advised, mri_advised, pet_scan_advised, usg_advised, xray_advised, admission_advised_type, surgery_name, follow_up_date)
+- emr_advice(unit_key, encounter_date, uhid, doctor, department, *_advised flags, admission_advised_type, surgery_name, follow_up_date)
 - octa_ticket(ticket_id, uhid, octa_unit, unit_key, unit, ticket_date, stage_name, substage_code, status, probability, specialty, doctor, admission_advice, assigned_names, creator_name, modified_ist, last_activity)  -- Hitech tickets have no unit; use advice for unit counts
 - octa_activity(ticket_id, event_type, event_ist, event_date, actor, status_to); octa_call(call_id, ticket_id, call_ist, call_date, total_duration_sec, has_recording); octa_staff_day(snapshot_date, rep_id, staff_name, role, octa_location, unit_id, lead_assignment_count, lead_assigned_count, last_login_ist, logged)
 - cohort(unit, consult_month, analysis, payor, window_days, consults, patients, converted): Analysis 1/2 by conversion unit and consult month (payor CTI or All; 30 and 90 days)
@@ -64,7 +64,7 @@ ${DEFINITIONS.casemix}`,
 - slm_month(unit_key, conversion_unit_key, slm_key, slm, month_start, patients, advised, converted, lost, aged_out, closed_not_counted, open_leads, patients_worked, worked_within_24h, open_never_worked, calls, median_hours_to_first_action, median_days_to_admit)
 - refresh_log(refreshed_at, opd_through, admission_through, advice_through); data_status(source, latest_date)
 opd_visit, admission (also er_with_consult) and advice are daily tables with doctor_key (one doctor across HIS and OCTA spellings).
-UHID is visible; patient name, phone, age and address are not available.
+Analysts see real UHIDs; everyone else reads the same objects with UHIDs hashed (same patient, same code) and no billing lines (see About you). Patient name, phone, age and address are never available.
 SQL tips: Redshift; avoid aliases that are reserved words (month, year, date, user, open); use DATE_TRUNC('month', d) and TO_CHAR(d, 'YYYY-MM'); filter billing by date and unit first.`,
 };
 

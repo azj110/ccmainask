@@ -19,6 +19,7 @@ import {
   doctorTrendSql,
   specialtySql,
   slmSql,
+  forSchema,
 } from "../src/talk/connector-data.js";
 import {
   rank,
@@ -367,5 +368,49 @@ describe("specialty and SLM tools", () => {
     });
     expect(slm).toContain("FROM cc_ai.slm_month");
     expect(slm).toContain("open_never_worked");
+  });
+});
+
+describe("hashed UHIDs for non-analysts", () => {
+  it("points every query at cc_ai_m and keeps billing lines for analysts", async () => {
+    expect(
+      forSchema(
+        "SELECT * FROM cc_ai.advice a JOIN cc_ai.opd_visit o ON 1=1",
+        "cc_ai_m",
+      ),
+    ).toBe("SELECT * FROM cc_ai_m.advice a JOIN cc_ai_m.opd_visit o ON 1=1");
+    expect(forSchema("SELECT 1 FROM cc_ai.advice", "cc_ai")).toBe(
+      "SELECT 1 FROM cc_ai.advice",
+    );
+    const seen: string[] = [];
+    const memory = {
+      add: async (e: object) => ({ ...e, id: "1", at: "" }) as never,
+      list: async () => [],
+      remove: async () => "deleted" as const,
+      getProfile: async () => null,
+      setProfile: async () => ({}),
+    };
+    const ctx = {
+      userId: "u",
+      memory,
+      schema: "cc_ai_m" as const,
+      run: async (sql: string) => {
+        seen.push(sql);
+        return { columns: ["n"], rows: [[1]] };
+      },
+    };
+    await callDataTool(
+      "query_data",
+      { question: "q", sql: "SELECT COUNT(*) n FROM cc_ai.advice" },
+      ctx,
+    );
+    expect(seen[0]).toBe("SELECT COUNT(*) n FROM cc_ai_m.advice");
+    await expect(
+      callDataTool(
+        "query_data",
+        { question: "q", sql: "SELECT SUM(net_amount) FROM billing" },
+        ctx,
+      ),
+    ).rejects.toThrow("analysts only");
   });
 });

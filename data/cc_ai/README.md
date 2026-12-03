@@ -90,3 +90,10 @@ The connector answers on yesterday's data (owner, 3 Dec 2026), so the heavy work
 ## Per-user context
 
 `get_context(start)` adds an "About you" part for the signed-in user: name, their profile (`update_profile`: role, focus units, interests, answer style), their 5 latest personal notes and their 5 latest questions. Team notes and the query log stay shared.
+
+## Hashed UHIDs, parity and a slim copy (4 Dec 2026)
+
+- **Hashed UHIDs for non-analysts.** `cc_ai_m` holds the same objects as `cc_ai` with every UHID replaced by a salted hash (the same patient always gets the same code). Line-level billing is left out. The salt is in `cc_ai_secret`, which no reader can see. `refresh_daily()` rebuilds `cc_ai_m` after each swap. Admins, and users ticked under Analyst access, read `cc_ai` as `cc_ai_reader`; everyone else reads `cc_ai_m` as `cc_ai_reader_m`.
+- **Compliance as the dashboard counts it.** `opd_visit.is_captured` marks billed visits with an OCTA capture on location + UHID + date + doctor + department. The keys come from ccmain's own `capture-keys.ts`. `kpi_summary` uses this.
+- **Nightly parity.** At 10:30 IST the warm Lambda runs `cc-ai-parity` (`talk/parity.ts`). It compares last month's OPD billed, captured, advised and admissions per unit against Command Center's own engine, and checks the refresh ran today. Any gap logs `cc_ai_parity_mismatch`, which raises the `CcAiParityAlarm` CloudWatch alarm on the `ConnectorAlerts` SNS topic. Add `-c alertEmail=<address>` to the deploy to receive it by email.
+- **Slim copy.** In connector mode the stack keeps only the daily refresh and the parity check. It runs no dashboard warm-ups, scheduled reports, WhatsApp ticks or deploy warm-up, so it can't send anything ccmain already sends.
