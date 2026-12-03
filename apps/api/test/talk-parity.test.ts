@@ -41,10 +41,25 @@ describe("connector parity against the dashboard engine", () => {
               "octa_converted",
               "advised_conversion_pct",
               "admissions",
+              "headline_billed",
+              "headline_admitted",
               "op_to_ip_pct",
             ],
             rows: [
-              ["hitech", 10127, 9138, 90.2, 1110, 12.1, 830, 74.8, 1408, 13.9],
+              [
+                "hitech",
+                10127,
+                9138,
+                90.2,
+                1110,
+                12.1,
+                830,
+                74.8,
+                1408,
+                8054,
+                835,
+                10.4,
+              ],
             ],
           };
     const dashboard = async () => ({
@@ -52,6 +67,7 @@ describe("connector parity against the dashboard engine", () => {
         U4: { value: 0.902, numerator: 9138, denominator: 10127 },
         U5: { value: 0.121, numerator: 1110 },
         U2: { value: 1400 },
+        HEADLINE: { value: null, numerator: 835, denominator: 8054 },
       },
     });
     const r = await runParity(
@@ -63,9 +79,22 @@ describe("connector parity against the dashboard engine", () => {
         now: new Date("2026-12-04T05:00:00Z"),
       },
     );
-    expect(r.checked).toBe(4);
+    expect(r.checked).toBe(12);
     expect(r.differences).toEqual([
-      { unit: "hitech", field: "admissions", connector: 1408, dashboard: 1400 },
+      {
+        unit: "hitech",
+        payor: "All",
+        field: "admissions",
+        connector: 1408,
+        dashboard: 1400,
+      },
+      {
+        unit: "hitech",
+        payor: "CTI",
+        field: "admissions",
+        connector: 1408,
+        dashboard: 1400,
+      },
     ]);
     expect(r.stale).toBe(true);
   });

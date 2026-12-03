@@ -29,20 +29,18 @@ CREATE OR REPLACE VIEW cc_ai.unit_map AS
   UNION ALL
   SELECT 'indore'::varchar(40) AS unit_key, 'Indore'::varchar(80) AS unit, 'central'::varchar(40) AS cluster, 'indore'::varchar(40) AS conversion_unit_key, 'CARECHL'::varchar(80) AS opvisit_unit, 'CARE CHL Hospital-Indore'::varchar(120) AS admission_facility, 'care chl hospital-indore'::varchar(80) AS octa_location, 'CARE CHL Hospital-Indore'::varchar(120) AS billing_facility, 'INDORE'::varchar(40) AS doctor_master_unit, NULL::varchar::varchar(80) AS er_location;
 
--- One company name -> its payor type in billing (care.master), as ccmain's COMPANY_TYPE: a name billed under
--- more than one type has none. Materialised because it groups ~14 M rows; Redshift refreshes it itself.
+-- Each company name's payor type, exactly ccmain's COMPANY_TYPE (scheme-aware; a name billed under two
+-- types has none). Materialised because it groups ~14 M rows; Redshift refreshes it itself.
 CREATE MATERIALIZED VIEW cc_ai.company_type AUTO REFRESH YES AS
-SELECT LOWER(TRIM(m."company name")) AS company_key,
-  CASE WHEN COUNT(DISTINCT LOWER(TRIM(m."company type")))=1 THEN MIN(m."company type") END AS company_type
-FROM care.master m GROUP BY 1;
+SELECT k AS company_key, t AS company_type FROM (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM(CASE WHEN LOWER(TRIM("company type")) IN ('corporate cash','corporate credit') AND UPPER("company name") ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE "company type" END)))=1 THEN MIN(CASE WHEN LOWER(TRIM("company type")) IN ('corporate cash','corporate credit') AND UPPER("company name") ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE "company type" END) END t FROM care.master GROUP BY 1) x;
 
--- OPD consults (HIS). One row per visit row. payor_type is scheme-aware; payor_group is CTI / Non-CTI.
+-- OPD consults (HIS). One row per visit row. payor_type = ccmain VISIT_PAYOR; payor_group = ccmain payorIs.
 -- Source views (v_*): the daily tables opd_visit, admission and advice are built from them (03-daily.sql).
 CREATE OR REPLACE VIEW cc_ai.v_opd_visit AS
 SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   o."date"::date AS visit_date, TRIM(o.registrationno::varchar) AS uhid, TRIM(o.encounterno::varchar) AS encounter_no,
   o.opip, o.patsex AS sex, TRIM(o.doctorcode::varchar) AS doctor_code, UPPER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' ')) AS doctor,
-  REGEXP_REPLACE(REGEXP_REPLACE(UPPER(TRIM(o.doctorname)),'^DR[. ]*',''),'[^A-Z]','') AS doctor_key, UPPER(TRIM(o.casetypdesc)) AS specialty, o.castype AS case_type, UPPER(TRIM(o.constype)) AS consult_type,
+  o.doctorname AS doctor_name_raw, UPPER(TRIM(o.casetypdesc)) AS specialty, o.castype AS case_type, UPPER(TRIM(o.constype)) AS consult_type,
   o.companyname AS company_name, o.comptype AS company_type,
   CASE WHEN LOWER(TRIM(o.comptype)) IN ('corporate cash','corporate credit') AND UPPER(o.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE o.comptype END AS payor_type,
   CASE WHEN COALESCE(LOWER(TRIM(CASE WHEN LOWER(TRIM(o.comptype)) IN ('corporate cash','corporate credit') AND UPPER(o.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE o.comptype END)),'') IN ('cash patient','international cash','international credit','corporate cash','corporate credit','tpa cash','tpa credit','insurance','staff','sangham','pranaam') THEN 'CTI' ELSE 'Non-CTI' END AS payor_group
@@ -54,15 +52,16 @@ CREATE OR REPLACE VIEW cc_ai.v_admission AS
 SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   a.admissiondate::date AS admission_date, TRIM(a.registrationno::varchar) AS uhid, TRIM(a.encounterno::varchar) AS encounter_no,
   UPPER(TRIM(a.speciality)) AS specialty, UPPER(REGEXP_REPLACE(TRIM(a.doctorname),' +',' ')) AS doctor,
-  REGEXP_REPLACE(REGEXP_REPLACE(UPPER(TRIM(a.doctorname)),'^DR[. ]*',''),'[^A-Z]','') AS doctor_key,
+  a.doctorname AS doctor_name_raw,
   UPPER(TRIM(COALESCE(a.admission_from,''))) AS admission_from,
   CASE WHEN UPPER(COALESCE(a.admission_from,'')) LIKE '%EMERGENCY%' THEN 1 ELSE 0 END AS is_er,
   CASE WHEN NULLIF(TRIM(a.ernumber),'') IS NULL THEN 0 ELSE 1 END AS has_er_number,
   CASE WHEN UPPER(TRIM(COALESCE(a.admission_from,'')))='DIALYSIS' THEN 1 ELSE 0 END AS is_dialysis,
   CASE WHEN UPPER(TRIM(COALESCE(a.admission_from,'')))='OPP' THEN 1 ELSE 0 END AS is_opp,
   a.companyname AS company_name, ct.company_type,
-  CASE WHEN LOWER(TRIM(ct.company_type)) IN ('corporate cash','corporate credit') AND UPPER(a.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE ct.company_type END AS payor_type,
-  CASE WHEN COALESCE(LOWER(TRIM(CASE WHEN LOWER(TRIM(ct.company_type)) IN ('corporate cash','corporate credit') AND UPPER(a.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE ct.company_type END)),'') IN ('cash patient','international cash','international credit','corporate cash','corporate credit','tpa cash','tpa credit','insurance','staff','sangham','pranaam') THEN 'CTI' ELSE 'Non-CTI' END AS payor_group
+  -- ccmain: an admission's payor is its company's type from COMPANY_TYPE (payorIs over ct.t).
+  ct.company_type AS payor_type,
+  CASE WHEN COALESCE(LOWER(TRIM(ct.company_type)),'') IN ('cash patient','international cash','international credit','corporate cash','corporate credit','tpa cash','tpa credit','insurance','staff','sangham','pranaam') THEN 'CTI' ELSE 'Non-CTI' END AS payor_group
 FROM care.admission_report a JOIN cc_ai.unit_map u ON LOWER(TRIM(a.facility))=LOWER(TRIM(u.admission_facility))
 LEFT JOIN cc_ai.company_type ct ON ct.company_key=LOWER(TRIM(a.companyname));
 
@@ -73,19 +72,23 @@ LEFT JOIN cc_ai.company_type ct ON ct.company_key=LOWER(TRIM(a.companyname));
 CREATE OR REPLACE VIEW cc_ai.v_advice AS
 SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   c.cons_date::date AS consult_date, TRIM(c.uhid::varchar) AS uhid, UPPER(TRIM(c.department)) AS department,
-  UPPER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) AS doctor, REGEXP_REPLACE(REGEXP_REPLACE(UPPER(TRIM(c.doctor)),'^DR[. ]*',''),'[^A-Z]','') AS doctor_key, c."captured by" AS captured_by, TRIM(c.assigned) AS slm,
+  UPPER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) AS doctor, c.doctor AS doctor_name_raw, c."captured by" AS captured_by, TRIM(c.assigned) AS slm,
   c.admission AS admission_advised, c.admissiontype AS advice_type, CASE WHEN c.admissiontype='MM' THEN 'Medical' WHEN c.admissiontype IN ('Surgery','DC') THEN 'Surgical' ELSE 'Unclassified' END AS case_mix,
   c."admission converted" AS octa_converted, c."admission lost" AS octa_lost,
   CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted'
        WHEN (c.admission=1 AND c."admission converted"=0 AND c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised')) THEN 'Lost'
        WHEN (c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0 AND c.cons_date::date <= current_date-90) THEN 'Aged out'
-       WHEN c.admission=1 AND c."admission lost"=1 THEN 'Closed, not counted as lost'
+       WHEN c.admission=1 AND c."admission lost"=1 THEN 'Not counted'
        WHEN c.admission=1 THEN 'Open' END AS lead_outcome,
   CASE WHEN ((c.admission=1 AND c."admission converted"=0 AND c."admission lost"=1 AND COALESCE(c.lead_lost_reason,'') NOT IN ('Duplicate lead','Prescription not clear / Wrong prescription uploaded / Detail Mismatch','No Further Treatment Advised')) OR (c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0 AND c.cons_date::date <= current_date-90)) THEN 1 ELSE 0 END AS counted_lost,
   CASE WHEN (c.admission=1 AND c."admission converted"=0 AND c."admission lost"=0 AND c.cons_date::date <= current_date-90) THEN 'Aged out' ELSE c.lead_lost_reason END AS lost_reason,
   c.admission_payor, c.estimate_payors, c.estimate, c.estimatevalue AS estimate_value, c.admission_rev, c.total_rev,
   c.challenge, c.lead_probability, c.lead_disposition, c.call_disposition, c.last_activity_date, c.source,
   CASE WHEN COALESCE(c.rank_in_concat,1)=1 THEN 0 ELSE 1 END AS is_duplicate,
+  -- ccmain BILL_PAYOR (every page from 3 Dec 2026): the same-day visit's payor, else the captured
+  -- admission payor, else the patient's census payor.
+  COALESCE(vp.t,CASE WHEN LOWER(TRIM(c.admission_payor)) IN ('corporate cash','corporate credit') AND 'scheme' IN (LOWER(vp.t),LOWER(cp.t),LOWER(cp0.t)) THEN 'Scheme' ELSE c.admission_payor END,cp.t,cp0.t) AS payor_type,
+  CASE WHEN COALESCE(LOWER(TRIM(COALESCE(vp.t,CASE WHEN LOWER(TRIM(c.admission_payor)) IN ('corporate cash','corporate credit') AND 'scheme' IN (LOWER(vp.t),LOWER(cp.t),LOWER(cp0.t)) THEN 'Scheme' ELSE c.admission_payor END,cp.t,cp0.t))),'') IN ('cash patient','international cash','international credit','corporate cash','corporate credit','tpa cash','tpa credit','insurance','staff','sangham','pranaam') THEN 'CTI' ELSE 'Non-CTI' END AS payor_group,
   -- Compliance before its 1 Dec 2026 cut-over counts captures (ccmain capturedImport); the pipeline
   -- before PIPELINE_CUTOVER counts only Pipeline-page doctors' leads (ccmain pipelineLead).
   CASE WHEN c.rank_in_concat=1 AND COALESCE(LOWER(TRIM(c."captured by")),'') NOT IN ('purnika','sachin') THEN 1 ELSE 0 END AS counts_as_capture,
@@ -95,7 +98,9 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   c."x-ray converted" AS xray_converted, c."lab converted" AS lab_converted, c."mri converted" AS mri_converted,
   c."pharmacy converted" AS pharmacy_converted
 FROM care.octa_list_leads c JOIN cc_ai.unit_map u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location))
-LEFT JOIN (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE (LOWER(bi_doc) IS NULL OR LOWER(bi_doc) NOT IN ('anaesthesiology','dental','dermatology','endocrinology','nuclear medicine','oncology/haematology','ophthalmology','physiotherapy','psychiatry','radiation oncology','emergency and acute care','diabetology')) GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)) pd ON pd.doc_unit=LOWER(TRIM(u.doctor_master_unit)) AND pd.k=LOWER(c.doctor);
+LEFT JOIN (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE (LOWER(bi_doc) IS NULL OR LOWER(bi_doc) NOT IN ('anaesthesiology','dental','dermatology','endocrinology','nuclear medicine','oncology/haematology','ophthalmology','physiotherapy','psychiatry','radiation oncology','emergency and acute care','diabetology')) GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)) pd ON pd.doc_unit=LOWER(TRIM(u.doctor_master_unit)) AND pd.k=LOWER(c.doctor)
+LEFT JOIN (SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(CASE WHEN LOWER(TRIM(o.comptype)) IN ('corporate cash','corporate credit') AND UPPER(o.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE o.comptype END)))=1 THEN MIN(CASE WHEN LOWER(TRIM(o.comptype)) IN ('corporate cash','corporate credit') AND UPPER(o.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE o.comptype END) END t FROM care.opvisit o JOIN (SELECT unit_key, LOWER(TRIM(opvisit_unit)) op FROM cc_ai.unit_map) s ON LOWER(TRIM(o.unitname))=s.op GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date) vp ON vp.unit_key=u.unit_key AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date
+LEFT JOIN care.octa_census_payor cp ON cp.r=TRIM(c.uhid::varchar) LEFT JOIN care.octa_census_payor cp0 ON cp0.r=TRIM(c.uhid::varchar)||'.0';
 
 -- Billing lines (care.master), patient details left out. payor_type scheme-aware.
 CREATE OR REPLACE VIEW cc_ai.billing AS
@@ -121,18 +126,14 @@ SELECT u.unit_key, u.unit, u.cluster, e.encounterdate::date AS encounter_date, T
 FROM care.emr e JOIN cc_ai.unit_map u ON LOWER(TRIM(e.facilityname))=LOWER(TRIM(u.admission_facility));
 
 -- OCTA work: tickets, activity, calls, staff by day. Free-text notes and event detail are left out.
--- CARE Hospitals only (owner, 3 Dec 2026): a ticket is kept when its unit is a CARE unit, or its unit
--- is blank (Hitech's tickets) and the patient is in CARE's own advice data. Activity and calls follow
+-- CARE Hospitals only: a ticket is kept when its unit is in ccmain's unit map. Activity and calls follow
 -- the kept tickets; staff rows follow CARE locations.
 CREATE OR REPLACE VIEW cc_ai.octa_ticket AS
 SELECT t.ticket_id, TRIM(t.uhid::varchar) AS uhid, t.unit AS octa_unit, u.unit_key, u.unit,
   DATEADD(minute,330,t.ticket_date_utc)::date AS ticket_date, t.stage_name, t.substage_code, t.status, t.probability,
   t.specialty, UPPER(REGEXP_REPLACE(TRIM(t.doctor_name),' +',' ')) AS doctor, t.admission_advice,
   t.assigned_names, t.creator_name, DATEADD(minute,330,t.modified_utc) AS modified_ist, t.last_activity
-FROM octa.ticket t LEFT JOIN cc_ai.unit_map u ON LOWER(TRIM(t.unit))=LOWER(TRIM(u.octa_location))
-WHERE u.unit_key IS NOT NULL
-   OR (NULLIF(TRIM(t.unit),'') IS NULL AND TRIM(t.uhid::varchar) IN (
-        SELECT TRIM(c.uhid::varchar) FROM care.octa_list_leads c JOIN cc_ai.unit_map cu ON LOWER(TRIM(c.location))=LOWER(TRIM(cu.octa_location))));
+FROM octa.ticket t JOIN cc_ai.unit_map u ON LOWER(TRIM(t.unit))=LOWER(TRIM(u.octa_location));
 
 CREATE OR REPLACE VIEW cc_ai.octa_activity AS
 SELECT ticket_id, event_type, DATEADD(minute,330,event_ts_utc) AS event_ist, event_date_ist AS event_date, actor, status_to

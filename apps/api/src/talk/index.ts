@@ -62,11 +62,11 @@ const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 /** Kept short on purpose: it rides on every request. Detail is in get_context topics. */
 export const CONNECTOR_INSTRUCTIONS =
-  "Command Center for CARE Hospitals (OPD to admission, OCTA advice and leads, billing; 11 units). " +
+  "Command Center for CARE Hospitals (OPD to admission, OCTA advice and leads, billing; CARE units only). Every rule is Command Center's own (ccmain); never invent one. " +
   "At the start of a chat call get_context(start) once; load other topics only when a question needs them. " +
-  "Call recall before working a question out from scratch. Prefer kpi_summary (any dates, fast), op_to_ip, volume_trend, pipeline and doctor_impact; get_kpis and compare_units are the dashboard's own reads and can be slow. Use query_data (cc_ai views) for anything else and aggregate in SQL. If a tool says 'still running', call get_result with its ticket. " +
-  "State only numbers the tools return; say unit, dates and base, and whether a 90-day window is complete. " +
-  "When the user gives a rule, decision or finding worth keeping, remember it (scope team or me). " +
+  "Call recall before working a question out from scratch. Prefer kpi_summary (any dates, fast), op_to_ip (headline U1), volume_trend, pipeline, doctor_impact, specialty_compare and slm_performance; get_kpis and compare_units are the dashboard's own reads and can be slow. Use query_data (cc_ai views) for anything else and aggregate in SQL. If a tool says 'still running', call get_result with its ticket. " +
+  "State only numbers the tools return; say unit, dates and base. " +
+  "When the user gives a rule, decision or finding worth keeping, remember it: scope me for them, scope team proposes it for an admin to approve. " +
   `${INSTRUCTIONS.split(". ").slice(-1)[0]}`;
 const CODE_SECONDS = 300;
 const REQUEST_SECONDS = 600;
@@ -374,6 +374,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
         userId: string;
         displayName?: string;
         analyst: boolean;
+        admin: boolean;
       } | null = null;
       const identify = async () => {
         if (who) return who;
@@ -392,6 +393,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
         who = {
           userId: p.userId,
           displayName: p.displayName,
+          admin: !!p.scope?.admin,
           analyst:
             !!p.scope?.admin || (await options.askStore.isAnalyst(p.userId)),
         };
@@ -439,8 +441,15 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
               if (e instanceof SessionExpired) return void unauthorized(res);
               throw e;
             }
-            void me;
-            reply({ tools: [...DATA_TOOLS, ...TOOLS, RULES_TOOL] });
+            reply({
+              tools: [
+                ...DATA_TOOLS.filter(
+                  (t) => t.name !== "review_notes" || me.admin,
+                ),
+                ...TOOLS,
+                RULES_TOOL,
+              ],
+            });
             break;
           }
           case "tools/call": {
@@ -453,6 +462,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                       userId: me.userId,
                       displayName: me.displayName,
                       memory: options.memory,
+                      admin: me.admin,
                       run:
                         (me.analyst ? options.ccAi?.full : options.ccAi?.masked)
                           ?.run ?? null,

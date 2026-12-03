@@ -3,8 +3,9 @@ import { deps } from "../octa/platform/store.js";
 
 /**
  * The connector's memory, so it gets richer with use (owner decisions 3 Dec 2026):
- * - team notes: decisions, findings and definitions anyone saves, shared with everyone at once
- *   (no approval step);
+ * - team notes: decisions, findings and definitions anyone proposes; shared with everyone only once
+ *   an admin approves them (owner, 3 Dec 2026). An admin's own team note is approved as saved.
+ *   Notes saved before the approval step have no status and count as approved;
  * - personal notes: one user's own preferences and working notes;
  * - query log: every open query's question and SQL, so a question already worked out is recalled
  *   instead of solved again.
@@ -12,6 +13,7 @@ import { deps } from "../octa/platform/store.js";
  * relevant entries, never the whole memory, to keep each person's Claude usage low.
  */
 export type MemoryKind = "team" | "personal" | "query";
+export type NoteStatus = "pending" | "approved" | "rejected";
 export type MemoryEntry = {
   id: string;
   kind: MemoryKind;
@@ -20,12 +22,26 @@ export type MemoryEntry = {
   author: string;
   at: string;
   sql?: string;
+  /** Team notes only. */
+  status?: NoteStatus;
+  reviewedBy?: string;
 };
+/** A team note everyone sees: approved, or saved before approvals existed. */
+export const isShared = (e: MemoryEntry) =>
+  e.kind !== "team" || !e.status || e.status === "approved";
 export type MemoryStore = {
   add: (
     entry: Omit<MemoryEntry, "id" | "at"> & { owner?: string },
   ) => Promise<MemoryEntry>;
+  /** Shared team notes, the user's own notes (their pending team notes too) and the query log. */
   list: (userId: string) => Promise<MemoryEntry[]>;
+  /** Team notes waiting for an admin. */
+  pending: () => Promise<MemoryEntry[]>;
+  review: (
+    id: string,
+    decision: "approved" | "rejected",
+    reviewer: string,
+  ) => Promise<MemoryEntry | null>;
   remove: (
     userId: string,
     id: string,
@@ -52,6 +68,8 @@ const toEntry = (i: Record<string, unknown>): MemoryEntry => ({
   author: String(i.author ?? ""),
   at: String(i.at ?? ""),
   ...(typeof i.sql === "string" ? { sql: i.sql } : {}),
+  ...(typeof i.status === "string" ? { status: i.status as NoteStatus } : {}),
+  ...(typeof i.reviewedBy === "string" ? { reviewedBy: i.reviewedBy } : {}),
 });
 
 export function platformMemoryStore(): MemoryStore {
@@ -70,6 +88,7 @@ export function platformMemoryStore(): MemoryStore {
         text: e.text,
         author: e.author,
         ...(e.sql ? { sql: e.sql } : {}),
+        ...(e.kind === "team" ? { status: e.status ?? "pending" } : {}),
       };
       await deps.db.transact([
         {
@@ -85,7 +104,26 @@ export function platformMemoryStore(): MemoryStore {
         all(`USER#${userId}#`, 200),
         all("LOG#", 300),
       ]);
-      return [...team, ...mine, ...log].map(toEntry);
+      return [...team, ...mine, ...log]
+        .map(toEntry)
+        .filter((e) => isShared(e) || e.author === userId);
+    },
+    async pending() {
+      return (await all("TEAM#", 500))
+        .map(toEntry)
+        .filter((e) => e.status === "pending");
+    },
+    async review(id, decision, reviewer) {
+      const hit = (await all("TEAM#", 500)).find((i) => i.id === id);
+      if (!hit) return null;
+      const item = {
+        ...hit,
+        status: decision,
+        reviewedBy: reviewer,
+        reviewedAt: deps.now().toISOString(),
+      };
+      await deps.db.transact([{ table: table(), item }]);
+      return toEntry(item);
     },
     async getProfile(userId) {
       const item = await deps.db.get(table(), PK, `PROFILE#${userId}`);

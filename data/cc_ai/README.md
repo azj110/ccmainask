@@ -56,10 +56,11 @@ Tools every signed-in user gets in Claude:
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_context(topic)`                                           | Command Center's rules and definitions from ccmain's code, one topic at a time: start, units, payor, conversion, leads, kpis, data; `team` lists the latest team notes |
 | `recall(question)`                                             | the 5 best matches from team notes, the user's own notes and earlier worked queries                                                                                    |
-| `remember(text, topic, scope)`                                 | saves a note: `team` is shared with everyone at once (no approval), `me` is personal                                                                                   |
+| `remember(text, topic, scope)`                                 | saves a note: `me` is personal; `team` is proposed and shared only after an admin approves it (an admin's own team note is approved as saved)                         |
+| `review_notes(action, id)`                                     | admins only (listed only for them): list pending team notes, approve or reject one                                                                                    |
 | `forget(id)`                                                   | deletes a note its author saved                                                                                                                                        |
 | `query_data(question, sql)`                                    | one SELECT on cc_ai, compact CSV, 200 rows by default, cached for the day; the question and SQL are logged for `recall`                                                |
-| `op_to_ip`, `volume_trend`, `pipeline`, `doctor_impact`        | fixed analyses computed on the server                                                                                                                                  |
+| `kpi_summary`, `op_to_ip`, `volume_trend`, `pipeline`, `doctor_impact`, `doctor_trend`, `specialty_compare`, `slm_performance` | fixed analyses on the D-1 tables, using only Command Center's measures (headline OP to IP, lead outcomes, care.doc labels) |
 | `get_kpis`, `compare_units`, `my_units`, `define`, `get_rules` | the dashboard's own figures, as before                                                                                                                                 |
 
 Memory lives in the copy's platform config table (`OCTA#MEMORY`), so no new table is needed.
@@ -80,9 +81,9 @@ Memory lives in the copy's platform config table (`OCTA#MEMORY`), so no new tabl
 The connector answers on yesterday's data (owner, 3 Dec 2026), so the heavy work is done once a morning:
 
 - `03-daily.sql` creates `cc_ai.refresh_daily()`, run with its owner's rights, which rebuilds each table as `<name>_next` and swaps it in. It writes only in `cc_ai`. The tables are:
-  - `opd_visit`, `admission` (with `er_with_consult`, Command Center's ER 45-day rule worked out once) and `advice`, from the source views `v_*`;
-  - `cohort`: Analysis 1 and 2 by conversion unit and consult month, CTI and all payors, 30 and 90 days;
-  - `doctor_month` and `doctor`: per doctor and month, consults, CTI patients, 90-day conversion, admissions and OCTA advice outcomes, plus each doctor's first and last month (joined / left). `doctor_key` matches HIS and OCTA spellings of one doctor;
+  - `opd_visit`, `admission` and `advice`, from the source views `v_*`, with ccmain's own flags: `is_captured` (capture-keys.ts), `headline_eligible` (cohort.ts `VISIT_ELIGIBLE` and `headlineCtes`), `er_only` and `attribution_unknown`, and the care.doc `doctor_label` / `department_label`;
+  - `doctor_month` and `specialty_month`: per doctor label or department label and month, consults, headline billed, admissions, headline admitted and OCTA advice outcomes;
+  - `slm_month`: ccmain's lead outcomes per SLM and month;
   - `refresh_log`: the dates the data runs to.
 - `cc_ai_refresher` may only run that procedure. The connector stack starts it daily at 09:45 IST (EventBridge `CcAiDailyRefresh` → warm Lambda job `cc-ai-refresh`). A full run takes about 2 minutes.
 - Speed, measured as `cc_ai_reader` once Redshift has compiled a query shape: every connector tool answers in under 2 s. The first run of a new shape can take 5–15 s, and anything over ~17 s answers with a `get_result` ticket.
@@ -95,5 +96,9 @@ The connector answers on yesterday's data (owner, 3 Dec 2026), so the heavy work
 
 - **Hashed UHIDs for non-analysts.** `cc_ai_m` holds the same objects as `cc_ai` with every UHID replaced by a salted hash (the same patient always gets the same code). Line-level billing is left out. The salt is in `cc_ai_secret`, which no reader can see. `refresh_daily()` rebuilds `cc_ai_m` after each swap. Admins, and users ticked under Analyst access, read `cc_ai` as `cc_ai_reader`; everyone else reads `cc_ai_m` as `cc_ai_reader_m`.
 - **Compliance as the dashboard counts it.** `opd_visit.is_captured` marks billed visits with an OCTA capture on location + UHID + date + doctor + department. The keys come from ccmain's own `capture-keys.ts`. `kpi_summary` uses this.
-- **Nightly parity.** At 10:30 IST the warm Lambda runs `cc-ai-parity` (`talk/parity.ts`). It compares last month's OPD billed, captured, advised and admissions per unit against Command Center's own engine, and checks the refresh ran today. Any gap logs `cc_ai_parity_mismatch`, which raises the `CcAiParityAlarm` CloudWatch alarm on the `ConnectorAlerts` SNS topic. Add `-c alertEmail=<address>` to the deploy to receive it by email.
+- **Nightly parity.** At 10:30 IST the warm Lambda runs `cc-ai-parity` (`talk/parity.ts`). It compares last month's OPD billed, captured, advised, admissions and the headline OP to IP's billed and admitted per unit against Command Center's own engine, and checks the refresh ran today. Any gap logs `cc_ai_parity_mismatch`, which raises the `CcAiParityAlarm` CloudWatch alarm on the `ConnectorAlerts` SNS topic. Add `-c alertEmail=<address>` to the deploy to receive it by email.
 - **Slim copy.** In connector mode the stack keeps only the daily refresh and the parity check. It runs no dashboard warm-ups, scheduled reports, WhatsApp ticks or deploy warm-up, so it can't send anything ccmain already sends.
+
+## Only Command Center's rules (3 Dec 2026)
+
+Owner decision: every business rule in the connector comes from ccmain; the connector has none of its own. Payor (`VISIT_PAYOR`, `COMPANY_TYPE`, `BILL_PAYOR`), capture keys, lead outcomes, the pipeline cohort, the headline OP to IP and the care.doc labels are imported from ccmain's code, and the definitions quote ccmain's code and metric spec. The connector's own design choices stay: hashed UHIDs for non-analysts, CARE-only filtering by ccmain's unit map, D-1 tables, and admin approval for team notes.

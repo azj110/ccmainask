@@ -12,10 +12,8 @@ import {
   opToIpSql,
   pipelineSql,
   unitKeys,
-  volumeReport,
   volumeSql,
   kpiSummarySql,
-  excludeSpecialties,
   doctorTrendSql,
   specialtySql,
   slmSql,
@@ -100,25 +98,18 @@ describe("analysis tools build their SQL from Command Center's units", () => {
     expect(() => unitKeys(["nowhere"], false)).toThrow("Unknown unit");
   });
 
-  it("op_to_ip: Analysis 2 by default, ER only with a consult in 45 days, window status", () => {
+  it("op_to_ip is Command Center's headline U1, COPC inside Banjara", () => {
     const sql = opToIpSql({
-      units: ["banjara"],
+      units: ["banjara", "copc"],
       from_month: "2026-06",
       to_month: "2026-10",
+      payor: "CTI",
     });
-    expect(sql).toContain("unit IN ('banjara')");
-    expect(sql).toContain("payor='CTI'");
-    expect(sql).toContain("FROM cc_ai.cohort");
-    expect(sql).toContain("window open");
-    const a1 = opToIpSql({
-      units: ["hitech"],
-      from_month: "2026-08",
-      to_month: "2026-08",
-      analysis: 1,
-      window_days: 21,
-    });
-    expect(a1).toContain("a.specialty=ci.specialty AND a.payor_group='CTI'");
-    expect(a1).toContain("is_dialysis=0 AND is_opp=0");
+    expect(sql).toContain("conversion_unit_key IN ('banjara')");
+    expect(sql).toContain("SUM(headline_eligible) billed");
+    expect(sql).toContain("SUM(headline_eligible) admitted");
+    expect(sql).toContain("payor_group='CTI'");
+    expect(sql).not.toContain("cohort");
     expect(() =>
       opToIpSql({
         units: ["hitech"],
@@ -126,35 +117,26 @@ describe("analysis tools build their SQL from Command Center's units", () => {
         to_month: "2026-01",
       }),
     ).toThrow();
+    expect(() =>
+      opToIpSql({
+        units: ["hitech"],
+        from_month: "2026-01",
+        to_month: "2026-02",
+        payor: "x'",
+      }),
+    ).toThrow();
   });
 
-  it("volume_trend reports CAGR for quarters and change for months", () => {
-    expect(
-      volumeSql({
-        units: ["nampally"],
-        from_month: "2025-12",
-        to_month: "2026-10",
-        measure: "admissions",
-        payor: "CTI",
-      }),
-    ).toContain("is_dialysis=0 AND is_opp=0");
-    const table = {
-      columns: ["unit", "month", "n"],
-      rows: [
-        ["hitech", "2026-01", 100],
-        ["hitech", "2026-02", 100],
-        ["hitech", "2026-03", 100],
-        ["hitech", "2026-04", 121],
-        ["hitech", "2026-05", 121],
-        ["hitech", "2026-06", 121],
-      ],
-    };
-    expect(volumeReport(table, "quarter")).toBe(
-      "hitech: 2026-01+3mo 100 | 2026-04+3mo 121 · CAGR +21.0% per quarter",
-    );
-    expect(volumeReport(table, "month")).toContain(
-      "change +21.0% (2026-01 → 2026-06)",
-    );
+  it("volume_trend returns monthly counts", () => {
+    const v = volumeSql({
+      units: ["nampally"],
+      from_month: "2025-12",
+      to_month: "2026-10",
+      measure: "admissions",
+      payor: "CTI",
+    });
+    expect(v).toContain("is_dialysis=0 AND is_opp=0");
+    expect(v).toContain("payor_group='CTI'");
   });
 
   it("pipeline and doctor_impact follow Command Center counting", () => {
@@ -176,7 +158,8 @@ describe("analysis tools build their SQL from Command Center's units", () => {
     expect(d).toContain("/ 3.0");
     expect(d).toContain("/ 2.0");
     expect(d).toContain("FROM cc_ai.doctor_month");
-    expect(d).toContain("no consults since");
+    expect(d).toContain("headline_admitted");
+    expect(d).not.toContain("conv90");
     expect(
       doctorTrendSql({
         unit: "malakpet",
@@ -185,19 +168,14 @@ describe("analysis tools build their SQL from Command Center's units", () => {
         to_month: "2026-10",
       }),
     ).toContain("LIKE '%MASUBOOR%'");
-    const fast = opToIpSql({
-      units: ["banjara"],
-      from_month: "2026-06",
-      to_month: "2026-10",
-    });
-    expect(fast).toContain("FROM cc_ai.cohort");
-    const live = opToIpSql({
-      units: ["hitech"],
-      from_month: "2026-06",
-      to_month: "2026-10",
-      exclude_specialties: ["ONCOLOGY"],
-    });
-    expect(live).toContain("er_with_consult=1");
+    expect(
+      pipelineSql({
+        units: ["malakpet"],
+        from_month: "2026-09",
+        to_month: "2026-10",
+        by: "doctor",
+      }),
+    ).toContain("doctor_label AS doctor");
   });
 });
 
@@ -311,13 +289,13 @@ describe("long queries and new options", () => {
       ctx,
     );
     const ticket = /ticket "([^"]+)"/.exec(first)![1]!;
-    expect(ticket).toBe(`${id}|volume:month:2026-01`);
+    expect(ticket).toBe(`${id}|csv:2000`);
     expect(await callDataTool("get_result", { ticket }, ctx)).toContain(
-      "change +20.0%",
+      "hitech,2026-02,12",
     );
   });
 
-  it("kpi_summary and specialty exclusion build safe SQL", () => {
+  it("kpi_summary builds safe SQL with the headline OP to IP", () => {
     const k = kpiSummarySql({
       units: ["hitech"],
       from: "2026-03-01",
@@ -325,11 +303,8 @@ describe("long queries and new options", () => {
       payor: "CTI",
     });
     expect(k).toContain("is_duplicate=0");
-    expect(k).toContain("v.payor_group='CTI'");
-    expect(excludeSpecialties(["oncology"])).toBe(
-      " AND specialty NOT LIKE '%ONCOLOGY%'",
-    );
-    expect(() => excludeSpecialties(["x'; drop"])).toThrow();
+    expect(k).toContain("a.payor_group='CTI'");
+    expect(k).toContain("headline_admitted");
     expect(() =>
       kpiSummarySql({
         units: ["hitech"],
@@ -348,7 +323,8 @@ describe("specialty and SLM tools", () => {
       to_month: "2026-10",
     });
     expect(one).toContain("FROM cc_ai.specialty_month");
-    expect(one).toContain("cti_consults");
+    expect(one).toContain("headline_billed");
+    expect(one).toContain("SELECT department");
     const cmp = specialtySql({
       units: ["banjara", "copc"],
       from_month: "2026-06",
@@ -367,7 +343,8 @@ describe("specialty and SLM tools", () => {
       by_month: true,
     });
     expect(slm).toContain("FROM cc_ai.slm_month");
-    expect(slm).toContain("open_never_worked");
+    expect(slm).toContain("not_counted");
+    expect(slm).not.toContain("open_never_worked");
   });
 });
 
@@ -412,5 +389,77 @@ describe("hashed UHIDs for non-analysts", () => {
         ctx,
       ),
     ).rejects.toThrow("analysts only");
+  });
+});
+
+describe("team notes need an admin's approval", () => {
+  it("keeps a proposed note pending until an admin approves it", async () => {
+    const notes: MemoryEntry[] = [];
+    const memory: MemoryStore = {
+      async add(e) {
+        const x = { ...e, id: `n${notes.length}`, at: "2026-12-03" };
+        notes.push(x);
+        return x;
+      },
+      async list(userId) {
+        return notes.filter(
+          (n) =>
+            n.kind !== "team" || n.status === "approved" || n.author === userId,
+        );
+      },
+      async pending() {
+        return notes.filter((n) => n.status === "pending");
+      },
+      async review(id, decision, reviewer) {
+        const n = notes.find((x) => x.id === id);
+        if (!n) return null;
+        Object.assign(n, { status: decision, reviewedBy: reviewer });
+        return n;
+      },
+      async remove() {
+        return "deleted";
+      },
+      async getProfile() {
+        return null;
+      },
+      async setProfile() {
+        return {};
+      },
+    };
+    const viewer = { userId: "v", memory, run: null };
+    const admin = { userId: "a", memory, run: null, admin: true };
+    expect(
+      await callDataTool(
+        "remember",
+        { text: "Rule X", topic: "kpis", scope: "team" },
+        viewer,
+      ),
+    ).toContain("proposed to the team");
+    expect(
+      await callDataTool("get_context", { topic: "team" }, admin),
+    ).not.toContain("Rule X");
+    await expect(
+      callDataTool("review_notes", { action: "list" }, viewer),
+    ).rejects.toThrow("Only admins");
+    expect(
+      await callDataTool("review_notes", { action: "list" }, admin),
+    ).toContain("(pending)");
+    expect(
+      await callDataTool(
+        "review_notes",
+        { action: "approve", id: "n0" },
+        admin,
+      ),
+    ).toBe("[n0] approved.");
+    expect(
+      await callDataTool("get_context", { topic: "team" }, viewer),
+    ).toContain("Rule X");
+    expect(
+      await callDataTool(
+        "remember",
+        { text: "Rule Y", topic: "kpis", scope: "team" },
+        admin,
+      ),
+    ).toContain("shared with the team");
   });
 });

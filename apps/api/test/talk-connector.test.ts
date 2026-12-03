@@ -318,7 +318,7 @@ describe("Claude connector", () => {
       method: "tools/call",
       params: { name: "define", arguments: { term: "opip" } },
     }).expect(200);
-    expect(def.body.result.content[0].text).toContain("13.90%");
+    expect(def.body.result.content[0].text).toContain("headline admitted");
     const badDate = await rpc(app, token, {
       jsonrpc: "2.0",
       id: 4,
@@ -391,13 +391,16 @@ describe("Claude connector", () => {
           scope: "team",
         }),
       ),
-    ).toContain("shared with the team");
+    ).toContain("proposed to the team");
     const hit = text(
       await call(5, "recall", { question: "is Singareni CTI?" }),
     );
     expect(hit).toContain("Singareni stays CTI");
     const id = /\[([0-9a-f]{8})\]/.exec(hit)![1];
-    expect(text(await call(6, "get_context", { topic: "team" }))).toContain(id);
+    // Not shared until an admin approves it; the author still recalls it.
+    expect(text(await call(6, "get_context", { topic: "team" }))).not.toContain(
+      id,
+    );
     const raw = await call(7, "query_data", {
       question: "leads",
       sql: "SELECT COUNT(*) FROM ttd_raw.lead",

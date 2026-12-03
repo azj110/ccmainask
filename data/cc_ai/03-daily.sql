@@ -7,9 +7,7 @@ DROP VIEW IF EXISTS cc_ai.advice;
 CREATE TABLE IF NOT EXISTS cc_ai.opd_visit (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.admission (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.advice (placeholder SMALLINT);
-CREATE TABLE IF NOT EXISTS cc_ai.cohort (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.doctor_month (placeholder SMALLINT);
-CREATE TABLE IF NOT EXISTS cc_ai.doctor (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.specialty_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.slm_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.refresh_log (placeholder SMALLINT);
@@ -36,174 +34,119 @@ DECLARE
   mask_n INTEGER;
   mask_i INTEGER;
 BEGIN
+  -- OPD visits: compliance's capture flag (capture-keys.ts), the headline cohort's eligible specialty
+  -- (VISIT_ELIGIBLE) and care.doc labels.
   DROP TABLE IF EXISTS cc_ai.opd_visit_next;
   DROP TABLE IF EXISTS cc_ai.capture_keys_next;
   CREATE TABLE cc_ai.capture_keys_next DISTKEY(uhid) AS SELECT loc, du, uhid, d, k FROM (SELECT DISTINCT ck.loc,hd.du,ck.uhid,ck.d,hd.k FROM (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,LOWER(REGEXP_REPLACE(TRIM(x.doctor),' +',' ')) doc,LOWER(TRIM(x.department)) dep FROM care.captured_leads_summary x WHERE x.rank_in_concat=1 AND COALESCE(LOWER(TRIM(x."captured by")),'') NOT IN ('purnika','sachin') AND x.cons_date::date >= DATEADD(month,-15,DATE_TRUNC('month',CURRENT_DATE))) ck JOIN (SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept,MAX(LOWER(TRIM(octa_dep))) odep FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2) hd ON LOWER(REGEXP_REPLACE(TRIM(hd.octa),' +',' '))=ck.doc AND hd.odep=ck.dep) q;
   CREATE TABLE cc_ai.opd_visit_next DISTKEY(uhid) SORTKEY(visit_date) AS
-  SELECT v.*, CASE WHEN ck.uhid IS NOT NULL THEN 1 ELSE 0 END AS is_captured
-  FROM cc_ai.v_opd_visit v JOIN cc_ai.unit_map um ON um.unit_key=v.unit_key
-  LEFT JOIN cc_ai.capture_keys_next ck ON ck.loc=LOWER(TRIM(um.octa_location)) AND ck.du=LOWER(TRIM(um.doctor_master_unit))
-    AND ck.uhid=v.uhid AND ck.d=v.visit_date AND ck.k=LOWER(v.doctor);
+  WITH headline_specialty AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(op_doc) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(LOWER(bi_doc)) END v,CASE WHEN COUNT(DISTINCT LOWER(bi_doc))>1 OR (COUNT(bi_doc)>0 AND COUNT(bi_doc)<COUNT(*)) THEN 1 ELSE 0 END conflict FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(op_doc))
+  SELECT v.*, CASE WHEN ck.uhid IS NOT NULL THEN 1 ELSE 0 END AS is_captured,
+    CASE WHEN (hs.v IS NULL OR hs.v NOT IN ('anaesthesiology','clinical psychology','dental','dermatology','dietetics','dietician','dietitian','endocrinology','diabetology','interventional radiology','nuclear medicine','physiotherapy','psychiatry')) THEN 1 ELSE 0 END AS headline_eligible, COALESCE(vm.department,'(unmapped)') AS department_label, COALESCE(vm.doctor,'(unmapped)') AS doctor_label
+  FROM cc_ai.v_opd_visit v JOIN (SELECT unit_key, LOWER(TRIM(octa_location)) loc, LOWER(TRIM(admission_facility)) adm, LOWER(TRIM(doctor_master_unit)) doc_unit FROM cc_ai.unit_map) s ON s.unit_key=v.unit_key
+  LEFT JOIN headline_specialty hs ON hs.doc_unit=s.doc_unit AND hs.k=LOWER(REPLACE(REPLACE(TRIM(v.doctor_name_raw),'  ',' '),'  ',' '))
+  LEFT JOIN (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doctor FROM care.doc GROUP BY 1,2) vm ON vm.doc_unit=s.doc_unit AND vm.k=LOWER(REGEXP_REPLACE(TRIM(v.doctor_name_raw),' +',' '))
+  LEFT JOIN cc_ai.capture_keys_next ck ON ck.loc=s.loc AND ck.du=s.doc_unit AND ck.uhid=v.uhid AND ck.d=v.visit_date AND ck.k=LOWER(v.doctor);
   DROP TABLE cc_ai.capture_keys_next;
 
-  -- er_with_consult: an Emergency admission with a non-Emergency consult at the unit 0-45 days before
-  -- (Command Center's ER rule), worked out once a day.
+  -- Admissions: the headline cohort exactly as ccmain classifies it (headlineCtes: eligible specialty,
+  -- OPP and DIALYSIS out, ER only with a captured advice in the same specialty 0-45 days before).
+  DROP TABLE IF EXISTS cc_ai.admission_headline_next;
+  CREATE TABLE cc_ai.admission_headline_next AS
+  WITH headline_specialty AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(op_doc) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(LOWER(bi_doc)) END v,CASE WHEN COUNT(DISTINCT LOWER(bi_doc))>1 OR (COUNT(bi_doc)>0 AND COUNT(bi_doc)<COUNT(*)) THEN 1 ELSE 0 END conflict FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(op_doc)),
+ er_specialty AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_dep) k,CASE WHEN COUNT(REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE'))=COUNT(*) AND COUNT(DISTINCT LOWER(REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE')))=1 THEN MIN(LOWER(REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE'))) END v,CASE WHEN COUNT(DISTINCT LOWER(REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE')))>1 OR (COUNT(REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE'))>0 AND COUNT(REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE'))<COUNT(*)) THEN 1 ELSE 0 END conflict FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_dep)),
+ admission_scope AS (SELECT s.unit_key, s.doc_unit, a.registrationno, a.encounterno, a.admissiondate, a.facility, a.admission_from, a.doctorname, a.speciality FROM care.admission_report a JOIN (SELECT unit_key, LOWER(TRIM(octa_location)) loc, LOWER(TRIM(admission_facility)) adm, LOWER(TRIM(doctor_master_unit)) doc_unit FROM cc_ai.unit_map) s ON LOWER(TRIM(a.facility))=s.adm),
+ admission_keys AS (SELECT a.*,a.admissiondate::date a_date,LOWER(TRIM(a.facility)) a_facility,COALESCE(LOWER(REPLACE(REPLACE(REGEXP_REPLACE(TRIM(a.doctorname),'[[:cntrl:]]',''),'  ',' '),'  ',' ')),'') a_doctor,COALESCE(LOWER(a.speciality),'') a_speciality,CASE WHEN UPPER(COALESCE(a.admission_from,'')) LIKE '%EMERGENCY%' THEN 1 ELSE 0 END is_er FROM admission_scope a),
+ er_keys AS (SELECT DISTINCT unit_key,registrationno,a_date,a_facility,a_speciality FROM admission_keys WHERE is_er=1 AND registrationno IS NOT NULL),
+ er_captured AS (SELECT s.unit_key,s.adm,CASE WHEN REGEXP_INSTR(TRIM(e.uhid::varchar),'^[0-9]{1,18}$')>0 THEN CAST(TRIM(e.uhid::varchar) AS BIGINT) END uhid_num,e.cons_date,sp.v dept_,COALESCE(sp.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e JOIN (SELECT unit_key, LOWER(TRIM(octa_location)) loc, LOWER(TRIM(admission_facility)) adm, LOWER(TRIM(doctor_master_unit)) doc_unit FROM cc_ai.unit_map) s ON LOWER(TRIM(e.location))=s.loc LEFT JOIN er_specialty sp ON sp.doc_unit=s.doc_unit AND sp.k=LOWER(e.department) WHERE e.rank_in_concat=1 AND COALESCE(LOWER(TRIM(e."captured by")),'') NOT IN ('purnika','sachin') AND e.admission=1 AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
+ er_match AS (SELECT a.unit_key,a.registrationno r,a.a_date ad,a.a_facility fac,a.a_speciality spec_key,
+ MAX(CASE WHEN COALESCE(e.dept_,'')=a.a_speciality THEN 1 ELSE 0 END) op_match,
+ MAX(CASE WHEN e.lookup_conflict>0 THEN 1 ELSE 0 END) unknown_match
+ FROM er_keys a JOIN er_captured e ON e.unit_key=a.unit_key AND e.adm=a.a_facility AND e.uhid_num=a.registrationno AND e.cons_date::date BETWEEN a.a_date-45 AND a.a_date GROUP BY a.unit_key,a.registrationno,a.a_date,a.a_facility,a.a_speciality),
+ er_attribution AS (SELECT a.*,s.v headline_specialty,COALESCE(s.conflict,0) specialty_conflict,COALESCE(m.op_match,0) op_match,COALESCE(m.unknown_match,0) unknown_match
+ FROM admission_keys a LEFT JOIN er_match m ON m.unit_key=a.unit_key AND m.r=a.registrationno AND m.ad=a.a_date AND m.fac=a.a_facility AND m.spec_key=a.a_speciality LEFT JOIN headline_specialty s ON s.doc_unit=a.doc_unit AND s.k=a.a_doctor),
+ classified_admissions AS (SELECT a.*,
+ CASE WHEN is_er=1 AND op_match=0 AND unknown_match=0 THEN 1 ELSE 0 END er_only,
+ CASE WHEN is_er=1 AND op_match=0 AND unknown_match=1 THEN 1 ELSE 0 END attribution_unknown
+ FROM er_attribution a),
+ headline_admissions AS (SELECT a.*,CASE WHEN (headline_specialty IS NULL OR headline_specialty NOT IN ('anaesthesiology','clinical psychology','dental','dermatology','dietetics','dietician','dietitian','endocrinology','diabetology','interventional radiology','nuclear medicine','physiotherapy','psychiatry')) AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND er_only=0 AND attribution_unknown=0 THEN 1 ELSE 0 END eligible FROM classified_admissions a)
+  SELECT unit_key, TRIM(encounterno::varchar) encounter_no, MAX(eligible) headline_eligible, MAX(er_only) er_only,
+    MAX(attribution_unknown) attribution_unknown, MAX(headline_specialty) headline_specialty
+  FROM headline_admissions GROUP BY 1, 2;
   DROP TABLE IF EXISTS cc_ai.admission_next;
   CREATE TABLE cc_ai.admission_next DISTKEY(uhid) SORTKEY(admission_date) AS
-  WITH e AS (SELECT DISTINCT a2.conversion_unit_key u, a2.uhid, a2.admission_date ad FROM cc_ai.v_admission a2
-      JOIN cc_ai.opd_visit_next o ON o.conversion_unit_key=a2.conversion_unit_key AND o.uhid=a2.uhid AND o.specialty NOT LIKE '%EMERGENCY%'
-       AND o.visit_date BETWEEN DATEADD(day, -45, a2.admission_date) AND a2.admission_date
-      WHERE a2.is_er=1)
-  SELECT a.*, CASE WHEN a.is_er=1 AND e.u IS NOT NULL THEN 1 ELSE 0 END AS er_with_consult
-  FROM cc_ai.v_admission a LEFT JOIN e ON e.u=a.conversion_unit_key AND e.uhid=a.uhid AND e.ad=a.admission_date;
+  SELECT a.*, COALESCE(h.headline_eligible, 0) AS headline_eligible, COALESCE(h.er_only, 0) AS er_only,
+    COALESCE(h.attribution_unknown, 0) AS attribution_unknown, COALESCE(vm.department,'(unmapped)') AS department_label, COALESCE(vm.doctor,'(unmapped)') AS doctor_label
+  FROM cc_ai.v_admission a JOIN (SELECT unit_key, LOWER(TRIM(octa_location)) loc, LOWER(TRIM(admission_facility)) adm, LOWER(TRIM(doctor_master_unit)) doc_unit FROM cc_ai.unit_map) s ON s.unit_key=a.unit_key
+  LEFT JOIN cc_ai.admission_headline_next h ON h.unit_key=a.unit_key AND h.encounter_no=a.encounter_no
+  LEFT JOIN (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doctor FROM care.doc GROUP BY 1,2) vm ON vm.doc_unit=s.doc_unit AND vm.k=LOWER(REGEXP_REPLACE(TRIM(a.doctor_name_raw),' +',' '));
+  DROP TABLE cc_ai.admission_headline_next;
 
+  -- OCTA advice with care.doc labels (lead side: octa_doc).
   DROP TABLE IF EXISTS cc_ai.advice_next;
-  CREATE TABLE cc_ai.advice_next DISTKEY(uhid) SORTKEY(consult_date) AS SELECT * FROM cc_ai.v_advice;
+  CREATE TABLE cc_ai.advice_next DISTKEY(uhid) SORTKEY(consult_date) AS
+  SELECT c.*, COALESCE(lm.department,'(unmapped)') AS department_label, COALESCE(lm.doctor,'(unmapped)') AS doctor_label
+  FROM cc_ai.v_advice c JOIN (SELECT unit_key, LOWER(TRIM(octa_location)) loc, LOWER(TRIM(admission_facility)) adm, LOWER(TRIM(doctor_master_unit)) doc_unit FROM cc_ai.unit_map) s ON s.unit_key=c.unit_key
+  LEFT JOIN (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(REGEXP_REPLACE(TRIM(octa_doc),' +',' ')) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doctor FROM care.doc GROUP BY 1,2) lm ON lm.doc_unit=s.doc_unit AND lm.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor_name_raw),' +',' '));
 
-  -- OP to IP cohorts by conversion unit and consult month: Analysis 2 (CTI and all payors) and Analysis 1, 30 and 90 days.
-  DROP TABLE IF EXISTS cc_ai.cohort_next;
-  CREATE TABLE cc_ai.cohort_next (unit VARCHAR(40), consult_month DATE, analysis SMALLINT, payor VARCHAR(8), window_days SMALLINT,
-    consults BIGINT, patients BIGINT, converted BIGINT) SORTKEY(unit, consult_month);
-  INSERT INTO cc_ai.cohort_next 
-  WITH c AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date)::date m, uhid, visit_date d FROM cc_ai.opd_visit_next WHERE visit_date >= '2025-12-01' AND payor_group='CTI'),
-  ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1)),
-  n AS (SELECT c.u, c.m, COUNT(DISTINCT c.uhid) converted FROM c JOIN ok ON ok.u=c.u AND ok.uhid=c.uhid AND ok.ad BETWEEN c.d AND DATEADD(day, 30, c.d) GROUP BY 1, 2)
-  SELECT c.u, c.m, 2, 'CTI', 30, COUNT(*), COUNT(DISTINCT c.uhid), COALESCE(MAX(n.converted), 0)
-  FROM c LEFT JOIN n ON n.u=c.u AND n.m=c.m GROUP BY c.u, c.m;
-  INSERT INTO cc_ai.cohort_next 
-  WITH c AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date)::date m, uhid, visit_date d FROM cc_ai.opd_visit_next WHERE visit_date >= '2025-12-01' AND payor_group='CTI'),
-  ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1)),
-  n AS (SELECT c.u, c.m, COUNT(DISTINCT c.uhid) converted FROM c JOIN ok ON ok.u=c.u AND ok.uhid=c.uhid AND ok.ad BETWEEN c.d AND DATEADD(day, 90, c.d) GROUP BY 1, 2)
-  SELECT c.u, c.m, 2, 'CTI', 90, COUNT(*), COUNT(DISTINCT c.uhid), COALESCE(MAX(n.converted), 0)
-  FROM c LEFT JOIN n ON n.u=c.u AND n.m=c.m GROUP BY c.u, c.m;
-  INSERT INTO cc_ai.cohort_next 
-  WITH c AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date)::date m, uhid, visit_date d FROM cc_ai.opd_visit_next WHERE visit_date >= '2025-12-01'),
-  ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1)),
-  n AS (SELECT c.u, c.m, COUNT(DISTINCT c.uhid) converted FROM c JOIN ok ON ok.u=c.u AND ok.uhid=c.uhid AND ok.ad BETWEEN c.d AND DATEADD(day, 30, c.d) GROUP BY 1, 2)
-  SELECT c.u, c.m, 2, 'All', 30, COUNT(*), COUNT(DISTINCT c.uhid), COALESCE(MAX(n.converted), 0)
-  FROM c LEFT JOIN n ON n.u=c.u AND n.m=c.m GROUP BY c.u, c.m;
-  INSERT INTO cc_ai.cohort_next 
-  WITH c AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date)::date m, uhid, visit_date d FROM cc_ai.opd_visit_next WHERE visit_date >= '2025-12-01'),
-  ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1)),
-  n AS (SELECT c.u, c.m, COUNT(DISTINCT c.uhid) converted FROM c JOIN ok ON ok.u=c.u AND ok.uhid=c.uhid AND ok.ad BETWEEN c.d AND DATEADD(day, 90, c.d) GROUP BY 1, 2)
-  SELECT c.u, c.m, 2, 'All', 90, COUNT(*), COUNT(DISTINCT c.uhid), COALESCE(MAX(n.converted), 0)
-  FROM c LEFT JOIN n ON n.u=c.u AND n.m=c.m GROUP BY c.u, c.m;
-  INSERT INTO cc_ai.cohort_next 
-  WITH ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1) AND payor_group='CTI'),
-  spec AS (SELECT DISTINCT u, specialty FROM ok),
-  c AS (SELECT v.conversion_unit_key u, DATE_TRUNC('month', v.visit_date)::date m, v.uhid, v.visit_date d, v.specialty FROM cc_ai.opd_visit_next v JOIN spec s ON s.u=v.conversion_unit_key AND s.specialty=v.specialty WHERE v.visit_date >= '2025-12-01' AND v.payor_group='CTI'),
-  n AS (SELECT c.u, c.m, COUNT(DISTINCT c.uhid) converted FROM c JOIN ok ON ok.u=c.u AND ok.uhid=c.uhid AND ok.specialty=c.specialty AND ok.ad BETWEEN c.d AND DATEADD(day, 30, c.d) GROUP BY 1, 2)
-  SELECT c.u, c.m, 1, 'CTI', 30, COUNT(*), COUNT(DISTINCT c.uhid), COALESCE(MAX(n.converted), 0)
-  FROM c LEFT JOIN n ON n.u=c.u AND n.m=c.m GROUP BY c.u, c.m;
-  INSERT INTO cc_ai.cohort_next 
-  WITH ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1) AND payor_group='CTI'),
-  spec AS (SELECT DISTINCT u, specialty FROM ok),
-  c AS (SELECT v.conversion_unit_key u, DATE_TRUNC('month', v.visit_date)::date m, v.uhid, v.visit_date d, v.specialty FROM cc_ai.opd_visit_next v JOIN spec s ON s.u=v.conversion_unit_key AND s.specialty=v.specialty WHERE v.visit_date >= '2025-12-01' AND v.payor_group='CTI'),
-  n AS (SELECT c.u, c.m, COUNT(DISTINCT c.uhid) converted FROM c JOIN ok ON ok.u=c.u AND ok.uhid=c.uhid AND ok.specialty=c.specialty AND ok.ad BETWEEN c.d AND DATEADD(day, 90, c.d) GROUP BY 1, 2)
-  SELECT c.u, c.m, 1, 'CTI', 90, COUNT(*), COUNT(DISTINCT c.uhid), COALESCE(MAX(n.converted), 0)
-  FROM c LEFT JOIN n ON n.u=c.u AND n.m=c.m GROUP BY c.u, c.m;
-
-  -- Doctor by month for root-cause work: consults, CTI consults and patients, admissions (admitting doctor),
-  -- OCTA advice and outcomes, and Analysis 2 at 90 days for the doctor's CTI consult patients.
+  -- Doctor by month, by ccmain's doctor label: consults, CTI consults, headline billed (eligible visits),
+  -- admissions (OPP and dialysis out), headline admitted, advice and its outcomes.
   DROP TABLE IF EXISTS cc_ai.doctor_month_next;
   CREATE TABLE cc_ai.doctor_month_next SORTKEY(unit_key, month_start) AS
-  WITH o AS (SELECT unit_key, conversion_unit_key, doctor_key, DATE_TRUNC('month', visit_date)::date month_start, MAX(doctor) doctor, MAX(specialty) specialty,
-      COUNT(*) consults, SUM(CASE WHEN payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, COUNT(DISTINCT CASE WHEN payor_group='CTI' THEN uhid END) cti_patients
-    FROM cc_ai.opd_visit_next WHERE doctor_key <> '' GROUP BY 1, 2, 3, 4),
-  ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1)),
-  conv AS (SELECT v.unit_key, v.doctor_key, DATE_TRUNC('month', v.visit_date)::date month_start, COUNT(DISTINCT v.uhid) cti_converted_90
-    FROM cc_ai.opd_visit_next v JOIN ok ON ok.u=v.conversion_unit_key AND ok.uhid=v.uhid AND ok.ad BETWEEN v.visit_date AND DATEADD(day, 90, v.visit_date)
-    WHERE v.payor_group='CTI' AND v.doctor_key <> '' GROUP BY 1, 2, 3),
-  a AS (SELECT unit_key, doctor_key, DATE_TRUNC('month', admission_date)::date month_start, MAX(doctor) doctor, MAX(specialty) specialty,
-      SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_admissions
-    FROM cc_ai.admission_next WHERE doctor_key <> '' GROUP BY 1, 2, 3),
-  d AS (SELECT unit_key, doctor_key, DATE_TRUNC('month', consult_date)::date month_start, MAX(doctor) doctor, MAX(department) specialty,
+  WITH o AS (SELECT unit_key, doctor_label, DATE_TRUNC('month', visit_date)::date month_start, MAX(department_label) department_label,
+      COUNT(*) consults, SUM(CASE WHEN payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, SUM(headline_eligible) headline_billed
+    FROM cc_ai.opd_visit_next GROUP BY 1, 2, 3),
+  a AS (SELECT unit_key, doctor_label, DATE_TRUNC('month', admission_date)::date month_start, MAX(department_label) department_label,
+      SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_admissions,
+      SUM(headline_eligible) headline_admitted
+    FROM cc_ai.admission_next GROUP BY 1, 2, 3),
+  d AS (SELECT unit_key, doctor_label, DATE_TRUNC('month', consult_date)::date month_start, MAX(department_label) department_label,
       SUM(admission_advised) advised, SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) advice_converted,
       SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) advice_open
-    FROM cc_ai.advice_next WHERE is_duplicate=0 AND doctor_key <> '' GROUP BY 1, 2, 3),
-  k AS (SELECT unit_key, doctor_key, month_start FROM o UNION SELECT unit_key, doctor_key, month_start FROM a UNION SELECT unit_key, doctor_key, month_start FROM d)
-  SELECT k.unit_key, um.conversion_unit_key, k.doctor_key, k.month_start, COALESCE(o.doctor, a.doctor, d.doctor) doctor, COALESCE(a.specialty, o.specialty, d.specialty) specialty,
-    COALESCE(o.consults, 0) consults, COALESCE(o.cti_consults, 0) cti_consults, COALESCE(o.cti_patients, 0) cti_patients, COALESCE(conv.cti_converted_90, 0) cti_converted_90,
-    COALESCE(a.admissions, 0) admissions, COALESCE(a.cti_admissions, 0) cti_admissions,
+    FROM cc_ai.advice_next WHERE is_duplicate=0 GROUP BY 1, 2, 3),
+  k AS (SELECT unit_key, doctor_label, month_start FROM o UNION SELECT unit_key, doctor_label, month_start FROM a UNION SELECT unit_key, doctor_label, month_start FROM d)
+  SELECT k.unit_key, um.conversion_unit_key, k.doctor_label AS doctor, k.month_start, COALESCE(o.department_label, a.department_label, d.department_label) AS department,
+    COALESCE(o.consults, 0) consults, COALESCE(o.cti_consults, 0) cti_consults, COALESCE(o.headline_billed, 0) headline_billed,
+    COALESCE(a.admissions, 0) admissions, COALESCE(a.cti_admissions, 0) cti_admissions, COALESCE(a.headline_admitted, 0) headline_admitted,
     COALESCE(d.advised, 0) advised, COALESCE(d.advice_converted, 0) advice_converted, COALESCE(d.advice_lost, 0) advice_lost, COALESCE(d.advice_open, 0) advice_open
   FROM k JOIN cc_ai.unit_map um ON um.unit_key=k.unit_key
-  LEFT JOIN o ON o.unit_key=k.unit_key AND o.doctor_key=k.doctor_key AND o.month_start=k.month_start
-  LEFT JOIN conv ON conv.unit_key=k.unit_key AND conv.doctor_key=k.doctor_key AND conv.month_start=k.month_start
-  LEFT JOIN a ON a.unit_key=k.unit_key AND a.doctor_key=k.doctor_key AND a.month_start=k.month_start
-  LEFT JOIN d ON d.unit_key=k.unit_key AND d.doctor_key=k.doctor_key AND d.month_start=k.month_start;
+  LEFT JOIN o ON o.unit_key=k.unit_key AND o.doctor_label=k.doctor_label AND o.month_start=k.month_start
+  LEFT JOIN a ON a.unit_key=k.unit_key AND a.doctor_label=k.doctor_label AND a.month_start=k.month_start
+  LEFT JOIN d ON d.unit_key=k.unit_key AND d.doctor_label=k.doctor_label AND d.month_start=k.month_start;
 
-  -- Each doctor's span at a unit: first and last consult and admission (joined / left).
-  DROP TABLE IF EXISTS cc_ai.doctor_next;
-  CREATE TABLE cc_ai.doctor_next AS
-  SELECT unit_key, doctor_key, MAX(doctor) doctor, MAX(specialty) specialty,
-    MIN(CASE WHEN consults > 0 THEN month_start END) first_consult_month, MAX(CASE WHEN consults > 0 THEN month_start END) last_consult_month,
-    MIN(CASE WHEN admissions > 0 THEN month_start END) first_admission_month, MAX(CASE WHEN admissions > 0 THEN month_start END) last_admission_month
-  FROM cc_ai.doctor_month_next GROUP BY 1, 2;
-
-  -- Specialty by month: HIS consult / admission specialty, with OCTA advice by department of the same name.
+  -- Department by month, by ccmain's department label: the same measures.
   DROP TABLE IF EXISTS cc_ai.specialty_month_next;
   CREATE TABLE cc_ai.specialty_month_next SORTKEY(unit_key, month_start) AS
-  WITH o AS (SELECT unit_key, specialty, DATE_TRUNC('month', visit_date)::date month_start,
-      COUNT(*) consults, SUM(CASE WHEN payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, COUNT(DISTINCT CASE WHEN payor_group='CTI' THEN uhid END) cti_patients
-    FROM cc_ai.opd_visit_next WHERE COALESCE(specialty, '') <> '' GROUP BY 1, 2, 3),
-  ok AS (SELECT conversion_unit_key u, uhid, admission_date ad, specialty, payor_group FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 AND (is_er=0 OR er_with_consult=1)),
-  conv AS (SELECT v.unit_key, v.specialty, DATE_TRUNC('month', v.visit_date)::date month_start, COUNT(DISTINCT v.uhid) cti_converted_90
-    FROM cc_ai.opd_visit_next v JOIN ok ON ok.u=v.conversion_unit_key AND ok.uhid=v.uhid AND ok.ad BETWEEN v.visit_date AND DATEADD(day, 90, v.visit_date)
-    WHERE v.payor_group='CTI' AND COALESCE(v.specialty, '') <> '' GROUP BY 1, 2, 3),
-  a AS (SELECT unit_key, specialty, DATE_TRUNC('month', admission_date)::date month_start,
-      SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_admissions
-    FROM cc_ai.admission_next WHERE COALESCE(specialty, '') <> '' GROUP BY 1, 2, 3),
-  d AS (SELECT unit_key, department specialty, DATE_TRUNC('month', consult_date)::date month_start,
+  WITH o AS (SELECT unit_key, department_label, DATE_TRUNC('month', visit_date)::date month_start,
+      COUNT(*) consults, SUM(CASE WHEN payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, SUM(headline_eligible) headline_billed
+    FROM cc_ai.opd_visit_next GROUP BY 1, 2, 3),
+  a AS (SELECT unit_key, department_label, DATE_TRUNC('month', admission_date)::date month_start,
+      SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_admissions,
+      SUM(headline_eligible) headline_admitted
+    FROM cc_ai.admission_next GROUP BY 1, 2, 3),
+  d AS (SELECT unit_key, department_label, DATE_TRUNC('month', consult_date)::date month_start,
       SUM(admission_advised) advised, SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) advice_converted,
       SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) advice_lost, SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) advice_open
-    FROM cc_ai.advice_next WHERE is_duplicate=0 AND COALESCE(department, '') <> '' GROUP BY 1, 2, 3),
-  k AS (SELECT unit_key, specialty, month_start FROM o UNION SELECT unit_key, specialty, month_start FROM a UNION SELECT unit_key, specialty, month_start FROM d)
-  SELECT k.unit_key, um.conversion_unit_key, k.specialty, k.month_start,
-    COALESCE(o.consults, 0) consults, COALESCE(o.cti_consults, 0) cti_consults, COALESCE(o.cti_patients, 0) cti_patients, COALESCE(conv.cti_converted_90, 0) cti_converted_90,
-    COALESCE(a.admissions, 0) admissions, COALESCE(a.cti_admissions, 0) cti_admissions,
+    FROM cc_ai.advice_next WHERE is_duplicate=0 GROUP BY 1, 2, 3),
+  k AS (SELECT unit_key, department_label, month_start FROM o UNION SELECT unit_key, department_label, month_start FROM a UNION SELECT unit_key, department_label, month_start FROM d)
+  SELECT k.unit_key, um.conversion_unit_key, k.department_label AS department, k.month_start,
+    COALESCE(o.consults, 0) consults, COALESCE(o.cti_consults, 0) cti_consults, COALESCE(o.headline_billed, 0) headline_billed,
+    COALESCE(a.admissions, 0) admissions, COALESCE(a.cti_admissions, 0) cti_admissions, COALESCE(a.headline_admitted, 0) headline_admitted,
     COALESCE(d.advised, 0) advised, COALESCE(d.advice_converted, 0) advice_converted, COALESCE(d.advice_lost, 0) advice_lost, COALESCE(d.advice_open, 0) advice_open
   FROM k JOIN cc_ai.unit_map um ON um.unit_key=k.unit_key
-  LEFT JOIN o ON o.unit_key=k.unit_key AND o.specialty=k.specialty AND o.month_start=k.month_start
-  LEFT JOIN conv ON conv.unit_key=k.unit_key AND conv.specialty=k.specialty AND conv.month_start=k.month_start
-  LEFT JOIN a ON a.unit_key=k.unit_key AND a.specialty=k.specialty AND a.month_start=k.month_start
-  LEFT JOIN d ON d.unit_key=k.unit_key AND d.specialty=k.specialty AND d.month_start=k.month_start;
+  LEFT JOIN o ON o.unit_key=k.unit_key AND o.department_label=k.department_label AND o.month_start=k.month_start
+  LEFT JOIN a ON a.unit_key=k.unit_key AND a.department_label=k.department_label AND a.month_start=k.month_start
+  LEFT JOIN d ON d.unit_key=k.unit_key AND d.department_label=k.department_label AND d.month_start=k.month_start;
 
-  -- SLM by advice month: outcomes (Command Center counting, duplicates out), work on the patient's OCTA
-  -- ticket (a named person's action, not creation or duplicate merges), calls, and days from advice to admission.
+  -- SLM by advice month: ccmain's lead outcomes only (duplicates out, pipeline cohort rule).
   DROP TABLE IF EXISTS cc_ai.slm_month_next;
   CREATE TABLE cc_ai.slm_month_next SORTKEY(unit_key, month_start) AS
-  WITH adv AS (SELECT unit_key, conversion_unit_key, LOWER(TRIM(slm)) slm_key, MAX(slm) slm, uhid, consult_date,
-      DATE_TRUNC('month', consult_date)::date month_start, COUNT(*) advised,
-      SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) converted, SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) lost,
-      SUM(CASE WHEN lead_outcome='Aged out' THEN 1 ELSE 0 END) aged_out, SUM(CASE WHEN lead_outcome='Closed, not counted as lost' THEN 1 ELSE 0 END) closed_not_counted,
-      SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) open_leads
-    FROM cc_ai.advice_next WHERE admission_advised=1 AND is_duplicate=0 AND COALESCE(TRIM(slm), '') <> '' GROUP BY 1, 2, 3, 5, 6, 7),
-  act AS (SELECT ticket_id, MIN(event_ist) first_action FROM cc_ai.octa_activity
-    WHERE actor IS NOT NULL AND event_type NOT IN ('ticketcreated', 'DuplicateUpdate') GROUP BY 1),
-  calls AS (SELECT ticket_id, COUNT(*) calls FROM cc_ai.octa_call GROUP BY 1),
-  work AS (SELECT a.unit_key, a.slm_key, a.uhid, a.consult_date, MIN(act.first_action) first_action, SUM(COALESCE(calls.calls, 0)) calls
-    FROM adv a LEFT JOIN cc_ai.octa_ticket t ON t.uhid=a.uhid AND t.ticket_date BETWEEN a.consult_date AND DATEADD(day, 3, a.consult_date)
-    LEFT JOIN act ON act.ticket_id=t.ticket_id LEFT JOIN calls ON calls.ticket_id=t.ticket_id GROUP BY 1, 2, 3, 4),
-  adm AS (SELECT a.unit_key, a.slm_key, a.uhid, a.consult_date, MIN(DATEDIFF(day, a.consult_date, x.admission_date)) days_to_admit
-    FROM adv a JOIN cc_ai.admission_next x ON x.conversion_unit_key=a.conversion_unit_key AND x.uhid=a.uhid
-      AND x.admission_date BETWEEN a.consult_date AND DATEADD(day, 90, a.consult_date) AND x.is_dialysis=0 AND x.is_opp=0
-    WHERE a.converted > 0 GROUP BY 1, 2, 3, 4),
-  p AS (SELECT a.*, w.first_action, w.calls, m.days_to_admit,
-      CASE WHEN w.first_action IS NULL THEN NULL ELSE GREATEST(DATEDIFF(hour, a.consult_date, w.first_action), 0) END hours_to_first_action
-    FROM adv a LEFT JOIN work w ON w.unit_key=a.unit_key AND w.slm_key=a.slm_key AND w.uhid=a.uhid AND w.consult_date=a.consult_date
-    LEFT JOIN adm m ON m.unit_key=a.unit_key AND m.slm_key=a.slm_key AND m.uhid=a.uhid AND m.consult_date=a.consult_date),
-  med AS (SELECT unit_key, slm_key, month_start, MEDIAN(hours_to_first_action) median_hours_to_first_action FROM p WHERE hours_to_first_action IS NOT NULL GROUP BY 1, 2, 3),
-  medd AS (SELECT unit_key, slm_key, month_start, MEDIAN(days_to_admit) median_days_to_admit FROM p WHERE days_to_admit IS NOT NULL GROUP BY 1, 2, 3)
-  SELECT p.unit_key, MAX(p.conversion_unit_key) conversion_unit_key, p.slm_key, MAX(p.slm) slm, p.month_start,
-    COUNT(*) patients, SUM(p.advised) advised, SUM(p.converted) converted, SUM(p.lost) lost, SUM(p.aged_out) aged_out,
-    SUM(p.closed_not_counted) closed_not_counted, SUM(p.open_leads) open_leads,
-    SUM(CASE WHEN p.first_action IS NOT NULL THEN 1 ELSE 0 END) patients_worked,
-    SUM(CASE WHEN p.hours_to_first_action <= 24 THEN 1 ELSE 0 END) worked_within_24h,
-    SUM(CASE WHEN p.open_leads > 0 AND p.first_action IS NULL THEN 1 ELSE 0 END) open_never_worked,
-    SUM(p.calls) calls, MAX(med.median_hours_to_first_action) median_hours_to_first_action, MAX(medd.median_days_to_admit) median_days_to_admit
-  FROM p LEFT JOIN med ON med.unit_key=p.unit_key AND med.slm_key=p.slm_key AND med.month_start=p.month_start
-  LEFT JOIN medd ON medd.unit_key=p.unit_key AND medd.slm_key=p.slm_key AND medd.month_start=p.month_start
-  GROUP BY p.unit_key, p.slm_key, p.month_start;
+  SELECT unit_key, MAX(conversion_unit_key) conversion_unit_key, LOWER(TRIM(slm)) slm_key, MAX(slm) slm,
+    DATE_TRUNC('month', consult_date)::date month_start, COUNT(*) advised,
+    SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) converted, SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) lost,
+    SUM(CASE WHEN lead_outcome='Aged out' THEN 1 ELSE 0 END) aged_out, SUM(CASE WHEN lead_outcome='Not counted' THEN 1 ELSE 0 END) not_counted,
+    SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) open_leads
+  FROM cc_ai.advice_next WHERE admission_advised=1 AND is_duplicate=0 AND COALESCE(TRIM(slm), '') <> '' GROUP BY 1, 3, 5;
 
   DROP TABLE IF EXISTS cc_ai.refresh_log_next;
   CREATE TABLE cc_ai.refresh_log_next AS
@@ -225,21 +168,11 @@ BEGIN
   ALTER TABLE cc_ai.advice_next RENAME TO advice;
   DROP TABLE cc_ai.advice_old;
   GRANT SELECT ON cc_ai.advice TO GROUP cc_ai_readers;
-  DROP TABLE IF EXISTS cc_ai.cohort_old;
-  ALTER TABLE cc_ai.cohort RENAME TO cohort_old;
-  ALTER TABLE cc_ai.cohort_next RENAME TO cohort;
-  DROP TABLE cc_ai.cohort_old;
-  GRANT SELECT ON cc_ai.cohort TO GROUP cc_ai_readers;
   DROP TABLE IF EXISTS cc_ai.doctor_month_old;
   ALTER TABLE cc_ai.doctor_month RENAME TO doctor_month_old;
   ALTER TABLE cc_ai.doctor_month_next RENAME TO doctor_month;
   DROP TABLE cc_ai.doctor_month_old;
   GRANT SELECT ON cc_ai.doctor_month TO GROUP cc_ai_readers;
-  DROP TABLE IF EXISTS cc_ai.doctor_old;
-  ALTER TABLE cc_ai.doctor RENAME TO doctor_old;
-  ALTER TABLE cc_ai.doctor_next RENAME TO doctor;
-  DROP TABLE cc_ai.doctor_old;
-  GRANT SELECT ON cc_ai.doctor TO GROUP cc_ai_readers;
   DROP TABLE IF EXISTS cc_ai.specialty_month_old;
   ALTER TABLE cc_ai.specialty_month RENAME TO specialty_month_old;
   ALTER TABLE cc_ai.specialty_month_next RENAME TO specialty_month;
@@ -262,7 +195,7 @@ BEGIN
   mask_cols := '';
   mask_all := '';
   FOR mask_c IN SELECT table_name::varchar AS tn, column_name::varchar AS cn FROM information_schema.columns
-      WHERE table_schema = 'cc_ai' AND table_name IN ('unit_map', 'opd_visit', 'admission', 'advice', 'cohort', 'doctor_month', 'doctor', 'specialty_month', 'slm_month', 'refresh_log', 'emr_advice', 'octa_ticket', 'octa_activity', 'octa_call', 'octa_staff_day', 'data_status')
+      WHERE table_schema = 'cc_ai' AND table_name IN ('unit_map', 'opd_visit', 'admission', 'advice', 'doctor_month', 'specialty_month', 'slm_month', 'refresh_log', 'emr_advice', 'octa_ticket', 'octa_activity', 'octa_call', 'octa_staff_day', 'data_status')
       ORDER BY table_name, ordinal_position LOOP
     IF mask_c.tn <> mask_prev AND mask_prev <> '' THEN
       mask_all := mask_all || mask_prev || '^' || mask_cols || '~';

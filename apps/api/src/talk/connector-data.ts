@@ -10,7 +10,12 @@ import {
   type Runner,
   type Table,
 } from "./cc-ai.js";
-import { rank, type MemoryEntry, type MemoryStore } from "./memory.js";
+import {
+  isShared,
+  rank,
+  type MemoryEntry,
+  type MemoryStore,
+} from "./memory.js";
 import { TOPICS, TOPIC_KEYS } from "./rulebook.js";
 import { ToolInputError } from "./tools.js";
 import { COMPLIANCE_CUTOVER } from "../octa/data/capture-keys.js";
@@ -30,14 +35,6 @@ const UNIT_ARG = {
 };
 /** One unit key; checked on the server, so the list is not repeated in every tool (token budget). */
 const ONE_UNIT = { type: "string", maxLength: 40, description: "Unit key" };
-const EXCLUDE_ARG = {
-  type: "array",
-  items: { type: "string", maxLength: 40 },
-  maxItems: 10,
-  description:
-    'Leave out specialties whose name contains any of these words, e.g. ["ONCOLOGY"]; applies to consults and admissions.',
-};
-
 type ToolDef = {
   name: string;
   description: string;
@@ -72,7 +69,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "remember",
     description:
-      "Save a rule, decision, finding or preference so later chats know it. scope 'team' is shared with everyone at once; 'me' is only for this user. One fact per note, with dates where it matters.",
+      "Save a rule, decision, finding or preference so later chats know it. scope 'me' is only for this user; 'team' is proposed to the team and shared once an admin approves it. One fact per note, with dates where it matters.",
     inputSchema: {
       type: "object",
       properties: {
@@ -112,17 +109,14 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "op_to_ip",
     description:
-      "OP to IP by unit and consult month. analysis 2 (default): consult patients admitted within window_days, any payor, ER only with a consult in 45 days. analysis 1: CTI admissions in the consult's specialty. Flags incomplete windows.",
+      "Command Center's headline OP to IP (U1) by unit and month: headline admitted / headline billed, exactly as the dashboard computes it. COPC is inside Banjara. er_only = ER admissions with no OP consult in 45 days (not counted).",
     inputSchema: {
       type: "object",
       properties: {
         units: UNIT_ARG,
         from_month: MONTH,
         to_month: MONTH,
-        analysis: { type: "integer", enum: [1, 2] },
-        window_days: { type: "integer", enum: [21, 30, 45, 60, 90] },
-        payor: { type: "string", enum: ["CTI", "All"] },
-        exclude_specialties: EXCLUDE_ARG,
+        payor: { type: "string", enum: ["All", "CTI", "Non-CTI"] },
       },
       required: ["units", "from_month", "to_month"],
       additionalProperties: false,
@@ -131,7 +125,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "volume_trend",
     description:
-      "OPD or admission volumes by unit, monthly or 3-month periods from from_month, with CAGR (quarters) or change (months).",
+      "Monthly OPD visits or admissions (dialysis and OPP out) by unit.",
     inputSchema: {
       type: "object",
       properties: {
@@ -140,8 +134,6 @@ export const DATA_TOOLS: ToolDef[] = [
         to_month: MONTH,
         measure: { type: "string", enum: ["opd", "admissions"] },
         payor: { type: "string", enum: ["All", "CTI", "Non-CTI"] },
-        grain: { type: "string", enum: ["month", "quarter"] },
-        exclude_specialties: EXCLUDE_ARG,
       },
       required: ["units", "from_month", "to_month", "measure"],
       additionalProperties: false,
@@ -150,7 +142,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "pipeline",
     description:
-      "OCTA advice outcomes by unit and consult month (Command Center counting: duplicates out): advised, converted, lost, aged out, closed not counted, open. Optionally split by slm, doctor or department.",
+      "OCTA advice outcomes by unit and consult month, Command Center counting (duplicates out): advised, converted, lost, aged out, not counted, open. Optionally split by slm, doctor or department.",
     inputSchema: {
       type: "object",
       properties: {
@@ -166,7 +158,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "doctor_impact",
     description:
-      "Root cause by doctor: monthly consults, admissions, advised and 90-day conversion, compare vs base period; biggest falls and gains, with joined / left.",
+      "Root cause by doctor (Command Center's doctor label): monthly average consults, headline billed, admissions, headline admitted and advised, compare vs base period; biggest falls and gains.",
     inputSchema: {
       type: "object",
       properties: {
@@ -187,7 +179,7 @@ export const DATA_TOOLS: ToolDef[] = [
 DATA_TOOLS.splice(5, 0, {
   name: "kpi_summary",
   description:
-    "Headline KPIs for any dates and units, fast: OPD billed, captured, compliance %, advised, advice %, OCTA converted %, admissions, OP to IP %. Prefer over get_kpis. Compliance as the dashboard: captures before 1 Dec 2026, matched billed visits from then.",
+    "Headline KPIs for any dates and units, as the dashboard: OPD billed, captured, compliance %, advised, advice %, OCTA converted %, admissions, headline billed / admitted and OP to IP % (U1). Compliance: captures before 1 Dec 2026, matched billed visits from then.",
   inputSchema: {
     type: "object",
     properties: {
@@ -203,7 +195,7 @@ DATA_TOOLS.splice(5, 0, {
 DATA_TOOLS.push({
   name: "doctor_trend",
   description:
-    "One doctor month by month at a unit (partial name ok): consults, conversion, admissions, advice outcomes.",
+    "One doctor month by month at a unit (partial name ok): consults, headline billed, admissions, headline admitted, advice outcomes.",
   inputSchema: {
     type: "object",
     properties: {
@@ -219,7 +211,7 @@ DATA_TOOLS.push({
 DATA_TOOLS.push({
   name: "specialty_compare",
   description:
-    "Specialty performance: consults, admissions, 90-day conversion, OCTA advised and converted by specialty. With compare_from/to: compare vs base, biggest falls and gains.",
+    "Department performance (Command Center's department label): consults, headline billed, admissions, headline admitted, OP to IP %, advised and converted. With compare_from/to: compare vs base, biggest changes.",
   inputSchema: {
     type: "object",
     properties: {
@@ -238,7 +230,7 @@ DATA_TOOLS.push({
 DATA_TOOLS.push({
   name: "slm_performance",
   description:
-    "SLM performance: advised, converted / lost / open %, patients worked and within 24 h, open never worked, calls, median hours to first action and days to admission. by month optional.",
+    "SLM lead outcomes, Command Center counting: advised, converted, lost, aged out, not counted, open, converted %. by month optional.",
   inputSchema: {
     type: "object",
     properties: {
@@ -267,6 +259,20 @@ DATA_TOOLS.push({
   },
 });
 DATA_TOOLS.push({
+  name: "review_notes",
+  description:
+    "Admins: list team notes waiting for approval, or approve / reject one by id.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["list", "approve", "reject"] },
+      id: { type: "string", maxLength: 20 },
+    },
+    required: ["action"],
+    additionalProperties: false,
+  },
+});
+DATA_TOOLS.push({
   name: "get_result",
   description: "Collect a query that answered 'still running' (its ticket).",
   inputSchema: {
@@ -284,6 +290,8 @@ export type DataContext = {
   /** The signed-in user's name, for the personal part of the context. */
   displayName?: string;
   memory: MemoryStore;
+  /** Admins approve team notes; their own team notes need no approval. */
+  admin?: boolean;
   run: Runner | null;
   resume?: Resumer;
   /**
@@ -345,117 +353,31 @@ export function unitKeys(raw: unknown, conversion: boolean): string[] {
   ];
 }
 const inList = (keys: string[]) => keys.map(lit).join(",");
+const payorFilter = (args: Args, col = "payor_group") => {
+  const payor = String(args.payor ?? "All");
+  if (!["All", "CTI", "Non-CTI"].includes(payor))
+    throw new ToolInputError("payor must be All, CTI or Non-CTI.");
+  return payor === "All" ? "" : ` AND ${col}=${lit(payor)}`;
+};
 
-/** " AND specialty NOT LIKE '%ONCOLOGY%' ..." for the given words (letters, spaces, & . / - only). */
-export function excludeSpecialties(raw: unknown, col = "specialty"): string {
-  const words = Array.isArray(raw) ? raw.map(String) : [];
-  return words
-    .map((w) => w.trim().toUpperCase())
-    .filter(Boolean)
-    .map((w) => {
-      if (!/^[A-Z &./-]{2,40}$/.test(w))
-        throw new ToolInputError(
-          `exclude_specialties: "${w}" is not a specialty word.`,
-        );
-      return ` AND ${col} NOT LIKE ${lit(`%${w}%`)}`;
-    })
-    .join("");
-}
-
+/** Command Center's headline OP to IP (U1): headline admitted / headline billed, COPC inside Banjara. */
 export function opToIpSql(args: Args): string {
   const { lo, hi } = span(args);
   const units = inList(unitKeys(args.units, true));
-  const win = Number(args.window_days ?? 90);
-  const cti = (args.payor ?? "CTI") === "CTI";
-  const ex = excludeSpecialties(args.exclude_specialties);
-  const consultPayor = `${cti ? " AND payor_group='CTI'" : ""}${ex}`;
-  const adm = `SELECT conversion_unit_key u, uhid, admission_date ad, is_er, er_with_consult, specialty, payor_group FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND conversion_unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < DATEADD(day, ${win}, '${hi}'::date)${ex}`;
-  // A unit's first OPD-feed month is part of a month (Banjara, COPC, Malakpet, Musheerabad: late May 2026).
-  // A unit's first OPD-feed month is part of a month (Banjara, COPC, Malakpet, Musheerabad: late May 2026).
-  const feed = `(SELECT conversion_unit_key fu, MIN(visit_date) fv FROM cc_ai.opd_visit WHERE conversion_unit_key IN (${units}) GROUP BY 1) feed`;
-  const statusOf = (u: string, m: string) =>
-    `CASE WHEN feed.fv > ${m} THEN 'partial month: OPD feed starts ' || TO_CHAR(feed.fv, 'DD Mon YYYY') WHEN DATEADD(day, ${win}, LAST_DAY(${m})) <= asof.admission_through THEN 'complete' ELSE 'window open' END AS window_status`;
-  const joins = (u: string) =>
-    ` LEFT JOIN ${feed} ON feed.fu=${u} CROSS JOIN cc_ai.refresh_log asof`;
-  const status = statusOf("d.u", "d.m");
-  const analysis = Number(args.analysis ?? 2) === 1 ? 1 : 2;
-  // Fast path: the daily cohort table holds Analysis 2 (CTI, all payors) and Analysis 1 (CTI) at 30 and 90 days.
-  if (!ex && (win === 30 || win === 90) && (analysis === 2 || cti))
-    return `SELECT unit, TO_CHAR(consult_month, 'YYYY-MM') AS month, consults, patients, converted, ROUND(100.0 * converted / NULLIF(patients, 0), 2) AS pct_of_patients, ROUND(100.0 * converted / NULLIF(consults, 0), 2) AS pct_of_consults, ${statusOf("cohort.unit", "cohort.consult_month")}
-FROM cc_ai.cohort${joins("cohort.unit")} WHERE unit IN (${units}) AND analysis=${analysis} AND payor='${cti ? "CTI" : "All"}' AND window_days=${win} AND consult_month >= '${lo}' AND consult_month < '${hi}' ORDER BY 1, 2`;
-  if (Number(args.analysis ?? 2) === 1)
-    return `WITH c AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date) m, uhid, visit_date d, specialty FROM cc_ai.opd_visit WHERE conversion_unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${consultPayor}),
-a AS (${adm}),
-spec AS (SELECT DISTINCT u, specialty FROM a WHERE payor_group='CTI'),
-ci AS (SELECT c.* FROM c JOIN spec s ON s.u=c.u AND s.specialty=c.specialty),
-d AS (SELECT u, m, COUNT(*) consults, COUNT(DISTINCT uhid) patients FROM ci GROUP BY 1, 2),
-n AS (SELECT ci.u, ci.m, COUNT(DISTINCT ci.uhid) converted FROM ci JOIN a ON a.u=ci.u AND a.uhid=ci.uhid AND a.specialty=ci.specialty AND a.payor_group='CTI' AND a.ad BETWEEN ci.d AND DATEADD(day, ${win}, ci.d) GROUP BY 1, 2)
-SELECT d.u AS unit, TO_CHAR(d.m, 'YYYY-MM') AS month, d.consults, d.patients, COALESCE(n.converted, 0) AS converted, ROUND(100.0 * COALESCE(n.converted, 0) / d.consults, 2) AS pct_of_consults, ROUND(100.0 * COALESCE(n.converted, 0) / d.patients, 2) AS pct_of_patients, ${status}
-FROM d LEFT JOIN n ON n.u=d.u AND n.m=d.m${joins("d.u")} ORDER BY 1, 2`;
-  return `WITH c AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date) m, uhid, visit_date d FROM cc_ai.opd_visit WHERE conversion_unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${consultPayor}),
-d AS (SELECT u, m, COUNT(*) consults, COUNT(DISTINCT uhid) patients FROM c GROUP BY 1, 2),
-a AS (${adm}),
-ok AS (SELECT u, uhid, ad FROM a WHERE is_er=0 OR er_with_consult=1),
-n AS (SELECT c.u, c.m, COUNT(DISTINCT c.uhid) converted FROM c JOIN ok ON ok.u=c.u AND ok.uhid=c.uhid AND ok.ad BETWEEN c.d AND DATEADD(day, ${win}, c.d) GROUP BY 1, 2)
-SELECT d.u AS unit, TO_CHAR(d.m, 'YYYY-MM') AS month, d.consults, d.patients, COALESCE(n.converted, 0) AS converted, ROUND(100.0 * COALESCE(n.converted, 0) / d.patients, 2) AS pct_of_patients, ROUND(100.0 * COALESCE(n.converted, 0) / d.consults, 2) AS pct_of_consults, ${status}
-FROM d LEFT JOIN n ON n.u=d.u AND n.m=d.m${joins("d.u")} ORDER BY 1, 2`;
+  const p = payorFilter(args);
+  return `WITH o AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date) m, SUM(headline_eligible) billed FROM cc_ai.opd_visit WHERE conversion_unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${p} GROUP BY 1, 2),
+a AS (SELECT conversion_unit_key u, DATE_TRUNC('month', admission_date) m, SUM(headline_eligible) admitted, SUM(er_only) er_only FROM cc_ai.admission WHERE conversion_unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < '${hi}'${p} GROUP BY 1, 2)
+SELECT o.u AS unit, TO_CHAR(o.m, 'YYYY-MM') AS month, o.billed AS headline_billed, COALESCE(a.admitted, 0) AS headline_admitted, ROUND(100.0 * COALESCE(a.admitted, 0) / NULLIF(o.billed, 0), 2) AS op_to_ip_pct, COALESCE(a.er_only, 0) AS er_only
+FROM o LEFT JOIN a ON a.u=o.u AND a.m=o.m ORDER BY 1, 2`;
 }
 
 export function volumeSql(args: Args): string {
   const { lo, hi } = span(args);
   const units = inList(unitKeys(args.units, false));
-  const payor = String(args.payor ?? "All");
-  const p = `${payor === "All" ? "" : ` AND payor_group=${lit(payor)}`}${excludeSpecialties(args.exclude_specialties)}`;
+  const p = payorFilter(args);
   return args.measure === "admissions"
-    ? `SELECT unit_key AS unit, TO_CHAR(admission_date, 'YYYY-MM') AS month, COUNT(*) AS n FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`
-    : `SELECT unit_key AS unit, TO_CHAR(visit_date, 'YYYY-MM') AS month, COUNT(*) AS n FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`;
-}
-
-const pct = (v: number) =>
-  `${v >= 0 ? "+" : ""}${(Math.round(v * 1000) / 10).toFixed(1)}%`;
-
-/** Months or calendar quarters (monthly average), with CAGR per quarter or first-to-last change. */
-export function volumeReport(
-  table: Table,
-  grain: string,
-  start?: string,
-): string {
-  const byUnit = new Map<string, [string, number][]>();
-  for (const [u, m, n] of table.rows)
-    byUnit.set(String(u), [
-      ...(byUnit.get(String(u)) ?? []),
-      [String(m), Number(n)],
-    ]);
-  const lines: string[] = [];
-  for (const [u, months] of byUnit) {
-    let points: [string, number][] = months;
-    if (grain === "quarter") {
-      // Three-month periods counted from the first month asked for (Dec–Feb, Mar–May, ...).
-      const q = new Map<string, [string, number[]]>();
-      const first = start ?? months[0]?.[0] ?? "";
-      for (const [m, n] of months) {
-        const i = Math.floor((monthsBetween(first, m) - 1) / 3);
-        const [from, vals] = q.get(String(i)) ?? [m, []];
-        q.set(String(i), [from, [...vals, n]]);
-      }
-      points = [...q.values()].map(([from, v]) => [
-        `${from}+${v.length}mo`,
-        Math.round(v.reduce((a, b) => a + b, 0) / v.length),
-      ]);
-    }
-    const first = points[0]?.[1] ?? 0;
-    const last = points[points.length - 1]?.[1] ?? 0;
-    const growth =
-      points.length < 2 || !first
-        ? "growth: n/a"
-        : grain === "quarter"
-          ? `CAGR ${pct((last / first) ** (1 / (points.length - 1)) - 1)} per quarter`
-          : `change ${pct(last / first - 1)} (${points[0][0]} → ${points[points.length - 1][0]})`;
-    lines.push(
-      `${u}: ${points.map(([k, v]) => `${k} ${v}`).join(" | ")} · ${growth}`,
-    );
-  }
-  return lines.join("\n") || "No rows.";
+    ? `SELECT unit_key AS unit, TO_CHAR(admission_date, 'YYYY-MM') AS month, COUNT(*) AS admissions FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`
+    : `SELECT unit_key AS unit, TO_CHAR(visit_date, 'YYYY-MM') AS month, COUNT(*) AS opd_visits FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -469,27 +391,22 @@ export function kpiSummarySql(args: Args): string {
       "from and to must be dates like 2026-10-01, from first.",
     );
   const units = inList(unitKeys(args.units, false));
-  const payor = String(args.payor ?? "All");
-  const pg = payor === "All" ? "" : ` AND payor_group=${lit(payor)}`;
-  const visitPayor =
-    payor === "All"
-      ? ""
-      : ` JOIN (SELECT unit_key, uhid, visit_date, MIN(payor_group) payor_group FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}' GROUP BY 1, 2, 3) v ON v.unit_key=a.unit_key AND v.uhid=a.uhid AND v.visit_date=a.consult_date AND v.payor_group=${lit(payor)}`;
-  return `WITH o AS (SELECT unit_key u, COUNT(*) opd_billed, SUM(CASE WHEN visit_date >= '${COMPLIANCE_CUTOVER}' THEN is_captured ELSE 0 END) matched_visits FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
-c AS (SELECT a.unit_key u, SUM(CASE WHEN a.consult_date < '${COMPLIANCE_CUTOVER}' THEN a.counts_as_capture ELSE 0 END) captured_pre, SUM(a.admission_advised) advised, SUM(CASE WHEN a.admission_advised=1 AND a.octa_converted=1 THEN 1 ELSE 0 END) converted FROM cc_ai.advice a${visitPayor} WHERE a.is_duplicate=0 AND a.unit_key IN (${units}) AND a.consult_date BETWEEN '${from}' AND '${to}' GROUP BY 1),
-ad AS (SELECT unit_key u, COUNT(*) admissions FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND unit_key IN (${units}) AND admission_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1)
+  const pg = payorFilter(args);
+  // Advice rows carry ccmain's BILL_PAYOR (payor_group), the rule every Command Center page uses.
+  const advicePayor = payorFilter(args, "a.payor_group");
+  return `WITH o AS (SELECT unit_key u, COUNT(*) opd_billed, SUM(CASE WHEN visit_date >= '${COMPLIANCE_CUTOVER}' THEN is_captured ELSE 0 END) matched_visits, SUM(headline_eligible) headline_billed FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
+c AS (SELECT a.unit_key u, SUM(CASE WHEN a.consult_date < '${COMPLIANCE_CUTOVER}' THEN a.counts_as_capture ELSE 0 END) captured_pre, SUM(a.admission_advised) advised, SUM(CASE WHEN a.admission_advised=1 AND a.octa_converted=1 THEN 1 ELSE 0 END) converted FROM cc_ai.advice a WHERE a.is_duplicate=0${advicePayor} AND a.unit_key IN (${units}) AND a.consult_date BETWEEN '${from}' AND '${to}' GROUP BY 1),
+ad AS (SELECT unit_key u, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(headline_eligible) headline_admitted FROM cc_ai.admission WHERE unit_key IN (${units}) AND admission_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1)
 SELECT o.u AS unit, o.opd_billed, o.matched_visits + COALESCE(c.captured_pre, 0) AS captured, ROUND(100.0 * (o.matched_visits + COALESCE(c.captured_pre, 0)) / NULLIF(o.opd_billed, 0), 1) AS compliance_pct,
 COALESCE(c.advised, 0) AS advised, ROUND(100.0 * COALESCE(c.advised, 0) / NULLIF(o.matched_visits + COALESCE(c.captured_pre, 0), 0), 1) AS advice_pct,
 COALESCE(c.converted, 0) AS octa_converted, ROUND(100.0 * COALESCE(c.converted, 0) / NULLIF(c.advised, 0), 1) AS advised_conversion_pct,
-COALESCE(ad.admissions, 0) AS admissions, ROUND(100.0 * COALESCE(ad.admissions, 0) / NULLIF(o.opd_billed, 0), 1) AS op_to_ip_pct
+COALESCE(ad.admissions, 0) AS admissions, o.headline_billed, COALESCE(ad.headline_admitted, 0) AS headline_admitted, ROUND(100.0 * COALESCE(ad.headline_admitted, 0) / NULLIF(o.headline_billed, 0), 1) AS op_to_ip_pct
 FROM o LEFT JOIN c ON c.u=o.u LEFT JOIN ad ON ad.u=o.u ORDER BY 1`;
 }
 
 /** How a finished table is shown; travels in a get_result ticket so any Lambda can finish it. */
 function present(table: Table, fmt: string): string {
-  const [kind, a, b] = fmt.split(":");
-  if (kind === "volume")
-    return volumeReport(table, a ?? "month", b || undefined);
+  const [, a] = fmt.split(":");
   return compact(table, Number(a) || DEFAULT_ROWS);
 }
 
@@ -497,14 +414,31 @@ export function pipelineSql(args: Args): string {
   const { lo, hi } = span(args);
   const units = inList(unitKeys(args.units, false));
   const by = String(args.by ?? "none");
-  const col = by === "none" ? "" : `${by}, `;
+  if (!["none", "slm", "doctor", "department"].includes(by))
+    throw new ToolInputError("by must be none, slm, doctor or department.");
+  const col =
+    by === "none"
+      ? ""
+      : by === "doctor"
+        ? "doctor_label AS doctor, "
+        : by === "department"
+          ? "department_label AS department, "
+          : "slm, ";
   return `SELECT unit_key AS unit, TO_CHAR(consult_date, 'YYYY-MM') AS month, ${col}COUNT(*) AS advised,
 SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) AS converted, SUM(CASE WHEN lead_outcome='Lost' THEN 1 ELSE 0 END) AS lost,
-SUM(CASE WHEN lead_outcome='Aged out' THEN 1 ELSE 0 END) AS aged_out, SUM(CASE WHEN lead_outcome='Closed, not counted as lost' THEN 1 ELSE 0 END) AS closed_not_counted,
+SUM(CASE WHEN lead_outcome='Aged out' THEN 1 ELSE 0 END) AS aged_out, SUM(CASE WHEN lead_outcome='Not counted' THEN 1 ELSE 0 END) AS not_counted,
 SUM(CASE WHEN lead_outcome='Open' AND counts_in_pipeline=1 THEN 1 ELSE 0 END) AS open_leads, ROUND(100.0 * SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) / COUNT(*), 1) AS converted_pct
 FROM cc_ai.advice WHERE admission_advised=1 AND is_duplicate=0 AND unit_key IN (${units}) AND consult_date >= '${lo}' AND consult_date < '${hi}'
 GROUP BY 1, 2${by === "none" ? "" : ", 3"} ORDER BY 1, 2${by === "none" ? "" : ", 4 DESC"}`;
 }
+
+/** Monthly averages of a column over a period, for base vs compare. */
+const avgOver = (col: string, x: { lo: string; hi: string }, n: number) =>
+  `ROUND(SUM(CASE WHEN month_start >= '${x.lo}' AND month_start < '${x.hi}' THEN ${col} ELSE 0 END) / ${n}.0, 1)`;
+const sumOver = (col: string, x: { lo: string; hi: string }) =>
+  `SUM(CASE WHEN month_start >= '${x.lo}' AND month_start < '${x.hi}' THEN ${col} ELSE 0 END)`;
+const u1 = (x: { lo: string; hi: string }) =>
+  `ROUND(100.0 * ${sumOver("headline_admitted", x)} / NULLIF(${sumOver("headline_billed", x)}, 0), 1)`;
 
 export function doctorImpactSql(args: Args): string {
   const unit = String(args.unit ?? "");
@@ -514,52 +448,44 @@ export function doctorImpactSql(args: Args): string {
   const nb = monthsBetween(b.f, b.t);
   const nc = monthsBetween(c.f, c.t);
   const top = Math.min(20, Math.max(3, Number(args.top ?? 10)));
-  const cti = (args.payor ?? "CTI") === "CTI";
+  const cti = args.payor === "CTI";
   const op = cti ? "cti_consults" : "consults";
   const ip = cti ? "cti_admissions" : "admissions";
-  const avg = (col: string, p: "b" | "c") =>
-    `ROUND(SUM(CASE WHEN month_start >= '${(p === "b" ? b : c).lo}' AND month_start < '${(p === "b" ? b : c).hi}' THEN ${col} ELSE 0 END) / ${p === "b" ? nb : nc}.0, 1)`;
-  return `WITH j AS (SELECT m.doctor_key, MAX(m.doctor) doctor, MAX(m.specialty) specialty,
-  ${avg(op, "b")} op_base, ${avg(op, "c")} op_cmp, ${avg(ip, "b")} ip_base, ${avg(ip, "c")} ip_cmp,
-  ${avg("advised", "b")} advised_base, ${avg("advised", "c")} advised_cmp,
-  ROUND(100.0 * SUM(CASE WHEN month_start >= '${b.lo}' AND month_start < '${b.hi}' THEN cti_converted_90 ELSE 0 END) / NULLIF(SUM(CASE WHEN month_start >= '${b.lo}' AND month_start < '${b.hi}' THEN cti_patients ELSE 0 END), 0), 1) conv90_base_pct
-FROM cc_ai.doctor_month m WHERE m.unit_key=${lit(unit)} AND ((month_start >= '${b.lo}' AND month_start < '${b.hi}') OR (month_start >= '${c.lo}' AND month_start < '${c.hi}')) GROUP BY 1),
+  return `WITH j AS (SELECT doctor, MAX(department) department,
+  ${avgOver(op, b, nb)} op_base, ${avgOver(op, c, nc)} op_cmp, ${avgOver(ip, b, nb)} ip_base, ${avgOver(ip, c, nc)} ip_cmp,
+  ${avgOver("headline_billed", b, nb)} billed_base, ${avgOver("headline_billed", c, nc)} billed_cmp, ${avgOver("headline_admitted", b, nb)} admitted_base, ${avgOver("headline_admitted", c, nc)} admitted_cmp,
+  ${u1(b)} op_to_ip_base_pct, ${u1(c)} op_to_ip_cmp_pct, ${avgOver("advised", b, nb)} advised_base, ${avgOver("advised", c, nc)} advised_cmp
+FROM cc_ai.doctor_month WHERE unit_key=${lit(unit)} AND ((month_start >= '${b.lo}' AND month_start < '${b.hi}') OR (month_start >= '${c.lo}' AND month_start < '${c.hi}')) GROUP BY 1),
 r AS (SELECT j.*, ROUND(ip_cmp - ip_base, 1) ip_change, ROUND(op_cmp - op_base, 1) op_change,
   ROW_NUMBER() OVER (ORDER BY ip_cmp - ip_base, op_cmp - op_base) fall, ROW_NUMBER() OVER (ORDER BY ip_cmp - ip_base DESC, op_cmp - op_base DESC) gain FROM j)
-SELECT CASE WHEN fall <= ${top} THEN 'fall' ELSE 'gain' END AS side, r.doctor, r.specialty, op_base, op_cmp, op_change, ip_base, ip_cmp, ip_change, advised_base, advised_cmp, conv90_base_pct,
-  CASE WHEN d.last_consult_month < '${c.lo}' THEN 'no consults since ' || TO_CHAR(d.last_consult_month, 'Mon YYYY') WHEN d.first_consult_month >= '${c.lo}' THEN 'new from ' || TO_CHAR(d.first_consult_month, 'Mon YYYY') ELSE '' END AS status
-FROM r LEFT JOIN cc_ai.doctor d ON d.unit_key=${lit(unit)} AND d.doctor_key=r.doctor_key
-WHERE fall <= ${top} OR gain <= ${Math.ceil(top / 2)} ORDER BY ip_change`;
+SELECT CASE WHEN fall <= ${top} THEN 'fall' ELSE 'gain' END AS side, doctor, department, op_base, op_cmp, op_change, ip_base, ip_cmp, ip_change, billed_base, billed_cmp, admitted_base, admitted_cmp, op_to_ip_base_pct, op_to_ip_cmp_pct, advised_base, advised_cmp
+FROM r WHERE fall <= ${top} OR gain <= ${Math.ceil(top / 2)} ORDER BY ip_change`;
 }
 
-/** Specialty totals for a period, or compare period against base (monthly averages). */
+/** Department totals for a period, or compare period against base (monthly averages). */
 export function specialtySql(args: Args): string {
   const b = span(args);
   const units = inList(unitKeys(args.units, false));
-  const cti = (args.payor ?? "CTI") === "CTI";
+  const cti = args.payor === "CTI";
   const op = cti ? "cti_consults" : "consults";
   const ip = cti ? "cti_admissions" : "admissions";
   const top = Math.min(40, Math.max(3, Number(args.top ?? 15)));
-  const conv = (lo: string, hi: string) =>
-    `ROUND(100.0 * SUM(CASE WHEN month_start >= '${lo}' AND month_start < '${hi}' THEN cti_converted_90 ELSE 0 END) / NULLIF(SUM(CASE WHEN month_start >= '${lo}' AND month_start < '${hi}' THEN cti_patients ELSE 0 END), 0), 1)`;
   if (!args.compare_from)
-    return `SELECT specialty, SUM(${op}) AS consults, SUM(${ip}) AS admissions, ${conv(b.lo, b.hi)} AS conv90_pct,
+    return `SELECT department, SUM(${op}) AS consults, SUM(headline_billed) AS headline_billed, SUM(${ip}) AS admissions, SUM(headline_admitted) AS headline_admitted, ${u1(b)} AS op_to_ip_pct,
   SUM(advised) AS advised, ROUND(100.0 * SUM(advice_converted) / NULLIF(SUM(advised), 0), 1) AS advised_conv_pct, SUM(advice_open) AS open_leads
 FROM cc_ai.specialty_month WHERE unit_key IN (${units}) AND month_start >= '${b.lo}' AND month_start < '${b.hi}'
 GROUP BY 1 ORDER BY 2 DESC LIMIT ${top}`;
   const c = span(args, "compare_from", "compare_to");
   const nb = monthsBetween(b.f, b.t);
   const nc = monthsBetween(c.f, c.t);
-  const avg = (col: string, x: { lo: string; hi: string }, n: number) =>
-    `ROUND(SUM(CASE WHEN month_start >= '${x.lo}' AND month_start < '${x.hi}' THEN ${col} ELSE 0 END) / ${n}.0, 1)`;
-  return `WITH j AS (SELECT specialty, ${avg(op, b, nb)} op_base, ${avg(op, c, nc)} op_cmp, ${avg(ip, b, nb)} ip_base, ${avg(ip, c, nc)} ip_cmp,
-  ${avg("advised", b, nb)} advised_base, ${avg("advised", c, nc)} advised_cmp, ${conv(b.lo, b.hi)} conv90_base_pct, ${conv(c.lo, c.hi)} conv90_cmp_pct
+  return `WITH j AS (SELECT department, ${avgOver(op, b, nb)} op_base, ${avgOver(op, c, nc)} op_cmp, ${avgOver(ip, b, nb)} ip_base, ${avgOver(ip, c, nc)} ip_cmp,
+  ${u1(b)} op_to_ip_base_pct, ${u1(c)} op_to_ip_cmp_pct, ${avgOver("advised", b, nb)} advised_base, ${avgOver("advised", c, nc)} advised_cmp
 FROM cc_ai.specialty_month WHERE unit_key IN (${units}) AND ((month_start >= '${b.lo}' AND month_start < '${b.hi}') OR (month_start >= '${c.lo}' AND month_start < '${c.hi}')) GROUP BY 1)
-SELECT specialty, op_base, op_cmp, ROUND(op_cmp - op_base, 1) op_change, ip_base, ip_cmp, ROUND(ip_cmp - ip_base, 1) ip_change, advised_base, advised_cmp, conv90_base_pct, conv90_cmp_pct
+SELECT department, op_base, op_cmp, ROUND(op_cmp - op_base, 1) op_change, ip_base, ip_cmp, ROUND(ip_cmp - ip_base, 1) ip_change, op_to_ip_base_pct, op_to_ip_cmp_pct, advised_base, advised_cmp
 FROM j ORDER BY ABS(ip_cmp - ip_base) DESC, ABS(op_cmp - op_base) DESC LIMIT ${top}`;
 }
 
-/** SLM work and outcomes from the daily slm_month table. */
+/** SLM lead outcomes from the daily slm_month table (Command Center counting). */
 export function slmSql(args: Args): string {
   const { lo, hi } = span(args);
   const units = inList(unitKeys(args.units, false));
@@ -567,14 +493,10 @@ export function slmSql(args: Args): string {
   const g = m
     ? "unit_key, slm, TO_CHAR(month_start, 'YYYY-MM')"
     : "unit_key, slm";
-  return `SELECT unit_key AS unit, slm${m ? ", TO_CHAR(month_start, 'YYYY-MM') AS month" : ""}, SUM(patients) AS patients, SUM(advised) AS advised,
-  ROUND(100.0 * SUM(converted) / NULLIF(SUM(advised), 0), 1) AS converted_pct, ROUND(100.0 * SUM(lost) / NULLIF(SUM(advised), 0), 1) AS lost_pct,
-  SUM(open_leads) AS open_leads, SUM(open_never_worked) AS open_never_worked,
-  ROUND(100.0 * SUM(patients_worked) / NULLIF(SUM(patients), 0), 1) AS worked_pct, ROUND(100.0 * SUM(worked_within_24h) / NULLIF(SUM(patients), 0), 1) AS worked_24h_pct,
-  SUM(calls) AS calls, ROUND(SUM(median_hours_to_first_action * patients_worked) / NULLIF(SUM(CASE WHEN median_hours_to_first_action IS NOT NULL THEN patients_worked END), 0), 0) AS hours_to_first_action,
-  ROUND(SUM(median_days_to_admit * converted) / NULLIF(SUM(CASE WHEN median_days_to_admit IS NOT NULL THEN converted END), 0), 1) AS days_to_admit
+  return `SELECT unit_key AS unit, slm${m ? ", TO_CHAR(month_start, 'YYYY-MM') AS month" : ""}, SUM(advised) AS advised, SUM(converted) AS converted, SUM(lost) AS lost,
+  SUM(aged_out) AS aged_out, SUM(not_counted) AS not_counted, SUM(open_leads) AS open_leads, ROUND(100.0 * SUM(converted) / NULLIF(SUM(advised), 0), 1) AS converted_pct
 FROM cc_ai.slm_month WHERE unit_key IN (${units}) AND month_start >= '${lo}' AND month_start < '${hi}'
-GROUP BY ${g} ORDER BY 1, ${m ? "2, 3" : "4 DESC"}`;
+GROUP BY ${g} ORDER BY 1, ${m ? "2, 3" : "3 DESC"}`;
 }
 
 /** One doctor (name contains the words given) month by month at a unit, from the daily doctor table. */
@@ -588,9 +510,9 @@ export function doctorTrendSql(args: Args): string {
     .replace(/[^A-Z]/g, "");
   if (name.length < 3)
     throw new ToolInputError("Give at least 3 letters of the doctor's name.");
-  return `SELECT doctor, specialty, TO_CHAR(month_start, 'YYYY-MM') AS month, consults, cti_consults, cti_patients, cti_converted_90,
-  ROUND(100.0 * cti_converted_90 / NULLIF(cti_patients, 0), 1) AS conv90_pct, admissions, cti_admissions, advised, advice_converted, advice_lost, advice_open
-FROM cc_ai.doctor_month WHERE unit_key=${lit(unit)} AND doctor_key LIKE ${lit(`%${name}%`)} AND month_start >= '${lo}' AND month_start < '${hi}' ORDER BY doctor, month_start`;
+  return `SELECT doctor, department, TO_CHAR(month_start, 'YYYY-MM') AS month, consults, cti_consults, headline_billed, admissions, cti_admissions, headline_admitted,
+  ROUND(100.0 * headline_admitted / NULLIF(headline_billed, 0), 1) AS op_to_ip_pct, advised, advice_converted, advice_lost, advice_open
+FROM cc_ai.doctor_month WHERE unit_key=${lit(unit)} AND REGEXP_REPLACE(UPPER(doctor), '[^A-Z]', '') LIKE ${lit(`%${name}%`)} AND month_start >= '${lo}' AND month_start < '${hi}' ORDER BY doctor, month_start`;
 }
 
 /** The personal part of the start context: who the user is, their profile, notes and recent questions. */
@@ -621,7 +543,7 @@ async function aboutYou(ctx: DataContext): Promise<string> {
 }
 
 const show = (e: MemoryEntry) =>
-  `[${e.id}] ${e.kind}${e.topic ? ` · ${e.topic}` : ""} · ${e.at.slice(0, 10)} · ${e.author}: ${e.text}${e.sql ? `\n  SQL: ${e.sql.slice(0, 400)}` : ""}`;
+  `[${e.id}] ${e.kind}${e.kind === "team" && e.status && e.status !== "approved" ? ` (${e.status})` : ""}${e.topic ? ` · ${e.topic}` : ""} · ${e.at.slice(0, 10)} · ${e.author}: ${e.text}${e.sql ? `\n  SQL: ${e.sql.slice(0, 400)}` : ""}`;
 
 export async function callDataTool(
   name: string,
@@ -651,7 +573,7 @@ export async function callDataTool(
       const topic = String(args.topic ?? "start");
       if (topic === "team") {
         const team = (await ctx.memory.list(ctx.userId))
-          .filter((e) => e.kind === "team")
+          .filter((e) => e.kind === "team" && isShared(e))
           .slice(0, 20);
         return team.length
           ? team.map(show).join("\n")
@@ -683,13 +605,35 @@ ${await aboutYou(ctx)}`;
         .toLowerCase();
       if (!text || text.length > 1500)
         throw new ToolInputError("text must be 1–1,500 characters.");
+      const team = args.scope === "team";
       const e = await ctx.memory.add({
-        kind: args.scope === "team" ? "team" : "personal",
+        kind: team ? "team" : "personal",
         topic: topic.slice(0, 40),
         text,
         author: ctx.userId,
+        ...(team ? { status: ctx.admin ? "approved" : "pending" } : {}),
       });
-      return `Saved [${e.id}] (${e.kind === "team" ? "shared with the team" : "only for you"}).`;
+      return `Saved [${e.id}] (${!team ? "only for you" : e.status === "approved" ? "shared with the team" : "proposed to the team: shared once an admin approves it; until then only you see it"}).`;
+    }
+    case "review_notes": {
+      if (!ctx.admin)
+        throw new ToolInputError("Only admins review team notes.");
+      if (args.action === "list") {
+        const waiting = await ctx.memory.pending();
+        return waiting.length
+          ? waiting.map(show).join("\n")
+          : "No team notes are waiting.";
+      }
+      const id = String(args.id ?? "");
+      if (!id) throw new ToolInputError("Give the note's id.");
+      const done = await ctx.memory.review(
+        id,
+        args.action === "approve" ? "approved" : "rejected",
+        ctx.userId,
+      );
+      return done
+        ? `[${done.id}] ${done.status}.`
+        : "No team note with that id.";
     }
     case "forget": {
       const r = await ctx.memory.remove(ctx.userId, String(args.id ?? ""));
@@ -725,10 +669,7 @@ ${await aboutYou(ctx)}`;
     case "op_to_ip":
       return answer(opToIpSql(args), `csv:${MAX_ROWS}`);
     case "volume_trend":
-      return answer(
-        volumeSql(args),
-        `volume:${String(args.grain ?? "month") === "quarter" ? "quarter" : "month"}:${month(args.from_month, "from_month")}`,
-      );
+      return answer(volumeSql(args), `csv:${MAX_ROWS}`);
     case "pipeline":
       return answer(pipelineSql(args), "csv:500");
     case "doctor_impact":

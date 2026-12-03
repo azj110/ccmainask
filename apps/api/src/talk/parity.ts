@@ -11,6 +11,7 @@ import { kpiSummarySql } from "./connector-data.js";
  */
 export type ParityRow = {
   unit: string;
+  payor?: string;
   field: string;
   connector: number | null;
   dashboard: number | null;
@@ -29,6 +30,9 @@ const FIELDS: [
   ["captured", (m) => num(m.U4?.numerator)],
   ["advised", (m) => num(m.U5?.numerator)],
   ["admissions", (m) => num(m.U2?.value)],
+  // Home's headline OP to IP (payload.ts: facts.headlineAdmitted / facts.headlineBilled).
+  ["headline_billed", (m) => num(m.HEADLINE?.denominator)],
+  ["headline_admitted", (m) => num(m.HEADLINE?.numerator)],
 ];
 const num = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -79,16 +83,10 @@ export async function runParity(
   const { from, to } = lastMonth(deps.now);
   const keys = deps.units ?? UNITS.map((u) => u.key);
 
-  // Connector side: one statement for every unit, and the D-1 refresh date.
-  const kpi = await run(kpiSummarySql({ units: keys, from, to }));
-  const col = (name: string) => kpi.columns.indexOf(name);
-  const connector = new Map(kpi.rows.map((r) => [String(r[0]), r]));
   const fresh = await run(
     "SELECT TRUNC(refreshed_at) AS d FROM cc_ai.refresh_log",
   );
   const refreshed = String(fresh.rows[0]?.[0] ?? "").slice(0, 10);
-
-  // Dashboard side: the engine, one unit at a time, as the dashboard reads it.
   const dashboard =
     deps.dashboard ??
     (async (filter: DataFilter) => {
@@ -96,51 +94,66 @@ export async function runParity(
         metricsRead(filter, false, undefined, undefined),
         { budgetMs: 240_000, statementMs: 120_000 },
       );
-      return Object.fromEntries(result.units.map((u) => [u.key, u.metrics]));
+      return Object.fromEntries(
+        result.units.map((u) => [
+          u.key,
+          {
+            ...u.metrics,
+            HEADLINE: {
+              value: null,
+              numerator: u.facts?.headlineAdmitted ?? undefined,
+              denominator: u.facts?.headlineBilled ?? undefined,
+            },
+          },
+        ]),
+      );
     });
-  // One engine read for every unit (the warm-up reads units the same way), then compare.
-  const all = await dashboard({
-    from,
-    to,
-    unitKeys: keys,
-    payor: "All",
-    casemix: "All",
-    base: "op",
-  });
-  // The engine reports a unit that rolls into another (COPC into Banjara) inside that unit, so the
-  // connector's figures are added up the same way before comparing.
+  // The engine reports a unit that rolls into another (COPC into Banjara) inside that unit.
   const rolled = new Map(
     UNITS.filter((u) => u.conversionInto && keys.includes(u.key)).map((u) => [
       u.key,
       u.conversionInto!,
     ]),
   );
-  for (const [from, into] of rolled) {
-    const a = connector.get(from);
-    const b = connector.get(into);
-    if (a && b)
-      connector.set(
-        into,
-        b.map((v, i) =>
-          ["opd_billed", "captured", "advised", "admissions"].includes(
-            kpi.columns[i]!,
-          )
-            ? Number(v) + Number(a[i])
-            : v,
-        ),
-      );
-  }
   const rows: ParityRow[] = [];
-  for (const key of keys.filter((k) => !rolled.has(k))) {
-    const metrics = all[key];
-    const mine = connector.get(key);
-    for (const [field, pick] of FIELDS)
-      rows.push({
-        unit: key,
-        field,
-        connector: mine ? num(Number(mine[col(field)])) : null,
-        dashboard: metrics ? pick(metrics) : null,
-      });
+  // All payors, and CTI by Command Center's own payor rules (VISIT_PAYOR, BILL_PAYOR, COMPANY_TYPE).
+  for (const payor of ["All", "CTI"] as const) {
+    const kpi = await run(kpiSummarySql({ units: keys, from, to, payor }));
+    const col = (name: string) => kpi.columns.indexOf(name);
+    const connector = new Map(kpi.rows.map((r) => [String(r[0]), r]));
+    for (const [fromKey, into] of rolled) {
+      const x = connector.get(fromKey);
+      const y = connector.get(into);
+      if (x && y)
+        connector.set(
+          into,
+          y.map((v, i) =>
+            FIELDS.some(([f]) => f === kpi.columns[i])
+              ? Number(v) + Number(x[i])
+              : v,
+          ),
+        );
+    }
+    const all = await dashboard({
+      from,
+      to,
+      unitKeys: keys,
+      payor,
+      casemix: "All",
+      base: "op",
+    });
+    for (const key of keys.filter((k) => !rolled.has(k))) {
+      const metrics = all[key];
+      const mine = connector.get(key);
+      for (const [field, pick] of FIELDS)
+        rows.push({
+          unit: key,
+          payor,
+          field,
+          connector: mine ? num(Number(mine[col(field)])) : null,
+          dashboard: metrics ? pick(metrics) : null,
+        });
+    }
   }
   const gaps = differences(rows);
   const today = new Date((deps.now ?? new Date()).getTime() + 330 * 60_000)
