@@ -900,6 +900,83 @@ describe("load order and degraded boot (items 8, 9)", () => {
   });
 });
 
+// Owner decision 2026-12-03: a combined unit asks for itself, or for the member its sub-filter picks.
+describe("combined units", () => {
+  const groups = [
+    {
+      key: "banjara-hills",
+      label: "Banjara Hills",
+      split: true,
+      members: [
+        { key: "banjara", label: "Banjara Hills (IP)" },
+        { key: "copc", label: "COPC" },
+      ],
+    },
+    {
+      key: "vizag",
+      label: "Vizag",
+      members: [
+        { key: "vizag-healthcity", label: "Health City" },
+        { key: "vizag-ramnagar", label: "Ramnagar" },
+      ],
+    },
+  ];
+  const me = (path: string) =>
+    path.endsWith("/api/octa/me")
+      ? {
+          body: {
+            pages: ["command-center", "compliance"],
+            landing: "command-center",
+            tabRow: false,
+            units: [
+              { key: "hitech", label: "Hitech City" },
+              { key: "banjara", label: "Banjara Hills" },
+              { key: "copc", label: "COPC Banjara" },
+              { key: "vizag-healthcity", label: "Vizag Health City" },
+              { key: "vizag-ramnagar", label: "Vizag Ramnagar" },
+            ],
+            unitGroups: groups,
+            clusters: [],
+            displayName: "Synthetic",
+            profile: { role: "cxo", patientDetail: true, exportAndEmail: true },
+          },
+        }
+      : undefined;
+  it("sends Both as the pair (Banjara as itself) and a member with its pair", async () => {
+    const ui = await boot({
+      role: "cxo",
+      pages: ["command-center", "compliance"],
+      landing: "command-center",
+      tabRow: false,
+      fetch: me,
+    });
+    const refetch = (
+      ui.context.OCTA as { refetch: (f: unknown) => Promise<unknown> }
+    ).refetch;
+    const last = () =>
+      new URLSearchParams(
+        ui.calls
+          .filter((c) => c.includes("detail=core"))
+          .at(-1)!
+          .split("?")[1],
+      );
+    await refetch({ unit: "Banjara Hills" });
+    expect(last().get("unit")).toBe("banjara");
+    expect(last().has("member")).toBe(false);
+    await refetch({ unit: "Banjara Hills", member: "copc" });
+    expect(last().get("unit")).toBe("banjara-hills");
+    expect(last().get("member")).toBe("copc");
+    await refetch({ unit: "Vizag" });
+    expect(last().get("unit")).toBe("vizag");
+    await refetch({ unit: "Vizag", member: "vizag-ramnagar" });
+    expect(last().get("member")).toBe("vizag-ramnagar");
+    // A member that is not the pair's is never sent.
+    await refetch({ unit: "Vizag", member: "copc" });
+    expect(last().get("unit")).toBe("vizag");
+    expect(last().has("member")).toBe(false);
+  });
+});
+
 describe("modal drills (item 6)", () => {
   const start = () =>
     boot({

@@ -639,6 +639,8 @@ function octaGoCore(v, opts = {}) {
     syncFilterViews(v);
     const gu = document.getElementById("gf-unit");
     if (gu && v === "reports") gu.style.display = "none";
+    const gm = document.getElementById("gf-member");
+    if (gm && v === "reports") gm.style.display = "none";
   }
   if (["compliance", "conversion", "pipeline", "slm"].includes(v))
     mountFiltersFor(v);
@@ -6785,6 +6787,8 @@ let gstate = {
   dateFrom: P.meta.window.from,
   dateTo: P.meta.window.to,
   datePreset: "Custom range",
+  // A combined unit's sub-filter: a member's key, or "" for Both (owner decision 2026-12-03).
+  member: "",
 };
 /*
  * CTI / Non-CTI on every page (owner decision 2026-12-03): the CARE payor mapping landed on 1 Dec and
@@ -12168,6 +12172,7 @@ const MATRIX_TO_SERVICE = {
   opusg: "usg",
 };
 function setActiveUnit(name) {
+  if (name !== renderPayload.selectedUnit) gstate.member = "";
   renderPayload.selectedUnit = name;
   ACTIVE_UNIT = name;
   const sel = document.getElementById("f-unit");
@@ -12225,6 +12230,7 @@ function populateUnitFilter(selected) {
 }
 async function onUnitFilterChange(v) {
   renderPayload.selectedUnit = v;
+  gstate.member = "";
   // A leader inside one unit: another unit stays at unit level; All units returns them home.
   const home = octaLeaderHome();
   if (home && gstate.persona === "unit") {
@@ -12280,6 +12286,57 @@ function syncPersonaFilters() {
         ? "none"
         : "";
   populateUnitFilter();
+  syncMemberFilter();
+}
+/* Combined units (owner decision 2026-12-03): Banjara Hills is Banjara Hills (IP) and COPC, Vizag is
+   Health City and Ramnagar. Picking one offers Both (the default) or either member, beside Unit. */
+function syncMemberFilter() {
+  const unitBox = document.getElementById("gf-unit");
+  if (!unitBox?.parentNode) return;
+  const name = renderPayload.selectedUnit ?? ACTIVE_UNIT;
+  const group = (window.OCTA?.unitGroups?.() || []).find(
+    (g) => g.label === name,
+  );
+  let box = document.getElementById("gf-member");
+  if (!group) {
+    if (box) box.style.display = "none";
+    if (gstate.member) gstate.member = "";
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "gfilter";
+    box.id = "gf-member";
+    unitBox.parentNode.insertBefore(box, unitBox.nextSibling);
+  }
+  box.style.display = "";
+  const options = [{ key: "", label: "Both" }].concat(group.members);
+  box.innerHTML =
+    '<span class="gf-lbl">' +
+    octaText(group.label) +
+    '</span><div class="seg" id="seg-member">' +
+    options
+      .map(
+        (o) =>
+          '<button type="button" data-member="' +
+          octaText(o.key) +
+          '"' +
+          (o.key === (gstate.member || "") ? ' class="on"' : "") +
+          ">" +
+          octaText(o.label) +
+          "</button>",
+      )
+      .join("") +
+    "</div>";
+  box.querySelectorAll("button").forEach((b) => {
+    b.onclick = () => {
+      const key = b.dataset.member || "";
+      if (key === (gstate.member || "")) return;
+      gstate.member = key;
+      syncMemberFilter();
+      return refreshForFilters();
+    };
+  });
 }
 
 /* ===================== COMMAND CENTER (review 2026-11-25) =====================
@@ -13959,6 +14016,7 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   rememberAuthorizedScope(P.scope);
   syncPayorAvailability();
   populateUnitFilter(ACTIVE_UNIT);
+  syncMemberFilter();
   octaLoading = false;
   if (options.render !== false)
     go(options.view || state.view, { noPush: true });

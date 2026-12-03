@@ -250,7 +250,9 @@ async function doctorTable(
 ): Promise<Table> {
   const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
   const unitKeys =
-    filter.unitKeys.includes("banjara") && !filter.unitKeys.includes(copc)
+    !filter.split &&
+    filter.unitKeys.includes("banjara") &&
+    !filter.unitKeys.includes(copc)
       ? [...filter.unitKeys, copc]
       : filter.unitKeys;
   const section = await loadSection(
@@ -347,7 +349,9 @@ async function reportsSectionGrid(
 ): Promise<{ headers: unknown; rows: unknown }> {
   const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
   const unitKeys =
-    filter.unitKeys.includes("banjara") && !filter.unitKeys.includes(copc)
+    !filter.split &&
+    filter.unitKeys.includes("banjara") &&
+    !filter.unitKeys.includes(copc)
       ? [...filter.unitKeys, copc]
       : filter.unitKeys;
   const section = await loadSection(

@@ -55,6 +55,7 @@ import { checkRequest } from "@aster/runtime";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
 import { readFigures, type Figures } from "./figure-cache.js";
 import { requestBackfill } from "./backfill.js";
+import { withSplit } from "./split.js";
 import { groupMatrixSql, specialtyPeerRate } from "./sections.js";
 import { SPECIALTIES, withSpecialty, type Specialty } from "./specialty.js";
 import {
@@ -99,6 +100,11 @@ export type DataFilter = {
    * units the viewer is authorized for, never beyond. Set only by the data route from the profile.
    */
   peerUnitKeys?: string[];
+  /**
+   * A member of a split group on its own (units.ts UNIT_GROUPS, owner decision 2026-12-03): nothing rolls
+   * into another unit, and admissions belong to the OPD that saw the patient (split.ts).
+   */
+  split?: true;
 };
 export type AggregateSource = (
   sql: string,
@@ -2032,8 +2038,9 @@ export function createMetricsLoader(source: AggregateSource) {
         }
       }
       if (
-        unit.conversionInto ||
-        (unit.key === "banjara" && !filter.unitKeys.includes("copc"))
+        !filter.split &&
+        (unit.conversionInto ||
+          (unit.key === "banjara" && !filter.unitKeys.includes("copc")))
       ) {
         const reason = unit.conversionInto
           ? "Conversion metrics rolled into Banjara; OPD volume remains separate"
@@ -2534,7 +2541,7 @@ export function metricsRead(
     const lead = withLeadSource(query);
     const leads = {
       info: lead.info,
-      query: withSpecialty(lead.query, filter.specialty),
+      query: withSpecialty(withSplit(lead.query, filter), filter.specialty),
     };
     const named = filter.doctor ? await resolveDoctor(query, filter) : null;
     const result = await createMetricsLoader(leads.query)(

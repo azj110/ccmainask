@@ -188,3 +188,37 @@ export const UNIT_BY_KEY = new Map(UNITS.map((u) => [u.key, u]));
 export function unitsInCluster(cluster: string): UnitDef[] {
   return UNITS.filter((u) => u.cluster === cluster);
 }
+
+/**
+ * Owner decision 2026-12-03: two pairs are one hospital in the Unit filter, with a sub-filter for each
+ * member (docs/combined-units-spec.md). The members stay real units everywhere in the data.
+ * split: the member views count by where the patient was seen (data/split.ts), so they add up to Both.
+ */
+export type UnitGroup = {
+  key: string;
+  label: string;
+  members: { key: string; label: string }[];
+  split?: true;
+};
+export const UNIT_GROUPS: UnitGroup[] = [
+  {
+    key: "banjara-hills",
+    label: "Banjara Hills",
+    members: [
+      { key: "banjara", label: "Banjara Hills (IP)" },
+      { key: "copc", label: "COPC" },
+    ],
+    split: true,
+  },
+  {
+    key: "vizag",
+    label: "Vizag",
+    members: [
+      { key: "vizag-healthcity", label: "Health City" },
+      { key: "vizag-ramnagar", label: "Ramnagar" },
+    ],
+  },
+];
+export const UNIT_GROUP_BY_KEY = new Map(UNIT_GROUPS.map((g) => [g.key, g]));
+export const groupOfUnit = (key: string) =>
+  UNIT_GROUPS.find((g) => g.members.some((m) => m.key === key));

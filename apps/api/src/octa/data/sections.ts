@@ -7,6 +7,7 @@ import {
 import { withRedshift } from "../../redshift-source.js";
 import { readFigures, type Figures } from "./figure-cache.js";
 import { requestBackfill } from "./backfill.js";
+import { withSplit } from "./split.js";
 import {
   arpdCte,
   canonicalUnits,
@@ -262,6 +263,8 @@ const OPEN_PIPELINE = `SELECT l.* FROM leads l ${PIPELINE_DOCTOR_JOIN} WHERE ${O
 
 /** COPC conversion rolls into Banjara, so neither half is a complete cohort alone. */
 export function conversionGap(filter: DataFilter): string | null {
+  // A split member is a whole cohort of its own (owner decision 2026-12-03).
+  if (filter.split) return null;
   for (const key of filter.unitKeys) {
     const parent = UNIT_BY_KEY.get(key)?.conversionInto;
     if (parent && !filter.unitKeys.includes(parent))
@@ -1079,7 +1082,8 @@ function serviceFulfilledSql(filter: DataFilter, inputs?: SavedInputs) {
   if (!filter.unitKeys.some((key) => UNIT_BY_KEY.get(key)!.master)) return null;
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
-  const family = (key: string) => UNIT_BY_KEY.get(key)!.conversionInto ?? key;
+  const family = (key: string) =>
+    (!filter.split && UNIT_BY_KEY.get(key)!.conversionInto) || key;
   const covered = serviceCoverage(
     filter.unitKeys.flatMap((key) => {
       const master = UNIT_BY_KEY.get(key)!.master;
@@ -1114,7 +1118,8 @@ function serviceFulfilledSql(filter: DataFilter, inputs?: SavedInputs) {
 function conversionServicesSql(filter: DataFilter, inputs?: SavedInputs) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
-  const family = (key: string) => UNIT_BY_KEY.get(key)!.conversionInto ?? key;
+  const family = (key: string) =>
+    (!filter.split && UNIT_BY_KEY.get(key)!.conversionInto) || key;
   const billing = filter.unitKeys.flatMap((key) => {
     const master = UNIT_BY_KEY.get(key)!.master;
     return master ? [{ unitKey: family(key), master }] : [];
@@ -2695,7 +2700,9 @@ export function createSectionLoader(source: AggregateSource) {
             const owners = [
               ...new Set(
                 filter.unitKeys.map(
-                  (key) => UNIT_BY_KEY.get(key)!.conversionInto ?? key,
+                  (key) =>
+                    (!filter.split && UNIT_BY_KEY.get(key)!.conversionInto) ||
+                    key,
                 ),
               ),
             ].filter((key) => filter.unitKeys.includes(key));
@@ -3146,7 +3153,10 @@ export const sectionRead =
   (section: SectionPage, filter: DataFilter, options: SectionOptions) =>
   (query: AggregateSource): Promise<SectionResult> =>
     createSectionLoader(
-      withSpecialty(withLeadSource(query).query, filter.specialty),
+      withSpecialty(
+        withSplit(withLeadSource(query).query, filter),
+        filter.specialty,
+      ),
     )(section, filter, options);
 
 /** Lazy source: one connection and one database budget for the page's statements. */

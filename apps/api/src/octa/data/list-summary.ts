@@ -1,5 +1,6 @@
 import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
+import { withSplit } from "./split.js";
 import { withRedshift } from "../../redshift-source.js";
 import {
   createListSummaryLoader,
@@ -34,7 +35,7 @@ export const listSummaryRead =
     const list = withLeadSource(query, { needsListColumns: true });
     const named = filter.doctor ? await resolveDoctor(query, filter) : null;
     const result = await createListSummaryLoader(
-      withSpecialty(list.query, filter.specialty),
+      withSpecialty(withSplit(list.query, filter), filter.specialty),
     )(named?.filter ?? filter, kind, patientDetail);
     return {
       ...result,

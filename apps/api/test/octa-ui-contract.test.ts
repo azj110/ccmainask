@@ -611,7 +611,24 @@ it.each(["admin", "unit-user", "cluster-head", "cxo", "doctor"])(
       ui.context.OCTA_PAYLOAD.scope.units.map(
         (u: { unitId: string }) => u.unitId,
       ),
-    ).toEqual(me.units.map((u: { key: string }) => u.key));
+    ).toEqual(
+      // Combined units (owner decision 2026-12-03): COPC is Banjara's row and Vizag is one row,
+      // for a user who holds the whole pair (me.unitGroups).
+      me.units
+        .map((u: { key: string }) => u.key)
+        .flatMap((key: string) => {
+          const group = (
+            me.unitGroups as {
+              key: string;
+              split?: true;
+              members: { key: string }[];
+            }[]
+          ).find((g) => g.members.some((m) => m.key === key));
+          if (!group) return [key];
+          if (group.split) return key === group.members[0]!.key ? [key] : [];
+          return key === group.members[0]!.key ? [group.key] : [];
+        }),
+    );
   },
 );
 

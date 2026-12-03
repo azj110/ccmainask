@@ -10,7 +10,7 @@ import {
 } from "./platform-routes.js";
 import type { Item } from "./platform/store.js";
 import type { EffectiveConfiguration } from "./platform/configuration.js";
-import { UNIT_BY_KEY, UNITS } from "./units.js";
+import { UNIT_BY_KEY, UNIT_GROUP_BY_KEY, UNITS } from "./units.js";
 import {
   loadMetrics,
   METRIC_IDS,
@@ -71,6 +71,8 @@ const fields = {
   from: date.optional(),
   to: date.optional(),
   unit: z.string().min(1).max(100).optional(),
+  /** A combined unit's sub-filter (units.ts UNIT_GROUPS): one member; absent is Both. */
+  member: z.string().min(1).max(100).optional(),
   payor: z.enum(["All", "CTI", "Non-CTI"]).default("All"),
   casemix: z.enum(["All", "Medical", "Surgical"]).default("All"),
   base: z.enum(["op", "advised"]).default("op"),
@@ -365,7 +367,27 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           return;
         }
         const allowed = profile.unitKeys.filter((k) => UNIT_BY_KEY.has(k));
-        const selected = q.unit ? [q.unit] : [...new Set(allowed)];
+        // A combined unit (owner decision 2026-12-03): Both, or one member. Only members the viewer
+        // holds; a split member view needs the whole pair, else it reads as the masked view today.
+        const group = q.unit ? UNIT_GROUP_BY_KEY.get(q.unit) : undefined;
+        const held = group
+          ? group.members.map((m) => m.key).filter((k) => allowed.includes(k))
+          : [];
+        const split =
+          !!group?.split && !!q.member && held.length === group.members.length;
+        const selected = !group
+          ? q.member
+            ? []
+            : q.unit
+              ? [q.unit]
+              : [...new Set(allowed)]
+          : q.member
+            ? held.includes(q.member)
+              ? [q.member]
+              : []
+            : group.split && held.includes(group.members[0]!.key)
+              ? [group.members[0]!.key]
+              : held;
         // In a section, doctor is a page filter on row labels, not the source's doctor scope.
         let doctor =
           mode === "doctor" && "name" in q
@@ -391,6 +413,13 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           res.status(403).json({ error: "unit_scope_denied" });
           return;
         }
+        // One member of a combined unit reads under the pair's name: the page asked for that unit, and
+        // its sub-filter says which member (owner decision 2026-12-03).
+        const underGroupName = (r: MetricsResult) => {
+          if (group && selected.length === 1)
+            for (const u of r.units)
+              if (u.key === selected[0]) u.label = group.label;
+        };
         const detailLevel = "detail" in q ? q.detail : "full";
         const section = String(req.params.section ?? "");
         if (
@@ -535,7 +564,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         // in the profile there is no COPC selection, OPD volume or patient row.
         const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
         const sourceUnits =
-          selected.includes("banjara") && !selected.includes(copc)
+          !split && selected.includes("banjara") && !selected.includes(copc)
             ? [...selected, copc]
             : selected;
         const conversionOnlyCopc =
@@ -545,6 +574,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           from,
           to,
           unitKeys: selected,
+          ...(split ? { split: true as const } : {}),
           payor: q.payor,
           casemix: q.casemix,
           base: q.base,
@@ -807,6 +837,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             if (metrics.failed?.length)
               answer = lateUnavailable(late.detail, late.part);
             else {
+              underGroupName(metrics);
               const payload = buildPagePayload(
                 metrics,
                 { ...filter, base: figureBase },
@@ -936,6 +967,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           });
           return;
         }
+        underGroupName(result);
         // Role ceilings apply even without explicit page ticks (including doctors).
         const payload = buildPagePayload(
           result,

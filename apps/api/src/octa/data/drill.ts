@@ -1,5 +1,6 @@
 import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
+import { withSplit } from "./split.js";
 import {
   capturedImport,
   CONVERSION_BILLS,
@@ -1405,7 +1406,7 @@ async function fromListSource<R extends SourceRows | DrillResult>(
             ? await resolveDoctor(query, filter)
             : null;
           const result = await read(
-            withSpecialty(list.query, filter.specialty),
+            withSpecialty(withSplit(list.query, filter), filter.specialty),
             named?.filter ?? filter,
           );
           return {
