@@ -11,11 +11,13 @@ import {
 import type { AnalysisConfig } from "./analysis.js";
 import type { AskStore } from "./ask-route.js";
 import {
-  ANALYST_TOOLS,
   ANALYST_TOOL_NAMES,
   RULES_TOOL,
   callAnalystTool,
 } from "./connector-analyst.js";
+import { DATA_TOOLS, DATA_TOOL_NAMES, callDataTool } from "./connector-data.js";
+import type { Runner } from "./cc-ai.js";
+import type { MemoryStore } from "./memory.js";
 
 /**
  * Talk to Command Center: an MCP connector (Streamable HTTP, stateless JSON) with its own small
@@ -40,9 +42,27 @@ export type TalkOptions = {
   /** Analyst permission and rules: the same store as the Ask panel. */
   askStore: AskStore;
   analysis: AnalysisConfig | null;
+  /** The connector's memory (team notes, personal notes, query log). */
+  memory: MemoryStore;
+  /**
+   * The public address people add in Claude, e.g. https://<cloudfront>/uat, when it differs from
+   * allowedOrigin (a copy behind CloudFront on API Gateway stage "uat").
+   */
+  publicBase?: string;
+  /** Open SQL over cc_ai as cc_ai_reader; null until the warehouse is connected. */
+  ccAi: Runner | null;
 };
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+/** Kept short on purpose: it rides on every request. Detail is in get_context topics. */
+export const CONNECTOR_INSTRUCTIONS =
+  "Command Center for CARE Hospitals (OPD to admission, OCTA advice and leads, billing; 11 units). " +
+  "At the start of a chat call get_context(start) once; load other topics only when a question needs them. " +
+  "Call recall before working a question out from scratch. Prefer op_to_ip, volume_trend, pipeline, doctor_impact and get_kpis; use query_data (cc_ai views) for anything else and aggregate in SQL. " +
+  "State only numbers the tools return; say unit, dates and base, and whether a 90-day window is complete. " +
+  "When the user gives a rule, decision or finding worth keeping, remember it (scope team or me). " +
+  `${INSTRUCTIONS.split(". ").slice(-1)[0]}`;
 const CODE_SECONDS = 300;
 const REQUEST_SECONDS = 600;
 
@@ -103,7 +123,7 @@ type Code = { sid: string; c: string; r: string; ch: string; exp: number };
 type Access = { sid: string; exp: number };
 
 export function mountTalk(app: express.Express, options: TalkOptions): void {
-  const base = options.allowedOrigin.replace(/\/$/, "");
+  const base = (options.publicBase || options.allowedOrigin).replace(/\/$/, "");
   const clients = sealer(options.sessionSecret, "client");
   const requests = sealer(options.sessionSecret, "request");
   const codes = sealer(options.sessionSecret, "code");
@@ -122,21 +142,28 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
       resource_name: "Command Center",
     });
   };
-  app.get("/.well-known/oauth-protected-resource", protectedResource);
-  app.get("/.well-known/oauth-protected-resource/mcp", protectedResource);
-  app.get("/.well-known/oauth-authorization-server", (_q, res) => {
-    res.json({
-      issuer: base,
-      authorization_endpoint: `${base}/oauth/authorize`,
-      token_endpoint: `${base}/oauth/token`,
-      registration_endpoint: `${base}/oauth/register`,
-      response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code"],
-      code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: ["command-center"],
-    });
-  });
+  // RFC 9728 / 8414 put a path-bearing resource's or issuer's path after the well-known name
+  // (…/oauth-protected-resource/uat/mcp), so every suffix answers the same.
+  app.get(
+    /^\/\.well-known\/oauth-protected-resource(\/[A-Za-z0-9_-]+)*$/,
+    protectedResource,
+  );
+  app.get(
+    /^\/\.well-known\/oauth-authorization-server(\/[A-Za-z0-9_-]+)*$/,
+    (_q, res) => {
+      res.json({
+        issuer: base,
+        authorization_endpoint: `${base}/oauth/authorize`,
+        token_endpoint: `${base}/oauth/token`,
+        registration_endpoint: `${base}/oauth/register`,
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["command-center"],
+      });
+    },
+  );
 
   // Dynamic client registration (RFC 7591): the client id is the sealed registration itself.
   app.post("/oauth/register", json, (req, res) => {
@@ -368,8 +395,8 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
             reply({
               protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
               capabilities: { tools: { listChanged: false } },
-              serverInfo: { name: "command-center", version: "0.1.0" },
-              instructions: INSTRUCTIONS,
+              serverInfo: { name: "command-center", version: "0.2.0" },
+              instructions: CONNECTOR_INSTRUCTIONS,
             });
             break;
           }
@@ -384,50 +411,78 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
               if (e instanceof SessionExpired) return void unauthorized(res);
               throw e;
             }
-            reply({
-              tools: [
-                ...TOOLS,
-                RULES_TOOL,
-                ...(me.analyst ? ANALYST_TOOLS : []),
-              ],
-            });
+            void me;
+            reply({ tools: [...DATA_TOOLS, ...TOOLS, RULES_TOOL] });
             break;
           }
           case "tools/call": {
             try {
               const name = String(params.name ?? "");
-              const out = ANALYST_TOOL_NAMES.has(name)
+              const out = DATA_TOOL_NAMES.has(name)
                 ? await (async () => {
                     const me = await identify();
-                    const result = await callAnalystTool(
-                      name,
-                      params.arguments,
-                      {
-                        ...me,
-                        store: options.askStore,
-                        analysis: options.analysis,
-                      },
+                    const result = await callDataTool(name, params.arguments, {
+                      userId: me.userId,
+                      memory: options.memory,
+                      run: options.ccAi,
+                    });
+                    console.log(
+                      JSON.stringify({
+                        event: "octa_connector_tool",
+                        userId: me.userId,
+                        tool: name,
+                        chars: result.length,
+                        ...(name === "query_data"
+                          ? {
+                              sql: String(
+                                (params.arguments as { sql?: unknown })?.sql ??
+                                  "",
+                              ).slice(0, 4000),
+                            }
+                          : {}),
+                      }),
                     );
-                    if (name !== "get_rules")
-                      console.log(
-                        JSON.stringify({
-                          event: "octa_ask_connector",
-                          userId: me.userId,
-                          tool: name,
-                          ...(name === "query_data"
-                            ? {
-                                sql: String(
-                                  (params.arguments as { sql?: unknown })
-                                    ?.sql ?? "",
-                                ).slice(0, 4000),
-                              }
-                            : {}),
-                        }),
-                      );
                     return result;
                   })()
-                : await callTool(name, params.arguments, readAs);
-              reply({ content: [{ type: "text", text: JSON.stringify(out) }] });
+                : ANALYST_TOOL_NAMES.has(name)
+                  ? await (async () => {
+                      const me = await identify();
+                      const result = await callAnalystTool(
+                        name,
+                        params.arguments,
+                        {
+                          ...me,
+                          store: options.askStore,
+                          analysis: options.analysis,
+                        },
+                      );
+                      if (name !== "get_rules")
+                        console.log(
+                          JSON.stringify({
+                            event: "octa_ask_connector",
+                            userId: me.userId,
+                            tool: name,
+                            ...(name === "query_data"
+                              ? {
+                                  sql: String(
+                                    (params.arguments as { sql?: unknown })
+                                      ?.sql ?? "",
+                                  ).slice(0, 4000),
+                                }
+                              : {}),
+                          }),
+                        );
+                      return result;
+                    })()
+                  : await callTool(name, params.arguments, readAs);
+              reply({
+                content: [
+                  {
+                    type: "text",
+                    text: typeof out === "string" ? out : JSON.stringify(out),
+                  },
+                ],
+              });
             } catch (e) {
               if (e instanceof SessionExpired) return void unauthorized(res);
               reply({

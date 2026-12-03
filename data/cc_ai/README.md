@@ -30,7 +30,7 @@ Known gap: about 62,000 OCTA tickets (Hitech's) have a blank `unit` in `octa.tic
 ## Run order (each step needs the owner's go-ahead)
 
 1. `npx tsx data/cc_ai/build-sql.ts` (regenerates `01-views.sql` after any ccmain update)
-2. As the cluster admin: `01-views.sql`, then `02-access.sql` (reader password from SSM)
+2. As the cluster admin: `01-views.sql`, then `02-access.sql` (the reader signs in through IAM, no password)
 3. WLM queue for `cc_ai_readers` in the cluster parameter group
 4. Undo: `99-undo.sql`
 
@@ -45,3 +45,30 @@ Each user pays with their own Claude plan, so the connector is built to send Cla
 - **Memory recall is ranked and capped.** `recall` returns the five most relevant notes, not the whole memory.
 - **Repeated questions are cheap.** Results are cached under the SQL and the data load, so a repeat costs no Redshift time. It still costs the tokens of the answer, but that answer is already small.
 - **Users are encouraged to:** start a new chat per topic, and ask for totals and trends before patient lists.
+
+## The connector (apps/api/src/talk)
+
+Tools every signed-in user gets in Claude:
+
+| Tool                                                           | What it does                                                                                                                                                           |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_context(topic)`                                           | Command Center's rules and definitions from ccmain's code, one topic at a time: start, units, payor, conversion, leads, kpis, data; `team` lists the latest team notes |
+| `recall(question)`                                             | the 5 best matches from team notes, the user's own notes and earlier worked queries                                                                                    |
+| `remember(text, topic, scope)`                                 | saves a note: `team` is shared with everyone at once (no approval), `me` is personal                                                                                   |
+| `forget(id)`                                                   | deletes a note its author saved                                                                                                                                        |
+| `query_data(question, sql)`                                    | one SELECT on cc_ai, compact CSV, 200 rows by default, cached for the day; the question and SQL are logged for `recall`                                                |
+| `op_to_ip`, `volume_trend`, `pipeline`, `doctor_impact`        | fixed analyses computed on the server                                                                                                                                  |
+| `get_kpis`, `compare_units`, `my_units`, `define`, `get_rules` | the dashboard's own figures, as before                                                                                                                                 |
+
+Memory lives in the copy's platform config table (`OCTA#MEMORY`), so no new table is needed.
+
+## Deploying the connector copy (owner runs; nothing here deploys)
+
+1. Redshift: `01-views.sql`, `02-access.sql`, the WLM queue (above).
+2. Build and upload the release ZIP as for any own-UAT copy.
+3. `cdk deploy --app "tsx src/own-uat-app.ts" -c suffix=ask ... -c connectorCluster=<cluster id> -c connectorDatabase=<db>`. Connector mode:
+   - the MCP, OAuth and `/.well-known/oauth-*` paths skip the site password;
+   - `/.well-known/*` at the host root reaches stage `uat`;
+   - the API reads cc_ai as `cc_ai_reader` through IAM;
+   - `ASTER_SHARED_TABLES_READ_ONLY=1` and no list-leads schedule, so the copy never rebuilds ccmain's `care.*` tables.
+4. Each person adds a custom connector in Claude with `https://<SiteUrl host>/uat/mcp` and signs in with their Command Center user ID.

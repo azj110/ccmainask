@@ -285,9 +285,25 @@ describe("Claude connector", () => {
       method: "tools/list",
     }).expect(200);
     expect(list.body.result.tools.map((t: { name: string }) => t.name)).toEqual(
-      ["my_units", "get_kpis", "compare_units", "define", "get_rules"],
+      [
+        "get_context",
+        "recall",
+        "remember",
+        "forget",
+        "query_data",
+        "op_to_ip",
+        "volume_trend",
+        "pipeline",
+        "doctor_impact",
+        "my_units",
+        "get_kpis",
+        "compare_units",
+        "define",
+        "get_rules",
+      ],
     );
-    expect(JSON.stringify(list.body.result.tools).length).toBeLessThan(6000);
+    // Tool definitions ride on every request, so they are kept small (token budget).
+    expect(JSON.stringify(list.body.result.tools).length).toBeLessThan(12000);
     const def = await rpc(app, token, {
       jsonrpc: "2.0",
       id: 3,
@@ -328,7 +344,7 @@ describe("Claude connector", () => {
     expect(none.status).toBe(401);
   });
 
-  it("gives Analyst mode to a ticked user: rules first, then edit, delete and query", async () => {
+  it("gives every user context, memory and open SQL on cc_ai only", async () => {
     const app = await setup();
     const { token } = await connect(app);
     const call = (id: number, name: string, args: object = {}) =>
@@ -338,37 +354,42 @@ describe("Claude connector", () => {
         method: "tools/call",
         params: { name, arguments: args },
       }).expect(200);
-    const cc = await call(1, "get_rules", { mode: "command-center" });
-    expect(cc.body.result.content[0].text).toContain("OP to IP");
-    const refused = await call(2, "get_rules", { mode: "analyst" });
-    expect(refused.body.result.isError).toBe(true);
-    items.set(key("OCTA#ASK", "ANALYST#viewer"), {
-      pk: "OCTA#ASK",
-      sk: "ANALYST#viewer",
-    });
-    const list = await rpc(app, token, {
-      jsonrpc: "2.0",
-      id: 3,
-      method: "tools/list",
-    }).expect(200);
+    const text = (r: { body: { result: { content: { text: string }[] } } }) =>
+      r.body.result.content[0].text;
+    expect(text(await call(1, "get_context"))).toContain("recall");
+    expect(text(await call(2, "get_context", { topic: "payor" }))).toContain(
+      "Scheme",
+    );
+    expect(text(await call(3, "recall", { question: "singareni payor" }))).toBe(
+      "Nothing saved on this yet.",
+    );
     expect(
-      list.body.result.tools.map((t: { name: string }) => t.name),
-    ).toContain("query_data");
-    const first = await call(4, "query_data", {
+      text(
+        await call(4, "remember", {
+          text: "Singareni stays CTI (owner, 1 Dec 2026).",
+          topic: "payor",
+          scope: "team",
+        }),
+      ),
+    ).toContain("shared with the team");
+    const hit = text(
+      await call(5, "recall", { question: "is Singareni CTI?" }),
+    );
+    expect(hit).toContain("Singareni stays CTI");
+    const id = /\[([0-9a-f]{8})\]/.exec(hit)![1];
+    expect(text(await call(6, "get_context", { topic: "team" }))).toContain(id);
+    const raw = await call(7, "query_data", {
+      question: "leads",
       sql: "SELECT COUNT(*) FROM ttd_raw.lead",
     });
-    expect(first.body.result.isError).toBe(true);
-    expect(first.body.result.content[0].text).toContain("No analyst rules set");
-    await call(5, "save_rules", { rules: "1. 60-day window" });
-    const mine = await call(6, "get_rules", { mode: "analyst" });
-    expect(mine.body.result.content[0].text).toContain("60-day window");
-    const notYet = await call(7, "query_data", {
-      sql: "SELECT COUNT(*) FROM ttd_raw.lead",
+    expect(raw.body.result.isError).toBe(true);
+    expect(text(raw)).toContain("Only the cc_ai views");
+    const notYet = await call(8, "query_data", {
+      question: "advised",
+      sql: "SELECT COUNT(*) FROM cc_ai.advice",
     });
-    expect(notYet.body.result.content[0].text).toContain("not connected");
-    await call(8, "delete_rules");
-    const gone = await call(9, "get_rules", { mode: "analyst" });
-    expect(gone.body.result.content[0].text).toContain('"rules":null');
+    expect(text(notYet)).toContain("not connected");
+    expect(text(await call(9, "forget", { id }))).toBe("Deleted.");
     items.clear();
   });
 });

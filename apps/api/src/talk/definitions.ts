@@ -24,7 +24,7 @@ export const DEFINITIONS: Record<string, string> = {
   lost: "Lost (U8): advised leads closed as lost. 60/90-day expirations count as lost, in a separate aged-out bucket. Hitech City, Mar 2026: 280 of 1,110 advised (25.2%).",
   pipeline:
     "Pipeline: advised leads still open at source, aged 0–89 days, as on today. 90+ days shown separately as older open. Pipeline value needs the unit's average revenue per discharge; without it, Not available.",
-  cti: "CTI = Corporate, Cash, TPA, Insurance (owner decision 6 Nov). Non-CTI = government and scheme patients. Unknown payor counts as Non-CTI.",
+  cti: "CTI = the CARE payor sheet's 11 company types: Cash Patient, International Cash and Credit, Corporate Cash and Credit, TPA Cash and Credit, Insurance, Staff, Sangham, Pranaam. A Corporate row whose company name is a government scheme (Aarogyasri, EHS, CGHS, ESIC, PMJAY...) is Non-CTI (owner decision 1 Dec 2026). Unknown payor counts as Non-CTI.",
   copc: "COPC is counted inside Banjara Hills for conversion (owner decision), and separately for OPD volume. Banjara users see COPC only inside Banjara conversion.",
   base: "Base: 'op' measures against OPD billed visits; 'advised' measures against advised leads.",
   casemix:

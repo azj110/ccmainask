@@ -46,6 +46,13 @@ const DEFAULT_PAGE = "/assets/v21.html";
  * with the app secret for POST. Every other check here still applies to it.
  */
 const WHATSAPP_WEBHOOK = "/api/octa/whatsapp/webhook";
+/**
+ * The Claude connector's own paths (MCP, its OAuth server and discovery). They carry their own
+ * sign-in (Command Center account, sealed bearer tokens), so the site password is not asked for
+ * here (owner decision 3 Dec 2026): claude.ai cannot send it. Everything else keeps the gate.
+ */
+const CONNECTOR_PATH =
+  /^\/(mcp|oauth\/(register|authorize|token)|\.well-known\/oauth-(protected-resource|authorization-server)(\/[A-Za-z0-9_-]+)*)$/;
 const WEBHOOK_QUERY_KEYS = new Set([
   "hub.mode",
   "hub.challenge",
@@ -165,7 +172,13 @@ export async function adaptRest(
       input.path === WHATSAPP_WEBHOOK &&
       input.resource === "/{proxy+}" &&
       (input.httpMethod === "GET" || input.httpMethod === "POST");
-    if (!webhook && !admitted(headers.authorization, options.digests))
+    const connector =
+      typeof input.path === "string" && CONNECTOR_PATH.test(input.path);
+    if (
+      !webhook &&
+      !connector &&
+      !admitted(headers.authorization, options.digests)
+    )
       return {
         ...reply(401, "unauthorized"),
         multiValueHeaders: {
@@ -173,13 +186,18 @@ export async function adaptRest(
           "www-authenticate": ['Basic realm="Aster UAT"'],
         },
       };
-    delete headers.authorization;
+    if (!connector) delete headers.authorization;
     if (
       typeof input.path !== "string" ||
       input.path.length > 512 ||
       !pathPattern.test(input.path) ||
       input.path.includes("//") ||
-      input.path.split("/").some((part) => part.startsWith(".")) ||
+      input.path
+        .split("/")
+        .some(
+          (part) =>
+            part.startsWith(".") && !(connector && part === ".well-known"),
+        ) ||
       typeof input.httpMethod !== "string" ||
       !/^[A-Z]+$/.test(input.httpMethod) ||
       !["/", "/{proxy+}"].includes(input.resource as string) ||
@@ -194,7 +212,9 @@ export async function adaptRest(
       if (
         (webhook
           ? input.httpMethod !== "GET" || !WEBHOOK_QUERY_KEYS.has(key)
-          : !/^[A-Za-z][A-Za-z0-9]{0,31}$/.test(key)) ||
+          : !(
+              connector ? /^[a-z][a-z_]{0,31}$/ : /^[A-Za-z][A-Za-z0-9]{0,31}$/
+            ).test(key)) ||
         !Array.isArray(values) ||
         values.length < 1 ||
         values.length > (["payorIds", "payorGroupIds"].includes(key) ? 16 : 1)
@@ -203,7 +223,7 @@ export async function adaptRest(
       for (const value of values) {
         if (
           typeof value !== "string" ||
-          value.length > 256 ||
+          value.length > (connector ? 2048 : 256) ||
           [...value].some(
             (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
           )
@@ -214,7 +234,7 @@ export async function adaptRest(
     }
     const rawQueryString = parts.join("&");
     if (
-      rawQueryString.length > 2048 ||
+      rawQueryString.length > (connector ? 8192 : 2048) ||
       (input.queryStringParameters !== null &&
         input.queryStringParameters !== undefined &&
         (!object(input.queryStringParameters) ||
@@ -304,7 +324,10 @@ export async function adaptRest(
         isBase64Encoded: input.httpMethod !== "HEAD",
       };
     }
-    if (!/^(?:\/api\/|\/auth\/|\/(?:health|ready|version)$)/.test(input.path))
+    if (
+      !connector &&
+      !/^(?:\/api\/|\/auth\/|\/(?:health|ready|version)$)/.test(input.path)
+    )
       return reply(404, "not_found");
     const result = await invoke({
       version: "2.0",

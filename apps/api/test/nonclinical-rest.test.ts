@@ -67,6 +67,14 @@ app.get("/api/v1/summary", (req, res) => {
     auth: req.headers.authorization ?? null,
   });
 });
+for (const path of [
+  "/mcp",
+  "/.well-known/oauth-protected-resource/uat/mcp",
+  "/oauth/authorize",
+])
+  app.all(path, (req, res) => {
+    res.json({ url: req.originalUrl, auth: req.headers.authorization ?? null });
+  });
 const invoke = createNonclinicalLambdaHandler(() => app, { allowedHost: host });
 
 describe("REST v1 stage and Basic boundary", () => {
@@ -183,6 +191,48 @@ describe("REST v1 stage and Basic boundary", () => {
       auth: null,
     });
     expect(result.multiValueHeaders["set-cookie"]).toHaveLength(2);
+  });
+
+  it("lets the Claude connector's own paths through without the site password, keeping its bearer token", async () => {
+    const bearer = "Bearer abc_DEF-123";
+    const connector = (
+      path: string,
+      method = "GET",
+      query?: Record<string, string>,
+    ) => {
+      const input = event(path, method);
+      return adaptRest(
+        {
+          ...input,
+          headers: { Host: host, Authorization: bearer },
+          multiValueHeaders: { Host: [host], Authorization: [bearer] },
+          multiValueQueryStringParameters: query
+            ? Object.fromEntries(
+                Object.entries(query).map(([k, v]) => [k, [v]]),
+              )
+            : null,
+          queryStringParameters: query ?? null,
+        },
+        invoke,
+        options,
+      );
+    };
+    const mcp = await connector("/mcp", "POST");
+    expect(mcp.statusCode).toBe(200);
+    expect(JSON.parse(mcp.body).auth).toBe(bearer);
+    const meta = await connector(
+      "/.well-known/oauth-protected-resource/uat/mcp",
+    );
+    expect(meta.statusCode).toBe(200);
+    const authorize = await connector("/oauth/authorize", "GET", {
+      response_type: "code",
+      client_id: "x".repeat(600),
+      code_challenge_method: "S256",
+    });
+    expect(authorize.statusCode).toBe(200);
+    // Every other path still needs the site password, and other dot paths stay refused.
+    expect((await connector("/api/v1/summary")).statusCode).toBe(401);
+    expect((await connector("/.well-known/security.txt")).statusCode).toBe(401);
   });
 
   it("rejects conflicting headers, host, stage, and duplicate cookies", async () => {

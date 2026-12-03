@@ -42,9 +42,17 @@ export type OwnUatInputs = {
   artifactSha256: string;
   /** Version of /aster/stage1/nonclinical/rest-<suffix>/auth/basic-digests to pin. */
   admissionVersion: number;
+  /**
+   * The Claude connector copy (ccmainask, owner decisions 3 Dec 2026): its MCP and OAuth paths skip
+   * the site password, open SQL reads schema cc_ai as cc_ai_reader through IAM, and the copy never
+   * rebuilds ccmain's shared care.* tables (no list-leads schedule; warm-ups only read).
+   */
+  connector?: { redshiftClusterId: string; redshiftDatabase: string };
 };
 
 const REGION = "ap-south-1";
+/** The Redshift user the connector's open SQL runs as (data/cc_ai/02-access.sql). */
+const CC_AI_READER = "cc_ai_reader";
 /** Shared, read-only: the Redshift login both copies use (the app reads this exact name). */
 const SHARED_REDSHIFT_PARAMETER = "/aster/stage1/nonclinical/rest/redshift";
 /** Shared, read-only: the SMTP login emails are sent with (the app reads this exact name). */
@@ -57,7 +65,10 @@ export function validateOwnUatInputs(i: OwnUatInputs): void {
     !/^[A-Za-z0-9/_.-]+\.zip$/.test(i.artifactKey) ||
     !/^[a-f0-9]{64}$/.test(i.artifactSha256) ||
     !Number.isSafeInteger(i.admissionVersion) ||
-    i.admissionVersion < 1
+    i.admissionVersion < 1 ||
+    (i.connector !== undefined &&
+      (!/^[a-z][a-z0-9-]{0,62}$/.test(i.connector.redshiftClusterId) ||
+        !/^[a-z_][a-z0-9_$]{0,126}$/.test(i.connector.redshiftDatabase)))
   )
     throw Error("Own UAT inputs invalid");
 }
@@ -145,6 +156,17 @@ export class OwnUatStack extends Stack {
           `const API_ORIGIN = 'https://${apiHost}';`,
           "async function handler(event) {",
           "  const request = event.request;",
+          // The connector's own paths carry their own sign-in: keep the caller's bearer token.
+          ...(i.connector
+            ? [
+                String.raw`  if (/^(\/uat)?\/(mcp|oauth\/(register|authorize|token)|\.well-known\/oauth-[a-z-]+(\/[A-Za-z0-9_-]+)*)$/.test(request.uri)) {`,
+                "    const origin = request.headers['origin'];",
+                "    if (origin && origin.value === 'https://' + event.context.distributionDomainName)",
+                "      request.headers['origin'] = { value: API_ORIGIN };",
+                "    return request;",
+                "  }",
+              ]
+            : []),
           "  let admission;",
           "  try { admission = await kvs.get('admission'); } catch (e) {",
           "    return { statusCode: 503, statusDescription: 'Service Unavailable' };",
@@ -167,25 +189,30 @@ export class OwnUatStack extends Stack {
       cookieBehavior: cf.CacheCookieBehavior.all(),
       queryStringBehavior: cf.CacheQueryStringBehavior.all(),
     });
+    const behavior = (originPath?: string): cf.BehaviorOptions => ({
+      origin: new origins.HttpOrigin(apiHost, {
+        protocolPolicy: cf.OriginProtocolPolicy.HTTPS_ONLY,
+        ...(originPath ? { originPath } : {}),
+      }),
+      viewerProtocolPolicy: cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+      allowedMethods: cf.AllowedMethods.ALLOW_ALL,
+      cachePolicy,
+      originRequestPolicy: cf.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+      functionAssociations: [
+        {
+          function: viewerFn,
+          eventType: cf.FunctionEventType.VIEWER_REQUEST,
+        },
+      ],
+    });
     const distribution = new cf.Distribution(this, "Site", {
       comment: `OCTA UAT (${i.suffix})`,
       priceClass: cf.PriceClass.PRICE_CLASS_200,
-      defaultBehavior: {
-        origin: new origins.HttpOrigin(apiHost, {
-          protocolPolicy: cf.OriginProtocolPolicy.HTTPS_ONLY,
-        }),
-        viewerProtocolPolicy: cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-        allowedMethods: cf.AllowedMethods.ALLOW_ALL,
-        cachePolicy,
-        originRequestPolicy:
-          cf.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-        functionAssociations: [
-          {
-            function: viewerFn,
-            eventType: cf.FunctionEventType.VIEWER_REQUEST,
-          },
-        ],
-      },
+      defaultBehavior: behavior(),
+      // OAuth discovery at the host root (RFC 8414 / 9728) reaches stage "uat" for the connector.
+      ...(i.connector
+        ? { additionalBehaviors: { "/.well-known/*": behavior("/uat") } }
+        : {}),
     });
     const appUrl = `https://${distribution.distributionDomainName}/uat/`;
 
@@ -204,6 +231,7 @@ export class OwnUatStack extends Stack {
       ASTER_GOVERNANCE_CONFIG_TABLE_NAME: names.tables.config,
       ASTER_OCTA_FIGURE_CACHE_TABLE: names.figureCache,
       OCTA_APP_URL: appUrl,
+      ...(i.connector ? { ASTER_SHARED_TABLES_READ_ONLY: "1" } : {}),
       APP_RELEASE_ID: i.artifactSha256,
       NODE_ENV: "production",
     };
@@ -230,6 +258,40 @@ export class OwnUatStack extends Stack {
         t.grantReadWriteData(r);
       return r;
     };
+    const apiRole = role("ApiRole");
+    if (i.connector) {
+      // Open SQL as cc_ai_reader only (it can read schema cc_ai and nothing else).
+      const cluster = `arn:aws:redshift:${REGION}:${account}`;
+      apiRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["redshift:GetClusterCredentials"],
+          resources: [
+            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_READER}`,
+            `${cluster}:dbname:${i.connector.redshiftClusterId}/${i.connector.redshiftDatabase}`,
+          ],
+        }),
+      );
+      apiRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["redshift-data:ExecuteStatement"],
+          resources: [`${cluster}:cluster:${i.connector.redshiftClusterId}`],
+        }),
+      );
+      apiRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: [
+            "redshift-data:DescribeStatement",
+            "redshift-data:GetStatementResult",
+          ],
+          resources: ["*"],
+          conditions: {
+            StringEquals: {
+              "redshift-data:statement-owner-iam-userid": "${aws:userid}",
+            },
+          },
+        }),
+      );
+    }
     const apiFn = new lambda.Function(this, "ApiFunction", {
       functionName: names.apiFunction,
       runtime: lambda.Runtime.NODEJS_24_X,
@@ -239,9 +301,17 @@ export class OwnUatStack extends Stack {
       memorySize: 1024,
       timeout: Duration.seconds(25),
       reservedConcurrentExecutions: 30,
-      role: role("ApiRole"),
+      role: apiRole,
       environment: {
         ...baseEnv,
+        ...(i.connector
+          ? {
+              CC_AI_CLUSTER_ID: i.connector.redshiftClusterId,
+              CC_AI_DATABASE: i.connector.redshiftDatabase,
+              CC_AI_DB_USER: CC_AI_READER,
+              CONNECTOR_PUBLIC_URL: `https://${distribution.distributionDomainName}/uat`,
+            }
+          : {}),
         ASTER_ROLE_IDS: "nonclinical-admin,nonclinical-viewer",
         ALLOWED_ORIGIN: `https://${apiHost}`,
         API_GATEWAY_HOST: apiHost,
@@ -307,18 +377,19 @@ export class OwnUatStack extends Stack {
         ],
       });
     // The patient lists' table at 9 am, noon, 3 pm, 6 pm and 9 pm IST (UTC+5:30): 03:30 to 15:30 UTC.
-    new events.Rule(this, "ListLeadsRefresh", {
-      schedule: events.Schedule.cron({ minute: "30", hour: "3,6,9,12,15" }),
-      targets: [
-        new targets.LambdaFunction(warmFn, {
-          event: events.RuleTargetInput.fromObject({
-            octaScheduled: true,
-            job: "list-leads",
+    if (!i.connector)
+      new events.Rule(this, "ListLeadsRefresh", {
+        schedule: events.Schedule.cron({ minute: "30", hour: "3,6,9,12,15" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "list-leads",
+            }),
+            retryAttempts: 0,
           }),
-          retryAttempts: 0,
-        }),
-      ],
-    });
+        ],
+      });
 
     // ---- Scheduled reports, follow-up nudges and alerts (platform/scheduler.ts): hourly, on the hour.
     new events.Rule(this, "ScheduledWorkHourly", {

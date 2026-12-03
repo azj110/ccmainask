@@ -409,10 +409,18 @@ export function feedAgeLine(feeds: FeedRow[], now = new Date()): string {
  * Only when its procedure exists. The procedure builds a new table and swaps it in by rename, so a
  * list reads the old copy until then. A failure is logged and never stops the warm-up.
  */
+/**
+ * A copy that only reads ccmain's shared Redshift tables (the ccmainask connector stack: owner
+ * decision 3 Dec 2026) never creates, alters or refreshes care.* procedures and tables.
+ */
+export const sharedTablesReadOnly = () =>
+  process.env.ASTER_SHARED_TABLES_READ_ONLY === "1";
+
 export async function refreshListLeads(
   now: Date,
   { force = false }: { force?: boolean } = {},
 ): Promise<"refreshed" | "fresh" | "absent" | "failed"> {
+  if (sharedTablesReadOnly()) return "absent";
   const started = Date.now();
   try {
     const outcome = await warmSource.connect(
@@ -463,6 +471,7 @@ async function refreshStored(
   sql: { procedure: string; exists: string; refresh: string },
   listsRebuilt: boolean,
 ): Promise<"refreshed" | "fresh" | "absent" | "failed"> {
+  if (sharedTablesReadOnly()) return "absent";
   const started = Date.now();
   try {
     const outcome = await warmSource.connect(
@@ -502,6 +511,7 @@ async function refreshStored(
 export async function refreshCaptureKeys(): Promise<
   "refreshed" | "fresh" | "absent" | "failed"
 > {
+  if (sharedTablesReadOnly()) return "absent";
   const started = Date.now();
   try {
     const outcome = await warmSource.connect(

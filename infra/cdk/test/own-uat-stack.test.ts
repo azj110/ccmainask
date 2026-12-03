@@ -158,6 +158,75 @@ describe("own UAT stack", () => {
     });
   });
 
+  it("connector copy: bearer paths skip the site password, open SQL as cc_ai_reader, no shared rebuilds", async () => {
+    const t = synth({
+      ...base,
+      connector: { redshiftClusterId: "arete1", redshiftDatabase: "dev" },
+    });
+    // The lists' table schedule is gone; every function only reads ccmain's shared tables.
+    expect(
+      Object.keys(t.findResources("AWS::Events::Rule")).some((k) =>
+        k.startsWith("ListLeadsRefresh"),
+      ),
+    ).toBe(false);
+    const fns = Object.values(t.findResources("AWS::Lambda::Function"));
+    for (const f of fns)
+      expect(
+        f.Properties.Environment.Variables.ASTER_SHARED_TABLES_READ_ONLY,
+      ).toBe("1");
+    const api = fns.find((f) => f.Properties.Handler.includes("restHandler"))!;
+    expect(api.Properties.Environment.Variables).toMatchObject({
+      CC_AI_CLUSTER_ID: "arete1",
+      CC_AI_DATABASE: "dev",
+      CC_AI_DB_USER: "cc_ai_reader",
+    });
+    expect(JSON.stringify(t.toJSON())).toContain("dbuser:arete1/cc_ai_reader");
+    // The viewer function keeps the caller's token on the connector's paths only.
+    const fn = Object.values(t.findResources("AWS::CloudFront::Function"))[0];
+    const raw = fn.Properties.FunctionCode as
+      | string
+      | { "Fn::Join": [string, unknown[]] };
+    const code = (
+      typeof raw === "string"
+        ? raw
+        : raw["Fn::Join"][1]
+            .map((p) => (typeof p === "string" ? p : "api"))
+            .join("")
+    )
+      .replace("import cf from 'cloudfront';", "")
+      .replace(
+        /const API_ORIGIN = [^;]+;/,
+        "const API_ORIGIN = 'https://api';",
+      );
+    const handler = new Function("cf", `${code}; return handler;`)({
+      kvs: () => ({ get: async () => "Basic site" }),
+    }) as (
+      e: unknown,
+    ) => Promise<{ headers: Record<string, { value: string }> }>;
+    const run = (uri: string) =>
+      handler({
+        request: { uri, headers: { authorization: { value: "Bearer t" } } },
+        context: { distributionDomainName: "d.cloudfront.net" },
+      });
+    for (const uri of [
+      "/uat/mcp",
+      "/uat/oauth/token",
+      "/.well-known/oauth-authorization-server/uat",
+      "/uat/.well-known/oauth-protected-resource/uat/mcp",
+    ])
+      expect((await run(uri)).headers.authorization.value, uri).toBe(
+        "Bearer t",
+      );
+    for (const uri of ["/uat/", "/uat/api/octa/data", "/uat/mcpx"])
+      expect((await run(uri)).headers.authorization.value, uri).toBe(
+        "Basic site",
+      );
+    // Without connector, no exemption exists.
+    expect(JSON.stringify(synth().toJSON())).not.toContain(
+      "register|authorize|token",
+    );
+  });
+
   it("refuses bad inputs", () => {
     expect(() => synth({ ...base, suffix: "" })).toThrow();
     expect(() => synth({ ...base, suffix: "Ayush" })).toThrow();

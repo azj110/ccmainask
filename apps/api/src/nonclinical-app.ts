@@ -10,6 +10,8 @@ import { mountOctaPlatform } from "./octa/platform-routes.js";
 import { mountTalk } from "./talk/index.js";
 import { mountAsk, platformAskStore } from "./talk/ask-route.js";
 import { analysisConfig } from "./talk/analysis.js";
+import { cachedRunner, ccAiConfig, redshiftRunner } from "./talk/cc-ai.js";
+import { platformMemoryStore } from "./talk/memory.js";
 import type { OctaContext } from "./octa/context.js";
 import { z } from "zod";
 import {
@@ -713,6 +715,12 @@ export function createNonclinicalApp(
   mountTalk(app, {
     askStore: platformAskStore(),
     analysis: analysisConfig(process.env),
+    memory: platformMemoryStore(),
+    publicBase: process.env.CONNECTOR_PUBLIC_URL,
+    ccAi: (() => {
+      const c = ccAiConfig(process.env);
+      return c ? cachedRunner(redshiftRunner(c)) : null;
+    })(),
     allowedOrigin: config.allowedOrigin,
     allowedHost: config.allowedHost,
     sessionSecret: auth.sessionSecret,
