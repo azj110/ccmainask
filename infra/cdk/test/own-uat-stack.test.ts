@@ -181,6 +181,18 @@ describe("own UAT stack", () => {
       CC_AI_DB_USER: "cc_ai_reader",
     });
     expect(JSON.stringify(t.toJSON())).toContain("dbuser:arete1/cc_ai_reader");
+    expect(JSON.stringify(t.toJSON())).toContain(
+      "dbuser:arete1/cc_ai_refresher",
+    );
+    // The D-1 tables are rebuilt daily at 09:45 IST.
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(15 4 * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({ octaScheduled: true, job: "cc-ai-refresh" }),
+        }),
+      ]),
+    });
     // The viewer function keeps the caller's token on the connector's paths only.
     const fn = Object.values(t.findResources("AWS::CloudFront::Function"))[0];
     const raw = fn.Properties.FunctionCode as

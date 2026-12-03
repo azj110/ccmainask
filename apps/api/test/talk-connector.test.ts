@@ -298,6 +298,8 @@ describe("Claude connector", () => {
         "volume_trend",
         "pipeline",
         "doctor_impact",
+        "doctor_trend",
+        "update_profile",
         "get_result",
         "my_units",
         "get_kpis",
@@ -361,6 +363,18 @@ describe("Claude connector", () => {
     const text = (r: { body: { result: { content: { text: string }[] } } }) =>
       r.body.result.content[0].text;
     expect(text(await call(1, "get_context"))).toContain("recall");
+    expect(text(await call(10, "get_context"))).toContain("No profile yet");
+    expect(
+      text(
+        await call(11, "update_profile", {
+          role: "Cluster head, Hyderabad",
+          focus_units: ["hyderabad"],
+        }),
+      ),
+    ).toContain("Cluster head");
+    const start = text(await call(12, "get_context"));
+    expect(start).toContain("About you: Test Viewer (viewer)");
+    expect(start).toContain("focus_units: hitech, banjara");
     expect(text(await call(2, "get_context", { topic: "payor" }))).toContain(
       "Scheme",
     );

@@ -37,11 +37,12 @@ SELECT LOWER(TRIM(m."company name")) AS company_key,
 FROM care.master m GROUP BY 1;
 
 -- OPD consults (HIS). One row per visit row. payor_type is scheme-aware; payor_group is CTI / Non-CTI.
-CREATE OR REPLACE VIEW cc_ai.opd_visit AS
+-- Source views (v_*): the daily tables opd_visit, admission and advice are built from them (03-daily.sql).
+CREATE OR REPLACE VIEW cc_ai.v_opd_visit AS
 SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   o."date"::date AS visit_date, TRIM(o.registrationno::varchar) AS uhid, TRIM(o.encounterno::varchar) AS encounter_no,
   o.opip, o.patsex AS sex, TRIM(o.doctorcode::varchar) AS doctor_code, UPPER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' ')) AS doctor,
-  UPPER(TRIM(o.casetypdesc)) AS specialty, o.castype AS case_type, UPPER(TRIM(o.constype)) AS consult_type,
+  REGEXP_REPLACE(REGEXP_REPLACE(UPPER(TRIM(o.doctorname)),'^DR[. ]*',''),'[^A-Z]','') AS doctor_key, UPPER(TRIM(o.casetypdesc)) AS specialty, o.castype AS case_type, UPPER(TRIM(o.constype)) AS consult_type,
   o.companyname AS company_name, o.comptype AS company_type,
   CASE WHEN LOWER(TRIM(o.comptype)) IN ('corporate cash','corporate credit') AND UPPER(o.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE o.comptype END AS payor_type,
   CASE WHEN COALESCE(LOWER(TRIM(CASE WHEN LOWER(TRIM(o.comptype)) IN ('corporate cash','corporate credit') AND UPPER(o.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE o.comptype END)),'') IN ('cash patient','international cash','international credit','corporate cash','corporate credit','tpa cash','tpa credit','insurance','staff','sangham','pranaam') THEN 'CTI' ELSE 'Non-CTI' END AS payor_group
@@ -49,10 +50,11 @@ FROM care.opvisit o JOIN cc_ai.unit_map u ON UPPER(TRIM(o.unitname))=UPPER(TRIM(
 
 -- HIS admissions. Command Center rules: is_er = admitted from Emergency; OPP and DIALYSIS by admission_from.
 -- payor_type from the company name's billing type, scheme-aware.
-CREATE OR REPLACE VIEW cc_ai.admission AS
+CREATE OR REPLACE VIEW cc_ai.v_admission AS
 SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   a.admissiondate::date AS admission_date, TRIM(a.registrationno::varchar) AS uhid, TRIM(a.encounterno::varchar) AS encounter_no,
   UPPER(TRIM(a.speciality)) AS specialty, UPPER(REGEXP_REPLACE(TRIM(a.doctorname),' +',' ')) AS doctor,
+  REGEXP_REPLACE(REGEXP_REPLACE(UPPER(TRIM(a.doctorname)),'^DR[. ]*',''),'[^A-Z]','') AS doctor_key,
   UPPER(TRIM(COALESCE(a.admission_from,''))) AS admission_from,
   CASE WHEN UPPER(COALESCE(a.admission_from,'')) LIKE '%EMERGENCY%' THEN 1 ELSE 0 END AS is_er,
   CASE WHEN NULLIF(TRIM(a.ernumber),'') IS NULL THEN 0 ELSE 1 END AS has_er_number,
@@ -68,10 +70,10 @@ LEFT JOIN cc_ai.company_type ct ON ct.company_key=LOWER(TRIM(a.companyname));
 -- (rebuilt by ccmain at 9, 12, 3, 6 and 9 IST; reading the view directly takes ~30 s). Lead outcome per Command Center:
 -- converted, lost (marked lost with a counted reason, or aged out after 90 days), else open (pipeline).
 -- Command Center counts is_duplicate=0 only (Hitech City, Mar 2026: 1,110 advised of 1,134 rows).
-CREATE OR REPLACE VIEW cc_ai.advice AS
+CREATE OR REPLACE VIEW cc_ai.v_advice AS
 SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   c.cons_date::date AS consult_date, TRIM(c.uhid::varchar) AS uhid, UPPER(TRIM(c.department)) AS department,
-  UPPER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) AS doctor, c."captured by" AS captured_by, TRIM(c.assigned) AS slm,
+  UPPER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) AS doctor, REGEXP_REPLACE(REGEXP_REPLACE(UPPER(TRIM(c.doctor)),'^DR[. ]*',''),'[^A-Z]','') AS doctor_key, c."captured by" AS captured_by, TRIM(c.assigned) AS slm,
   c.admission AS admission_advised, c.admissiontype AS advice_type, CASE WHEN c.admissiontype='MM' THEN 'Medical' WHEN c.admissiontype IN ('Surgery','DC') THEN 'Surgical' ELSE 'Unclassified' END AS case_mix,
   c."admission converted" AS octa_converted, c."admission lost" AS octa_lost,
   CASE WHEN c.admission=1 AND c."admission converted"=1 THEN 'Converted'

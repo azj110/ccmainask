@@ -94,6 +94,12 @@ export function createScheduledEntry(
           ).refreshListLeads(new Date(), { force: true });
           return { job, outcome };
         }
+        // The Claude connector copy's D-1 tables (data/cc_ai/03-daily.sql): starts
+        // CALL cc_ai.refresh_daily() as cc_ai_refresher and returns; Redshift finishes it (~2 min).
+        if (job === "cc-ai-refresh") {
+          const { startDailyRefresh } = await import("../../talk/cc-ai.js");
+          return { job, statementId: await startDailyRefresh(env) };
+        }
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {

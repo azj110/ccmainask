@@ -16,6 +16,7 @@ import {
   volumeSql,
   kpiSummarySql,
   excludeSpecialties,
+  doctorTrendSql,
 } from "../src/talk/connector-data.js";
 import {
   rank,
@@ -102,20 +103,19 @@ describe("analysis tools build their SQL from Command Center's units", () => {
       from_month: "2026-06",
       to_month: "2026-10",
     });
-    expect(sql).toContain("conversion_unit_key IN ('banjara')");
-    expect(sql).toContain("payor_group='CTI'");
-    expect(sql).toContain("DATEADD(day, -45, a.ad)");
-    expect(sql).toContain("DATEADD(day, 90, c.d)");
+    expect(sql).toContain("unit IN ('banjara')");
+    expect(sql).toContain("payor='CTI'");
+    expect(sql).toContain("FROM cc_ai.cohort");
     expect(sql).toContain("window open");
-    expect(sql).toContain("is_dialysis=0 AND is_opp=0");
     const a1 = opToIpSql({
       units: ["hitech"],
       from_month: "2026-08",
       to_month: "2026-08",
       analysis: 1,
-      window_days: 30,
+      window_days: 21,
     });
     expect(a1).toContain("a.specialty=ci.specialty AND a.payor_group='CTI'");
+    expect(a1).toContain("is_dialysis=0 AND is_opp=0");
     expect(() =>
       opToIpSql({
         units: ["hitech"],
@@ -172,6 +172,29 @@ describe("analysis tools build their SQL from Command Center's units", () => {
     });
     expect(d).toContain("/ 3.0");
     expect(d).toContain("/ 2.0");
+    expect(d).toContain("FROM cc_ai.doctor_month");
+    expect(d).toContain("no consults since");
+    expect(
+      doctorTrendSql({
+        unit: "malakpet",
+        doctor: "Dr. M A Suboor",
+        from_month: "2026-06",
+        to_month: "2026-10",
+      }),
+    ).toContain("LIKE '%MASUBOOR%'");
+    const fast = opToIpSql({
+      units: ["banjara"],
+      from_month: "2026-06",
+      to_month: "2026-10",
+    });
+    expect(fast).toContain("FROM cc_ai.cohort");
+    const live = opToIpSql({
+      units: ["hitech"],
+      from_month: "2026-06",
+      to_month: "2026-10",
+      exclude_specialties: ["ONCOLOGY"],
+    });
+    expect(live).toContain("er_with_consult=1");
   });
 });
 

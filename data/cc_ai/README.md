@@ -74,3 +74,19 @@ Memory lives in the copy's platform config table (`OCTA#MEMORY`), so no new tabl
    - the API reads cc_ai as `cc_ai_reader` through IAM;
    - `ASTER_SHARED_TABLES_READ_ONLY=1` and no list-leads schedule, so the copy never rebuilds ccmain's `care.*` tables.
 4. Each person adds a custom connector in Claude with `https://<SiteUrl host>/uat/mcp` and signs in with their Command Center user ID.
+
+## D-1 daily tables (4 Dec 2026)
+
+The connector answers on yesterday's data (owner, 3 Dec 2026), so the heavy work is done once a morning:
+
+- `03-daily.sql` creates `cc_ai.refresh_daily()`, run with its owner's rights, which rebuilds each table as `<name>_next` and swaps it in. It writes only in `cc_ai`. The tables are:
+  - `opd_visit`, `admission` (with `er_with_consult`, Command Center's ER 45-day rule worked out once) and `advice`, from the source views `v_*`;
+  - `cohort`: Analysis 1 and 2 by conversion unit and consult month, CTI and all payors, 30 and 90 days;
+  - `doctor_month` and `doctor`: per doctor and month, consults, CTI patients, 90-day conversion, admissions and OCTA advice outcomes, plus each doctor's first and last month (joined / left). `doctor_key` matches HIS and OCTA spellings of one doctor;
+  - `refresh_log`: the dates the data runs to.
+- `cc_ai_refresher` may only run that procedure. The connector stack starts it daily at 09:45 IST (EventBridge `CcAiDailyRefresh` → warm Lambda job `cc-ai-refresh`). A full run takes about 2 minutes.
+- Speed, measured as `cc_ai_reader` once Redshift has compiled a query shape: every connector tool answers in under 2 s. The first run of a new shape can take 5–15 s, and anything over ~17 s answers with a `get_result` ticket.
+
+## Per-user context
+
+`get_context(start)` adds an "About you" part for the signed-in user: name, their profile (`update_profile`: role, focus units, interests, answer style), their 5 latest personal notes and their 5 latest questions. Team notes and the query log stay shared.

@@ -176,3 +176,28 @@ export function compact(table: Table, maxRows = DEFAULT_ROWS): string {
       : `\n(${table.rows.length} rows)`;
   return lines.join("\n") + more;
 }
+
+/**
+ * Starts the D-1 rebuild (data/cc_ai/03-daily.sql) as cc_ai_refresher, which may only run that
+ * procedure. Returns the statement id; the procedure swaps fresh tables in when done.
+ */
+export async function startDailyRefresh(
+  env: NodeJS.ProcessEnv,
+  client?: RedshiftDataClient,
+): Promise<string> {
+  const config = ccAiConfig(env);
+  if (!config) throw new Error("cc_ai is not configured");
+  const c = client ?? new RedshiftDataClient({ region: config.region });
+  const started = await c.send(
+    new ExecuteStatementCommand({
+      ClusterIdentifier: config.clusterIdentifier,
+      Database: config.database,
+      DbUser: env.CC_AI_REFRESH_USER ?? "cc_ai_refresher",
+      Sql: "CALL cc_ai.refresh_daily()",
+    }),
+  );
+  console.log(
+    JSON.stringify({ event: "cc_ai_refresh_started", id: started.Id }),
+  );
+  return started.Id!;
+}

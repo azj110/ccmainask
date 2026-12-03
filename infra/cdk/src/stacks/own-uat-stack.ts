@@ -53,6 +53,8 @@ export type OwnUatInputs = {
 const REGION = "ap-south-1";
 /** The Redshift user the connector's open SQL runs as (data/cc_ai/02-access.sql). */
 const CC_AI_READER = "cc_ai_reader";
+/** The Redshift user that may only run CALL cc_ai.refresh_daily() (data/cc_ai/03-daily.sql). */
+const CC_AI_REFRESHER = "cc_ai_refresher";
 /** Shared, read-only: the Redshift login both copies use (the app reads this exact name). */
 const SHARED_REDSHIFT_PARAMETER = "/aster/stage1/nonclinical/rest/redshift";
 /** Shared, read-only: the SMTP login emails are sent with (the app reads this exact name). */
@@ -231,7 +233,13 @@ export class OwnUatStack extends Stack {
       ASTER_GOVERNANCE_CONFIG_TABLE_NAME: names.tables.config,
       ASTER_OCTA_FIGURE_CACHE_TABLE: names.figureCache,
       OCTA_APP_URL: appUrl,
-      ...(i.connector ? { ASTER_SHARED_TABLES_READ_ONLY: "1" } : {}),
+      ...(i.connector
+        ? {
+            ASTER_SHARED_TABLES_READ_ONLY: "1",
+            CC_AI_CLUSTER_ID: i.connector.redshiftClusterId,
+            CC_AI_DATABASE: i.connector.redshiftDatabase,
+          }
+        : {}),
       APP_RELEASE_ID: i.artifactSha256,
       NODE_ENV: "production",
     };
@@ -323,6 +331,26 @@ export class OwnUatStack extends Stack {
         removalPolicy: RemovalPolicy.DESTROY,
       }),
     });
+    const warmRole = role("WarmRole");
+    if (i.connector) {
+      // The daily D-1 rebuild: start CALL cc_ai.refresh_daily() as cc_ai_refresher (it may run that only).
+      const cluster = `arn:aws:redshift:${REGION}:${account}`;
+      warmRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["redshift:GetClusterCredentials"],
+          resources: [
+            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_REFRESHER}`,
+            `${cluster}:dbname:${i.connector.redshiftClusterId}/${i.connector.redshiftDatabase}`,
+          ],
+        }),
+      );
+      warmRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["redshift-data:ExecuteStatement"],
+          resources: [`${cluster}:cluster:${i.connector.redshiftClusterId}`],
+        }),
+      );
+    }
     const warmFn = new lambda.Function(this, "WarmFunction", {
       functionName: names.warmFunction,
       runtime: lambda.Runtime.NODEJS_24_X,
@@ -332,7 +360,7 @@ export class OwnUatStack extends Stack {
       memorySize: 512,
       timeout: Duration.seconds(900),
       reservedConcurrentExecutions: 1,
-      role: role("WarmRole"),
+      role: warmRole,
       environment: baseEnv,
       logGroup: new logs.LogGroup(this, "WarmLogs", {
         retention: logs.RetentionDays.ONE_MONTH,
@@ -377,6 +405,21 @@ export class OwnUatStack extends Stack {
         ],
       });
     // The patient lists' table at 9 am, noon, 3 pm, 6 pm and 9 pm IST (UTC+5:30): 03:30 to 15:30 UTC.
+    // The connector copy's D-1 tables, daily at 09:45 IST (04:15 UTC), after ccmain's 9 am rebuild
+    // of care.octa_list_leads and the overnight HIS and OCTA loads.
+    if (i.connector)
+      new events.Rule(this, "CcAiDailyRefresh", {
+        schedule: events.Schedule.cron({ minute: "15", hour: "4" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "cc-ai-refresh",
+            }),
+            retryAttempts: 1,
+          }),
+        ],
+      });
     if (!i.connector)
       new events.Rule(this, "ListLeadsRefresh", {
         schedule: events.Schedule.cron({ minute: "30", hour: "3,6,9,12,15" }),

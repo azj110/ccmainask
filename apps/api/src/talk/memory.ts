@@ -30,7 +30,11 @@ export type MemoryStore = {
     userId: string,
     id: string,
   ) => Promise<"deleted" | "not_found" | "not_yours">;
+  /** Each user's profile: role, focus units, interests, answer style. */
+  getProfile: (userId: string) => Promise<Profile | null>;
+  setProfile: (userId: string, patch: Profile) => Promise<Profile>;
 };
+export type Profile = Record<string, string | string[]>;
 
 const PK = "OCTA#MEMORY";
 const skFor = (kind: MemoryKind, userId: string, at: string, id: string) =>
@@ -82,6 +86,31 @@ export function platformMemoryStore(): MemoryStore {
         all("LOG#", 300),
       ]);
       return [...team, ...mine, ...log].map(toEntry);
+    },
+    async getProfile(userId) {
+      const item = await deps.db.get(table(), PK, `PROFILE#${userId}`);
+      return item?.profile && typeof item.profile === "object"
+        ? (item.profile as Profile)
+        : null;
+    },
+    async setProfile(userId, patch) {
+      const item = await deps.db.get(table(), PK, `PROFILE#${userId}`);
+      const profile = {
+        ...((item?.profile as Profile | undefined) ?? {}),
+        ...patch,
+      };
+      await deps.db.transact([
+        {
+          table: table(),
+          item: {
+            pk: PK,
+            sk: `PROFILE#${userId}`,
+            profile,
+            updatedAt: deps.now().toISOString(),
+          },
+        },
+      ]);
+      return profile;
     },
     async remove(userId, id) {
       const items = [

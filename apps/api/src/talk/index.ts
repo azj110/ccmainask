@@ -365,19 +365,28 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
           cookie: `${options.cookieName}=${grant.sid}`,
         });
       // Who is calling, and whether they may use Analyst mode (admin, or ticked by an admin).
-      let who: { userId: string; analyst: boolean } | null = null;
+      let who: {
+        userId: string;
+        displayName?: string;
+        analyst: boolean;
+      } | null = null;
       const identify = async () => {
         if (who) return who;
         const s = await readAs("/auth/session");
         if (s.status === 401) throw new SessionExpired();
         const p = (
           s.body as {
-            principal?: { userId: string; scope?: { admin?: boolean } };
+            principal?: {
+              userId: string;
+              displayName?: string;
+              scope?: { admin?: boolean };
+            };
           }
         )?.principal;
         if (!p) throw new Error("session unavailable");
         who = {
           userId: p.userId,
+          displayName: p.displayName,
           analyst:
             !!p.scope?.admin || (await options.askStore.isAnalyst(p.userId)),
         };
@@ -437,6 +446,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                     const me = await identify();
                     const result = await callDataTool(name, params.arguments, {
                       userId: me.userId,
+                      displayName: me.displayName,
                       memory: options.memory,
                       run: options.ccAi?.run ?? null,
                       resume: options.ccAi?.resume,

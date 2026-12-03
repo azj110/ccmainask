@@ -25,7 +25,9 @@ How to work:
 7. A unit's first OPD-feed month is partial (Banjara, COPC, Malakpet, Musheerabad: feed starts late May 2026); compare from June. Last year's months are not in the data.
 4. Aggregate in SQL; ask for totals and trends before patient lists.
 5. When the user states a rule, decision or finding worth keeping, remember it (scope team for everyone, me for personal).
-6. Always say unit, dates and base. Say when a 90-day window is not yet complete.`,
+6. Always say unit, dates and base. Say when a 90-day window is not yet complete.
+8. Data is D-1: the main tables are rebuilt each morning; refresh_log says the dates they run to. For root cause, use doctor_impact and doctor_trend (doctor joined / left, OP, IP, advice, conversion).
+9. Use the 'About you' part below to tailor answers; when you learn more about the user, call update_profile.`,
   units: `Units (unit_key: label):\n${unitLines}\nCOPC is counted inside Banjara Hills for conversion (conversion_unit_key = banjara) and separately for OPD volume. Hyderabad cluster: hitech, nampally, banjara, copc, malakpet, musheerabad.`,
   payor: `CTI company types: ${CTI_PAYOR_TYPES.join(", ")}. Every other type is Non-CTI; unknown counts as Non-CTI.
 Scheme rule (owner decision 1 Dec 2026): a Corporate Cash or Corporate Credit row whose company name matches ${SCHEME_NAME_PATTERN} (Aarogyasri, PMJAY, Ayushman, CGHS, ECHS, ESIC, EHS, JHS) is payor_type 'Scheme', Non-CTI. Singareni stays CTI.
@@ -55,7 +57,11 @@ ${DEFINITIONS.casemix}`,
 - emr_advice(unit_key, unit, cluster, encounter_date, uhid, doctor, department, lab_advised, ct_scan_advised, mri_advised, pet_scan_advised, usg_advised, xray_advised, admission_advised_type, surgery_name, follow_up_date)
 - octa_ticket(ticket_id, uhid, octa_unit, unit_key, unit, ticket_date, stage_name, substage_code, status, probability, specialty, doctor, admission_advice, assigned_names, creator_name, modified_ist, last_activity)  -- Hitech tickets have no unit; use advice for unit counts
 - octa_activity(ticket_id, event_type, event_ist, event_date, actor, status_to); octa_call(call_id, ticket_id, call_ist, call_date, total_duration_sec, has_recording); octa_staff_day(snapshot_date, rep_id, staff_name, role, octa_location, unit_id, lead_assignment_count, lead_assigned_count, last_login_ist, logged)
-- data_status(source, latest_date)
+- cohort(unit, consult_month, analysis, payor, window_days, consults, patients, converted): Analysis 1/2 by conversion unit and consult month (payor CTI or All; 30 and 90 days)
+- doctor_month(unit_key, conversion_unit_key, doctor_key, month_start, doctor, specialty, consults, cti_consults, cti_patients, cti_converted_90, admissions, cti_admissions, advised, advice_converted, advice_lost, advice_open)
+- doctor(unit_key, doctor_key, doctor, specialty, first_consult_month, last_consult_month, first_admission_month, last_admission_month)
+- refresh_log(refreshed_at, opd_through, admission_through, advice_through); data_status(source, latest_date)
+opd_visit, admission (also er_with_consult) and advice are daily tables with doctor_key (one doctor across HIS and OCTA spellings).
 UHID is visible; patient name, phone, age and address are not available.
 SQL tips: Redshift; avoid aliases that are reserved words (month, year, date, user, open); use DATE_TRUNC('month', d) and TO_CHAR(d, 'YYYY-MM'); filter billing by date and unit first.`,
 };
