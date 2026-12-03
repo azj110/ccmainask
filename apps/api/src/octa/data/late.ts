@@ -182,8 +182,10 @@ export function latePatch(
   const withEmr = (rows: Card[] | undefined) => {
     const out = cardFields(rows, cards, fields);
     const card = rows?.find((c) => c.key === "compliance");
-    if (request.part === "leads" && out.compliance && card)
+    if (request.part === "leads" && out.compliance && card) {
       out.compliance.emrPrevious = card.emrPrevious ?? null;
+      out.compliance.previousCaptured = card.previousCaptured ?? null;
+    }
     return out;
   };
   const scorecardPatch = (card: Scorecard) =>
@@ -270,7 +272,18 @@ export function latePatch(
       }
     } else if (part === "leads") {
       // This read holds the visits and the leads, so every monthly count and rate on them is its own.
-      const { billed, capPct, advPct, lostPct, advIP } = db.conversion.trend;
+      const {
+        billed,
+        capPct,
+        advPct,
+        lostPct,
+        advIP,
+        matched,
+        captured,
+        advised,
+        admitted,
+        lost,
+      } = db.conversion.trend;
       Object.assign(patch, {
         db: {
           compliance: {
@@ -278,6 +291,7 @@ export function latePatch(
               capture: db.compliance.trend.capture,
               billed: db.compliance.trend.billed,
               captured: db.compliance.trend.captured,
+              matched: db.compliance.trend.matched,
             },
           },
           slm: {
@@ -286,7 +300,20 @@ export function latePatch(
               advIP: db.slm.monthly.advIP,
             },
           },
-          conversion: { trend: { billed, capPct, advPct, lostPct, advIP } },
+          conversion: {
+            trend: {
+              billed,
+              capPct,
+              advPct,
+              lostPct,
+              advIP,
+              matched,
+              captured,
+              advised,
+              admitted,
+              lost,
+            },
+          },
         },
       });
     } else if (part === "headline") {
@@ -297,6 +324,10 @@ export function latePatch(
             trend: {
               opipER: db.conversion.trend.opipER,
               opipNoER: db.conversion.trend.opipNoER,
+              hisAdm: db.conversion.trend.hisAdm,
+              headlineAdmitted: db.conversion.trend.headlineAdmitted,
+              headlineBilled: db.conversion.trend.headlineBilled,
+              admittingAdmitted: db.conversion.trend.admittingAdmitted,
             },
           },
           slm: {

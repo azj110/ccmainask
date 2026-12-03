@@ -1,3 +1,4 @@
+import { CAPTURE_KEYS_PROCEDURE_SQL } from "../src/octa/data/capture-keys.js";
 import express from "express";
 import { readFileSync } from "node:fs";
 import request from "supertest";
@@ -269,7 +270,7 @@ function statementRows(sql: string, values: unknown[]) {
       admitted: 90,
       lost: 9,
     }));
-  if (sql.includes("on_page"))
+  if (sql.includes(" band,COUNT(*) leads,"))
     return [
       {
         slm: "S",
@@ -277,15 +278,10 @@ function statementRows(sql: string, values: unknown[]) {
         doctor: "Dr One",
         challenge: "(blank)",
         band: "14",
-        on_page: 1,
         leads: 6,
         value_l: 3.5,
         age_days: 60,
         estimate_yes: 2,
-        page_leads: 6,
-        page_value_l: 3.5,
-        page_age_days: 60,
-        page_estimate_yes: 2,
       },
     ];
   if (sql.includes("stale_avg_age"))
@@ -1319,8 +1315,10 @@ describe("the warmer", () => {
     expect(r.stopped).toBe("no_table");
     // Lists read no cache, so their table's refresh is still checked: here it has no procedure,
     // and the stored fees (used only with the lists' copy) are left alone.
+    // Compliance's stored capture keys serve requests too, so their procedure is checked as well.
     expect(warehouse.statements.map((s) => s.sql)).toEqual([
       LIST_LEADS_PROCEDURE_SQL,
+      CAPTURE_KEYS_PROCEDURE_SQL,
     ]);
   });
 
@@ -1599,6 +1597,50 @@ describe("page filters on a section", () => {
           )
         ).status,
       ).toBe(400);
+  });
+  it("narrows compliance and conversion tiles by a JSON list of doctors, and rejects a malformed one", async () => {
+    const enc = (list: unknown) => encodeURIComponent(JSON.stringify(list));
+    for (const section of ["compliance", "conversion"]) {
+      const one = await get(
+        `section/${section}?${q}&doctor=${encodeURIComponent("Dr One")}`,
+      );
+      const list = await get(
+        `section/${section}?${q}&doctors=${enc(["Dr One", "Dr One", "Nobody"])}`,
+      );
+      expect(list.status).toBe(200);
+      expect(list.body.cards).toEqual(one.body.cards);
+      const none = await get(
+        `section/${section}?${q}&doctors=${enc(["Nobody"])}`,
+      );
+      expect(none.body.cards).toMatchObject({ captured: 0 });
+    }
+    // With departments: both must hold.
+    const both = await get(
+      `section/compliance?${q}&doctors=${enc(["Dr One"])}&departments=${enc(["Nowhere"])}`,
+    );
+    expect(both.body.cards).toMatchObject({ captured: 0 });
+    for (const bad of [
+      "not-json",
+      "[]",
+      JSON.stringify("Dr One"),
+      JSON.stringify([""]),
+      JSON.stringify(Array.from({ length: 101 }, (_, i) => `Dr ${i}`)),
+    ])
+      expect(
+        (
+          await get(
+            `section/compliance?${q}&doctors=${encodeURIComponent(bad)}`,
+          )
+        ).status,
+      ).toBe(400);
+    // A repeated parameter is not a list.
+    expect(
+      (
+        await get(
+          `section/compliance?${q}&doctors=${enc(["Dr One"])}&doctors=${enc(["Dr Two"])}`,
+        )
+      ).status,
+    ).toBe(400);
   });
   it("rejects an unknown filter", async () => {
     expect((await get(`section/pipeline?${q}&uhid=1`)).status).toBe(400);

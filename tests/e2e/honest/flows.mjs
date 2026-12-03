@@ -333,11 +333,12 @@ export const flows = {
     const compCard = await kcard(/^COMPLIANCE/i);
     check(
       "CC-numbers",
-      "Command Compliance card = captured / billed",
-      new RegExp(pct(e.captured, e.billed).toFixed(1).replace(".", "\\.")).test(
+      // Owner decision 2026-12-01: billed rows with a capture on the same key, over billed.
+      "Command Compliance card = matched / billed",
+      new RegExp(pct(e.matched, e.billed).toFixed(1).replace(".", "\\.")).test(
         compCard,
       ) ||
-        new RegExp(`\\b${Math.round(pct(e.captured, e.billed))}%`).test(
+        new RegExp(`\\b${Math.round(pct(e.matched, e.billed))}%`).test(
           compCard,
         ),
       compCard,
@@ -3732,8 +3733,9 @@ export const flows = {
     check(
       "DP-compare",
       "How You Compare gives the pooled specialty rate or says why not, names no colleague",
-      /Same specialty, across your units|specialty peers in your units/.test(cmp) &&
-        !/Dr Bala|Dr Chitra|Dr Dev/.test(cmp),
+      /Same specialty, across your units|specialty peers in your units/.test(
+        cmp,
+      ) && !/Dr Bala|Dr Chitra|Dr Dev/.test(cmp),
       cmp,
       DOCTOR,
     );

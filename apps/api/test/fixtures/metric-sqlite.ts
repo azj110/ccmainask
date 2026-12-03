@@ -6,27 +6,31 @@ export type SqlRow = (string | number | null)[];
 /** Redshift casts and date arithmetic adapted to SQLite; everything else runs as emitted. */
 export function adaptSql(sql: string, today?: string): string {
   const now = today ? `'${today}'` : "current_date";
-  return sql
-    .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
-    .replace(
-      /date\(MIN\(admissiondate\)\)-45/g,
-      "date(MIN(admissiondate),'-45 days')",
-    )
-    .replace(/w\.f-45/g, "date(w.f,'-45 days')")
-    .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
-    .replace(
-      /current_date-((?:\w+\.)?cons_date)::date/g,
-      (_, column) => `(julianday(${now})-julianday(date(${column})))`,
-    )
-    .replace(/current_date-90/g, `date(${now},'-90 days')`)
-    .replace(/\bcurrent_date\b/g, now)
-    .replace(/((?:\w+\.)?(?:"[^"]+"|\$\d+|\w+))::date/g, "date($1)")
-    .replace(/date\(([^()]+)\)\+(\d+)/g, "date($1,'+$2 days')")
-    .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
-    .replace(/w\.t\+1/g, "date(w.t,'+1 days')")
-    .replace(/b\.dt-n\.d/g, "date(b.dt,'-'||n.d||' days')")
-    .replace(/(bounds\.t|a\.dt|v\.dt|l\.d)\+(\d+)/g, "date($1,'+$2 days')")
-    .replace(/::(?:varchar|float|integer)/g, "");
+  return (
+    sql
+      .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
+      .replace(
+        /date\(MIN\(admissiondate\)\)-45/g,
+        "date(MIN(admissiondate),'-45 days')",
+      )
+      .replace(/w\.f-45/g, "date(w.f,'-45 days')")
+      .replace(/a\.a_date-45/g, "date(a.a_date,'-45 days')")
+      .replace(
+        /current_date-((?:\w+\.)?cons_date)::date/g,
+        (_, column) => `(julianday(${now})-julianday(date(${column})))`,
+      )
+      .replace(/current_date-90/g, `date(${now},'-90 days')`)
+      .replace(/\bcurrent_date\b/g, now)
+      .replace(/((?:\w+\.)?(?:"[^"]+"|\$\d+|\w+))::date/g, "date($1)")
+      .replace(/date\(([^()]+)\)\+(\d+)/g, "date($1,'+$2 days')")
+      .replace(/date\(([^()]+)\)-45/g, "date($1,'-45 days')")
+      .replace(/w\.t\+1/g, "date(w.t,'+1 days')")
+      .replace(/b\.dt-n\.d/g, "date(b.dt,'-'||n.d||' days')")
+      .replace(/(bounds\.t|a\.dt|v\.dt|l\.d)\+(\d+)/g, "date($1,'+$2 days')")
+      .replace(/::(?:varchar|float|integer)/g, "")
+      // Redshift's POSIX match operator (the scheme company-name check) as SQLite's REGEXP.
+      .replace(/ ~ '/g, " REGEXP '")
+  );
 }
 
 /** Synthetic care schema executing the engine's emitted SQL. Cohort proof, NOT Redshift acceptance. */
@@ -42,6 +46,13 @@ export function metricFixture(today?: string) {
           ),
           String(replacement),
         ),
+  );
+  db.function("regexp", (pattern, value) =>
+    value === null
+      ? 0
+      : new RegExp(String(pattern)).test(String(value))
+        ? 1
+        : 0,
   );
   db.function("regexp_instr", (value, pattern) =>
     value === null
@@ -63,7 +74,7 @@ export function metricFixture(today?: string) {
     CREATE TABLE care.arpd(unit,odep,arpd);
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab,admission_payor,name,challenge,estimate,estimate_payors,last_activity_date,note,followupdate,usg,opp,"opp converted",servicename);
     CREATE VIEW care.octa_list_leads AS SELECT * FROM care.opd_captured_ultimate;
-    CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname,comptype);
+    CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname,comptype,companyname);
     CREATE TABLE care.octa_census_payor(r,t,refreshed_at);
     CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality,companyname);
     CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name","company name","company type");`);

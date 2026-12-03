@@ -1,4 +1,9 @@
 import {
+  CAPTURE_MATCHED,
+  captureKeysCte,
+  captureMatchJoin,
+} from "./capture-keys.js";
+import {
   capturedFeedStart,
   capturedImport,
   SERVICES,
@@ -18,7 +23,6 @@ import {
   linacAdvice,
   masterUhid,
   USG_BILL,
-  LEAD_PAGE_DOCTORS,
   LEAD_PAYOR,
   BILL_PAYOR,
   CENSUS_PAYOR_JOIN,
@@ -35,6 +39,9 @@ import {
   VISIT_ELIGIBLE,
   visitPayorOn,
   visitPayorSelect,
+  VISIT_PAYOR,
+  MASTER_PAYOR,
+  ADMITTING_ADMISSION,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { LIST_LEADS, withLeadSource, type LeadSource } from "./lead-source.js";
@@ -330,35 +337,6 @@ export const pipelineAgeBuckets = (
 // Marked lost by the source, or aged out at 90 days (cohort.lostLead, spec D-50/D-53).
 const LOST = lostLead();
 
-const LEAD_PAGE_FACTS = [
-  "leadCaptured",
-  "advised",
-  "admitted",
-  "lost",
-  "agedOut",
-  "medical",
-  "surgical",
-  "olderOpen",
-  "slms",
-  "stale",
-  "unpriced",
-];
-const LEAD_PAGE_METRICS = [
-  "C5",
-  "U5",
-  "D3",
-  "C6",
-  "U7",
-  "D4",
-  "U6",
-  "C7",
-  "U8",
-  "D6",
-  "C9",
-  "U10",
-  "G9",
-  "U11",
-];
 /** Lead facts and metrics read from the report window, not the undated pipeline snapshot. */
 const WINDOW_LEAD_FACTS = [
   "leadCaptured",
@@ -562,19 +540,44 @@ function labelsSql(filter: DataFilter): Statement {
   };
 }
 
-function visitsSql(filter: DataFilter, periods: Period[]): Statement {
+function visitsSql(
+  filter: DataFilter,
+  periods: Period[],
+  /** false: a read that shows no compliance (services, headline) skips the capture keys. */
+  withMatched = true,
+): Statement {
   const ctx = new StatementContext(filter, periods);
-  const scope = ctx.scope(["op"]);
+  const scope = ctx.scope(["op", "loc"]);
   const windows = ctx.windows();
   const { lo, hi } = ctx.bounds();
   const doctor = ctx.doctorScope("o.doctorname");
+  // Compliance's numerator (owner decision 2026-12-01): the billed rows below with a capture on the
+  // recon key, so matched <= billed (capture-keys.ts captureKeysCte). Not read: NULL, never a zero.
+  const match = withMatched
+    ? {
+        cte: `
+ ${captureKeysCte("SELECT loc FROM scope", lo, hi)},`,
+        join: ` ${captureMatchJoin("s.doc_unit", "s.loc")}`,
+        flag: `,CASE WHEN ${CAPTURE_MATCHED} THEN 1 ELSE 0 END has_capture`,
+        counts:
+          "COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 AND has_capture=1 THEN registrationno END) capture_matched,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 AND has_capture=1 THEN registrationno END) conversion_matched",
+      }
+    : {
+        cte: "",
+        join: "",
+        flag: "",
+        counts:
+          "CAST(NULL AS BIGINT) capture_matched,CAST(NULL AS BIGINT) conversion_matched",
+      };
+  // MATCHED is a Redshift reserved word: the column is capture_matched.
+  const matchedColumns = ["capture_matched", "conversion_matched"];
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}
  ${HEADLINE_SPECIALTY},
- ${MAPPED_DOCTORS},
- v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN ${countedDoctor("mv")} THEN 1 ELSE 0 END doc_mapped,CASE WHEN ${doctor.where} AND ${ctx.payor("o.comptype")} THEN 1 ELSE 0 END in_cohort FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${mappedVisitJoin("s.doc_unit", "o.doctorname")} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
- a AS (SELECT unit_key,period_id,COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 THEN registrationno END) billed,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 THEN registrationno END) conversion_billed,SUM(in_cohort) headline_op_rows,COUNT(CASE WHEN in_cohort=1 AND eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN in_cohort=1 AND registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown,SUM(own) op_feed_rows FROM v GROUP BY unit_key,period_id)
- ${ctx.filled(["billed", "conversion_billed", "headline_op_rows", "headline_billed", "op_unknown", "op_feed_rows"])}`,
+ ${MAPPED_DOCTORS},${match.cte}
+ v AS (SELECT s.unit_key,s.own,w.period_id,o.registrationno,COALESCE(hs.conflict,0) specialty_conflict,CASE WHEN ${VISIT_ELIGIBLE} THEN 1 ELSE 0 END eligible,CASE WHEN ${countedDoctor("mv")} THEN 1 ELSE 0 END doc_mapped,CASE WHEN ${doctor.where} AND ${ctx.payor(VISIT_PAYOR)} THEN 1 ELSE 0 END in_cohort${match.flag} FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${headlineVisitJoin("o.doctorname")} ${mappedVisitJoin("s.doc_unit", "o.doctorname")}${match.join} ${doctor.join} WHERE o.date BETWEEN ${lo} AND ${hi}),
+ a AS (SELECT unit_key,period_id,COUNT(CASE WHEN in_cohort=1 AND own=1 AND doc_mapped=1 THEN registrationno END) billed,COUNT(CASE WHEN in_cohort=1 AND doc_mapped=1 THEN registrationno END) conversion_billed,${match.counts},SUM(in_cohort) headline_op_rows,COUNT(CASE WHEN in_cohort=1 AND eligible=1 THEN registrationno END) headline_billed,SUM(CASE WHEN in_cohort=1 AND registrationno IS NOT NULL AND specialty_conflict=1 THEN 1 ELSE 0 END) op_unknown,SUM(own) op_feed_rows FROM v GROUP BY unit_key,period_id)
+ ${ctx.filled(["billed", "conversion_billed", ...(withMatched ? matchedColumns : []), "headline_op_rows", "headline_billed", "op_unknown", "op_feed_rows"], withMatched ? [] : matchedColumns)}`,
     values: ctx.values,
   };
 }
@@ -598,17 +601,53 @@ function headlineSql(filter: DataFilter, periods: Period[]): Statement {
     ? `,
  admission_feed AS (SELECT s.unit_key,w.period_id,COUNT(*) admission_feed_rows FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t WHERE a.admissiondate BETWEEN ${lo} AND ${hi} GROUP BY s.unit_key,w.period_id)`
     : "";
-  const totals = `SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown${filtered ? "" : ",COUNT(*) admission_feed_rows"} FROM headline_admissions GROUP BY unit_key,period_id`;
+  const totals = `SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN registrationno END) admitting_admitted,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown${filtered ? "" : ",COUNT(*) admission_feed_rows"} FROM headline_admissions GROUP BY unit_key,period_id`;
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
  ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}${feed},
  ${
    filtered
      ? `h AS (${totals}),
- a AS (SELECT f.unit_key,f.period_id,f.admission_feed_rows,h.headline_admission_rows,h.headline_admitted,h.his_adm,h.er_only,h.admission_unknown FROM admission_feed f LEFT JOIN h ON h.unit_key=f.unit_key AND h.period_id=f.period_id)`
+ a AS (SELECT f.unit_key,f.period_id,f.admission_feed_rows,h.headline_admission_rows,h.headline_admitted,h.admitting_admitted,h.his_adm,h.er_only,h.admission_unknown FROM admission_feed f LEFT JOIN h ON h.unit_key=f.unit_key AND h.period_id=f.period_id)`
      : `a AS (${totals})`
  }
- ${ctx.filled(["headline_admission_rows", "headline_admitted", "his_adm", "er_only", "admission_unknown", "admission_feed_rows"])}`,
+ ${ctx.filled(["headline_admission_rows", "headline_admitted", "admitting_admitted", "his_adm", "er_only", "admission_unknown", "admission_feed_rows"])}`,
+    values: ctx.values,
+  };
+}
+
+/**
+ * The Conversion report's OP to IP variants by department (review 2026-12-02), on headlineSql's own
+ * admissions and rules for the picked dates: HIS admissions (dialysis out, K20's numerator), K21's
+ * (no ER, admitting specialties) and the admitting specialties' with ER kept. A department is the
+ * admitting doctor's single care.doc label, as the department table's; anything else is unmapped.
+ */
+export function headlineDepartmentSql(filter: DataFilter): Statement {
+  const ctx = new StatementContext(filter, [
+    { from: filter.from, to: filter.to },
+  ]);
+  // COPC selected with Banjara is in scope twice: its own row and rolled into Banjara's. Totals by
+  // unit drop the child's row; this read sums every unit, so it leaves the child's own rows out,
+  // else each COPC admission counts twice (owner check, Nov 2026: 352 admissions).
+  const rolled = filter.unitKeys.filter((k) => {
+    const parent = UNIT_BY_KEY.get(k)?.conversionInto;
+    return !!parent && filter.unitKeys.includes(parent);
+  });
+  const scope = ctx.scope(["loc", "adm"]);
+  const windows = ctx.windows();
+  const { lo, hi } = ctx.bounds();
+  const doctor = ctx.doctorScope("a.doctorname");
+  const company =
+    filter.payor === "All"
+      ? { cte: "", join: "" }
+      : {
+          cte: `${COMPANY_TYPE},`,
+          join: "LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(a.companyname))",
+        };
+  return {
+    sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
+ ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}
+ SELECT COALESCE(INITCAP(headline_specialty),'(unmapped)') department,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN registrationno END) admitting_admitted FROM headline_admissions${rolled.length ? ` WHERE unit_key NOT IN (${rolled.map((k) => `${ctx.bind(k)}::varchar`).join(",")})` : ""} GROUP BY 1 ORDER BY 1`,
     values: ctx.values,
   };
 }
@@ -661,7 +700,8 @@ const GRAIN_COLUMNS = [
  * report (a window), open (the undated pipeline snapshot, period -1, current read only) and capture
  * (the ER lookback that gates the headline, without doctor, case mix or payor).
  * Aggregates only; the pipeline has no report-date predicate. PRD v1.1 / D-19: calendar age >=14,
- * unaffected by SLM calls. Owner 2026-11-02: operational pipeline <90 days. Spec D-50/D-53 (owner 2026-11-19):
+ * unaffected by SLM calls. Owner 2026-11-02: operational pipeline <90 days; owner 2026-12-02: every open
+ * advised lead, whoever the doctor (no Pipeline page doctor filter). Spec D-50/D-53 (owner 2026-11-19):
  * a lead the source still holds open at 90 days or more is Lost, reason Aged out (cohort.lostLead),
  * alongside the source's own lost marks and 60/90-day expirations; older_open counts the same leads
  * as an as-on-today snapshot. U12 is sliced by doc[department_bi] and doc[bi_Doc]: physical bi_doc and
@@ -701,7 +741,6 @@ function leadsSql(
     : LEAD_COLUMNS;
   // KPI sheet K08-K13: every specialty. A user narrows by the Department filter (and its saved views).
   const leadPage = "1";
-  const pipelinePage = filter.doctor ? "1=1" : "ld.pipeline_page=1";
   const report = "kind='report' AND lead_page=1";
   const pipe = "kind='open' AND cons_date::date > current_date-90";
   const age = "current_date-cons_date::date";
@@ -709,7 +748,6 @@ function leadsSql(
     `CASE WHEN COUNT(${column})=COUNT(*) AND COUNT(DISTINCT LOWER(${column}))=1 THEN MIN(INITCAP(${column})) END ${alias}`;
   return {
     sql: `WITH ${scope},${windows},${admissionDoctor.cte}${payor.cte}
- ${LEAD_PAGE_DOCTORS},
  ${MAPPED_DOCTORS},
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)),
  ${arpdCte("SELECT LOWER(TRIM(unit)) arpd_unit,LOWER(TRIM(odep)) dept,MAX(arpd::float) price FROM care.arpd WHERE LOWER(TRIM(unit)) IN (SELECT arpd_unit FROM scope) GROUP BY LOWER(TRIM(unit)),LOWER(TRIM(odep))", snapshot ? inputs : undefined, filter.unitKeys, (v) => ctx.bind(v))},
@@ -718,8 +756,8 @@ function leadsSql(
  ranges AS (SELECT DISTINCT s.unit_key,w.period_id,'report'::varchar kind,w.f,w.t FROM scope s CROSS JOIN windows w
  UNION ALL SELECT unit_key,period_id,'capture'::varchar,f,t FROM capture_bounds${gap ? `\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'payor_gap'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w\n UNION ALL SELECT DISTINCT s.unit_key,w.period_id,'bill'::varchar,w.f,w.t FROM scope s CROSS JOIN windows w` : ""}${snapshot ? `\n UNION ALL SELECT DISTINCT unit_key,-1,'open'::varchar,${ctx.bind("1900-01-01")}::date,current_date FROM scope` : ""}),
  scan AS (SELECT s.unit_key,s.doc_unit,s.arpd_unit,c.uhid,c.doctor,c.department,c.admission,c."admission converted",c."admission lost",c.lead_lost_reason,c.admission_rev,c.admissiontype,c.assigned,c.cons_date,CASE WHEN ${emrCapture("c.")} THEN 1 ELSE 0 END emr,CASE WHEN ${cohort || "1=1"} THEN 1 ELSE 0 END cohort,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND NULLIF(TRIM(${LEAD_PAYOR}),'') IS NULL THEN 1 ELSE 0 END` : "0"} payor_gap,${gap ? `CASE WHEN ${ctx.leadCohort(false) || "1=1"} AND ${payorIs(filter.payor as "CTI" | "Non-CTI", BILL_PAYOR)} THEN 1 ELSE 0 END` : "0"} bill_cohort FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc ${payor.join} WHERE ${capturedImport("c.")}),
- j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,CASE WHEN ${countedDoctor("ml")} THEN 1 ELSE 0 END doc_mapped,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t LEFT JOIN lead_doc ld ON ld.doc_unit=v.doc_unit AND ld.k=LOWER(v.doctor) ${mappedLeadJoin("v.doc_unit", "v.doctor")}${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
- WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (r.kind='bill' AND v.bill_cohort=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0 AND ${pipelinePage})))),
+ j AS (SELECT r.period_id,r.kind,v.*,${leadPage} lead_page,CASE WHEN ${countedDoctor("ml")} THEN 1 ELSE 0 END doc_mapped,${snapshot ? "ar.price" : "NULL::float price"},${grain ? "md.bi_department,md.bi_doctor" : "NULL::varchar bi_department,NULL::varchar bi_doctor"} FROM scan v JOIN ranges r ON r.unit_key=v.unit_key AND v.cons_date::date BETWEEN r.f AND r.t ${mappedLeadJoin("v.doc_unit", "v.doctor")}${snapshot ? "LEFT JOIN price_doc d ON d.doc_unit=v.doc_unit AND d.k=LOWER(v.doctor) LEFT JOIN ar ON ar.arpd_unit=v.arpd_unit AND ar.dept=d.dept" : ""} ${grain ? "LEFT JOIN matrix_doc md ON md.doc_unit=v.doc_unit AND md.k=LOWER(v.doctor)" : ""}
+ WHERE r.kind='capture' OR (r.kind='payor_gap' AND v.payor_gap=1) OR (r.kind='bill' AND v.bill_cohort=1) OR (v.cohort=1 AND (r.kind='report' OR (r.kind='open' AND v.admission=1 AND v."admission converted"=0 AND v."admission lost"=0)))),
  a AS (SELECT unit_key,period_id,kind,
  ${
    grain
@@ -823,12 +861,12 @@ function serviceSql(
   ];
   const visitDoctor = ctx.doctorScope("o.doctorname");
   const rowDoctor = ctx.doctorScope('m."advising doctor"');
-  const visits = `v AS (SELECT DISTINCT s.unit_key,w.period_id,TRIM(o.registrationno::varchar) r,o.date dt FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${visitDoctor.join} WHERE o.date BETWEEN ${lo} AND ${hi} AND ${visitDoctor.where} AND ${ctx.payor("o.comptype")})`;
+  const visits = `v AS (SELECT DISTINCT s.unit_key,w.period_id,TRIM(o.registrationno::varchar) r,o.date dt FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${visitDoctor.join} WHERE o.date BETWEEN ${lo} AND ${hi} AND ${visitDoctor.where} AND ${ctx.payor(VISIT_PAYOR)})`;
   // With a doctor selected, the name match runs once per distinct name, not once per bill row.
   const rows = filter.doctor
-    ? `rd AS (SELECT s.unit_key,s.doc_unit,w.period_id,m."advising doctor" d,COUNT(*) n,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${ctx.payor('m."company type"')} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 WHERE ${inPeriod} GROUP BY s.unit_key,s.doc_unit,w.period_id,m."advising doctor"),
+    ? `rd AS (SELECT s.unit_key,s.doc_unit,w.period_id,m."advising doctor" d,COUNT(*) n,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${ctx.payor(MASTER_PAYOR)} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 WHERE ${inPeriod} GROUP BY s.unit_key,s.doc_unit,w.period_id,m."advising doctor"),
  rc AS (SELECT r.unit_key,r.period_id,SUM(r.n) master_source_rows,${FLAGS.map((n) => `SUM(CASE WHEN sd.op_doc IS NOT NULL THEN r.${n}_rows ELSE 0 END) ${n}_rows`).join(",")} FROM rd r LEFT JOIN selected_doc sd ON sd.doc_unit=r.doc_unit AND sd.op_doc=REGEXP_REPLACE(TRIM(r.d),' +',' ') GROUP BY r.unit_key,r.period_id)`
-    : `rc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${rowDoctor.where} AND ${ctx.payor('m."company type"')} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 ${rowDoctor.join} WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id)`;
+    : `rc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${rowDoctor.where} AND ${ctx.payor(MASTER_PAYOR)} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 ${rowDoctor.join} WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id)`;
   return {
     sql: `WITH ${scope},${windows},${visitDoctor.cte}
  ${filter.doctor ? `${visits},\n ${bills("v")}` : `${bills()},\n ${visits}`},
@@ -1254,6 +1292,8 @@ export function createMetricsLoader(source: AggregateSource) {
         [
           "billed",
           "conversionBilled",
+          "matched",
+          "conversionMatched",
           "captured",
           "complianceEmr",
           "leadCaptured",
@@ -1262,6 +1302,7 @@ export function createMetricsLoader(source: AggregateSource) {
           "admitted",
           "hisAdm",
           "headlineAdmitted",
+          "admittingAdmitted",
           "revenueL",
           "pipeline",
           "olderOpen",
@@ -1326,6 +1367,9 @@ export function createMetricsLoader(source: AggregateSource) {
       const fields: Record<string, string> = {
         billed: "billed",
         conversionBilled: "conversion_billed",
+        // Compliance's numerator: billed rows with a capture on the recon key (owner, 2026-12-01).
+        matched: "capture_matched",
+        conversionMatched: "conversion_matched",
         captured: "captured",
         // Captures from the EMR among them, on the same payor basis.
         complianceEmr: "emr_captured",
@@ -1335,6 +1379,8 @@ export function createMetricsLoader(source: AggregateSource) {
         admitted: "admitted",
         hisAdm: "his_adm",
         headlineAdmitted: "headline_admitted",
+        // OP to IP without non-admitting specialties, ER admissions kept (review 2026-12-02).
+        admittingAdmitted: "admitting_admitted",
         revenueL: "revenue_l",
         pipeline: "pipeline",
         olderOpen: "older_open",
@@ -1398,11 +1444,24 @@ export function createMetricsLoader(source: AggregateSource) {
           ? null
           : billingWhy;
       if (opFeedAbsent)
-        for (const k of ["billed", "conversionBilled", "headlineBilled"])
+        for (const k of [
+          "billed",
+          "conversionBilled",
+          "matched",
+          "conversionMatched",
+          "headlineBilled",
+        ])
           facts[k] = null;
       if (admissionFeedAbsent) facts.hisAdm = null;
+      // No captures loaded is not "no bill was captured".
       if (leadFeedAbsent)
-        for (const k of ["captured", "complianceEmr", "revenueL"])
+        for (const k of [
+          "captured",
+          "complianceEmr",
+          "matched",
+          "conversionMatched",
+          "revenueL",
+        ])
           facts[k] = null;
       if (revenueWhy) facts.revenueL = null;
       // Revenue lands after discharge billing: converted leads with none of it yet have no
@@ -1430,16 +1489,8 @@ export function createMetricsLoader(source: AggregateSource) {
       )
         ? QUERY_FAILED
         : HEADLINE_MAPPING_BLOCKER;
-      // Unmapped labels still stop the Pipeline page's own filter (department_bi). The window's
-      // lead metrics count every specialty now (KPI sheet K08-K13), so labels no longer blank them.
-      const labelsBlockLeads = !filter.doctor && labels === "unmapped";
-      if (labelsBlockLeads)
-        for (const k of Object.keys(facts))
-          if (
-            (k.startsWith("pipeline") || LEAD_PAGE_FACTS.includes(k)) &&
-            !WINDOW_LEAD_FACTS.includes(k)
-          )
-            facts[k] = null;
+      // Lead metrics, the pipeline included (owner decision 2026-12-02), count every specialty and
+      // every doctor, so unmapped labels never blank them.
       // Nothing loaded for this unit and window is not a zero. The pipeline is an undated snapshot, so stays.
       // A selected doctor with no rows is a real zero, so this reads only the unit as a whole.
       const feedAbsent =
@@ -1459,6 +1510,13 @@ export function createMetricsLoader(source: AggregateSource) {
         !opFeedAbsent
       )
         facts.conversionBilled = facts.billed;
+      if (
+        facts.conversionMatched === null &&
+        unit.key !== "banjara" &&
+        !opFeedAbsent &&
+        !leadFeedAbsent
+      )
+        facts.conversionMatched = facts.matched;
       // PBI's SUM(arpd1) adds nothing for a blank price. Keep that total; the unpriced count travels with
       // it in C6/U7/D4 and the partial reason. Null only if the count itself is unknown, or nothing is priced.
       if (facts.unpriced === null) facts.pipelineValueL = null;
@@ -1471,7 +1529,9 @@ export function createMetricsLoader(source: AggregateSource) {
       // Owner decision (approved build): Banjara compliance rolls COPC in, so the OPD Billed card, the
       // compliance % and the table read one basis. conversionBilled is billed everywhere else.
       set(["C3", "U3", "D1"], fact("conversionBilled"));
-      set(["C4", "U4"], rate(facts.captured, facts.conversionBilled));
+      // Owner decision 2026-12-01 (Ritesh Mittal): compliance is matched ÷ OPD billed, the billed rows
+      // with a capture on the recon key, so it never exceeds 100%. Matched rolls COPC in as billed does.
+      set(["C4", "U4"], rate(facts.conversionMatched, facts.conversionBilled));
       // KPI sheet K09: Advised % = advised / OPD captured (K02); on the OP base, of OPD billed.
       set(
         ["C5", "U5"],
@@ -1515,7 +1575,10 @@ export function createMetricsLoader(source: AggregateSource) {
           );
       // KPI sheet: on the OP base, OP to IP is K20 (with ER) = K19 / K01. K21 (without ER) is the
       // sheet's ideal logic, the headline rule: headlineAdmitted / headlineBilled, read in payload.ts.
-      if (!headlineReady) facts.headlineAdmitted = null;
+      if (!headlineReady) {
+        facts.headlineAdmitted = null;
+        facts.admittingAdmitted = null;
+      }
       set(
         ["G1", "C1", "U1", "D2"],
         filter.base === "advised"
@@ -1879,11 +1942,6 @@ export function createMetricsLoader(source: AggregateSource) {
         headlineNote && headline.status === "available"
           ? { ...headline, note: headlineNote }
           : headline;
-      if (labelsBlockLeads)
-        set(
-          LEAD_PAGE_METRICS.filter((id) => !WINDOW_LEAD_METRICS.includes(id)),
-          unavailable(labelBlocker, "unavailable"),
-        );
       if (feedAbsent) {
         for (const k of WINDOW_LEAD_FACTS) facts[k] = null;
         set(
@@ -1903,6 +1961,8 @@ export function createMetricsLoader(source: AggregateSource) {
         for (const k of [
           "billed",
           "conversionBilled",
+          "matched",
+          "conversionMatched",
           "captured",
           "complianceEmr",
           "revenueL",
@@ -1938,6 +1998,8 @@ export function createMetricsLoader(source: AggregateSource) {
         );
         facts.billed = null;
         facts.conversionBilled = null;
+        facts.matched = null;
+        facts.conversionMatched = null;
         facts.hisAdm = null;
         if (filter.base === "op") {
           set(
@@ -1978,11 +2040,20 @@ export function createMetricsLoader(source: AggregateSource) {
         for (const k of Object.keys(facts).filter(
           (k) =>
             k !== "billed" &&
+            k !== "matched" &&
             // Banjara without COPC: its billed card keeps its own visits (conversionBilled = billed).
-            !(!ownOpd && k === "conversionBilled") &&
+            !(
+              !ownOpd &&
+              (k === "conversionBilled" || k === "conversionMatched")
+            ) &&
             !(
               ownOpd &&
-              ["captured", "complianceEmr", "conversionBilled"].includes(k)
+              [
+                "captured",
+                "complianceEmr",
+                "conversionBilled",
+                "conversionMatched",
+              ].includes(k)
             ),
         ))
           facts[k] = null;
@@ -2139,6 +2210,11 @@ export function createMetricsLoader(source: AggregateSource) {
       "visits",
       visitsSql(filter, periods),
     ];
+    // The service and headline parts show no compliance, so their visits skip the capture keys.
+    const visitsOnly: [QueryKind, Statement] = [
+      "visits",
+      visitsSql(filter, periods, false),
+    ];
     const serviceRead: [QueryKind, Statement | null] = ["service", service];
     // OPP, LINAC and USG: read with the services, after them, so a slow read costs only these three.
     const flagsRead: [QueryKind, Statement | null] = [
@@ -2150,7 +2226,7 @@ export function createMetricsLoader(source: AggregateSource) {
         ? [
             ["coverage", coverageSql(filter, true)],
             // Only the OP base divides by visits.
-            ...(op ? [visits] : []),
+            ...(op ? [visitsOnly] : []),
             serviceRead,
             flagsRead,
           ]
@@ -2161,7 +2237,7 @@ export function createMetricsLoader(source: AggregateSource) {
             : part === "headline"
               ? [
                   labels,
-                  visits,
+                  visitsOnly,
                   ["capture", captureSql(filter, periods)],
                   ["headline", headlineSql(filter, periods)],
                 ]

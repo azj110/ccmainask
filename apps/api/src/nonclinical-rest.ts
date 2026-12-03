@@ -39,6 +39,18 @@ export type AssetManifest = Record<
 const base64 =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const DEFAULT_PAGE = "/assets/v21.html";
+/**
+ * Meta's WhatsApp webhook cannot send the Basic password. This one path skips it, for GET (Meta's
+ * subscription check, with exactly its three hub.* query keys) and POST (events, no query string)
+ * only. The app proves both itself: the verify token for GET, an HMAC signature of the raw body
+ * with the app secret for POST. Every other check here still applies to it.
+ */
+const WHATSAPP_WEBHOOK = "/api/octa/whatsapp/webhook";
+const WEBHOOK_QUERY_KEYS = new Set([
+  "hub.mode",
+  "hub.challenge",
+  "hub.verify_token",
+]);
 
 export type Asset = { bytes: Buffer; mime: string; etag: string };
 export function checkedAssets(manifest: unknown): Map<string, Asset> {
@@ -149,7 +161,11 @@ export async function adaptRest(
       headers.host !== host
     )
       return reply(403, "forbidden");
-    if (!admitted(headers.authorization, options.digests))
+    const webhook =
+      input.path === WHATSAPP_WEBHOOK &&
+      input.resource === "/{proxy+}" &&
+      (input.httpMethod === "GET" || input.httpMethod === "POST");
+    if (!webhook && !admitted(headers.authorization, options.digests))
       return {
         ...reply(401, "unauthorized"),
         multiValueHeaders: {
@@ -176,7 +192,9 @@ export async function adaptRest(
     const parts: string[] = [];
     for (const [key, values] of Object.entries(query ?? {})) {
       if (
-        !/^[A-Za-z][A-Za-z0-9]{0,31}$/.test(key) ||
+        (webhook
+          ? input.httpMethod !== "GET" || !WEBHOOK_QUERY_KEYS.has(key)
+          : !/^[A-Za-z][A-Za-z0-9]{0,31}$/.test(key)) ||
         !Array.isArray(values) ||
         values.length < 1 ||
         values.length > (["payorIds", "payorGroupIds"].includes(key) ? 16 : 1)
@@ -248,7 +266,7 @@ export async function adaptRest(
       (input.httpMethod === "GET" || input.httpMethod === "HEAD") &&
       (input.path === "/" ||
         input.path.startsWith("/assets/") ||
-        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js)$/.test(
+        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js|wa-(?:admin|connection|templates|recipients|triggers|alerts)\.js|wa\.css)$/.test(
           input.path,
         ))
     ) {

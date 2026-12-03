@@ -1,3 +1,8 @@
+import {
+  CAPTURE_MATCHED,
+  captureKeysCte,
+  captureMatchJoin,
+} from "./capture-keys.js";
 import { withRedshift } from "../../redshift-source.js";
 import { readFigures, type Figures } from "./figure-cache.js";
 import {
@@ -17,7 +22,6 @@ import {
   emrCapture,
   HIS_DOCTOR,
   LEAD_LIFE_DAYS,
-  LEAD_DOC_SELECT,
   leadChallenge,
   LINAC_DEPARTMENT_SELECT,
   lostLead,
@@ -28,6 +32,11 @@ import {
   mappedLeadJoin,
   mappedVisitJoin,
   payorIs,
+  VISIT_PAYOR,
+  LEAD_PAYOR,
+  k21Admitting,
+  ADMITTING_ADMISSION,
+  headlineCtes,
 } from "./cohort.js";
 import { serviceCoverage } from "./saved-inputs.js";
 import { LIST_LEADS, LIVE_LEADS, withLeadSource } from "./lead-source.js";
@@ -45,7 +54,13 @@ import {
   overviewPriorMonth,
   SHEET_NON_ADMITTING,
 } from "./overview.js";
-import { shiftMonth, type AggregateSource, type DataFilter } from "./engine.js";
+import {
+  headlineDepartmentSql,
+  shiftMonth,
+  type AggregateSource,
+  type DataFilter,
+} from "./engine.js";
+import type { PipelineFocus } from "./drill-filter.js";
 
 /**
  * Page tables the engine has no aggregate for. Each statement groups every
@@ -95,6 +110,8 @@ export type CardFilter = {
   /** Several departments at once, from the Conversion page's saved views. */
   departments?: string[];
   doctor?: string;
+  /** Several doctors at once (the Compliance page's multi-select): the row's doctor label is one of them. */
+  doctors?: string[];
   coordinator?: string;
   slm?: string;
   /** The Pipeline page's Lead age and Challenge filters. */
@@ -117,6 +134,7 @@ const matches = (row: Row, filter: CardFilter) =>
   (!filter.departments ||
     filter.departments.includes(text(row, "department") ?? "")) &&
   (!filter.doctor || text(row, "doctor") === filter.doctor) &&
+  (!filter.doctors || filter.doctors.includes(text(row, "doctor"))) &&
   (!filter.coordinator || text(row, "coordinator") === filter.coordinator) &&
   (!filter.slm || text(row, "slm") === filter.slm) &&
   (!filter.age ||
@@ -165,6 +183,35 @@ export function pricedValue(
     note: unpricedNote(unpriced, departments),
   };
 }
+/** The pipeline-for-the-dates read's open and lost columns, for pricedValue. */
+const PERIOD_OPEN = {
+  leads: "open_leads",
+  value: "open_value_l",
+  unpriced: "open_unpriced",
+};
+const PERIOD_LOST = {
+  leads: "lost_leads",
+  value: "lost_value_l",
+  unpriced: "lost_unpriced",
+};
+/** Rows of [department, doctor, payor group, open leads, their ₹ L, unpriced, lost, ₹ L, unpriced]. */
+export const periodPipelinePatch = (period: Row[]) => ({
+  rows: period.map((r) => [
+    text(r, "department"),
+    text(r, "doctor"),
+    text(r, "payor_group"),
+    num(r, "open_leads") ?? 0,
+    num(r, "open_value_l"),
+    num(r, "open_unpriced") ?? 0,
+    num(r, "lost_leads") ?? 0,
+    num(r, "lost_value_l"),
+    num(r, "lost_unpriced") ?? 0,
+  ]),
+  leads: period.reduce((n, r) => n + (num(r, "open_leads") ?? 0), 0),
+  value: pricedValue(period, PERIOD_OPEN).valueL,
+  valueNote: pricedValue(period, PERIOD_OPEN).note,
+  lostValue: pricedValue(period, PERIOD_LOST).valueL,
+});
 export const unpricedNote = (unpriced: number, departments: string[]) =>
   unpriced
     ? `Excludes ${unpriced} open lead${unpriced === 1 ? "" : "s"} in ${departments.length === 1 ? "a department" : "departments"} with no ARPD${departments.length ? ` (${departments.join(", ")})` : ""}`
@@ -236,7 +283,7 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
   const visitPayor =
     payor === "All"
       ? ""
-      : `visit_payor AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY s.fam,TRIM(o.registrationno::varchar),o.date),`;
+      : `visit_payor AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY s.fam,TRIM(o.registrationno::varchar),o.date),`;
   const payorJoin =
     payor === "All"
       ? ""
@@ -244,7 +291,7 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
   const payorWhere =
     payor === "All"
       ? ""
-      : ` AND ${payorIs(payor, filter.payorBasis === "bill" ? BILL_PAYOR : "COALESCE(c.admission_payor,vp.t)")}`;
+      : ` AND ${payorIs(payor, filter.payorBasis === "bill" ? BILL_PAYOR : LEAD_PAYOR)}`;
   // An SLM's own leads only (DataFilter.slmScope, set from the profile by the data route).
   const slmWhere = filter.slmScope
     ? ` AND LOWER(TRIM(c.assigned))=LOWER(TRIM(${bind(filter.slmScope)}::varchar))`
@@ -272,6 +319,14 @@ const LEAD_JOIN = `LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(l.doc_unit)) AN
 const VISIT_JOIN = `LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(s.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(o.doctorname),' +',' ')) ${mappedVisitJoin("LOWER(TRIM(s.doc_unit))", "o.doctorname")}`;
 const MAPPED_LEAD = countedDoctor("ml");
 const MAPPED_VISIT = countedDoctor("mv");
+/**
+ * Compliance's numerator (owner decision 2026-12-01): a billed visit row (o, under scope s) that has
+ * an OCTA capture on the recon key, so a table's matched never exceeds its billed. MATCH_KEYS is the
+ * cap_keys CTE over the scope's locations from f to t; MATCH_JOIN joins a visit to it.
+ */
+const MATCH_KEYS = (f: string, t: string) =>
+  captureKeysCte("SELECT LOWER(loc) FROM scope", `${f}::date`, `${t}::date`);
+const MATCH_JOIN = captureMatchJoin("LOWER(TRIM(s.doc_unit))", "LOWER(s.loc)");
 
 /**
  * The department and doctor table: OPD billed (HIS visits), the window's leads, and (owner request
@@ -296,7 +351,8 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
   return {
     values,
     sql: `${ctes},
- b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ ${MATCH_KEYS(f, t)},
+ b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2),
  c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,SUM(CASE WHEN ${emrCapture("l.")} AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 THEN l.admission_rev::float END)/1e5 revenue_l,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 AND l.admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
  hospital AS (${hospitals}),
  a AS (${
@@ -304,10 +360,10 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
      ? `SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${f}::date AND ${t}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' GROUP BY 1,2`
      : "SELECT NULL::varchar department,NULL::varchar doctor,0 his_adm WHERE 1=0"
  }),
- u AS (SELECT department,doctor,billed,0 captured,0 emr,0 advised,0 admitted,0 lost,NULL::float revenue_l,0 revenue_known,0 his_adm FROM b
-  UNION ALL SELECT department,doctor,0,captured,emr,advised,admitted,lost,revenue_l,revenue_known,0 FROM c
-  UNION ALL SELECT department,doctor,0,0,0,0,0,0,NULL::float,0,his_adm FROM a)
- SELECT department,doctor,SUM(billed) billed,SUM(captured) captured,SUM(emr) emr,SUM(advised) advised,SUM(admitted) admitted,SUM(lost) lost,SUM(revenue_l) revenue_l,SUM(revenue_known) revenue_known,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2 ORDER BY 1,2`,
+ u AS (SELECT department,doctor,billed,"matched",0 captured,0 emr,0 advised,0 admitted,0 lost,NULL::float revenue_l,0 revenue_known,0 his_adm FROM b
+  UNION ALL SELECT department,doctor,0,0,captured,emr,advised,admitted,lost,revenue_l,revenue_known,0 FROM c
+  UNION ALL SELECT department,doctor,0,0,0,0,0,0,0,NULL::float,0,his_adm FROM a)
+ SELECT department,doctor,SUM(billed) billed,SUM("matched") "matched",SUM(captured) captured,SUM(emr) emr,SUM(advised) advised,SUM(admitted) admitted,SUM(lost) lost,SUM(revenue_l) revenue_l,SUM(revenue_known) revenue_known,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2 ORDER BY 1,2`,
   };
 }
 
@@ -400,7 +456,7 @@ export function specialtyPeerRate(
  * KPI sheet K25: advised leads by lead source in the window, per table department and doctor so the
  * page filters narrow it. A blank source is its own "Not marked" segment, never dropped.
  */
-function leadSourceSql(filter: DataFilter) {
+export function leadSourceSql(filter: DataFilter) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
   const f = bind(filter.from),
@@ -439,7 +495,7 @@ function deptEconSql(filter: DataFilter, inputs?: SavedInputs) {
   return {
     values,
     sql: `${ctes},
- b AS (SELECT LOWER(TRIM(s.arpd_unit)) arpd_unit,${DEPARTMENT} department,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ b AS (SELECT LOWER(TRIM(s.arpd_unit)) arpd_unit,${DEPARTMENT} department,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2),
  c AS (SELECT LOWER(TRIM(l.arpd_unit)) arpd_unit,${DEPARTMENT} department,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)},
  u AS (SELECT arpd_unit,department,billed,0 captured,0 advised,0 admitted FROM b UNION ALL SELECT arpd_unit,department,0,captured,advised,admitted FROM c)
@@ -513,9 +569,35 @@ function pipelineSql(filter: DataFilter, inputs?: SavedInputs) {
 }
 
 /**
+ * The Conversion page's pipeline for the picked dates (owner decision 2026-12-02): leads advised in the
+ * dates that are still open today, neither converted nor lost (cohort.lostLead, the 90-day age-out
+ * included), so advised − converted − lost of the very same leads. Their lost leads beside them, priced
+ * alike. Per department, doctor and payor group, so the page's filters, the CTI / Non-CTI split and the
+ * top doctors all recount from one read. A lead's group is its own payor (LEAD_PAYOR, the CTI filter's
+ * rule for leads), looked up on its consult date's visit; the visit read is the picked dates' only.
+ * Value is ARPD × leads, priced as the Pipeline card prices its leads (K16 / K17).
+ */
+export function periodPipelineSql(filter: DataFilter, inputs?: SavedInputs) {
+  const values: unknown[] = [];
+  const { ctes, bind } = scopeCtes(filter, values);
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  const lost = lostLead("l.");
+  const group = `CASE WHEN ${payorIs("CTI", LEAD_PAYOR.replaceAll("c.admission_payor", "l.admission_payor"))} THEN 'CTI' ELSE 'Non-CTI' END`;
+  return {
+    values,
+    sql: `${ctes},
+ vpw AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2,3),
+ price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
+ ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
+ SELECT ${DEPARTMENT} department,${DOCTOR} doctor,${group} payor_group,SUM(CASE WHEN ${lost} THEN 0 ELSE 1 END) open_leads,SUM(CASE WHEN ${lost} THEN NULL ELSE ar.price END)/1e5 open_value_l,SUM(CASE WHEN ${lost} THEN 0 WHEN ar.price IS NULL THEN 1 ELSE 0 END) open_unpriced,SUM(CASE WHEN ${lost} THEN 1 ELSE 0 END) lost_leads,SUM(CASE WHEN ${lost} THEN ar.price END)/1e5 lost_value_l,SUM(CASE WHEN ${lost} AND ar.price IS NULL THEN 1 ELSE 0 END) lost_unpriced FROM leads l JOIN scope s ON s.op=l.op ${LEAD_JOIN} LEFT JOIN vpw vp ON vp.fam=s.fam AND vp.r=TRIM(l.uhid::varchar) AND vp.dt=l.cons_date LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date AND l.admission=1 AND COALESCE(l."admission converted",0)<>1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+
+/**
  * The open pipeline by every page filter dimension, so the tiles, charts and table recount from one
- * place when a filter narrows them. No patient identifiers. on_page marks the Pipeline page's own
- * cohort: the headline counts it; a selected department or doctor reads all rows, as its table row does.
+ * place when a filter narrows them. No patient identifiers. Every open lead, the Pipeline card's and the
+ * page's own cohort alike (owner decision 2026-12-02).
  */
 function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
   const values: unknown[] = [];
@@ -527,7 +609,143 @@ function pipelineCubeSql(filter: DataFilter, inputs?: SavedInputs) {
  p AS (SELECT * FROM leads WHERE ${OPEN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,${leadChallenge("l.")} challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COALESCE(MAX(ld.pipeline_page),0) on_page,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes,SUM(CASE WHEN ld.pipeline_page=1 THEN 1 ELSE 0 END) page_leads,SUM(CASE WHEN ld.pipeline_page=1 THEN ar.price END)/1e5 page_value_l,SUM(CASE WHEN ld.pipeline_page=1 AND ar.price IS NULL THEN 1 ELSE 0 END) page_unpriced,SUM(CASE WHEN ld.pipeline_page=1 THEN (${age})::float ELSE 0 END) page_age_days,SUM(CASE WHEN ld.pipeline_page=1 AND l.estimate IS NOT NULL THEN 1 ELSE 0 END) page_estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=LOWER(TRIM(l.doc_unit)) AND ld.k=LOWER(l.doctor) LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
+ SELECT COALESCE(NULLIF(TRIM(l.assigned),''),'(unassigned)') slm,${DEPARTMENT} department,${DOCTOR} doctor,${leadChallenge("l.")} challenge,CASE WHEN ${age}<=7 THEN '0-7' WHEN ${age}<14 THEN '8-13' WHEN ${age}=14 THEN '14' WHEN ${age}<=30 THEN '15-30' WHEN ${age}<=60 THEN '31-60' ELSE '61-89' END band,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${age})::float) age_days,COUNT(l.estimate) estimate_yes FROM p l ${LEAD_JOIN} LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(l.doc_unit)) AND d.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=d.dept GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5`,
+  };
+}
+
+/**
+ * The Pipeline page (owner-approved mockup, 2026-12-02). Its open leads are every open advised lead (owner
+ * decision 2026-12-02: the same cohort as the Pipeline card, the UHID list and the Conversion page's
+ * period pipeline, whoever the doctor), each tagged with what the page slices by:
+ * - pf_period: advised (consult date) in the chosen dates. The page's Pipeline is these; "Overall
+ *   pipeline till date" is every open lead whatever its date (today's Pipeline card).
+ * - pf_track: never, no call ever attempted (no call-centre row with a completed or attempted
+ *   disposition on the lead's UHID, doctor and consult date, as the Never-called list, drill.ts);
+ *   under, at least one.
+ * - pf_cti: the lead's payor (LEAD_PAYOR, the payor filter's rule) is CTI.
+ * - pf_surgical: the Case Mix rule, admission type Surgery or DC.
+ * - pf_congo: the doctor's one care.doc specialty is a CONGO line (the Specialty filter's rule).
+ * - pf_high: the lead's value, its department's ARPD (K16), is PIPELINE_HIGH_VALUE or more.
+ * - pf_band: days since the consult date.
+ * A call record carries the lead's consult date, and an open lead is under 90 days old, so only the
+ * last 90 days of calls and visits can match.
+ */
+export const PIPELINE_HIGH_VALUE = 150000;
+const FOCUS_CONGO = OVERVIEW_LINES.filter((l) => l.group === "congo")
+  .flatMap((l) => l.labels)
+  .map((label) => `'${label.replace(/'/g, "''")}'`)
+  .join(",");
+const FOCUS_AGE = "current_date-c.cons_date::date";
+const FOCUS = {
+  track: "CASE WHEN cl.uhid IS NULL THEN 'never' ELSE 'under' END",
+  cti: `CASE WHEN ${payorIs("CTI", LEAD_PAYOR)} THEN 1 ELSE 0 END`,
+  surgical: "CASE WHEN c.admissiontype IN ('Surgery','DC') THEN 1 ELSE 0 END",
+  congo: `CASE WHEN LOWER(TRIM(m.department)) IN (${FOCUS_CONGO}) THEN 1 ELSE 0 END`,
+  high: `CASE WHEN ar.price>=${PIPELINE_HIGH_VALUE} THEN 1 ELSE 0 END`,
+  band: `CASE WHEN ${FOCUS_AGE}<1 THEN '0' WHEN ${FOCUS_AGE}<=7 THEN '1-7' WHEN ${FOCUS_AGE}<=14 THEN '8-14' WHEN ${FOCUS_AGE}<=30 THEN '15-30' ELSE '30+' END`,
+  challenge: leadChallenge("c."),
+  slm: "COALESCE(NULLIF(TRIM(c.assigned),''),'(unassigned)')",
+};
+function focusScope(
+  filter: DataFilter,
+  values: unknown[],
+  inputs: SavedInputs | undefined,
+  callLast: boolean,
+) {
+  const { ctes, bind } = scopeCtes(filter, values);
+  const f = bind(filter.from),
+    t = bind(filter.to);
+  return {
+    bind,
+    period: `c.cons_date::date BETWEEN ${f}::date AND ${t}::date`,
+    sql: `${ctes},
+ p AS (SELECT * FROM leads WHERE ${OPEN}),
+ calls AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d${callLast ? ",MAX(LEFT(activity_date,19)) call_last" : ""} FROM care.call_center_data WHERE date::date>current_date-${LEAD_LIFE_DAYS} AND (${CALL_DONE} OR ${CALL_TRIED}) GROUP BY 1,2,3),
+ lead_vp AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date>current_date-${LEAD_LIFE_DAYS} GROUP BY 1,2,3),
+ price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
+ ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}`,
+    from: `FROM p c JOIN scope s ON s.op=c.op LEFT JOIN lead_map m ON m.doc_unit=LOWER(TRIM(c.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) LEFT JOIN calls cl ON cl.uhid=TRIM(c.uhid::varchar) AND cl.k=${docKeyOf("c.doctor")} AND cl.d=c.cons_date::date LEFT JOIN lead_vp vp ON vp.fam=s.fam AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date LEFT JOIN price_doc d ON d.doc_unit=LOWER(TRIM(c.doc_unit)) AND d.k=LOWER(c.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(c.arpd_unit)) AND ar.dept=d.dept`,
+  };
+}
+/** One grouped read of the page's open leads by every dimension it slices by. No patient identifiers. */
+export function pipelineFocusSql(filter: DataFilter, inputs?: SavedInputs) {
+  const values: unknown[] = [];
+  const scope = focusScope(filter, values, inputs, false);
+  return {
+    values,
+    sql: `${scope.sql}
+ SELECT CASE WHEN ${scope.period} THEN 1 ELSE 0 END pf_period,${FOCUS.track} pf_track,${FOCUS.cti} pf_cti,${FOCUS.surgical} pf_surgical,${FOCUS.congo} pf_congo,${FOCUS.high} pf_high,${FOCUS.band} pf_band,${FOCUS.challenge} pf_challenge,${FOCUS.slm} pf_slm,COUNT(*) leads,SUM(ar.price)/1e5 value_l,SUM(CASE WHEN ar.price IS NULL THEN 1 ELSE 0 END) unpriced,SUM((${FOCUS_AGE})::float) age_days ${scope.from} GROUP BY 1,2,3,4,5,6,7,8,9 ORDER BY 1,2,3,4,5,6,7,8,9`,
+  };
+}
+/**
+ * The patients behind one focus of the page, highest value first: the same FROM and WHERE as the
+ * grouped read, narrowed by the focus, so a list always holds what its row counts. Names and remarks
+ * only with patient detail.
+ */
+export function pipelineFocusListSql(
+  filter: DataFilter & { challenge?: string; slm?: string },
+  focus: PipelineFocus,
+  patientDetail: boolean,
+  limit: number,
+  inputs?: SavedInputs,
+) {
+  const values: unknown[] = [];
+  const scope = focusScope(filter, values, inputs, true);
+  const { bind } = scope;
+  const steps = [FOCUS.cti, FOCUS.surgical, FOCUS.congo, FOCUS.high]
+    .slice(0, focus.depth)
+    .map((flag) => ` AND ${flag}=1`)
+    .join("");
+  const where =
+    ` WHERE ${scope.period} AND ${FOCUS.track}=${bind(focus.track)}::varchar${steps}` +
+    (focus.band === "all"
+      ? ""
+      : ` AND ${FOCUS.band}=${bind(focus.band)}::varchar`) +
+    (filter.challenge === undefined || focus.track !== "under"
+      ? ""
+      : ` AND ${FOCUS.challenge}=${bind(filter.challenge)}::varchar`) +
+    (filter.slm === undefined
+      ? ""
+      : ` AND ${FOCUS.slm}=${bind(filter.slm)}::varchar`);
+  const shown = (expression: string) =>
+    patientDetail ? expression : "NULL::varchar";
+  return {
+    values,
+    sql: `${scope.sql}
+ SELECT ${shown("TRIM(c.uhid::varchar)")} uhid,${shown("c.name")} name,c.cons_date::date date,c.location unit,COALESCE(m.department,c.department) department,COALESCE(m.doctor,c.doctor) doctor,${FOCUS.slm} slm,CASE WHEN ${FOCUS.cti}=1 THEN 'CTI' ELSE 'Non-CTI' END payor,${FOCUS_AGE} lead_age,ar.price/1e5 value_l,cl.call_last last_attempt,${FOCUS.challenge} challenge,${shown("c.note")} remarks ${scope.from}${where} ORDER BY ar.price DESC NULLS LAST,${FOCUS_AGE} DESC,c.uhid LIMIT ${bind(limit)}`,
+  };
+}
+
+/**
+ * The page's slices, compact: rows hold the period's leads only, as [track, cti, surgical, congo,
+ * high, band, challenge, slm, leads, value ₹ L (priced leads only, null when none is), unpriced, days
+ * open summed]; the browser adds them up for every card, focus row, band, challenge and SLM. overall
+ * is every open lead, whatever its date.
+ */
+export function pipelineFocusPatch(rows: Row[]) {
+  const period = rows.filter((r) => num(r, "pf_period") === 1);
+  const overall = pricedValue(rows);
+  return {
+    highValueL: PIPELINE_HIGH_VALUE / 1e5,
+    overall: {
+      leads: rows.reduce((n, r) => n + (num(r, "leads") ?? 0), 0),
+      valueL: overall.valueL,
+      unpriced: overall.unpriced,
+    },
+    rows: period.map((r) => [
+      text(r, "pf_track"),
+      num(r, "pf_cti"),
+      num(r, "pf_surgical"),
+      num(r, "pf_congo"),
+      num(r, "pf_high"),
+      text(r, "pf_band"),
+      text(r, "pf_challenge"),
+      text(r, "pf_slm"),
+      num(r, "leads"),
+      num(r, "value_l"),
+      num(r, "unpriced"),
+      num(r, "age_days"),
+    ]),
   };
 }
 
@@ -607,7 +825,7 @@ function reconTrendSql(
   const t = bind(filter.to);
   const since = trendSince(t);
   const billPayor =
-    filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`;
+    filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`;
   // A bill keyed in OCTA's spelling; a doctor care.doc doesn't map keeps a NULL key and never matches.
   const bills = `SELECT LOWER(s.loc) loc,TRIM(o.registrationno::varchar) uhid,o.date::date d,${docKeyOf("dm.octa")} doc,dm.odep dep,o.patientname,o.doctorname,o.companyname,o.comptype FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=LOWER(TRIM(s.doc_unit)) AND dm.k=${docKeyOf("o.doctorname")} WHERE o.date BETWEEN ${since} AND ${t}::date${billPayor}`;
   if (side === "capNotBilled")
@@ -707,7 +925,7 @@ function callCoverageSql(filter: DataFilter) {
  l AS (SELECT DATE_TRUNC('month',cons_date::date)::date m,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,TRIM(uhid::varchar) uhid,${docKeyOf("doctor")} k,cons_date::date d,LOWER(TRIM(location)) loc,"admission converted" conv,"admission lost" lost FROM leads WHERE admission=1 AND cons_date::date>=${since} AND cons_date::date<=${t}::date),
  hospital AS (${hospitals}),
  a AS (SELECT l.uhid,l.k,l.d,MIN(x.admissiondate) ad FROM l JOIN hospital h ON LOWER(h.loc)=l.loc JOIN care.admission_report x ON TRIM(x.registrationno::varchar)=l.uhid AND LOWER(TRIM(x.facility))=LOWER(h.adm) AND x.admissiondate::date BETWEEN l.d AND l.d+90 WHERE l.conv=1 GROUP BY 1,2,3),
- r AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d,CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END done,CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END tried,CAST(NULLIF(LEFT(activity_date,19),'') AS timestamp) call_at FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date),
+ r AS (SELECT uhid::varchar uhid,${docKeyOf("doctor")} k,date::date d,CASE WHEN ${CALL_DONE} THEN 1 ELSE 0 END done,CASE WHEN ${CALL_TRIED} THEN 1 ELSE 0 END tried,CASE WHEN activity_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN CAST(LEFT(activity_date,19) AS timestamp) END call_at FROM care.call_center_data WHERE date::date>=${since} AND date::date<=${t}::date),
  c AS (SELECT r.uhid,r.k,r.d,MAX(r.done) done,MAX(r.tried) tried,MAX(CASE WHEN r.done=1 AND ${before} THEN 1 ELSE 0 END) done_before,SUM(CASE WHEN ${before} THEN 1 ELSE 0 END) calls_before FROM r LEFT JOIN a ON a.uhid=r.uhid AND a.k=r.k AND a.d=r.d GROUP BY 1,2,3)
  SELECT TO_CHAR(l.m,'YYYY-MM') ym,COUNT(*) advised,SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) open_leads,SUM(CASE WHEN ${open} AND c.done=1 THEN 1 ELSE 0 END) done,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND c.tried=1 THEN 1 ELSE 0 END) attempted,SUM(CASE WHEN ${open} AND COALESCE(c.done,0)=0 AND COALESCE(c.tried,0)=0 THEN 1 ELSE 0 END) never,SUM(COALESCE(l.conv,0)) converted,SUM(CASE WHEN l.conv=1 AND c.done_before=1 THEN 1 ELSE 0 END) inorganic,SUM(CASE WHEN l.in_window=1 AND ${open} AND c.done=1 THEN 1 ELSE 0 END) done_window,SUM(CASE WHEN l.in_window=1 THEN COALESCE(l.conv,0) ELSE 0 END) converted_window,SUM(CASE WHEN l.in_window=1 AND l.conv=1 AND c.done_before=1 THEN 1 ELSE 0 END) inorganic_window,SUM(CASE WHEN l.in_window=1 AND l.conv=1 AND c.done_before=1 THEN c.calls_before ELSE 0 END) calls_on_inorganic_window FROM l LEFT JOIN c ON c.uhid=l.uhid AND c.k=l.k AND c.d=l.d GROUP BY 1 ORDER BY 1`,
   };
@@ -977,17 +1195,18 @@ export function overviewSql(
     sql: `${ctes},
  win AS (${win}),
  hospital AS (${hospitals}),
- b AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2,3),
+ ${MATCH_KEYS(lo, hi)},
+ b AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2,3),
  c AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on} GROUP BY 1,2,3),
  a AS (${
    admissions
      ? `SELECT h.fam,${DEPARTMENT} department,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on} GROUP BY 1,2,3`
      : "SELECT NULL::varchar fam,NULL::varchar department,NULL::varchar p,0 his_adm WHERE 1=0"
  }),
- u AS (SELECT fam,department,p,billed,0 captured,0 advised,0 admitted,0 his_adm FROM b
-  UNION ALL SELECT fam,department,p,0,captured,advised,admitted,0 FROM c
-  UNION ALL SELECT fam,department,p,0,0,0,0,his_adm FROM a)
- SELECT fam,department,p,SUM(billed) billed,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ u AS (SELECT fam,department,p,billed,"matched",0 captured,0 advised,0 admitted,0 his_adm FROM b
+  UNION ALL SELECT fam,department,p,0,0,captured,advised,admitted,0 FROM c
+  UNION ALL SELECT fam,department,p,0,0,0,0,0,his_adm FROM a)
+ SELECT fam,department,p,SUM(billed) billed,SUM("matched") "matched",SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 /**
@@ -1026,9 +1245,10 @@ export function ownCaptureSql(
     sql: `${ctes},
  own AS (${own}),
  win AS (${win}),
- b AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN own n ON n.op=s.op JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, "o.comptype")}`} GROUP BY 1,2),
+ ${MATCH_KEYS(lo, hi)},
+ b AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${CAPTURE_MATCHED} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN own n ON n.op=s.op JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2),
  c AS (SELECT n.unit_key,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured FROM leads l JOIN own n ON n.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2)
- SELECT b.unit_key,b.p,b.billed,COALESCE(c.captured,0) captured FROM b LEFT JOIN c ON c.unit_key=b.unit_key AND c.p=b.p ORDER BY 1,2`,
+ SELECT b.unit_key,b.p,b.billed,b.matched,COALESCE(c.captured,0) captured FROM b LEFT JOIN c ON c.unit_key=b.unit_key AND c.p=b.p ORDER BY 1,2`,
   };
 }
 /**
@@ -1036,11 +1256,12 @@ export function ownCaptureSql(
  * leads' (advice = advised ÷ captured, conversion = admitted ÷ advised, whatever the Base). With ER is
  * the cards' K20: HIS admissions (dialysis excluded) ÷ OPD billed. Both OP to IP figures count a hospital only from the first day it has OPD bills and
  * admissions: a feed that starts late in its first month (Bhubaneswar: admissions 7 Aug, OPD 29 Aug
- * 2026) otherwise reads over 100%. Without ER is as the CARE sheet counts it (owner decision
- * 2026-11-23): admissions with no ER number, dialysis and OPP left out, ÷ OPD billed less the non-admitting
- * specialties (by the HIS doctor's department, care.doc). Every admission counts, whatever its
- * department. Per hospital and trend window; COPC is Banjara's when both are in scope. The app's own
- * without-ER figure (K21, engine headline) is a different rule and is not read here.
+ * 2026) otherwise reads over 100%. Without ER and without non-admitting specialties are the app's
+ * own rules (owner decision 2026-12-02, replacing the CARE sheet's ER-number rule), on the engine's
+ * headlineCtes: admissions (dialysis and OPP out) whose doctor is in an admitting specialty, ER-only
+ * admissions left out for without ER (45 days, same UHID and department, admission advised), kept for
+ * without non-admitting; both ÷ OPD billed less the non-admitting specialties (by the HIS doctor's
+ * department, care.doc). Per hospital and trend window; COPC is Banjara's when both are in scope.
  */
 export function overviewRatesSql(
   filter: DataFilter,
@@ -1071,6 +1292,18 @@ export function overviewRatesSql(
     );
   const out = SHEET_NON_ADMITTING.map((x) => `${bind(x)}::varchar`).join(",");
   const payor = filter.payor;
+  // The start-day check (live) is applied after the rules, in a: admission_scope is read three times
+  // and Redshift evaluates a CTE at every reference, so live there scans every OPD bill three times.
+  // The app's OP to IP rules (engine headlineSql): the hospital's own captures for the ER lookback,
+  // looked up under the hospital's (Banjara's for COPC) doctor mapping, as the engine's scope does.
+  const hscope = filter.unitKeys
+    .map((key) => {
+      const unit = UNIT_BY_KEY.get(key)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : key;
+      return `SELECT ${bind(fam)}::varchar unit_key,LOWER(${bind(UNIT_BY_KEY.get(fam)!.doc)}::varchar) doc_unit,LOWER(${bind(unit.captured)}::varchar) loc,LOWER(${bind(unit.admission)}::varchar) adm`;
+    })
+    .join(" UNION ALL ");
   return {
     values,
     sql: `${ctes},
@@ -1084,13 +1317,15 @@ export function overviewRatesSql(
      : `
  ${COMPANY_TYPE},`
  }
- b AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND LOWER(TRIM(${DEPARTMENT})) NOT IN (${out}) THEN o.registrationno END) admitting FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN live v ON v.fam=s.fam JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date>=v.d AND o.date::date BETWEEN ${lo}::date AND ${hi}::date${payor === "All" ? "" : ` AND ${payorIs(payor, "o.comptype")}`} GROUP BY 1,2),
- a AS (SELECT h.fam,w.p,COUNT(*) his,COUNT(CASE WHEN NULLIF(TRIM(x.ernumber),'') IS NULL AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'OPP' THEN 1 END) no_er FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN live v ON v.fam=h.fam JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t${payor === "All" ? "" : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))"} WHERE x.admissiondate::date>=v.d AND x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`} GROUP BY 1,2),
+ b AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND LOWER(TRIM(${DEPARTMENT})) NOT IN (${out}) THEN o.registrationno END) admitting FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN live v ON v.fam=s.fam JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date>=v.d AND o.date::date BETWEEN ${lo}::date AND ${hi}::date${payor === "All" ? "" : ` AND ${payorIs(payor, VISIT_PAYOR)}`} GROUP BY 1,2),
+ hscope AS (${hscope}),
+ ${headlineCtes(`SELECT h.unit_key,h.doc_unit,w.p period_id,x.registrationno,x.admissiondate,x.facility,x.admission_from,x.doctorname,x.speciality FROM care.admission_report x JOIN hscope h ON LOWER(TRIM(x.facility))=h.adm JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t${payor === "All" ? "" : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))"} WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`}`, "hscope")},
+ a AS (SELECT x.unit_key fam,x.period_id p,COUNT(*) his,COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN x.registrationno END) admitting_er FROM headline_admissions x JOIN live v ON v.fam=x.unit_key WHERE x.admissiondate::date>=v.d GROUP BY 1,2),
  c AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2),
- u AS (SELECT fam,p,billed,admitting,NULL::bigint his,NULL::bigint no_er,NULL::bigint captured,NULL::bigint advised,NULL::bigint admitted FROM b
-  UNION ALL SELECT fam,p,NULL,NULL,his,no_er,NULL,NULL,NULL FROM a
-  UNION ALL SELECT fam,p,NULL,NULL,NULL,NULL,captured,advised,admitted FROM c)
- SELECT fam,p,SUM(billed) billed,SUM(admitting) admitting,SUM(his) his,SUM(no_er) no_er,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted FROM u GROUP BY 1,2 ORDER BY 1,2`,
+ u AS (SELECT fam,p,billed,admitting,NULL::bigint his,NULL::bigint no_er,NULL::bigint admitting_er,NULL::bigint captured,NULL::bigint advised,NULL::bigint admitted FROM b
+  UNION ALL SELECT fam,p,NULL,NULL,his,no_er,admitting_er,NULL,NULL,NULL FROM a
+  UNION ALL SELECT fam,p,NULL,NULL,NULL,NULL,NULL,captured,advised,admitted FROM c)
+ SELECT fam,p,SUM(billed) billed,SUM(admitting) admitting,SUM(his) his,SUM(no_er) no_er,SUM(admitting_er) admitting_er,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted FROM u GROUP BY 1,2 ORDER BY 1,2`,
   };
 }
 /**
@@ -1145,6 +1380,25 @@ export function overviewTrendWindows(filter: { from: string; to: string }) {
   return windows;
 }
 
+/** A month to date: from its 1st to a day before its last. */
+export function isMonthToDate(filter: { from: string; to: string }) {
+  const end = new Date(`${filter.to.slice(0, 8)}01T00:00:00Z`);
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  return (
+    filter.from === filter.to.slice(0, 8) + "01" &&
+    filter.to < end.toISOString().slice(0, 10)
+  );
+}
+/**
+ * What the specialty table compares the picked dates with: the last full month, or, for a month to
+ * date, the same dates a month before (LMTD, review 2026-12-02), so a part month is never set against
+ * a whole one.
+ */
+export function overviewCompareWindow(filter: { from: string; to: string }) {
+  return isMonthToDate(filter)
+    ? { from: previousMonth(filter.from), to: previousMonth(filter.to) }
+    : overviewPriorMonth(filter.to);
+}
 /** Previous month, same day-of-month, clamped; the Flash report's LMTD window. */
 function previousMonth(value: string): string {
   const date = new Date(`${value}T00:00:00Z`);
@@ -1261,29 +1515,38 @@ function focusTab(rows: Row[], tab: FocusTab, target: number) {
       : [],
   };
 }
-/** Compliance only: the other panels need SLM call coverage, which has no validated source. */
+/**
+ * Compliance only: the other panels need SLM call coverage, which has no validated source.
+ * Owner decision 2026-12-01: compliance is matched ÷ billed (billed rows with a capture on the recon
+ * key), so a department's cap % never exceeds 100. capGaps rows: [department, share of billed,
+ * cap %, billed, captured, matched]; captured stays for the captured column.
+ */
 function complianceDiag(current: Row[], prior: Row[], target: number) {
   const billedTotal = sum(current, "billed");
   const capturedTotal = sum(current, "captured");
+  const matchedTotal = sum(current, "matched");
   return {
     metric: "Capture compliance",
     unit: "%",
-    now: one(pct(capturedTotal, billedTotal)),
-    prev: one(pct(sum(prior, "captured"), sum(prior, "billed"))),
+    now: one(pct(matchedTotal, billedTotal)),
+    prev: one(pct(sum(prior, "matched"), sum(prior, "billed"))),
     benchmark: one(target * 100),
     target: one(target * 100),
     billedTotal,
     capturedTotal,
+    matchedTotal,
     capGaps: [...by(current, "department")]
       .map(([name, rows]) => {
         const billed = sum(rows, "billed") ?? 0;
         const captured = sum(rows, "captured") ?? 0;
+        const matched = sum(rows, "matched") ?? 0;
         return [
           name,
           one(pct(billed, billedTotal)),
-          one(pct(captured, billed)),
+          one(pct(matched, billed)),
           billed,
           captured,
+          matched,
         ] as const;
       })
       .filter((row) => row[3] > 0)
@@ -1382,6 +1645,8 @@ export function momGrid({
     const key = doctorKey(r);
     const billed = maskOpdVolume ? null : num(r, "billed");
     const captured = num(r, "captured");
+    // Compliance % (owner decision 2026-12-01): billed rows with a capture ÷ billed, never above 100%.
+    const matched = num(r, "matched");
     const advised = num(r, "advised");
     const admitted = num(r, "admitted");
     const hisAdm = num(r, "his_adm");
@@ -1402,7 +1667,7 @@ export function momGrid({
       `${advised ?? 0}-${admitted ?? 0}`,
       billed,
       captured,
-      caseMix ? null : ratio(captured, billed),
+      caseMix ? null : ratio(matched, billed),
       advised,
       ratio(advised, captured),
       admitted,
@@ -1502,6 +1767,7 @@ export function createSectionLoader(source: AggregateSource) {
       conversion: ["departmentTables"],
       advised: ["advisedDetail", "advisedProcedures"],
       pipeline: [
+        "pipelineFocus",
         "pipelineAssignments",
         "pipelineEstimates",
         "pipelineChallenges",
@@ -1555,7 +1821,7 @@ export function createSectionLoader(source: AggregateSource) {
       const trend = overviewTrendWindows(filter);
       const parts = [trend.slice(0, 2), trend.slice(2)];
       const windows = [
-        { key: "prev", ...overviewPriorMonth(filter.to) },
+        { key: "prev", ...overviewCompareWindow(filter) },
         { key: "cur", from: filter.from, to: filter.to },
       ];
       const rows: Record<"specialties" | "rates" | "capture", Row[]> = {
@@ -1594,12 +1860,14 @@ export function createSectionLoader(source: AggregateSource) {
       // Half of the comparison is no comparison: the specialty table needs both windows.
       if (!gap && !failed.has("specialties")) {
         // Under the COPC mask no OPD volume shows, as on the level pages: billed and captured.
+        // matched, last: the billed rows with a capture, Capture %'s numerator (owner, 2026-12-01).
         const cells = (r: Row) => [
           maskOpdVolume ? null : (num(r, "billed") ?? 0),
           maskOpdVolume ? null : (num(r, "captured") ?? 0),
           num(r, "advised") ?? 0,
           num(r, "admitted") ?? 0,
           num(r, "his_adm"),
+          maskOpdVolume ? null : (num(r, "matched") ?? 0),
         ];
         patch.specialties = {
           windows,
@@ -1637,6 +1905,12 @@ export function createSectionLoader(source: AggregateSource) {
         put("conversion", fam, p, pct(num(r, "admitted"), num(r, "advised")));
         put("opipEr", fam, p, pct(num(r, "his"), num(r, "billed")));
         put("opipNoEr", fam, p, pct(num(r, "no_er"), num(r, "admitting")));
+        put(
+          "opipAdmitting",
+          fam,
+          p,
+          pct(num(r, "admitting_er"), num(r, "admitting")),
+        );
       }
       const copcKey = UNITS.find((u) => u.conversionInto)?.key;
       for (const r of rows.capture) {
@@ -1647,7 +1921,8 @@ export function createSectionLoader(source: AggregateSource) {
             "compliance",
             key,
             text(r, "p"),
-            pct(num(r, "captured"), num(r, "billed")),
+            // Owner decision 2026-12-01: billed rows with a capture ÷ billed.
+            pct(num(r, "matched"), num(r, "billed")),
           );
       }
       if (Object.keys(rates).length) patch.rates = rates;
@@ -1696,7 +1971,8 @@ export function createSectionLoader(source: AggregateSource) {
           "OPD volume is not shown for this selection";
       else if (!rows) unavailable.insightCompliance = FAILED;
       else {
-        const list = count(rows, "billed", "captured");
+        // Owner decision 2026-12-01: billed rows with a capture ÷ billed, never above 100%.
+        const list = count(rows, "billed", "matched");
         insights.compliance = {
           now: rate(list),
           target: goal.compliance.value * 100,
@@ -1763,7 +2039,8 @@ export function createSectionLoader(source: AggregateSource) {
           {
             metric: "Compliance",
             baseKey: "billed",
-            outKey: "captured",
+            // Owner decision 2026-12-01: billed rows with a capture, so no department reads over 100%.
+            outKey: "matched",
             base: "OPD Billed",
             short: "prescriptions",
           },
@@ -1823,11 +2100,13 @@ export function createSectionLoader(source: AggregateSource) {
         if (econ && current) {
           deptEcon = deptEconomics(econ);
           compliance = {
+            // [name, billed, captured, emr, matched]: compliance is matched ÷ billed.
             depts: [...by(current, "department")].map(([name, rows]) => [
               name,
               sum(rows, "billed"),
               sum(rows, "captured"),
               sum(rows, "emr"),
+              sum(rows, "matched"),
             ]),
             deptDoctors: Object.fromEntries(
               [...by(current, "department")].map(([name, rows]) => [
@@ -1837,6 +2116,7 @@ export function createSectionLoader(source: AggregateSource) {
                   num(r, "billed"),
                   num(r, "captured"),
                   num(r, "emr"),
+                  num(r, "matched"),
                 ]),
               ]),
             ),
@@ -1870,11 +2150,14 @@ export function createSectionLoader(source: AggregateSource) {
       const compliance: Record<string, unknown> = {};
       if (matrix) {
         const departments = [...by(matrix, "department")];
+        // [name, billed, captured, emr, matched]. Owner decision 2026-12-01: compliance is matched ÷
+        // billed, the billed rows with a capture on the recon key, so it never exceeds 100%.
         compliance.depts = departments.map(([name, rows]) => [
           name,
           sum(rows, "billed"),
           sum(rows, "captured"),
           sum(rows, "emr"),
+          sum(rows, "matched"),
         ]);
         compliance.deptDoctors = Object.fromEntries(
           departments.map(([name, rows]) => [
@@ -1884,6 +2167,7 @@ export function createSectionLoader(source: AggregateSource) {
               num(r, "billed"),
               num(r, "captured"),
               num(r, "emr"),
+              num(r, "matched"),
             ]),
           ]),
         );
@@ -1976,11 +2260,15 @@ export function createSectionLoader(source: AggregateSource) {
         const captured = byCoordinator
           ? total(byCoordinator, "captured")
           : total(rows, "captured");
+        // Owner decision 2026-12-01: rate = matched ÷ billed. A capture carries no bill's coordinator,
+        // so under a coordinator it is the billed rows of the doctors they captured for that match.
+        const matched = total(rows, "matched");
         const emr = byCoordinator ? null : total(rows, "emr");
         cards = {
           billed,
           captured,
-          rate: round1(pct(captured, billed)),
+          matched,
+          rate: round1(pct(matched, billed)),
           emr,
           octa: emr === null || captured === null ? null : captured - emr,
         };
@@ -2007,20 +2295,22 @@ export function createSectionLoader(source: AggregateSource) {
       if (!matrix) return blocked(tables.conversion, FAILED);
       available.push("departmentTables");
       const pipeline = await caseMixPatch();
-      // K25: a failure here blanks only the lead-source chart.
-      const sourceRows = await read(leadSourceSql(filter));
-      const sourceKept = sourceRows
-        ? cardFilter
-          ? sourceRows.filter((r) => matches(r, cardFilter))
-          : sourceRows
-        : null;
-      const leadSource = sourceKept
-        ? [...by(sourceKept, "source")]
-            .map(([name, rows]) => [name, total(rows, "advised") ?? 0] as const)
-            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-        : null;
-      if (leadSource) available.push("leadSource");
-      else unavailable.leadSource = FAILED;
+      // The Lead Source chart left the page (review 2026-12-02), so its read is no longer made here.
+      // The pipeline for the picked dates, with its CTI split and doctors: a failure blanks only those.
+      const period = await read(periodPipelineSql(filter, inputs));
+      if (period) available.push("periodPipeline");
+      else unavailable.periodPipeline = FAILED;
+      // OP to IP's three variants by department; a failure blanks only the two without-figures.
+      // HIS admissions have no case mix, so under one there is nothing to read (as the matrix's).
+      const opipRows =
+        filter.casemix === "All"
+          ? await read(headlineDepartmentSql(filter))
+          : null;
+      if (opipRows) available.push("opipVariants");
+      else unavailable.opipVariants = FAILED;
+      const opipOf = new Map(
+        (opipRows ?? []).map((r) => [text(r, "department"), r] as const),
+      );
       // K18: a failure here blanks only the Spillover column.
       const spill = await read(spilloverSql(filter));
       if (spill) available.push("spillover");
@@ -2040,21 +2330,38 @@ export function createSectionLoader(source: AggregateSource) {
         const billed =
           lostOpBase || maskOpdVolume ? null : total(rows, "billed");
         const captured = total(rows, "captured");
+        // Compliance (owner decision 2026-12-01): billed rows with a capture ÷ billed.
+        const matched = billed === null ? null : total(rows, "matched");
         const advised = total(rows, "advised");
         const admitted = total(rows, "admitted");
         const lost = total(rows, "lost");
         // The rows' own HIS admissions (blank under a case mix: no admission field narrows by it).
         const hisAdm = total(rows, "his_adm");
+        const periodRows = period
+          ? period.filter((r) => matches(r, cardFilter))
+          : null;
         cards = {
           billed,
           captured,
-          capPct: round1(pct(captured, billed)),
+          matched,
+          capPct: round1(pct(matched, billed)),
           advised,
           advPct: round1(pct(advised, captured)),
           admitted,
           convPct: round1(pct(admitted, advised)),
           lost,
           lostPct: round1(pct(lost, advised)),
+          // The picked dates' pipeline: advised − converted − lost of the same rows (review 2026-12-02).
+          periodPipeline:
+            advised === null || admitted === null || lost === null
+              ? null
+              : advised - admitted - lost,
+          periodPipelineValueL: periodRows
+            ? pricedValue(periodRows, PERIOD_OPEN).valueL
+            : null,
+          lostValueL: periodRows
+            ? pricedValue(periodRows, PERIOD_LOST).valueL
+            : null,
           ...pipelineCards(
             await read(pipelineCubeSql(filter, inputs)),
             cardFilter,
@@ -2105,7 +2412,8 @@ export function createSectionLoader(source: AggregateSource) {
               num(r, "his_adm"),
               pct(num(r, "his_adm"), billed),
               num(r, "captured"),
-              pct(num(r, "captured"), billed),
+              // Compliance % (owner decision 2026-12-01): billed rows with a capture ÷ billed.
+              pct(num(r, "matched"), billed),
               num(r, "advised"),
               pct(num(r, "advised"), num(r, "captured")),
               num(r, "admitted"),
@@ -2117,12 +2425,70 @@ export function createSectionLoader(source: AggregateSource) {
           }),
         ]),
       );
+      // OP to IP's variants for one department's rows (review 2026-12-02): overall is HIS admissions ÷
+      // billed; K21's without ER and the admitting-specialty one with ER only for an admitting department.
+      const opipVariants = (
+        dept: string,
+        billed: number | null,
+        hisAdm: number | null,
+      ) => {
+        const r = opipOf.get(dept);
+        const admitting = k21Admitting(dept);
+        return {
+          overall: pct(hisAdm, billed),
+          noEr:
+            !opipRows || !admitting
+              ? null
+              : pct(r ? (num(r, "headline_admitted") ?? 0) : 0, billed),
+          admitting:
+            !opipRows || !admitting
+              ? null
+              : pct(r ? (num(r, "admitting_admitted") ?? 0) : 0, billed),
+        };
+      };
+      // The selection's own: the admitting departments' admissions over their billed.
+      const admittingRows = matrix.filter((r) =>
+        k21Admitting(text(r, "department")),
+      );
+      const admittingBilled =
+        lostOpBase || maskOpdVolume ? null : sum(admittingRows, "billed");
+      const opipTotals = opipRows
+        ? {
+            noEr: pct(
+              opipRows
+                .filter((r) => k21Admitting(text(r, "department")))
+                .reduce((n, r) => n + (num(r, "headline_admitted") ?? 0), 0),
+              admittingBilled,
+            ),
+            admitting: pct(
+              opipRows
+                .filter((r) => k21Admitting(text(r, "department")))
+                .reduce((n, r) => n + (num(r, "admitting_admitted") ?? 0), 0),
+              admittingBilled,
+            ),
+          }
+        : { noEr: null, admitting: null };
       return finish({
         db: {
           pipeline,
           conversion: {
-            ...(leadSource ? { leadSource } : {}),
             deptDoctors,
+            // Rows of [department, doctor, payor group, open leads, their ₹ L, unpriced, lost, ₹ L, unpriced].
+            periodPipeline: period ? periodPipelinePatch(period) : null,
+            opipVariants: {
+              available: !!opipRows,
+              ...opipTotals,
+              depts: Object.fromEntries(
+                [...by(matrix, "department")].map(([name, rows]) => {
+                  const billed =
+                    lostOpBase || maskOpdVolume ? null : sum(rows, "billed");
+                  return [
+                    name,
+                    opipVariants(name, billed, sum(rows, "his_adm")),
+                  ];
+                }),
+              ),
+            },
             pipelineValue: pipelineValue && {
               valueL: pipelineValue.valueL,
               note: pipelineValue.note,
@@ -2137,6 +2503,7 @@ export function createSectionLoader(source: AggregateSource) {
               const billed =
                 lostOpBase || maskOpdVolume ? null : sum(rows, "billed");
               const captured = sum(rows, "captured");
+              const matched = sum(rows, "matched");
               const advised = sum(rows, "advised");
               const admitted = sum(rows, "admitted");
               const lost = sum(rows, "lost");
@@ -2150,7 +2517,8 @@ export function createSectionLoader(source: AggregateSource) {
                 pct(hisAdm, billed),
                 revenueOf(rows, admitted),
                 captured,
-                pct(captured, billed),
+                // Compliance % (owner decision 2026-12-01): billed rows with a capture ÷ billed.
+                pct(matched, billed),
                 advised,
                 pct(advised, captured),
                 admitted,
@@ -2373,9 +2741,17 @@ export function createSectionLoader(source: AggregateSource) {
       return finish({ advised: { detail } });
     }
     if (section === "pipeline") {
+      // The page's own read first: the tables below it only back other pages' filters and lists.
+      const focus = await read(pipelineFocusSql(filter, inputs));
       const rows = await read(pipelineSql(filter, inputs));
       const cube = await read(pipelineCubeSql(filter, inputs));
       const pipeline: Record<string, unknown> = await caseMixPatch();
+      // The page's period pipeline is its own funnel read (pipelineFocus); the Conversion page's
+      // periodPipelineSql is read only by the Conversion section.
+      if (focus) {
+        pipeline.focus = pipelineFocusPatch(focus);
+        available.push("pipelineFocus");
+      } else unavailable.pipelineFocus = FAILED;
       // Null, not empty: a failed read must not read as a filter that matched nothing.
       pipeline.cube = cube
         ? cube.map((r) => [
@@ -2384,15 +2760,10 @@ export function createSectionLoader(source: AggregateSource) {
             text(r, "doctor"),
             text(r, "challenge"),
             text(r, "band"),
-            num(r, "on_page"),
             num(r, "leads"),
             num(r, "value_l"),
             num(r, "age_days"),
             num(r, "estimate_yes"),
-            num(r, "page_leads"),
-            num(r, "page_value_l"),
-            num(r, "page_age_days"),
-            num(r, "page_estimate_yes"),
           ])
         : null;
       if (rows) {
@@ -2440,24 +2811,8 @@ export function createSectionLoader(source: AggregateSource) {
         unavailable.pipelineAssignments = unavailable.pipelineEstimates =
           FAILED;
       if (cardFilter) {
-        // A selected department or doctor reads all its rows; otherwise the page's own cohort.
-        const labelled = !!(cardFilter.department || cardFilter.doctor);
-        // One group can hold several captured doctors, only some on the page: its own counts say which.
-        const kept = cube
-          ?.filter((r) => matches(r, cardFilter))
-          .map((r) =>
-            labelled
-              ? r
-              : {
-                  ...r,
-                  leads: r.page_leads,
-                  value_l: r.page_value_l,
-                  unpriced: r.page_unpriced,
-                  age_days: r.page_age_days,
-                  estimate_yes: r.page_estimate_yes,
-                },
-          )
-          .filter((r) => labelled || (num(r, "leads") ?? 0) > 0);
+        // Every open lead the filter keeps, as the unfiltered card counts them (owner decision 2026-12-02).
+        const kept = cube?.filter((r) => matches(r, cardFilter));
         const open = pipelineCards(kept ?? null, {});
         const leads = open.pipeline;
         const band = (...names: string[]) =>

@@ -1,3 +1,4 @@
+import { LEAD_PAYOR } from "../src/octa/data/cohort.js";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
@@ -32,6 +33,8 @@ const source = vi.hoisted(() => ({
   credentials: vi.fn(),
   connect: vi.fn(),
   end: vi.fn(),
+  /** Set by a test whose Flash and MoM files must find no Reports section source. */
+  noReports: false,
 }));
 // Keep the default loadExport -> drillSource wiring intact. Only the pg I/O
 // boundary is synthetic; no real client or credential provider can be reached.
@@ -59,6 +62,17 @@ vi.mock("../src/octa/data/engine.js", async (original) => {
   return {
     ...actual,
     loadMetrics: actual.createMetricsLoader(source.aggregate),
+  };
+});
+vi.mock("../src/octa/data/sections.js", async (original) => {
+  const actual =
+    await original<typeof import("../src/octa/data/sections.js")>();
+  return {
+    ...actual,
+    loadSection: (...a: Parameters<typeof actual.loadSection>) =>
+      source.noReports && a[0] === "reports"
+        ? Promise.reject(new Error("no Reports source in this test"))
+        : actual.loadSection(...a),
   };
 });
 vi.mock("../src/octa/data/drill.js", async (original) => {
@@ -90,12 +104,16 @@ beforeEach(() => {
     user: "synthetic",
     password: randomUUID(),
   });
+  source.noReports = false;
   source.connect.mockReset().mockResolvedValue(undefined);
   source.end.mockReset().mockResolvedValue(undefined);
   source.aggregate.mockReset().mockResolvedValue([
     {
       billed: 10,
       conversion_billed: 10,
+      // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+      matched: 7,
+      conversion_matched: 7,
       captured: 8,
       advised: 4,
       admitted: 2,
@@ -513,11 +531,23 @@ async function boot(role = "unit-user", pages?: string[], unitKeys?: string[]) {
   });
   context.window = context;
   document.answerConfirm = (text) => context.confirm(text);
+  // runtime.js loads exactly these, in this order: the app, then the WhatsApp settings files.
+  const expectedScripts = [
+    "octa-app.js",
+    "wa-admin.js",
+    "wa-connection.js",
+    "wa-templates.js",
+    "wa-recipients.js",
+    "wa-triggers.js",
+    "wa-alerts.js",
+  ];
+  let loaded = 0;
   document.loadScript = (node) => {
     try {
-      expect(node.src).toBe("/uat/octa/octa-app.js");
-      runInContext(script("octa-app.js"), context, {
-        filename: "octa-app.js",
+      const name = expectedScripts[loaded++];
+      expect(node.src).toBe("/uat/octa/" + name);
+      runInContext(script(name!), context, {
+        filename: name,
         timeout: SCRIPT_GUARD_MS,
       });
       node.onload?.();
@@ -605,7 +635,8 @@ it.each([
     expect(call.url.searchParams.get("unit")).toBe(expectedUnit);
     expect(call.url.searchParams.get("base")).toBe(expectedBase);
     expect(call.url.searchParams.has("basis")).toBe(false);
-    expect(payload.db.compliance.rate).toBe(80);
+    // Compliance = matched ÷ billed = 7 / 10, whichever units pool (each answers the same row).
+    expect(payload.db.compliance.rate).toBe(70);
     expect(payload.meta.metrics).toEqual({});
   },
 );
@@ -735,9 +766,10 @@ it.each([
 it.each([
   ["slm", "Output Metrics"],
   ["reports", "Flash Report"],
-  ["advised", "Service-Level Advisory"],
+  // Owner decision 2026-12-02: Advised is a placeholder until Phase 2.
+  ["advised", "Advised — coming in Phase 2"],
   ["compliance", "Coordinator Compliance Report"],
-  ["pipeline", "SLM-wise pipeline"],
+  ["pipeline", "Who holds them"],
 ])("opens %s in the real renderer with its page tables", async (page, text) => {
   const { document, context, calls } = await boot("admin");
   context.go(page);
@@ -908,8 +940,8 @@ it("uses the five approved age bands consistently in pipeline, lost, never-calle
   for (const label of labels)
     expect(document.getElementById("m-body")!.innerHTML).toContain(label);
   expect(runInContext("NC_AGE_BUCKETS", context)).toEqual(labels);
-  for (const label of labels)
-    expect(runInContext("PAGE_FILTERS.pipeline", context)).toContain(label);
+  // The Pipeline page's own Lead Age filter gave way to its days-in-pipeline bands (2026-12-02).
+  expect(runInContext("PAGE_FILTERS.pipeline", context)).toBe("");
 });
 
 it("renders stale from explicit home counts including day 14 without unapproved age colors", async () => {
@@ -917,7 +949,7 @@ it("renders stale from explicit home counts including day 14 without unapproved 
   runInContext(
     `DB.pipeline.vol=100; DB.pipeline.stale={count:40,pct:40,over1mo:20};
     DB.pipeline.ageBuckets=[['0–14 days',70],['15–30 days',10],['31–60 days',10],['61–89 days',10]];
-    globalThis.ageCharts={}; makeChart=(id,cfg)=>{ageCharts[id]=cfg;}; renderPipeline();`,
+    renderPipeline();`,
     context,
   );
   let html = document.getElementById("view-pipeline")!.innerHTML;
@@ -929,15 +961,6 @@ it("renders stale from explicit home counts including day 14 without unapproved 
     html.indexOf("label:'Estimate coverage"),
   );
   expect(card).not.toContain("delta-bad");
-  expect(context.ageCharts["ch-age"].data.labels).toEqual([
-    "0–14 days",
-    "15–30 days",
-    "31–60 days",
-    "61–89 days",
-  ]);
-  expect(
-    new Set(context.ageCharts["ch-age"].data.datasets[0].backgroundColor).size,
-  ).toBe(1);
   runInContext(
     "DB.pipeline.stale={count:null,pct:null,over1mo:null}; renderPipeline()",
     context,
@@ -1203,6 +1226,7 @@ it("shows a real server timeout with no file", async () => {
 }, 35000);
 it("reports a server refusal for reports without a source and exposes all three drill downloads", async () => {
   const ui = await exportUI();
+  source.noReports = true;
   for (const fn of [
     "downloadConvReport",
     "downloadCustomReport",
@@ -1302,7 +1326,7 @@ it("sends scoped filters only, reads unmasked for the role and applies the globa
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadPipeUhid();
   expect(source.drill.mock.calls.at(-1)![0]).toContain(
-    "COALESCE(c.admission_payor,vp.t))),'') IN (",
+    `${LEAD_PAYOR})),'') IN (`,
   );
   expect(ui.blobs).toHaveLength(1);
 });
@@ -1548,17 +1572,6 @@ it("preserves doctor scope in lists and exports", async () => {
   ]);
 });
 
-it("opens By challenge as the full open list, which carries each lead's challenge", async () => {
-  const ui = await exportUI();
-  runInContext("renderPipeline()", ui.context);
-  const html = ui.document.getElementById("view-pipeline")!.innerHTML;
-  const action = [...html.matchAll(/onclick="([^"]+)"/g)]
-    .map((m) => m[1]!)
-    .find((s) => s.includes("label:'By challenge'"))!;
-  await runInContext(action, ui.context);
-  expect(ui.calls.at(-1)!.url.pathname).toContain("/drill/pipeline");
-  expect(ui.calls.at(-1)!.url.searchParams.has("challenge")).toBe(false);
-});
 it.each(["Estimate coverage"])(
   "opens %s as every open lead, calmly, with no error banner",
   async (label) => {
@@ -1601,7 +1614,7 @@ it("never clears the global payor with empty legacy lost filters", async () => {
   runInContext("gstate.payor='CTI'", ui.context);
   await ui.context.downloadLostList();
   expect(source.drill.mock.calls.at(-1)![0]).toContain(
-    "COALESCE(c.admission_payor,vp.t))),'') IN (",
+    `${LEAD_PAYOR})),'') IN (`,
   );
   expect(ui.blobs).toHaveLength(1);
   await ui.context.openLostModal();

@@ -91,7 +91,13 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // counts as Lost (Aged out) on day 91 (D-53). Re-pinned 2026-11-21: the five approved pipeline age
   // bands, Pipeline without Date/Period controls, one Payor control, the as-on note and SLM colspans.
   // Re-pinned 2026-11-21 (QA UI-05): an empty Stale & valuable table says so and its Work now waits.
+  // Re-pinned 2026-12-01: compliance is billed visits captured ÷ billed (owner decision), on the
+  // Overview's wording and its capture rate. Re-pinned 2026-12-02 (review): Conversion's funnel,
+  // charts and grouped report, Advised's Phase 2 placeholder, the CONGO table's MTD heads; and the
+  // Pipeline page's action funnel (owner-approved mockup) above its as-on-today tiles, the age chart,
+  // challenge chart and SLM-wise table it replaces gone. Re-pinned 2026-12-02: the OP to IP note
+  // states the new 45-day ER rule (same UHID and department, admission advised; owner decision).
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("cc106693f53c24f6d5334200eb5af30cf0b0e4615b738ad9fa4f91cc3e8db8da");
+  ).toBe("294f907733f81324c92cb70e1fad3efb26257f3234ffaa8926bf702d8bb62902");
 });

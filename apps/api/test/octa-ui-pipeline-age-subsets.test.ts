@@ -308,8 +308,9 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
     },
   });
   context.window = context;
+  // runtime.js loads octa-app.js, then the WhatsApp settings files; run each real file it names.
   document.loadScript = (node) => {
-    runInContext(script("octa-app.js"), context);
+    runInContext(script(String(node.src).split("/").pop()!), context);
     node.onload?.();
   };
   runInContext(script("octa-rules.js"), context);
@@ -431,8 +432,8 @@ it.each(["pipe-age", "pf-age"])(
     }
   },
 );
-it("uses the actual stale card and age-chart handlers", async () => {
-  const { context, document, calls, chartConfigs } = await boot();
+it("uses the actual stale card handler", async () => {
+  const { context, document, calls } = await boot();
   const html = document.getElementById("view-pipeline")!.innerHTML;
   const stale = [...html.matchAll(/onclick="([^"]+)"/g)].find((m) =>
     m[1]!.includes("Stale leads"),
@@ -440,23 +441,6 @@ it("uses the actual stale card and age-chart handlers", async () => {
   await runInContext(stale, context);
   expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/pipeline");
   expect(calls.at(-1)!.searchParams.get("ageSubset")).toBe("stale");
-  const chart = [...chartConfigs.values()].find((c) =>
-    c.data.labels.includes("0–7 days"),
-  )!;
-  expect(chart.options.onClick).toBeTypeOf("function");
-  for (let index = 0; index < bands.length; index++) {
-    await chart.options.onClick!({}, [{ index }]);
-    expect(calls.at(-1)!.searchParams.get("ageSubset")).toBe(bands[index]![1]);
-  }
-  const before = calls.length;
-  await chart.options.onClick!({}, []);
-  expect(calls).toHaveLength(before);
-  const details = [...html.matchAll(/onclick="([^"]+)"/g)].find((m) =>
-    m[1]!.includes("By lead age"),
-  )![1]!;
-  await runInContext(details, context);
-  expect(calls.at(-1)!.pathname).toBe("/uat/api/octa/drill/pipeline");
-  expect(calls.at(-1)!.searchParams.has("ageSubset")).toBe(false);
 });
 it.each([
   "stale",
@@ -551,23 +535,37 @@ it("rejects a foreign clicked unit rather than using the global unit", async () 
   expect(calls).toHaveLength(before);
 });
 
-it("offers keyboard buttons for exactly the five approved age bands", async () => {
+// The age chart's buttons gave way to the page's Days in pipeline bands (owner-approved mockup,
+// 2026-12-02): keyboard buttons that narrow the SLMs and the patient list, read no list themselves.
+it("offers keyboard buttons for the Days in pipeline bands", async () => {
   const { context, document, calls } = await boot();
+  runInContext(
+    `DB.pipeline.focus={highValueL:1.5,overall:{leads:4,valueL:3,unpriced:0},rows:[
+      ['never',1,1,1,1,'0','Not marked','A',1,1,0,0],
+      ['never',1,1,1,1,'8-14','Not marked','A',2,1,0,20],
+      ['never',0,0,0,0,'30+','Not marked','B',1,1,0,40]]}; renderPipeline();`,
+    context,
+  );
   const html = document.getElementById("view-pipeline")!.innerHTML;
   const buttons = [
     ...html.matchAll(
-      /<button type="button" class="mx-action" data-age-drill="([^"]+)" onclick="([^"]+)">/g,
+      /<button type="button" class="pf-age[^"]*" aria-pressed="[a-z]+" onclick="(pfAge\(\d\))"><span class="pf-muted">([^<]+)</g,
     ),
   ];
-  expect(buttons.map((m) => m[1])).toEqual([
-    "0-7",
-    "8-14",
-    "15-30",
-    "31-60",
-    "61-89",
+  expect(buttons.map((m) => m[2])).toEqual([
+    "All ages",
+    "Under 1 day",
+    "1–7 days",
+    "8–14 days",
+    "15–30 days",
+    "Over 30 days",
   ]);
-  for (const [, token, handler] of buttons) {
-    await runInContext(handler!, context);
-    expect(calls.at(-1)!.searchParams.get("ageSubset")).toBe(token);
-  }
+  const before = calls.length;
+  await runInContext(buttons[3]![1]!, context);
+  expect(runInContext("PF.age", context)).toBe("8-14");
+  expect(document.getElementById("view-pipeline")!.innerHTML).toContain(
+    "Who holds them: 2 patients",
+  );
+  expect(calls).toHaveLength(before);
+  runInContext("pfAge(0)", context);
 });

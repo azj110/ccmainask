@@ -7288,3 +7288,662 @@ dialog.octa-modal form input[readonly] {
 .ov-cl {
   flex-wrap: wrap;
 }
+
+/* ---- Review 2026-12-01: Compliance page ---- */
+/* Card headings read before the numbers. */
+.comp-cards .ucard .u-lbl {
+  font-size: 12.5px;
+  letter-spacing: 0.3px;
+  color: var(--ink);
+}
+.comp-cards .u-count {
+  font-size: 14px;
+  color: var(--slate);
+  font-weight: 500;
+}
+.comp-cards .comp-list-btn {
+  margin-top: 10px;
+  align-self: flex-start;
+}
+/* Target and gap marks in grey and blue, not amber. */
+.cvz-mark-tgt {
+  color: var(--slate);
+}
+.cvz-rule-tgt {
+  border-left-color: var(--slate2);
+}
+/* Chosen filter values as chips, each with its own cross. */
+.filter-chips {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 999px;
+  background: #eaf1fc;
+  border: 1px solid #c9dbf5;
+  color: #1f4f9a;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 280px;
+}
+.fchip small {
+  color: var(--slate);
+  font-weight: 500;
+}
+.fchip button {
+  border: 0;
+  background: transparent;
+  color: #1f4f9a;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 6px;
+  cursor: pointer;
+  border-radius: 999px;
+}
+.fchip button:hover,
+.fchip button:focus-visible {
+  background: #c9dbf5;
+}
+/* Search inside a multi-select panel; a name the search hides stays hidden. */
+.dept-panel .ms-search {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  margin-bottom: 4px;
+}
+.dept-panel .dept-list label[hidden] {
+  display: none;
+}
+/* Patient list: tiles on the left, the list toggle on the right. */
+.pl-top {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.pl-top .m-kpis {
+  flex: 1 1 auto;
+}
+.pl-toggle button {
+  background: #fff;
+  color: #1f5fbf;
+}
+.pl-toggle button.on {
+  background: #1f5fbf;
+  color: #fff;
+}
+.ms-sf {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ms-sf .ms-l {
+  font-size: 12px;
+  color: var(--slate);
+}
+.pl-chips {
+  margin: 6px 0;
+}
+/* Sortable table headers. */
+.comp-tbl th.comp-sort {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.comp-tbl th.comp-sort .sort-mark {
+  color: var(--slate2);
+  font-size: 10px;
+}
+.comp-tbl th.comp-sort.on .sort-mark {
+  color: #1f5fbf;
+}
+.mx-action.lg:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* The Doctor panel sits right of centre: it opens leftwards so it stays on screen. */
+#cf-docs-panel {
+  left: auto;
+  right: 0;
+}
+
+/* ===== Conversion page (review 2026-12-02) ===== */
+.conv-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 8px;
+  font-size: 12px;
+  color: var(--slate2);
+}
+.conv-funnel .fstep::before {
+  display: none;
+}
+.conv-stage {
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.conv-stage:hover,
+.conv-stage:focus-visible {
+  background: var(--paper);
+  outline: none;
+}
+.conv-stage .fs-lbl {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.fs-trend {
+  color: var(--slate2);
+  flex: none;
+}
+.conv-stage:hover .fs-trend {
+  color: var(--navy);
+}
+.fs-num {
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+}
+.fs-num:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+.fs-val2 {
+  font-family: var(--font-d);
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--ink);
+  min-height: 20px;
+}
+.fs-pct.good {
+  color: var(--green);
+}
+.fs-pct.bad {
+  color: var(--red);
+}
+.conv-stage .fs-sub .lnk {
+  font-weight: 700;
+}
+.ha-m.ha-sm .ha-k {
+  font-size: 11px;
+  padding-left: 10px;
+}
+.ha-m.ha-sm .ha-v {
+  font-size: 13px;
+}
+.conv-charts {
+  grid-template-columns: repeat(3, 1fr);
+}
+@media (max-width: 1100px) {
+  .conv-charts {
+    grid-template-columns: 1fr;
+  }
+}
+.conv-mode button {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+.conv-grouped th.cg-head {
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--slate);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line2);
+}
+.conv-grouped th.cg-start,
+.conv-grouped td.cg-start {
+  border-left: 1px solid var(--line2);
+}
+.conv-grouped td.conv-doc {
+  padding-left: 34px;
+}
+.ccp-group {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--slate2);
+}
+.ct-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ct-cagr {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--slate);
+}
+.ct-series {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 8px;
+}
+.ct-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--slate);
+  cursor: pointer;
+}
+.ct-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+.ct-chart {
+  margin: 6px 0 12px;
+}
+.ct-growth {
+  width: 100%;
+  margin-bottom: 8px;
+}
+/* Advised, until Phase 2 */
+.phase2-card {
+  margin-top: 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  padding: 40px 28px;
+  text-align: center;
+}
+.phase2-k {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--slate2);
+}
+.phase2-card h2 {
+  margin: 6px 0 8px;
+}
+/* CONGO specialties by hospital: a cell below the average, or down on the previous column */
+.ov-spec td.ov-flagged {
+  color: var(--red);
+  background: var(--red-bg);
+  font-weight: 700;
+}
+.ov-flag {
+  font-size: 9px;
+  color: var(--red);
+}
+.ov-legend {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--slate2);
+}
+
+/* Owner decision 2026-12-02: in every data table, values and their headers are centred; the first
+   column, the row's label, stays left. One rule for every page and pop-up, so no table drifts. A
+   later row of a block whose label spans rows starts with its second column (ov-u), so it centres. */
+:is(.main, .modal) table :is(th, td) {
+  text-align: center !important;
+}
+:is(.main, .modal) table :is(tbody, tfoot) tr > :first-child:not(.ov-u),
+:is(.main, .modal) table thead tr:first-child > :first-child {
+  text-align: left !important;
+}
+/* Pipeline · where to take action (owner-approved mockup, 2026-12-02). */
+#view-pipeline .pf-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+.pf-tip {
+  font-size: 13px;
+  font-weight: 500;
+  color: #0046b8;
+  background: #f2f6ff;
+  border: 1px solid #c9d6f2;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+}
+.pf-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.pf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+}
+button.pf-card {
+  cursor: pointer;
+}
+button.pf-card:hover {
+  border-color: var(--line2);
+}
+.pf-card.pf-never.on {
+  background: #fffaf2;
+  border: 2px solid #b45309;
+  padding: 17px 19px;
+}
+.pf-card.pf-under.on {
+  background: #f2f6ff;
+  border: 2px solid var(--navy3);
+  padding: 17px 19px;
+}
+.pf-lbl {
+  font-size: 13px;
+  color: var(--slate2);
+}
+.pf-num {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.pf-val {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--navy3);
+}
+.pf-never .pf-val {
+  color: #b45309;
+}
+.pf-sub,
+.pf-tiny {
+  font-size: 12px;
+  color: var(--slate2);
+}
+.pf-tiny {
+  font-size: 11px;
+}
+.pf-sub b {
+  color: var(--ink);
+}
+.pf-sub .q-link {
+  cursor: pointer;
+  text-decoration: underline;
+}
+.pf-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 14px;
+  align-items: stretch;
+}
+.pf-pair > .pf-panel {
+  flex: 1 1 420px;
+  min-width: 0;
+  margin-top: 0;
+}
+.card.pf-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+.pf-ph {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.pf-ph h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.pf-muted {
+  color: var(--slate2);
+  font-size: 12px;
+}
+.pf-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.pf-total,
+.pf-step,
+.pf-age,
+.pf-chal {
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  min-height: 44px;
+}
+.pf-total {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #eef1f6;
+  border: 1.5px solid #c3cad8;
+}
+.pf-total .pf-line {
+  font-size: 14px;
+}
+.pf-total.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.pf-total.on .pf-tiny {
+  color: #fff;
+  opacity: 0.85;
+}
+.pf-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 18px;
+  margin-left: 8px;
+  border-left: 2px solid var(--line);
+}
+.pf-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.pf-step.on,
+.pf-age.on,
+.pf-chal.on {
+  background: #f2f6ff;
+  border: 1.5px solid var(--navy3);
+}
+.pf-bar {
+  display: block;
+  height: 10px;
+  background: #eef1f6;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.pf-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #cfd8e8;
+}
+.pf-step.past .pf-bar > span {
+  background: #8fb3ff;
+}
+.pf-step.on .pf-bar > span,
+.pf-chal.on .pf-bar > span,
+.pf-share .pf-bar > span {
+  background: var(--navy3);
+}
+.pf-bar.sm {
+  height: 8px;
+  border-radius: 4px;
+}
+.pf-chals {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pf-chal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  border: 1px solid transparent;
+}
+.pf-chal .pf-bar {
+  flex: 1 1 auto;
+}
+.pf-chal .pf-bar > span {
+  background: #8fb3ff;
+}
+.pf-chal-l {
+  flex: 0 0 190px;
+  font-size: 12px;
+}
+.pf-chal-n {
+  flex: 0 0 44px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: right;
+}
+.pf-ages-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.pf-ages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+.pf-age {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.pf-age.late:not(.on) {
+  background: #fafbfd;
+}
+.pf-age-n {
+  font-size: 20px;
+  font-weight: 700;
+}
+.tbl-wrap.pf-tbl-wrap {
+  overflow-x: auto;
+}
+.pf-tbl {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.pf-tbl.pf-plist {
+  min-width: 860px;
+}
+/* Centred values, first column left: the shared data-table rule above. */
+.pf-tbl th,
+.pf-tbl td {
+  padding: 9px 10px;
+}
+.pf-tbl tr.pf-on td {
+  background: #f2f6ff;
+}
+.pf-strong {
+  font-weight: 600;
+}
+.pf-wrap {
+  white-space: normal;
+  max-width: 320px;
+}
+.pf-share {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.pf-share .pf-bar {
+  flex: 1 1 auto;
+  max-width: 220px;
+}
+.pf-open {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0046b8;
+  background: #f2f6ff;
+  border: 1px solid #c9d6f2;
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  min-height: 36px;
+  cursor: pointer;
+}
+.pf-list {
+  border-color: #c9d6f2;
+}
+.pf-note,
+.pf-foot {
+  font-size: 12px;
+  color: var(--slate2);
+}
+.pf-note {
+  padding: 8px 0;
+}
+.pf-def {
+  margin-top: 14px;
+  line-height: 1.6;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.pf-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Lost card: no ₹ figure because none of its leads has an ARPD. */
+.octa-noarpd{font-size:13px;font-weight:600;color:#92400e}

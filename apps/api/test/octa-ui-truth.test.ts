@@ -156,23 +156,26 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     const html = node("view-conversion").innerHTML;
     expect(built.join()).not.toContain("95");
     expect(html).not.toContain("moved to another hospital");
-    expect(html).toContain("where advised leads originate · Not available");
+    // Review 2026-12-02: no Lead Source chart, no trend panel; the cards open a trend pop-up.
+    expect(html).not.toContain("where advised leads originate");
+    expect(html).not.toContain("trend-panel");
+    expect(html).toContain("Click any card to see its trend");
     // Service tabs fill from their own read when opened; no placeholder figures are drawn.
     expect(html).toContain(
       '<div id="svc-other" style="display:none;margin-top:16px"></div>',
     );
-    expect(html).toContain("Pipeline · as on today");
-    // The card's title says "as on today"; its footer shows the value only when there is one.
-    expect(html).not.toContain("Pipeline value · as on today");
+    // The pipeline card is the dates' pipeline, with today's total under it.
+    expect(html).toContain("Pipeline · these dates");
+    expect(html).toContain("Total pipeline as on today:");
   });
 
-  it("shows a moved-hospital count only when the source supplies one", () => {
+  it("no longer singles out patients moved to another hospital (review 2026-12-02)", () => {
     const { node, run } = boot((payload) => {
       payload.db.conversion.moveHospital.vol = 7;
     });
     run("renderConversion()");
-    expect(node("view-conversion").innerHTML).toContain(
-      "7 patients moved to another hospital",
+    expect(node("view-conversion").innerHTML).not.toContain(
+      "moved to another hospital",
     );
   });
 
@@ -218,30 +221,34 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     expect(run("seen")).toEqual(["advised"]);
   });
 
-  it("hides the date control and states the as-on date on Pipeline only", () => {
+  // Owner-approved mockup (2026-12-02): the Pipeline page's dates pick when its leads were advised.
+  it("shows the date control on Pipeline and says the leads are open as on today", () => {
     const { node, run, dateControl } = boot();
-    node("dp-panel").style.display = "block";
+    dateControl.style.display = "none";
     run("VIEWMETA.pipeline.w=pipelineAsOn(); selectView('pipeline')");
-    expect(dateControl.style.display).toBe("none");
-    expect(node("dp-panel").style.display).toBe("none");
+    expect(dateControl.style.display).toBe("");
+    const window = run("octaWindowText(P.meta.window.label)");
     expect(node("window-label").innerHTML).toBe(
-      "Pipeline as on Mon, 2 Nov 2026",
+      "Advised " + window + " · open as on Mon, 2 Nov 2026",
     );
     run("selectView('conversion')");
     expect(dateControl.style.display).toBe("");
   });
 
-  it("states the as-on date inside the Pipeline view", () => {
+  it("states the advice dates and the as-on date inside the Pipeline view", () => {
     const { node, run } = boot();
     run("renderPipeline()");
     expect(node("view-pipeline").innerHTML).toContain(
-      "Pipeline as on Mon, 2 Nov 2026 · open leads under 90 days",
+      " · open as on Mon, 2 Nov 2026</span>",
+    );
+    expect(node("view-pipeline").innerHTML).toContain(
+      "every open lead under 90 days, whatever its advice date",
     );
   });
 
-  it("does not tag Pipeline as month-to-date", () => {
+  it("does not tag Pipeline or the Conversion report as month-to-date", () => {
     expect(source).toContain(
-      '!["reports", "settings", "pipeline"].includes(v)',
+      '!["reports", "settings", "pipeline", "conversion"].includes(v)',
     );
   });
 

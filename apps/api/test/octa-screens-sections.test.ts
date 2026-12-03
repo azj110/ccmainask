@@ -1,3 +1,4 @@
+import { LEAD_PAYOR } from "../src/octa/data/cohort.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -21,6 +22,8 @@ const matrix: Rows = [
     doctor: "Synthetic A",
     billed: "100",
     captured: "80",
+    // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+    matched: "70",
     emr: "20",
     advised: "10",
     admitted: "5",
@@ -31,6 +34,7 @@ const matrix: Rows = [
     doctor: "Synthetic B",
     billed: "50",
     captured: "50",
+    matched: "45",
     emr: "0",
     advised: "0",
     admitted: "0",
@@ -112,7 +116,7 @@ const route = (sql: string): Rows => {
         pipeline_window: 3,
       },
     ];
-  if (sql.includes(" on_page,"))
+  if (sql.includes(" band,COUNT(*) leads,"))
     return [
       {
         slm: "Synthetic SLM",
@@ -227,9 +231,10 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
       const one = loader();
       await one.load(section, { ...filter, unitKeys: ["hitech"] });
       expect(all.source.mock.calls.length).toBe(one.source.mock.calls.length);
-      // Conversion reads five: the table, lead source, K18 spillover, case mix and the pipeline the
-      // table's as-on-today columns come from.
-      expect(all.source.mock.calls.length).toBeLessThanOrEqual(5);
+      // Conversion reads six: the table, K18 spillover, case mix, the pipeline the table's
+      // as-on-today columns come from, the pipeline for the dates and OP to IP's variants by
+      // department (review 2026-12-02; the lead source chart left the page).
+      expect(all.source.mock.calls.length).toBeLessThanOrEqual(6);
     }
   });
   it("binds every value and scopes only the selected units", async () => {
@@ -252,11 +257,21 @@ describe("page tables come from one grouped statement per table (items 4, 5, 9)"
   it("never reports a dated cohort for the pipeline snapshot", async () => {
     const { source, load } = loader();
     await load("pipeline", filter);
-    for (const [, params] of source.mock.calls as unknown as [
-      string,
-      unknown[],
-    ][])
-      expect(params).not.toContain(filter.from);
+    const calls = source.mock.calls as unknown as [string, unknown[]][];
+    // The page's own funnel (owner-approved mockup, 2026-12-02) reads the dates for when a lead was
+    // advised, and tags each lead with them rather than dropping the others; the snapshot tables don't.
+    const [focus, rest] = [
+      calls.filter(([sql]) => sql.includes(" pf_period,")),
+      calls.filter(([sql]) => !sql.includes(" pf_period,")),
+    ];
+    expect(focus).toHaveLength(1);
+    expect(focus[0]![1]).toEqual(
+      expect.arrayContaining([filter.from, filter.to]),
+    );
+    expect(focus[0]![0]).toMatch(
+      /CASE WHEN c\.cons_date::date BETWEEN \$\d+::date AND \$\d+::date THEN 1 ELSE 0 END pf_period/,
+    );
+    for (const [, params] of rest) expect(params).not.toContain(filter.from);
   });
 });
 
@@ -269,11 +284,12 @@ describe("compliance", () => {
     expect(r.status).toBe("available");
     const c = (r.patch.db as { compliance: Record<string, unknown> })
       .compliance;
-    expect(c.depts).toEqual([["Cardiology", 150, 130, 20]]);
+    // [name, billed, captured, emr, matched]: matched 70 + 45.
+    expect(c.depts).toEqual([["Cardiology", 150, 130, 20, 115]]);
     expect(c.deptDoctors).toEqual({
       Cardiology: [
-        ["Synthetic A", 100, 80, 20],
-        ["Synthetic B", 50, 50, 0],
+        ["Synthetic A", 100, 80, 20, 70],
+        ["Synthetic B", 50, 50, 0, 45],
       ],
     });
     expect(c.emrOctaSplit).toEqual({ octa: 110, emr: 20 });
@@ -379,7 +395,9 @@ describe("pipeline", () => {
   it("leaves unpriced stale leads out of the sum, as NULL, never as zero", async () => {
     const { source, load } = loader();
     await load("pipeline", filter);
-    const sql = source.mock.calls[0]![0];
+    const sql = source.mock.calls
+      .map(([s]) => s)
+      .find((s) => s.includes(">=14"))!;
     expect(sql).toMatch(/>=14 THEN ar\.price END\)/);
     expect(sql).not.toMatch(/THEN ar\.price ELSE 0/);
   });
@@ -615,7 +633,7 @@ describe("one failed query blanks only its own tables (item 8)", () => {
       (sql) =>
         sql.includes(") slm,") &&
         !sql.includes("SUM(is_open)") &&
-        !sql.includes(" on_page,"),
+        !sql.includes(" band,COUNT(*) leads,"),
     ).load("pipeline", filter);
     expect(Object.keys(b.unavailable).sort()).toEqual([
       "pipelineAssignments",
@@ -634,9 +652,7 @@ describe("one failed query blanks only its own tables (item 8)", () => {
     const { source, load } = loader();
     const cti = await load("pipeline", { ...filter, payor: "CTI" });
     expect(cti.status).not.toBe("source_unavailable");
-    expect(String(source.mock.calls[0]?.[0])).toContain(
-      "COALESCE(c.admission_payor,vp.t)",
-    );
+    expect(String(source.mock.calls[0]?.[0])).toContain(LEAD_PAYOR);
     source.mockClear();
     const banjara = { ...filter, unitKeys: ["banjara"] };
     expect(conversionGap(banjara)).toMatch(/COPC/);

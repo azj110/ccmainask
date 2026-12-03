@@ -1,4 +1,5 @@
 import type { UnitDef } from "../units.js";
+import { SHEET_NON_ADMITTING } from "./overview.js";
 
 // Exact import tuple of the authorized Hitech PBIP: the only unit whose bi_doc labels are, by
 // definition, what the PBI page filter sees. Evidence and lineage: SOURCE_COHORT.md.
@@ -9,7 +10,9 @@ export const isPbiReferenceUnit = (unit: UnitDef): boolean =>
   unit.admission === "CARE Hospital Hi-Tech City" &&
   unit.doc === "HITECH";
 
-// Recovered PBI Conversion - Admission page + admission[ER OP-IP Flag].
+// Recovered PBI Conversion - Admission page + admission[ER OP-IP Flag]: the specialty names a unit's
+// care.doc vocabulary is checked against (LABEL_PROFILE below). Not the non-admitting list, which is
+// overview.ts SHEET_NON_ADMITTING (owner, 2026-12-02).
 // doc_/dept_ are LOOKUPVALUE results, NOT columns of the Redshift captured view.
 export const EXCLUDED_SPECIALTIES = [
   "Anaesthesiology",
@@ -68,29 +71,62 @@ export function unitLabelState(
     : "unmapped";
 }
 
-// Owner decision: CTI = Corporate, Cash, TPA, Insurance; everything else is Non-CTI, including
-// International Cash, ESI/CGHS Cash and a blank type (shown as an unknown-payor count). Physical
-// values of opvisit.comptype, master."company type" and captured admission_payor, profiled live 2026-11-06.
+// Owner decision 2026-12-01, CARE's payor mapping sheet: these eleven company types are CTI; ESI/CGHS
+// Cash, ESI/CGHS Credit (where HIS files ECHS) and a blank type are Non-CTI (a blank type is shown as an
+// unknown-payor count). Physical values of opvisit.comptype, master."company type" and captured
+// admission_payor, profiled live 2026-12-01.
 export const CTI_PAYOR_TYPES = [
   "cash patient",
+  "international cash",
+  "international credit",
   "corporate cash",
   "corporate credit",
+  "tpa cash",
   "tpa credit",
   "insurance",
+  "staff",
+  "sangham",
+  "pranaam",
 ] as const;
 const CTI_LIST = CTI_PAYOR_TYPES.map((t) => `'${t}'`).join(",");
+/**
+ * Owner decision 2026-12-01: HIS files government schemes (Aarogyasri, Arogya Bhadratha, EHS, Ayushman
+ * Bharat, CGHS, ECHS, ESIC, JHS) under Corporate Cash or Corporate Credit as well as under ESI/CGHS, so a
+ * Corporate row is tagged by its company name too. In Dec 2025 - Oct 2026 that is 5,464 of 57,204
+ * admissions and 16,449 of 435,660 OP visits. Such a row reads as SCHEME_PAYOR, which is Non-CTI.
+ */
+export const SCHEME_PAYOR = "Scheme";
+export const SCHEME_NAME_PATTERN =
+  "AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)";
+const CORPORATE_TYPES = "'corporate cash','corporate credit'";
+/** A row's payor type from its company type and name: a Corporate row with a scheme name is SCHEME_PAYOR. */
+export const schemeAwarePayor = (type: string, name: string) =>
+  `CASE WHEN LOWER(TRIM(${type})) IN (${CORPORATE_TYPES}) AND UPPER(${name}) ~ '${SCHEME_NAME_PATTERN}' THEN '${SCHEME_PAYOR}' ELSE ${type} END`;
+/** An OP visit's payor (care.opvisit o). */
+export const VISIT_PAYOR = schemeAwarePayor("o.comptype", "o.companyname");
+/** A census row's payor (care.master m). */
+export const MASTER_PAYOR = schemeAwarePayor(
+  'm."company type"',
+  'm."company name"',
+);
+/**
+ * Captured admission_payor carries a type but no company name, so a Corporate one takes SCHEME_PAYOR when
+ * the patient's visit or census payor (already name-aware) says the company is a scheme.
+ */
+const capturedPayor = (...others: string[]) =>
+  `CASE WHEN LOWER(TRIM(c.admission_payor)) IN (${CORPORATE_TYPES}) AND '${SCHEME_PAYOR.toLowerCase()}' IN (${others.map((o) => `LOWER(${o})`).join(",")}) THEN '${SCHEME_PAYOR}' ELSE c.admission_payor END`;
 /** True for the selected payor group. A NULL type counts as Non-CTI, so never lets NOT IN drop it. */
 export const payorIs = (group: "CTI" | "Non-CTI", type: string) =>
   `COALESCE(LOWER(TRIM(${type})),'') ${group === "CTI" ? "IN" : "NOT IN"} (${CTI_LIST})`;
 /** A lead's payor type on captured row c: admission_payor, then vp, the visit on the same UHID and date. */
-export const LEAD_PAYOR = "COALESCE(c.admission_payor,vp.t)";
+export const LEAD_PAYOR = `COALESCE(${capturedPayor("vp.t")},vp.t)`;
 /**
  * Compliance's payor on captured row c (owner decisions 2026-11-21 and 2026-11-23): the bill's, vp, its
  * OPD visit on the same UHID and date, so captured and OPD billed split on one basis. A capture with no
  * single-typed visit that day takes its own admission payor, then cp, the patient's type in the service
  * census; only a capture with none of the three is Non-CTI. Compliance reads only.
  */
-export const BILL_PAYOR = "COALESCE(vp.t,c.admission_payor,cp.t,cp0.t)";
+export const BILL_PAYOR = `COALESCE(vp.t,${capturedPayor("vp.t", "cp.t", "cp0.t")},cp.t,cp0.t)`;
 /**
  * The service census (care.master, the revenue report) as the last payor source: each patient's
  * company type over the last 365 days of billing, the latest invoice's where the patient had two.
@@ -109,13 +145,14 @@ export const CENSUS_PAYOR_JOIN = `LEFT JOIN ${CENSUS_PAYOR_TABLE} cp ON cp.r=TRI
  * one. scope is a relation with unit_key and lower-cased op. Metrics and the drill both read this.
  */
 export const visitPayorSelect = (scope: string, within = "") =>
-  `SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(o.comptype)))=1 THEN MIN(o.comptype) END t FROM care.opvisit o JOIN ${scope} s ON LOWER(TRIM(o.unitname))=s.op${within ? ` WHERE ${within}` : ""} GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date`;
+  `SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN ${scope} s ON LOWER(TRIM(o.unitname))=s.op${within ? ` WHERE ${within}` : ""} GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date`;
 /** Matches vp to captured row c; alias names the relation holding the row's unit_key. */
 export const visitPayorOn = (alias: string) =>
   `vp.unit_key=${alias}.unit_key AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date`;
 // admission_report has only companyname. master holds both name and type, covering 2143 of 2145
 // Hitech-and-Nampally March 2026 admissions; a name with two types stays NULL rather than picking one.
-export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM("company type")))=1 THEN MIN("company type") END t FROM care.master GROUP BY 1)`;
+const NAMED_MASTER_PAYOR = schemeAwarePayor('"company type"', '"company name"');
+export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${NAMED_MASTER_PAYOR})))=1 THEN MIN(${NAMED_MASTER_PAYOR}) END t FROM care.master GROUP BY 1)`;
 
 /** Source lost reasons that are not a lost patient: such a lead is neither Lost nor counted against it. */
 export const BAD_LOST =
@@ -274,33 +311,29 @@ const admissionDoctor = (field: string) =>
 const NUMERIC_UHID = "'^[0-9]{1,18}$'";
 const numericUhid = (field: string) =>
   `CASE WHEN REGEXP_INSTR(TRIM(${field}::varchar),${NUMERIC_UHID})>0 THEN CAST(TRIM(${field}::varchar) AS BIGINT) END`;
-// PBI's page filter is Not(doc[department_bi] In ...), which keeps a blank specialty and the
-// blank dimension row of an unmapped doctor (regular relationship: opvisit/admission -> doc.op_doc).
-const eligible = (field: string) =>
-  `(${field} IS NULL OR ${field} NOT IN (${excluded}))`;
 /**
- * KPI sheet K21 (OP to IP without ER, ideal logic): the ten departments it filters from admissions and
- * OP billed. The Pipeline page keeps its own eleven (EXCLUDED_SPECIALTIES, with Emergency And Acute Care).
+ * KPI sheet K21 (OP to IP without ER, ideal logic): the non-admitting specialties it filters from
+ * admissions and OP billed, the app's one list (overview.ts SHEET_NON_ADMITTING, owner 2026-12-02).
  */
-const K21_EXCLUDED = quoted([
-  ...EXCLUDED_SPECIALTIES.filter((s) => s !== "Emergency And Acute Care"),
-  ...EXCLUDED_LABEL_ALIASES,
-]);
+const K21_EXCLUDED = quoted(SHEET_NON_ADMITTING);
 const k21Eligible = (field: string) =>
   `(${field} IS NULL OR ${field} NOT IN (${K21_EXCLUDED}))`;
+/** A department label K21 keeps in OP to IP (an unmapped one included), as k21Eligible tests it. */
+export const k21Admitting = (label: string | null) =>
+  label === null ||
+  label === "(unmapped)" ||
+  !(SHEET_NON_ADMITTING as readonly string[]).includes(
+    label.trim().toLowerCase(),
+  );
 
-// Report pages Conversion - Admission and Admission Lead Lost carry the 11-specialty filter; page
-// Pipeline adds Not(doc[bi_Doc] In null), where model bi_Doc is physical department_bi. It reaches
-// opd_captured over doctor -> doc.octa_doc (relationships.tmdl:52-55), a many-to-many and therefore
-// limited relationship: no blank row, so a doctor absent from doc is dropped, and a doctor survives
-// if any of its doc rows does. That differs from visits and admissions on purpose.
-export const LEAD_DOC_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE ${eligible("LOWER(bi_doc)")} GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)`;
+// Owner decision 2026-12-02: the pipeline counts every open advised lead, on every page and in every
+// read alike (not only the doctors PBI's Pipeline page kept: department_bi mapped, admitting department).
+// A lead whose doctor has no mapped label sits on the "(unmapped)" row of department and doctor tables.
 /**
  * The page tables' department and doctor label per captured doctor: one single mapped value or
  * nothing, so a list narrowed by a label holds exactly the rows that table row counted.
  */
 export const LEAD_LABEL_SELECT = `SELECT LOWER(TRIM(unit)) doc_unit,LOWER(REGEXP_REPLACE(TRIM(octa_doc),' +',' ')) k,CASE WHEN COUNT(bi_doc)=COUNT(*) AND COUNT(DISTINCT LOWER(bi_doc))=1 THEN MIN(INITCAP(bi_doc)) END department,CASE WHEN COUNT(department_bi)=COUNT(*) AND COUNT(DISTINCT LOWER(department_bi))=1 THEN MIN(INITCAP(department_bi)) END doctor FROM care.doc GROUP BY 1,2`;
-export const LEAD_PAGE_DOCTORS = `lead_doc AS (${LEAD_DOC_SELECT})`;
 
 /**
  * Every unit's PBI report filters doc[bi_Doc] is not (Blank) on all pages, and model bi_Doc is the
@@ -390,27 +423,37 @@ export const VISIT_ELIGIBLE = k21Eligible("hs.v");
  * would evaluate the whole view again, because Redshift does not materialize a CTE (measured).
  * admissions emits unit_key, doc_unit, period_id and the admission columns; scope carries lower-cased
  * unit_key, loc, adm and doc_unit.
+ * The 45-day ER rule (owner decision 2026-12-02): an ER admission is an OP conversion, not ER-only,
+ * when the same unit has a captured lead on the same UHID, in the same department (both sides mapped
+ * to HIS department names, er_specialty), with admission advised, consulted in the 45 days up to the
+ * admission. The doctor no longer has to match. A department mapping conflict on such a lead makes
+ * the admission's attribution unknown.
  */
-export function headlineCtes(admissions: string): string {
+export function headlineCtes(admissions: string, scope = "scope"): string {
   return `${HEADLINE_SPECIALTY},
- er_doctor AS (${mapping("octa_doc", "op_doc")}),
  er_specialty AS (${mapping("octa_dep", "REPLACE(op_dep,'EMERGENCY MEDICINE','EMERGENCY AND ACUTE CARE')")}),
  admission_scope AS (${admissions}),
  admission_keys AS (SELECT a.*,a.admissiondate::date a_date,LOWER(TRIM(a.facility)) a_facility,COALESCE(${admissionDoctor("a.doctorname")},'') a_doctor,COALESCE(LOWER(a.speciality),'') a_speciality,CASE WHEN UPPER(COALESCE(a.admission_from,'')) LIKE '%EMERGENCY%' THEN 1 ELSE 0 END is_er FROM admission_scope a),
- er_keys AS (SELECT DISTINCT unit_key,registrationno,a_date,a_facility,a_doctor,a_speciality FROM admission_keys WHERE is_er=1 AND registrationno IS NOT NULL),
- er_captured AS (SELECT s.unit_key,s.adm,${numericUhid("e.uhid")} uhid_num,e.cons_date,d.v doc_,sp.v dept_,COALESCE(d.conflict,0)+COALESCE(sp.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e JOIN scope s ON LOWER(TRIM(e.location))=s.loc LEFT JOIN er_doctor d ON d.doc_unit=s.doc_unit AND d.k=LOWER(e.doctor) LEFT JOIN er_specialty sp ON sp.doc_unit=s.doc_unit AND sp.k=LOWER(e.department) WHERE ${capturedImport("e.")} AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
- er_match AS (SELECT a.unit_key,a.registrationno r,a.a_date ad,a.a_facility fac,a.a_doctor doc_key,a.a_speciality spec_key,
- MAX(CASE WHEN COALESCE(e.doc_,'')=a.a_doctor AND COALESCE(e.dept_,'')=a.a_speciality THEN 1 ELSE 0 END) op_match,
+ er_keys AS (SELECT DISTINCT unit_key,registrationno,a_date,a_facility,a_speciality FROM admission_keys WHERE is_er=1 AND registrationno IS NOT NULL),
+ er_captured AS (SELECT s.unit_key,s.adm,${numericUhid("e.uhid")} uhid_num,e.cons_date,sp.v dept_,COALESCE(sp.conflict,0) lookup_conflict FROM care.opd_captured_ultimate e JOIN ${scope} s ON LOWER(TRIM(e.location))=s.loc LEFT JOIN er_specialty sp ON sp.doc_unit=s.doc_unit AND sp.k=LOWER(e.department) WHERE ${capturedImport("e.")} AND e.admission=1 AND e.cons_date::date BETWEEN (SELECT MIN(admissiondate)::date-45 FROM admission_scope) AND (SELECT MAX(admissiondate)::date FROM admission_scope)),
+ er_match AS (SELECT a.unit_key,a.registrationno r,a.a_date ad,a.a_facility fac,a.a_speciality spec_key,
+ MAX(CASE WHEN COALESCE(e.dept_,'')=a.a_speciality THEN 1 ELSE 0 END) op_match,
  MAX(CASE WHEN e.lookup_conflict>0 THEN 1 ELSE 0 END) unknown_match
- FROM er_keys a JOIN er_captured e ON e.unit_key=a.unit_key AND e.adm=a.a_facility AND e.uhid_num=a.registrationno AND e.cons_date::date BETWEEN a.a_date-45 AND a.a_date GROUP BY a.unit_key,a.registrationno,a.a_date,a.a_facility,a.a_doctor,a.a_speciality),
+ FROM er_keys a JOIN er_captured e ON e.unit_key=a.unit_key AND e.adm=a.a_facility AND e.uhid_num=a.registrationno AND e.cons_date::date BETWEEN a.a_date-45 AND a.a_date GROUP BY a.unit_key,a.registrationno,a.a_date,a.a_facility,a.a_speciality),
  er_attribution AS (SELECT a.*,s.v headline_specialty,COALESCE(s.conflict,0) specialty_conflict,COALESCE(m.op_match,0) op_match,COALESCE(m.unknown_match,0) unknown_match
- FROM admission_keys a LEFT JOIN er_match m ON m.unit_key=a.unit_key AND m.r=a.registrationno AND m.ad=a.a_date AND m.fac=a.a_facility AND m.doc_key=a.a_doctor AND m.spec_key=a.a_speciality LEFT JOIN headline_specialty s ON s.doc_unit=a.doc_unit AND s.k=a.a_doctor),
+ FROM admission_keys a LEFT JOIN er_match m ON m.unit_key=a.unit_key AND m.r=a.registrationno AND m.ad=a.a_date AND m.fac=a.a_facility AND m.spec_key=a.a_speciality LEFT JOIN headline_specialty s ON s.doc_unit=a.doc_unit AND s.k=a.a_doctor),
  classified_admissions AS (SELECT a.*,
  CASE WHEN is_er=1 AND op_match=0 AND unknown_match=0 THEN 1 ELSE 0 END er_only,
  CASE WHEN is_er=1 AND op_match=0 AND unknown_match=1 THEN 1 ELSE 0 END attribution_unknown
  FROM er_attribution a),
  headline_admissions AS (SELECT a.*,CASE WHEN ${k21Eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS') AND er_only=0 AND attribution_unknown=0 THEN 1 ELSE 0 END eligible FROM classified_admissions a)`;
 }
+
+/**
+ * OP to IP without non-admitting specialties, ER kept (review 2026-12-02): a headline_admissions row K21
+ * would count but for its ER rule. K21's specialty list, dialysis and OPP left out, ER admissions in.
+ */
+export const ADMITTING_ADMISSION = `${k21Eligible("headline_specialty")} AND COALESCE(UPPER(TRIM(admission_from)),'') NOT IN ('OPP','DIALYSIS')`;
 
 export const HEADLINE_MAPPING_BLOCKER =
   "Power BI exclusions recovered; care.doc op_doc→bi_doc (PBI department_bi) and octa_doc→op_doc / octa_dep→op_dep mappings or source coverage unavailable";

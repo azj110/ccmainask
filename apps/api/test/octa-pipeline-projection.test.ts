@@ -142,8 +142,8 @@ it("projects five validated home bands and explicit day-14/over-30 counts to the
     context,
   );
   runInContext("renderPipeline()", context);
-  expect(nodes.get("view-pipeline")!.innerHTML).toContain("0–7 days");
-  expect(nodes.get("view-pipeline")!.innerHTML).toContain("61–89 days");
+  // The page's age chart gave way to the funnel's own days-in-pipeline bands (owner-approved mockup,
+  // 2026-12-02); its as-on-today stale card still reads the projected count.
   expect(nodes.get("view-pipeline")!.innerHTML).toContain("9 leads");
 });
 

@@ -46,10 +46,11 @@ const rate = (
   captured: n[4],
   advised: n[5],
   admitted: n[6],
+  admitting_er: n[7] ?? null,
 });
 const rates = [
-  rate("hitech", "cur", [2171, 1749, 213, 102, 2161, 249, 183]),
-  rate("hitech", "m0", [9819, 8739, 1012, 591, 9781, 1088, 833]),
+  rate("hitech", "cur", [2171, 1749, 213, 102, 2161, 249, 183, 140]),
+  rate("hitech", "m0", [9819, 8739, 1012, 591, 9781, 1088, 833, 650]),
   rate("banjara", "cur", [100, 90, null, null, 0, 0, 0]),
 ];
 /** Answers each statement with the rows of its own windows, as Redshift would. */
@@ -157,12 +158,18 @@ describe("overview windows and statements", () => {
     expect(new Set(usedOwn).size).toBe(o.values.length);
   });
 
-  it("counts without ER as the CARE sheet does: no ER number, dialysis and OPP out, its own specialties", () => {
+  it("counts without ER and without non-admitting by the Conversion page's rules (owner, 2026-12-02)", () => {
     const q = overviewRatesSql(filter, overviewTrendWindows(filter));
     const used = [...q.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
     expect(new Set(used).size).toBe(q.values.length);
-    expect(q.sql).toContain("NULLIF(TRIM(x.ernumber),'') IS NULL");
-    expect(q.sql).toContain("<>'OPP'");
+    // Not the CARE sheet's ER number: the 45-day lookback on the same UHID and department, advised.
+    expect(q.sql).not.toContain("ernumber");
+    expect(q.sql).toContain("JOIN hscope s ON LOWER(TRIM(e.location))=s.loc");
+    expect(q.sql).toContain("e.admission=1");
+    expect(q.sql).toContain("a.a_date-45 AND a.a_date");
+    expect(q.sql).toContain("COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er");
+    expect(q.sql).toContain(") admitting_er FROM headline_admissions");
+    expect(q.sql).toContain("NOT IN ('OPP','DIALYSIS')");
     expect(q.sql).toContain("<>'DIALYSIS'");
     // A hospital counts from the first day it has both feeds, on both sides of the division.
     expect(q.sql).toContain("o.date::date>=v.d");
@@ -173,8 +180,8 @@ describe("overview windows and statements", () => {
     // Not K21's list: ophthalmology and radiation oncology stay in the sheet's OPD.
     expect(q.values).not.toContain("ophthalmology");
     expect(q.values).not.toContain("radiation oncology");
-    // Every admission counts, whatever its department: only OPD billed is narrowed.
-    expect(q.sql.slice(q.sql.indexOf(" a AS ("))).not.toContain("department");
+    // Admissions are narrowed by the admitting doctor's specialty, as on the Conversion page.
+    expect(q.sql).toContain("headline_specialty");
     expect(q.values).not.toContain("copc");
     const cti = overviewRatesSql({ ...filter, payor: "CTI" }, [
       { key: "cur", from: "2026-11-01", to: "2026-11-08" },
@@ -206,16 +213,29 @@ describe("overview section", () => {
     advised: n[2],
     admitted: n[3],
     his_adm: n[4],
+    // Billed rows with a capture on the recon key: Capture %'s numerator (owner, 2026-12-01).
+    matched: n[5],
   });
   const rows = [
-    row("hitech", "Neuro Surgery", "prev", [360, 371, 66, 56, 56]),
-    row("banjara", "Cardiology", "cur", [724, 694, 24, 16, 67]),
-    row("banjara", "Vascular & Endovascular Surgery", "cur", [9, 9, 9, 9, 9]),
+    row("hitech", "Neuro Surgery", "prev", [360, 371, 66, 56, 56, 340]),
+    row("banjara", "Cardiology", "cur", [724, 694, 24, 16, 67, 690]),
+    row(
+      "banjara",
+      "Vascular & Endovascular Surgery",
+      "cur",
+      [9, 9, 9, 9, 9, 9],
+    ),
   ];
   const own = [
-    { unit_key: "banjara", p: "cur", billed: 1526, captured: 1308 },
-    { unit_key: "copc", p: "cur", billed: 3110, captured: 2547 },
-    { unit_key: "copc", p: "m0", billed: 0, captured: 0 },
+    {
+      unit_key: "banjara",
+      p: "cur",
+      billed: 1526,
+      matched: 1250,
+      captured: 1308,
+    },
+    { unit_key: "copc", p: "cur", billed: 3110, matched: 2480, captured: 2547 },
+    { unit_key: "copc", p: "m0", billed: 0, matched: 0, captured: 0 },
   ];
 
   it("is a section page and returns the lines' rows by hospital", async () => {
@@ -234,10 +254,20 @@ describe("overview section", () => {
     expect(at("opipEr", "hitech", "m0")).toBeCloseTo(10.31, 2);
     expect(at("opipNoEr", "hitech", "cur")).toBeCloseTo(5.83, 2);
     expect(at("opipNoEr", "hitech", "m0")).toBeCloseTo(6.76, 2);
+    // Without non-admitting specialties, ER kept (owner, 2026-12-02): 140 / 1749, 650 / 8739.
+    expect(at("opipAdmitting", "hitech", "cur")).toBeCloseTo(8.0, 2);
+    expect(at("opipAdmitting", "hitech", "m0")).toBeCloseTo(7.44, 2);
     // No admission row, or nothing to divide, is no figure, never 0%.
-    for (const metric of ["opipEr", "opipNoEr", "advice", "conversion"])
+    for (const metric of [
+      "opipEr",
+      "opipNoEr",
+      "opipAdmitting",
+      "advice",
+      "conversion",
+    ])
       expect(at(metric, "banjara", "cur")).toBeNull();
-    expect(at("compliance", "copc", "cur")).toBeCloseTo(81.9, 1);
+    // Matched ÷ billed: 2480 / 3110 = 79.74%, where captured ÷ billed read 2547 / 3110 = 81.9%.
+    expect(at("compliance", "copc", "cur")).toBeCloseTo(79.74, 2);
     expect(at("compliance", "copc", "m0")).toBeNull();
     expect(o.specialties.units.map((u) => u.key)).toEqual([
       "hitech",
@@ -248,8 +278,20 @@ describe("overview section", () => {
         String(a).localeCompare(String(b)),
       ),
     ).toEqual([
-      ["banjara", "cardiology", "Cardiology", "cur", 724, 694, 24, 16, 67],
-      ["hitech", "neurosurgery", "Neuro Surgery", "prev", 360, 371, 66, 56, 56],
+      // matched last, after HIS admissions.
+      ["banjara", "cardiology", "Cardiology", "cur", 724, 694, 24, 16, 67, 690],
+      [
+        "hitech",
+        "neurosurgery",
+        "Neuro Surgery",
+        "prev",
+        360,
+        371,
+        66,
+        56,
+        56,
+        340,
+      ],
     ]);
   });
 
@@ -263,12 +305,19 @@ describe("overview section", () => {
       );
       return s.reads.map((r) => JSON.stringify([r.sql, r.values]));
     };
-    const a = await readsFor("2026-11-01", "2026-11-23"),
+    const a = await readsFor("2026-11-10", "2026-11-23"),
       b = await readsFor("2026-11-18", "2026-11-18");
     expect(a).toHaveLength(6);
     expect(b).toHaveLength(6);
     for (const i of [0, 1, 2]) expect(a[i]).not.toBe(b[i]);
     expect(a.slice(3)).toEqual(b.slice(3));
+    // A month to date sets its specialties against the same dates last month (LMTD, review
+    // 2026-12-02), not the whole of last month; the trend's full months stay shared.
+    const mtd = await readsFor("2026-11-01", "2026-11-23");
+    expect(mtd[3]).not.toBe(b[3]);
+    expect(mtd[3]).toContain("2026-10-01");
+    expect(mtd[3]).toContain("2026-10-23");
+    expect(mtd.slice(4)).toEqual(b.slice(4));
   });
 
   it("shows a viewer without COPC no OPD volume and nothing of COPC's own", async () => {
@@ -281,8 +330,10 @@ describe("overview section", () => {
       specialties: { rows: unknown[][] };
       rates: { compliance: Record<string, unknown> };
     };
-    for (const x of o.specialties.rows)
+    for (const x of o.specialties.rows) {
       expect(x.slice(4, 6)).toEqual([null, null]);
+      expect(x[9]).toBeNull();
+    }
     expect(Object.keys(o.rates.compliance)).toEqual(["banjara"]);
   });
 
@@ -507,8 +558,9 @@ describe("Command Center tables", () => {
     expect(heads.slice(0, 6)).toEqual([
       "Metric",
       "Unit",
-      "1–8 Nov",
-      "1–8 Oct",
+      // This month to date (review 2026-12-02): MTD and LMTD, the dates in each head's title.
+      "MTD",
+      "LMTD",
       "Oct 26",
       "Sept 26",
     ]);
@@ -532,7 +584,7 @@ describe("Command Center tables", () => {
     expect(set).toMatch(/ov-now">99\.50%/);
   });
 
-  it("shows without ER from the CARE sheet's read, and says when that read failed", () => {
+  it("shows without ER by the Conversion page's rule, and says when that read failed", () => {
     const p = page("unit-head", ["Hitech City"]);
     const last = (h: string) => {
       const mom = h.slice(
@@ -542,7 +594,8 @@ describe("Command Center tables", () => {
       return mom.slice(mom.indexOf("OP to IP % without ER"));
     };
     const html = tab(p.html("command"));
-    expect(last(html)).toContain("Admissions with no ER number");
+    expect(last(html)).toContain("45 days before");
+    expect(html).toContain("OP to IP % without non-admitting specialties");
     expect(last(html)).toMatch(/ov-now">5\.80%/);
     expect(last(html)).toMatch(/ov-ok">8\.20%/);
     p.run(

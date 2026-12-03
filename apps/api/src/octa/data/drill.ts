@@ -6,7 +6,6 @@ import {
   CONVERSION_SERVICES,
   emrCapture,
   LEAD_ARPD_SELECT,
-  LEAD_DOC_SELECT,
   LEAD_LABEL_SELECT,
   LEAD_PAYOR,
   BILL_PAYOR,
@@ -28,6 +27,7 @@ import {
   HIS_DOCTOR,
   countedLeadDoctor,
   countedVisitDoctor,
+  VISIT_PAYOR,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { resolveDoctor, type AggregateSource } from "./engine.js";
@@ -48,6 +48,7 @@ import {
   challengeSchema,
   departmentSchema,
   estimateGivenSchema,
+  isLabelList,
   labelSchema,
   leadAgeBounds,
   leadAgeSchema,
@@ -58,10 +59,13 @@ import {
   narrowingFits,
   procedureSchema,
   pipelineAgeBounds,
+  parsePipelineFocus,
   reasonGroupSchema,
   uhidsSchema,
   type DrillFilter,
+  type PipelineFocus,
 } from "./drill-filter.js";
+import { pipelineFocusListSql } from "./sections.js";
 import { UNIT_BY_KEY, UNITS } from "../units.js";
 
 /** Oct 16 sign-off, every popup and export; labels are what the user reads. */
@@ -82,6 +86,24 @@ export const PATIENT_COLUMNS = [
   { key: "remarks", label: "Remarks" },
   { key: "nextFollowUp", label: "Next follow-up date" },
 ] as const;
+
+/** Lists that show only who and when (Compliance's two recon lists): popup, file and email alike. */
+const SHORT_LIST_KINDS: readonly string[] = ["capNotBilled", "billedNotCap"];
+const SHORT_LIST_KEYS: readonly string[] = [
+  "uhid",
+  "name",
+  "date",
+  "department",
+  "doctor",
+  "slm",
+];
+/** A list's columns, in order: what its popup, its Excel file and its email table show. */
+export const listColumns = (
+  kind: string,
+): readonly { key: string; label: string }[] =>
+  SHORT_LIST_KINDS.includes(kind)
+    ? PATIENT_COLUMNS.filter((c) => SHORT_LIST_KEYS.includes(c.key))
+    : [...PATIENT_COLUMNS, ...(LIST_EXTRA_COLUMNS[kind] ?? [])];
 
 /** A list's own fields, shown after the signed-off ones (v21). Each arrives with its source mapping. */
 export const LIST_EXTRA_COLUMNS: Record<
@@ -166,7 +188,7 @@ const unitCase = (column: string, field: "opvisit" | "admission") =>
  * as the SLM page's call-coverage figures (sections.ts callCoverageSql).
  */
 const CONVERTED_ADMISSION = `SELECT TRIM(l.uhid::varchar) uhid,${LEAD_DOCTOR_KEY("l.doctor")} k,l.cons_date::date d,MIN(a.admissiondate) ad FROM care.opd_captured_ultimate l JOIN care.admission_report a ON TRIM(a.registrationno::varchar)=TRIM(l.uhid::varchar) AND LOWER(${unitCase("a.facility", "admission")})=LOWER(TRIM(l.location)) AND a.admissiondate::date BETWEEN l.cons_date::date AND l.cons_date::date+90 WHERE l.admission=1 AND l."admission converted"=1 GROUP BY 1,2,3`;
-const CALLS_BEFORE_ADMISSION = `SELECT r.uhid::varchar uhid,${LEAD_DOCTOR_KEY("r.doctor")} k,r.date::date d,MAX(CASE WHEN r.disposition='Call Completed' AND (m.ad IS NULL OR CAST(NULLIF(LEFT(r.activity_date,19),'') AS timestamp)<m.ad) THEN 1 ELSE 0 END) call_done_before FROM care.call_center_data r LEFT JOIN (${CONVERTED_ADMISSION}) m ON m.uhid=r.uhid::varchar AND m.k=${LEAD_DOCTOR_KEY("r.doctor")} AND m.d=r.date::date GROUP BY 1,2,3`;
+const CALLS_BEFORE_ADMISSION = `SELECT r.uhid::varchar uhid,${LEAD_DOCTOR_KEY("r.doctor")} k,r.date::date d,MAX(CASE WHEN r.disposition='Call Completed' AND (m.ad IS NULL OR CASE WHEN r.activity_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN CAST(LEFT(r.activity_date,19) AS timestamp) END<m.ad) THEN 1 ELSE 0 END) call_done_before FROM care.call_center_data r LEFT JOIN (${CONVERTED_ADMISSION}) m ON m.uhid=r.uhid::varchar AND m.k=${LEAD_DOCTOR_KEY("r.doctor")} AND m.d=r.date::date GROUP BY 1,2,3`;
 const CONVERTED_WITH_CALLS = `(SELECT c0.*,cc.call_done,cc.call_tried,cc.call_last,COALESCE(cb.call_done_before,0) call_done_before FROM care.opd_captured_ultimate c0 LEFT JOIN (${CALLS_BY_LEAD}) cc ON cc.uhid=TRIM(c0.uhid::varchar) AND cc.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cc.d=c0.cons_date::date LEFT JOIN (${CALLS_BEFORE_ADMISSION}) cb ON cb.uhid=TRIM(c0.uhid::varchar) AND cb.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cb.d=c0.cons_date::date) c`;
 const docUnitOf = (captured: string) =>
   `CASE LOWER(TRIM(${captured})) ${UNITS.map((u) => `WHEN LOWER(${sqlText(u.captured)}) THEN LOWER(${sqlText(u.doc)})`).join(" ")} END`;
@@ -222,7 +244,7 @@ const billedVisitRows = (
   const visits = notCaptured
     ? `SELECT DISTINCT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")})`
     : `SELECT ${unitCase("unitname", "opvisit")} AS location,date,TRIM(registrationno::varchar) uhid,patientname,doctorname,companyname,comptype FROM care.opvisit WHERE date BETWEEN ${from} AND ${to} AND LOWER(TRIM(unitname)) IN (${namesIn(filter, "opvisit")}) AND registrationno IS NOT NULL`;
-  return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,o.comptype AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS},o.doctorname AS his_doctor,vm.department AS visit_department,vm.doctor AS visit_doctor
+  return `(SELECT o.location,o.date AS cons_date,o.uhid,o.patientname AS name,COALESCE(dm.dept,'(unmapped)') AS department,COALESCE(dm.octa,o.doctorname) AS doctor,o.companyname AS estimate_payors,${VISIT_PAYOR} AS admission_payor,0 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS},o.doctorname AS his_doctor,vm.department AS visit_department,vm.doctor AS visit_doctor
       FROM (${visits}) o
       LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("o.location")} AND dm.k=${DOCTOR_KEY("o.doctorname")}
       LEFT JOIN (${VISIT_LABEL_SELECT}) vm ON vm.du=${docUnitOf("o.location")} AND vm.k=${DOCTOR_KEY("o.doctorname")}${
@@ -490,6 +512,8 @@ function validate(
           "procedure",
           "deptLabel",
           "doctorLabel",
+          "deptLabels",
+          "doctorLabels",
           "slm",
           "service",
           "adviceFlag",
@@ -498,6 +522,8 @@ function validate(
           "estimateGiven",
           "leadAge",
           "listDepartment",
+          "listDepartments",
+          "listDoctors",
           "listStatus",
           "listSource",
           "leadSource",
@@ -523,6 +549,9 @@ function validate(
       !leadAgeSchema.safeParse(filter.leadAge).success) ||
     (filter.listDepartment !== undefined &&
       !labelSchema.safeParse(filter.listDepartment).success) ||
+    (filter.listDepartments !== undefined &&
+      !isLabelList(filter.listDepartments)) ||
+    (filter.listDoctors !== undefined && !isLabelList(filter.listDoctors)) ||
     (filter.listStatus !== undefined &&
       !labelSchema.safeParse(filter.listStatus).success) ||
     (filter.listSource !== undefined &&
@@ -546,6 +575,8 @@ function validate(
       !labelSchema.safeParse(filter.deptLabel).success) ||
     (filter.doctorLabel !== undefined &&
       !labelSchema.safeParse(filter.doctorLabel).success) ||
+    (filter.deptLabels !== undefined && !isLabelList(filter.deptLabels)) ||
+    (filter.doctorLabels !== undefined && !isLabelList(filter.doctorLabels)) ||
     (filter.slmScope !== undefined &&
       (typeof filter.slmScope !== "string" ||
         !filter.slmScope.trim() ||
@@ -612,6 +643,8 @@ type SourceRows = Pick<DrillResult, "rows" | "status" | "reason"> & {
   extraFields?: readonly { key: string; label: string }[];
   /** The captured spellings a named doctor resolved to: a file's rows are checked against them. */
   doctorSpellings?: string[];
+  /** The list's columns (listColumns): a file and an email show what the popup does. */
+  fields?: readonly { key: string; label: string }[];
 };
 export const EXPORT_MAX_ROWS = 10000;
 
@@ -644,9 +677,12 @@ export function createDrillLoader(
       (page - 1) * pageSize,
       sources,
     );
+    // The popup's columns are its own field; fields is the file's copy of the same list.
+    const read: SourceRows = { ...result };
+    delete read.fields;
     return {
-      ...result,
-      columns: [...PATIENT_COLUMNS, ...(LIST_EXTRA_COLUMNS[kind] ?? [])],
+      ...read,
+      columns: [...listColumns(kind)],
       rows: result.rows.slice(0, pageSize),
       page,
       pageSize,
@@ -679,10 +715,13 @@ export const loadExport = (
   filter: DrillFilter,
   kind: string,
   patientDetail: boolean,
-) =>
-  fromListSource(kind, filter, (source, resolved) =>
-    createExportLoader(source)(resolved, kind, patientDetail),
-  );
+): Promise<SourceRows> =>
+  // The Pipeline page's patient list: its own read, every row of the focus, highest value first.
+  kind === "pipelineFocus"
+    ? loadPipelineFocus(filter, EXPORT_MAX_ROWS, patientDetail, true)
+    : fromListSource(kind, filter, (source, resolved) =>
+        createExportLoader(source)(resolved, kind, patientDetail),
+      );
 
 /** The list's FROM and WHERE, one text for its rows and its tiles, so the two can't disagree. */
 function listStatement(
@@ -706,11 +745,15 @@ function listStatement(
   const open = kind === "pipeline" || kind === "olderOpen";
   const funnel = FUNNEL_LISTS.includes(kind);
   const labelled =
-    filter.deptLabel !== undefined || filter.doctorLabel !== undefined;
-  // HIS admissions are every admission, whoever the doctor: the Recon list compares all of them.
-  const anyDoctor = labelled || filter.pageCohort === "all" || kind === "recon";
-  // The summary's page filter, so rows reconcile with the counts: Lost uses the 11-specialty filter,
-  // the pipeline also needs department_bi. A selected doctor bypasses it, as in the engine.
+    filter.deptLabel !== undefined ||
+    filter.doctorLabel !== undefined ||
+    filter.deptLabels !== undefined ||
+    filter.doctorLabels !== undefined;
+  // Several values of one column: bound one by one, never written into the text.
+  const oneOf = (expression: string, list: string[] | undefined) =>
+    list === undefined
+      ? ""
+      : ` AND ${expression} IN (${list.map((v) => `${bind(v)}::varchar`).join(",")})`;
   const literal = (text: string) => `'${text.replace(/'/g, "''")}'`;
   // COPC leads count under Banjara on the cards, and read visits of both, so they do here too.
   const unitKey = (key: string) => {
@@ -755,8 +798,6 @@ function listStatement(
       ? ""
       : // Compliance's lists split captures by their bill's payor, as its cards do (owner decision).
         ` AND ${payorIs(filter.payor, kind === "captured" || kind === "capNotBilled" ? BILL_PAYOR : LEAD_PAYOR)}`;
-  // Funnel and lost lists hold every specialty, as their cards do; the pipeline keeps its page rule.
-  const page = open ? "ld.pipeline_page=1" : "1=1";
   const dates = open
     ? kind === "olderOpen"
       ? "c.cons_date::date <= current_date-90"
@@ -842,7 +883,9 @@ function listStatement(
       : ` AND COALESCE(${labelDept},'(unmapped)')=${bind(filter.deptLabel)}::varchar`) +
     (filter.doctorLabel === undefined
       ? ""
-      : ` AND COALESCE(${labelDoctor},'(unmapped)')=${bind(filter.doctorLabel)}::varchar`);
+      : ` AND COALESCE(${labelDoctor},'(unmapped)')=${bind(filter.doctorLabel)}::varchar`) +
+    oneOf(`COALESCE(${labelDept},'(unmapped)')`, filter.deptLabels) +
+    oneOf(`COALESCE(${labelDoctor},'(unmapped)')`, filter.doctorLabels);
   const labelJoin =
     labelled && !visitLabels
       ? `
@@ -866,6 +909,11 @@ function listStatement(
   const reasonFilter = filter.reasonGroup
     ? ` AND ${lostReasonGroup("c.")}=${bind(filter.reasonGroup)}::varchar`
     : "";
+  // The popup's Department and Doctor multi-selects. A summary reads them as a flag instead, so its
+  // department and doctor options still list every value while some are ticked.
+  const ownFacets =
+    oneOf("c.department", filter.listDepartments) +
+    oneOf("c.doctor", filter.listDoctors);
   const listed =
     (filter.payorName === undefined
       ? ""
@@ -882,6 +930,7 @@ function listStatement(
     (filter.listDepartment === undefined
       ? ""
       : ` AND c.department=${bind(filter.listDepartment)}::varchar`) +
+    (forSummary ? "" : ownFacets) +
     (filter.listStatus === undefined || !mapped?.status
       ? ""
       : ` AND ${mapped.status}=${bind(filter.listStatus)}::varchar`) +
@@ -935,8 +984,7 @@ function listStatement(
       ? mapped.relation(filter, bind)
       : mapped?.relation;
   const scope = `FROM ${relation ?? "care.opd_captured_ultimate c"}
-      JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))
-      LEFT JOIN (${LEAD_DOC_SELECT}) ld ON ld.doc_unit=pu.doc_unit AND ld.k=LOWER(c.doctor)${labelJoin}${visitPayor}${coverage}${
+      JOIN (${docUnits}) pu ON pu.loc=LOWER(TRIM(c.location))${labelJoin}${visitPayor}${coverage}${
         forSummary
           ? `
       LEFT JOIN (${LEAD_PRICE_DOC_SELECT}) price_doc ON price_doc.doc_unit=pu.doc_unit AND price_doc.k=LOWER(c.doctor)
@@ -944,16 +992,18 @@ function listStatement(
           : ""
       }
       WHERE LOWER(TRIM(c.location)) IN (${locations.map((p) => `LOWER(${p})`).join(",")})
-      AND (${doctor}::varchar IS NOT NULL OR ${anyDoctor ? "1=1" : page})
       AND ${capturedImport("c.")}
       AND ${
         filter.doctorKeys
-          ? `(${Object.entries(filter.doctorKeys)
+          ? // Resolved spellings of the selected doctor: the doctor stays bound, as the other branch.
+            `(${doctor}::varchar IS NOT NULL AND (${Object.entries(
+              filter.doctorKeys,
+            )
               .map(
                 ([docUnit, spellings]) =>
                   `(pu.doc_unit=LOWER(${bind(docUnit)}::varchar) AND LOWER(REGEXP_REPLACE(TRIM(c.doctor),' +',' ')) IN (${spellings.map((s) => `LOWER(REGEXP_REPLACE(TRIM(${bind(s)}::varchar),' +',' '))`).join(",")}))`,
               )
-              .join(" OR ")})`
+              .join(" OR ")}))`
           : `(${doctor}::varchar IS NULL OR c.doctor=${doctor})`
       }
       AND (${mix}::varchar='All' OR (${mix}='Medical' AND c.admissiontype='MM') OR (${mix}='Surgical' AND c.admissiontype IN ('Surgery','DC')))
@@ -972,6 +1022,8 @@ function listStatement(
     status,
     identified,
     pricing,
+    /** Summary only: the popup's own department and doctor choices, as a predicate ("" when none). */
+    own: forSummary && ownFacets ? `1=1${ownFacets}` : "",
   };
 }
 
@@ -1025,7 +1077,11 @@ async function readRows(
   }
   const { values, bind, scope, reason, bucket, status, identified } =
     listStatement(filter, kind, patientDetail, mapped, false, inputs);
-  const extras = LIST_EXTRA_COLUMNS[kind] ?? [];
+  // Only the extras the list shows (listColumns): a short list reads none.
+  const shown = listColumns(kind).map((c) => c.key);
+  const extras = (LIST_EXTRA_COLUMNS[kind] ?? []).filter(({ key }) =>
+    shown.includes(key),
+  );
   const extraSelect = extras
     .map(({ key }) => `, ${mapped?.extra[key] ?? "NULL::varchar"} AS "${key}"`)
     .join("");
@@ -1106,6 +1162,7 @@ async function readRows(
       rows: safeRows,
       status: "available",
       ...(extras.length ? { extraFields: extras } : {}),
+      fields: listColumns(kind),
     };
   } catch {
     return unavailable("Drill source unavailable");
@@ -1170,7 +1227,7 @@ export function createListSummaryLoader(
   ): Promise<DrillResult> => {
     validate(filter, kind, patientDetail);
     const base = {
-      columns: [...PATIENT_COLUMNS, ...(LIST_EXTRA_COLUMNS[kind] ?? [])],
+      columns: [...listColumns(kind)],
       rows: [],
       page: 1,
       pageSize: 100,
@@ -1192,7 +1249,7 @@ export function createListSummaryLoader(
         reason: "Drill source unavailable",
       };
     }
-    const { values, bind, scope, inList, pricing } = listStatement(
+    const { values, bind, scope, inList, pricing, own } = listStatement(
       filter,
       kind,
       patientDetail,
@@ -1216,14 +1273,19 @@ export function createListSummaryLoader(
     const facets = (LIST_FACETS[kind] ?? []).filter(
       (name) => patientDetail || !PATIENT_FACETS.includes(name),
     );
-    const flag = `CASE WHEN ${inList} THEN 1 ELSE 0 END`;
-    const sql = `WITH ${pricing} SELECT ${flag} in_list,${facets
+    const flag = `CASE WHEN ${inList}${own ? ` AND ${own}` : ""} THEN 1 ELSE 0 END`;
+    // With the popup's own department or doctor chosen: own_ok marks rows those choices keep, in_pop
+    // rows of the list whatever they are, so those two dropdowns still offer every value.
+    const ownFlags = own
+      ? `CASE WHEN ${own} THEN 1 ELSE 0 END own_ok,CASE WHEN ${inList} THEN 1 ELSE 0 END in_pop,`
+      : "";
+    const sql = `WITH ${pricing} SELECT ${flag} in_list,${ownFlags}${facets
       .map((f) => `CASE WHEN ${inList} THEN ${EXPRESSIONS[f]} END facet_${f}`)
       .join(
         ",",
       )},COUNT(*) n,SUM(ar.price) priced_value,COUNT(ar.price) priced,SUM(CASE WHEN current_date-c.cons_date::date>=14 THEN 1 ELSE 0 END) aged14${mapped?.amount ? `,SUM(${mapped.amount}::float) amount_sum,COUNT(${mapped.amount}) amount_n` : ""}
       ${scope}
-      GROUP BY ${[0, ...facets].map((_, i) => i + 1).join(",")}
+      GROUP BY ${[0, ...(own ? [0, 0] : []), ...facets].map((_, i) => i + 1).join(",")}
       LIMIT ${bind(SUMMARY_MAX_GROUPS + 1)}`;
     try {
       const rows = await source(sql, values);
@@ -1238,13 +1300,19 @@ export function createListSummaryLoader(
         list.reduce((sum, row) => sum + number(row[key]), 0);
       const total = add(held, "n");
       const priced = add(held, "priced");
-      const everyAdvised = add(rows, "n");
+      const everyAdvised = add(
+        own ? rows.filter((row) => number(row.own_ok) === 1) : rows,
+        "n",
+      );
+      const population = own
+        ? rows.filter((row) => number(row.in_pop) === 1)
+        : held;
       const hasValue = VALUE_LISTS.includes(kind);
       const options: ListOptions = {};
       for (const facet of facets)
         options[facet] = [
           ...new Set(
-            held
+            (facet === "department" || facet === "doctor" ? population : held)
               .map((row) => row[`facet_${facet}`])
               .filter((v) => typeof v === "string" && v.trim() !== "")
               .map(String),
@@ -1342,6 +1410,135 @@ async function fromListSource<R extends SourceRows | DrillResult>(
     } as unknown as R;
   }
 }
+/** The Pipeline page's patient list: what each row shows, in order. */
+export const PIPELINE_FOCUS_COLUMNS = [
+  { key: "uhid", label: "UHID" },
+  { key: "name", label: "Patient" },
+  { key: "department", label: "Department" },
+  { key: "doctor", label: "Doctor" },
+  { key: "payor", label: "Payor" },
+  { key: "leadAge", label: "Days open" },
+  { key: "valueL", label: "Value (₹ L)" },
+  { key: "lastAttempt", label: "Last attempt" },
+  { key: "reason", label: "Challenge" },
+  { key: "remarks", label: "Last comment" },
+  { key: "date", label: "Advised on" },
+  { key: "slm", label: "SLM" },
+] as const;
+const PIPELINE_FOCUS_KEYS: readonly string[] = [
+  "from",
+  "to",
+  "unitKeys",
+  "payor",
+  "casemix",
+  "base",
+  "specialty",
+  "doctor",
+  "doctorKeys",
+  "slmScope",
+  "focus",
+  "challenge",
+  "slm",
+];
+const isoDay = (value: unknown) =>
+  value instanceof Date
+    ? [
+        value.getFullYear(),
+        String(value.getMonth() + 1).padStart(2, "0"),
+        String(value.getDate()).padStart(2, "0"),
+      ].join("-")
+    : (value ?? null);
+/**
+ * The patients behind one focus of the Pipeline page (sections.pipelineFocusListSql), highest value
+ * first, read on demand. Same scope, masking and audit as every list: the route's checks run first.
+ * file: the export's one bounded read (EXPORT_MAX_ROWS and an overflow sentinel), its columns named.
+ */
+function loadPipelineFocus(
+  filter: DrillFilter,
+  pageSize: number,
+  patientDetail: boolean,
+  file = false,
+): Promise<
+  DrillResult & { fields?: readonly { key: string; label: string }[] }
+> {
+  let focus: PipelineFocus;
+  try {
+    if (
+      Object.keys(filter).some((key) => !PIPELINE_FOCUS_KEYS.includes(key)) ||
+      filter.focus === undefined ||
+      (filter.challenge !== undefined &&
+        !challengeSchema.safeParse(filter.challenge).success) ||
+      (filter.slm !== undefined && !labelSchema.safeParse(filter.slm).success)
+    )
+      throw new Error("Invalid drill request");
+    focus = parsePipelineFocus(filter.focus);
+    // Dates, units, payor and case mix: the same checks as every other list.
+    validate(
+      {
+        from: filter.from,
+        to: filter.to,
+        unitKeys: filter.unitKeys,
+        payor: filter.payor,
+        casemix: filter.casemix,
+        base: filter.base,
+      },
+      "pipeline",
+      patientDetail,
+    );
+  } catch (error) {
+    return Promise.reject(error as Error);
+  }
+  return fromListSource("pipelineFocus", filter, async (source, resolved) => {
+    const base = { columns: [...PIPELINE_FOCUS_COLUMNS], page: 1, pageSize };
+    try {
+      const inputs = await savedInputs(resolved.unitKeys);
+      const { sql, values } = pipelineFocusListSql(
+        resolved,
+        focus,
+        patientDetail,
+        (file ? EXPORT_MAX_ROWS : pageSize) + 1,
+        inputs,
+      );
+      const rows = (await source(sql, values)).map((r) => ({
+        uhid: patientDetail ? (r.uhid ?? null) : null,
+        name: patientDetail ? (r.name ?? null) : null,
+        date: isoDay(r.date),
+        unit: r.unit ?? null,
+        department: r.department ?? null,
+        doctor: r.doctor ?? null,
+        slm: r.slm ?? null,
+        payor: r.payor ?? null,
+        leadAge: r.lead_age == null ? null : Number(r.lead_age),
+        valueL: r.value_l == null ? null : Number(r.value_l),
+        lastAttempt: r.last_attempt ?? null,
+        reason: r.challenge ?? null,
+        remarks: patientDetail ? (r.remarks ?? null) : null,
+      }));
+      if (file)
+        return {
+          ...base,
+          rows,
+          hasMore: false,
+          status: "available",
+          fields: PIPELINE_FOCUS_COLUMNS,
+        };
+      return {
+        ...base,
+        rows: rows.slice(0, pageSize),
+        hasMore: rows.length > pageSize,
+        status: "available",
+      };
+    } catch {
+      return {
+        ...base,
+        rows: [],
+        hasMore: false,
+        status: "unavailable",
+        reason: "Drill source unavailable",
+      };
+    }
+  });
+}
 /** Lazy source: imports and unsupported requests never fetch credentials or touch Redshift. */
 export const loadDrill = (
   filter: DrillFilter,
@@ -1367,6 +1564,11 @@ export const loadDrill = (
     pageSize > 500
   )
     return Promise.reject(new Error("Invalid drill request"));
+  // One page, highest value first: the list route's popup narrowing never reaches it.
+  if (kind === "pipelineFocus")
+    return list || page !== 1
+      ? Promise.reject(new Error("Invalid drill request"))
+      : loadPipelineFocus(filter, pageSize, patientDetail);
   try {
     validate(narrowed, kind, patientDetail);
   } catch (error) {

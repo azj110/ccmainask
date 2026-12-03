@@ -432,12 +432,16 @@ it("keeps COPC rolled into Banjara and requires COPC in the selection", async ()
   expect(copc.units[0].metrics.G1.status).toBe("rolled-up");
   expect(copc.units[0].metrics.U5.status).toBe("rolled-up");
   expect(copc.units[0].metrics.C3.value).toBe(3);
+  // Owner decision 2026-12-01: compliance is matched ÷ billed. COPC's one capture (UHID 12) has no
+  // bill, so it stays in captured, not billed, and raises nothing: 0 of COPC's 3 bills.
   expect(copc.units[0].metrics.U4).toMatchObject({
     status: "available",
-    numerator: copc.units[0].facts.captured,
+    numerator: 0,
     denominator: 3,
+    value: 0,
   });
   expect(copc.units[0].facts.captured).toBe(1);
+  expect(copc.units[0].facts.matched).toBe(0);
   expect(copc.units[0].facts.advised).toBeNull();
 });
 
@@ -549,7 +553,7 @@ const leadFixture = () => {
   return f;
 };
 
-it("counts every specialty on lead metrics (K08-K13), while the Pipeline page keeps its filter", async () => {
+it("counts every specialty on lead metrics (K08-K13), the pipeline included", async () => {
   const f = leadFixture();
   const load = createMetricsLoader(f.source);
   const { metrics, facts } = (await load({ ...filter, base: "advised" }))
@@ -572,9 +576,9 @@ it("counts every specialty on lead metrics (K08-K13), while the Pipeline page ke
   expect(metrics.D3).toMatchObject({ numerator: 10, denominator: 15 });
   // Med/surg is a split of admitted, so it must still add up to it.
   expect(metrics.C9.value).toEqual({ medical: 5, surgical: 0 });
-  // The Pipeline page also drops blank bi_Doc: A and M, not N.
-  expect(metrics.C6.value).toMatchObject({ volume: 2, olderOpen: 2 });
-  expect(metrics.U7.value).toMatchObject({ volume: 2 });
+  // Owner decision 2026-12-02: every open lead, whoever the doctor (A, N, M, Dental D, "Not In Doc").
+  expect(metrics.C6.value).toMatchObject({ volume: 5, olderOpen: 5 });
+  expect(metrics.U7.value).toMatchObject({ volume: 5 });
 });
 
 it("keeps the Compliance page off the specialty filter, but on PBI's bi_Doc filter", async () => {
@@ -586,7 +590,16 @@ it("keeps the Compliance page off the specialty filter, but on PBI's bi_Doc filt
   // bi_Doc is not (Blank) page filter drops it. "Not In Doc" has no care.doc row at all, so it is
   // counted on the unmapped row (owner decision, approved build).
   expect(facts.captured).toBe(12);
-  expect(metrics.C4).toMatchObject({ numerator: 12, denominator: 4 });
+  // Owner decision 2026-12-01: compliance is matched ÷ billed, never 12 / 4. Bills 1 and 2 (OP A)
+  // meet A's captures of UHID 1 and 2 on 10 March, bill 3 (OP D) meets D's UHID 3. Bill 4 has only
+  // D's capture of UHID 4 dated five days ago (another date), and the other doctors' captures of
+  // UHIDs 1-3 are on another doctor: no match. So 3 of 4, though 12 were captured.
+  expect(facts.matched).toBe(3);
+  expect(metrics.C4).toMatchObject({
+    numerator: 3,
+    denominator: 4,
+    value: 75,
+  });
   // Decision 2026-11-01 item 4 cites the unfiltered figure.
   expect(metrics.C8.value).toBe(5);
 });
@@ -624,7 +637,7 @@ it("gives grouped history the same filtered lead cohort", async () => {
   expect(march.metrics.G9.value).toEqual([{ reason: "LAMA", count: 5 }]);
 });
 
-it("reports Pipeline metrics unavailable, not zero, when a unit's labels do not map; window lead metrics stay", async () => {
+it("counts the pipeline even when a unit's labels do not map, as every lead metric", async () => {
   const unmapped = (
     await createMetricsLoader(unitFixture(["Cardiology"]).source)({
       ...filter,
@@ -632,13 +645,12 @@ it("reports Pipeline metrics unavailable, not zero, when a unit's labels do not 
       unitKeys: ["nampally"],
     })
   ).units[0];
-  // The Pipeline page's own filter still needs the labels.
-  for (const id of ["C6", "U7", "D4", "U6"]) {
-    expect(unmapped.metrics[id].value).toBeNull();
-    expect(unmapped.metrics[id].reason).toContain("bi_doc labels");
-  }
-  expect(unmapped.facts.pipeline).toBeNull();
-  expect(unmapped.facts.stale).toBeNull();
+  // Owner decision 2026-12-02: the pipeline counts every open lead, so labels never blank it.
+  for (const id of ["C6", "U7", "D4", "U6"])
+    expect(unmapped.metrics[id].reason ?? "").not.toContain("bi_doc labels");
+  // Its one lead aged out (below): no open lead, a real zero.
+  expect(unmapped.facts.pipeline).toBe(0);
+  expect(unmapped.facts.stale).toBe(0);
   // Window lead metrics count every specialty (K08-K13), so they need no labels.
   expect(unmapped.facts.advised).toBe(1);
   for (const id of ["G1", "C5", "C7", "U5", "U8", "D3", "G9"])

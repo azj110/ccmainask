@@ -1,9 +1,10 @@
 import { loadExport, EXPORT_MAX_ROWS } from "../data/drill.js";
 import type { DrillFilter } from "../data/drill-filter.js";
 import { loadMetrics } from "../data/engine.js";
-import { buildPayload } from "../data/payload.js";
+import { buildPayload, FLASH_HEADERS } from "../data/payload.js";
+import { loadSection } from "../data/sections.js";
 import type { OctaProfile } from "../platform-routes.js";
-import { UNIT_BY_KEY } from "../units.js";
+import { UNITS, UNIT_BY_KEY } from "../units.js";
 import { deps, istDate } from "./store.js";
 import type { Cell } from "./xlsx.js";
 
@@ -11,6 +12,12 @@ import type { Cell } from "./xlsx.js";
 export const DATASETS = {
   pipeline: { label: "Pipeline UHID list", page: "pipeline", shape: "patient" },
   olderOpen: { label: "Older open leads", page: "pipeline", shape: "patient" },
+  // The Pipeline page's patient list at one focus (owner-approved mockup, 2026-12-02).
+  pipelineFocus: {
+    label: "Pipeline patient list",
+    page: "pipeline",
+    shape: "patient",
+  },
   lost: { label: "Lost leads", page: "conversion", shape: "patient" },
   recon: {
     label: "Admission reconciliation",
@@ -108,6 +115,8 @@ export type PatientRead = {
   rows: PatientRow[];
   /** A mapped list's own columns, after the signed-off ones. */
   extraFields?: readonly { key: string; label: string }[];
+  /** The list's own columns (drill listColumns), as its popup shows them. Absent: the agreed 15 and extras. */
+  fields?: readonly { key: string; label: string }[];
   status: "available" | "partial";
   reason?: string;
 };
@@ -150,6 +159,7 @@ export async function readPatientRows(
   return {
     rows,
     ...(result.extraFields ? { extraFields: result.extraFields } : {}),
+    ...(result.fields ? { fields: result.fields } : {}),
     status: result.status as PatientRead["status"],
     ...(result.reason ? { reason: result.reason } : {}),
   };
@@ -183,15 +193,17 @@ export const patientCell = (
   return value as Cell;
 };
 
-/** Always the 15 agreed columns. Rows carry only whitelisted fields; a field the source omits is blank. */
+/** The list's columns (the agreed 15 and its extras, or a short list's six). Rows carry only whitelisted fields; a field the source omits is blank. */
 export function patientTable(read: PatientRead, patientDetail: boolean): Table {
-  const fields: [string, string][] = [
-    ...PATIENT_FIELDS,
-    ...(read.extraFields ?? []).map(({ key, label }): [string, string] => [
-      key,
-      label,
-    ]),
-  ];
+  const fields: [string, string][] = read.fields
+    ? read.fields.map(({ key, label }): [string, string] => [key, label])
+    : [
+        ...PATIENT_FIELDS,
+        ...(read.extraFields ?? []).map(({ key, label }): [string, string] => [
+          key,
+          label,
+        ]),
+      ];
   return {
     columns: fields.map(([, label]) => label),
     rows: read.rows.map((row) =>
@@ -233,7 +245,12 @@ async function doctorTable(filter: DrillFilter): Promise<Table> {
       if (
         (filter.deptLabel !== undefined &&
           raw.department !== filter.deptLabel) ||
-        (filter.doctorLabel !== undefined && raw.doctor !== filter.doctorLabel)
+        (filter.doctorLabel !== undefined &&
+          raw.doctor !== filter.doctorLabel) ||
+        (filter.deptLabels !== undefined &&
+          !filter.deptLabels.includes(String(raw.department))) ||
+        (filter.doctorLabels !== undefined &&
+          !filter.doctorLabels.includes(String(raw.doctor)))
       )
         continue;
       const count = (name: string) => {
@@ -261,6 +278,65 @@ async function doctorTable(filter: DrillFilter): Promise<Table> {
   return { columns: DOCTOR_COLUMNS, rows, status: "available" };
 }
 
+/**
+ * Flash and MoM files (owner decision 2026-12-02): the Reports page's own rows and figures, so every
+ * doctor with OPD billed in the dates is in the file, with billed, pipeline and OP to IP filled. As the
+ * data route reads that section: COPC's conversion comes with Banjara, its OPD volume masked unless
+ * the user may see COPC.
+ */
+async function reportsSectionGrid(
+  dataset: "flash" | "mom",
+  filter: DrillFilter,
+  profile: OctaProfile,
+): Promise<{ headers: unknown; rows: unknown }> {
+  const copc = UNITS.find((u) => u.conversionInto === "banjara")!.key;
+  const unitKeys =
+    filter.unitKeys.includes("banjara") && !filter.unitKeys.includes(copc)
+      ? [...filter.unitKeys, copc]
+      : filter.unitKeys;
+  const section = await loadSection(
+    "reports",
+    { ...filter, unitKeys },
+    {
+      maskOpdVolume:
+        unitKeys.includes(copc) && !profile.unitKeys.includes(copc),
+    },
+  );
+  const reports = section.patch.reports as Record<string, unknown> | undefined;
+  return dataset === "mom"
+    ? { headers: reports?.momHeaders, rows: reports?.momData }
+    : { headers: FLASH_HEADERS, rows: reports?.flash };
+}
+
+/** OPP, and a doctor's own Flash or MoM (the engine's doctor scope), from the page payload. */
+async function payloadGrid(
+  dataset: "flash" | "mom" | "opportunity",
+  filter: DrillFilter,
+  profile: OctaProfile,
+): Promise<{ headers: unknown; rows: unknown }> {
+  const payload = buildPayload(
+    await loadMetrics(filter, true),
+    filter,
+    profile,
+    "MoM",
+    istDate(deps.now()),
+  ) as unknown as {
+    reports?: Record<string, unknown>;
+    opp?: Record<string, unknown>;
+  };
+  return dataset === "mom"
+    ? {
+        headers: payload.reports?.momHeaders,
+        rows: payload.reports?.momData,
+      }
+    : dataset === "flash"
+      ? {
+          headers: payload.reports?.flashHeaders,
+          rows: payload.reports?.flash,
+        }
+      : { headers: payload.opp?.leakHeaders, rows: payload.opp?.leak };
+}
+
 /** Payload report grids are data-lane owned. Until they are populated these exports fail closed. */
 async function reportTable(
   dataset: "flash" | "mom" | "opportunity",
@@ -273,28 +349,10 @@ async function reportTable(
     );
   let grid: { headers: unknown; rows: unknown };
   try {
-    const payload = buildPayload(
-      await loadMetrics(filter, true),
-      filter,
-      profile,
-      "MoM",
-      istDate(deps.now()),
-    ) as unknown as {
-      reports?: Record<string, unknown>;
-      opp?: Record<string, unknown>;
-    };
     grid =
-      dataset === "mom"
-        ? {
-            headers: payload.reports?.momHeaders,
-            rows: payload.reports?.momData,
-          }
-        : dataset === "flash"
-          ? {
-              headers: payload.reports?.flashHeaders,
-              rows: payload.reports?.flash,
-            }
-          : { headers: payload.opp?.leakHeaders, rows: payload.opp?.leak };
+      dataset !== "opportunity" && filter.doctor === undefined
+        ? await reportsSectionGrid(dataset, filter, profile)
+        : await payloadGrid(dataset, filter, profile);
   } catch {
     throw gap();
   }
@@ -306,7 +364,11 @@ async function reportTable(
             !Array.isArray(row) ||
             ((filter.deptLabel === undefined || row[0] === filter.deptLabel) &&
               (filter.doctorLabel === undefined ||
-                row[1] === filter.doctorLabel)),
+                row[1] === filter.doctorLabel) &&
+              (filter.deptLabels === undefined ||
+                filter.deptLabels.includes(String(row[0]))) &&
+              (filter.doctorLabels === undefined ||
+                filter.doctorLabels.includes(String(row[1])))),
         )
       : grid.rows;
   if (
@@ -373,6 +435,23 @@ export async function loadDatasetTable(r: DatasetRequest): Promise<Table> {
 }
 
 const AS_ON_TODAY: readonly string[] = ["pipeline", "olderOpen"];
+/** A Pipeline focus in the page's words: "Under work › CTI › Surgical, 15-30 days". */
+const focusLabel = (text: string) => {
+  const [track, depth, band] = text.split(".");
+  return [
+    [
+      track === "never" ? "Never worked" : "Under work",
+      ...["CTI", "Surgical", "CONGO", "Rs 1.5 L+"].slice(0, Number(depth)),
+    ].join(" > "),
+    band === "all"
+      ? "all ages"
+      : band === "0"
+        ? "under 1 day"
+        : band === "30+"
+          ? "over 30 days"
+          : `${band} days`,
+  ].join(", ");
+};
 
 /** The workbook's internal header lines: title, unit, period, every applied filter, data status. */
 export function exportMeta(input: {
@@ -399,6 +478,13 @@ export function exportMeta(input: {
     ...(f.procedure !== undefined ? [`Procedure=${f.procedure}`] : []),
     ...(f.deptLabel !== undefined ? [`Department=${f.deptLabel}`] : []),
     ...(f.doctorLabel !== undefined ? [`Doctor=${f.doctorLabel}`] : []),
+    ...(f.deptLabels !== undefined
+      ? [`Departments=${f.deptLabels.join(", ")}`]
+      : []),
+    ...(f.doctorLabels !== undefined
+      ? [`Doctors=${f.doctorLabels.join(", ")}`]
+      : []),
+    ...(f.focus !== undefined ? [`Focus=${focusLabel(f.focus)}`] : []),
     ...(f.slm !== undefined ? [`SLM=${f.slm}`] : []),
     ...(f.service !== undefined ? [`Service=${f.service}`] : []),
     ...(f.adviceFlag !== undefined ? [`Advised for=${f.adviceFlag}`] : []),
@@ -413,6 +499,12 @@ export function exportMeta(input: {
     ...(f.listDepartment !== undefined
       ? [`Department=${f.listDepartment}`]
       : []),
+    ...(f.listDepartments !== undefined
+      ? [`Departments=${f.listDepartments.join(", ")}`]
+      : []),
+    ...(f.listDoctors !== undefined
+      ? [`Doctors=${f.listDoctors.join(", ")}`]
+      : []),
     ...(f.listStatus !== undefined ? [`Status=${f.listStatus}`] : []),
     ...(f.listSource !== undefined ? [`Source=${f.listSource}`] : []),
     // A count only: the rows themselves are the selection.
@@ -426,7 +518,9 @@ export function exportMeta(input: {
     `Unit: ${f.unitKeys.map((key) => UNIT_BY_KEY.get(key)!.label).join(", ")}`,
     AS_ON_TODAY.includes(input.dataset)
       ? `Period: As on ${today} (open position; the date filter does not apply)`
-      : `Period: ${f.from} to ${f.to}`,
+      : input.dataset === "pipelineFocus"
+        ? `Period: Advised ${f.from} to ${f.to}, still open on ${today}`
+        : `Period: ${f.from} to ${f.to}`,
     `Filters: ${filters.join("; ")}`,
     `Generated: ${today} IST`,
     ...(input.status === "partial"

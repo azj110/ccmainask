@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# lane — one Claude Code session per WhatsApp lane, each in its own git worktree.
+# Works in Git Bash (Windows), macOS and Linux. Run from anywhere inside this repo.
+#   tools/lane new <lane>    create worktree + branch lane/<lane>, install deps, start Claude with /lane-start
+#   tools/lane open <lane>   re-open Claude in an existing lane
+#   tools/lane list          show every lane and its state
+#   tools/lane drop <lane>   remove a lane folder (branch kept, nothing lost)
+set -e
+cmd="$1"; name="$2"
+root="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "Run this inside the repo."; exit 1; }
+main="$(git -C "$root" worktree list --porcelain | awk 'NR==1{print $2}')"
+repo="$(basename "$main")"
+lanes="$(dirname "$main")/${repo}-lanes"
+dir="$lanes/$name"
+npmc() { if command -v cmd.exe >/dev/null 2>&1; then cmd.exe /c npm "$@"; else npm "$@"; fi; }
+
+case "$cmd" in
+  new)
+    [ -z "$name" ] && { echo "Usage: tools/lane new <lane>  (see docs/whatsapp/lanes/)"; exit 1; }
+    [ -f "$main/docs/whatsapp/lanes/$name.md" ] || { echo "No brief docs/whatsapp/lanes/$name.md"; ls "$main/docs/whatsapp/lanes"; exit 1; }
+    git -C "$main" worktree add -b "lane/$name" "$dir"
+    mkdir -p "$dir/.factory"
+    printf 'Lane: %s\nState: planning\nLast update: %s\nStories: -\nNeeds from owner: nothing yet\nPreview: not running\n' "$name" "$(date '+%d %b %H:%M')" > "$dir/.factory/status.md"
+    for f in .env .env.local; do [ -f "$main/$f" ] && cp "$main/$f" "$dir/$f"; done
+    (cd "$dir" && npmc ci --no-audit --no-fund) || echo "npm ci failed — Claude will retry inside the lane"
+    echo "Lane '$name' ready at $dir"
+    cd "$dir" && exec claude "/lane-start $name"
+    ;;
+  open)
+    [ -d "$dir" ] || { echo "No lane '$name'. Try: tools/lane list"; exit 1; }
+    cd "$dir" && exec claude --continue
+    ;;
+  list)
+    [ -d "$lanes" ] || { echo "No lanes yet. Start one: tools/lane new wa-contracts"; exit 0; }
+    for d in "$lanes"/*/; do
+      n="$(basename "$d")"
+      s="$(grep -m1 '^State:' "$d/.factory/status.md" 2>/dev/null | cut -d' ' -f2-)"
+      a="$(grep -m1 '^Needs from owner:' "$d/.factory/status.md" 2>/dev/null | cut -d' ' -f4-)"
+      printf '%-22s %-22s %s\n' "$n" "${s:-?}" "${a:-}"
+    done
+    ;;
+  drop)
+    [ -d "$dir" ] || { echo "No lane '$name'."; exit 1; }
+    git -C "$main" worktree remove --force "$dir"
+    echo "Removed lane folder. Branch lane/$name kept."
+    ;;
+  *) sed -n '2,8p' "$0" ;;
+esac

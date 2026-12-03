@@ -70,13 +70,15 @@ export function buildLedger(units, today = istToday()) {
     leads.push(row);
     return row;
   };
-  const visit = (unit, doctor, date, n, payor = CTI) => {
+  // uhids: the patients of the first visits, so a bill can meet its capture (compliance's matched).
+  const visit = (unit, doctor, date, n, payor = CTI, uhids = []) => {
     for (let i = 0; i < n; i++)
       visits.push({
         unit: unit.key,
+        docUnit: unit.doc,
         unitname: unit.opvisit,
         date,
-        uhid: String(500000 + visits.length),
+        uhid: uhids[i] ?? String(500000 + visits.length),
         doctor: doctor.raw,
         label: doctor.label,
         payor: i % 2 === 0 ? payor : NON_CTI,
@@ -187,7 +189,12 @@ export function buildLedger(units, today = istToday()) {
         ...svc("Knee replacement"),
       });
       lead(unit, nair, monthStart, {});
-      visit(unit, asha, monthStart, 10);
+      // Four of Asha's ten bills have her capture on the same patient, date, doctor and department.
+      const ashaCaptured = leads
+        .filter((l) => l.doctor === asha.raw && l.date === monthStart)
+        .slice(0, 4)
+        .map((l) => l.uhid);
+      visit(unit, asha, monthStart, 10, CTI, ashaCaptured);
       visit(unit, bala, monthStart, 5);
       visit(unit, chitra, monthStart, 8);
       visit(unit, nair, monthStart, 4);
@@ -279,9 +286,28 @@ export function expected(
       inWindow(v) &&
       (!visitDoctors || visitDoctors.has(v.doctor)) &&
       (!dept || ledger.docs.some((d) => d.op === v.doctor && d.dep === dept)),
-  ).length;
+  );
+  // Compliance's numerator (owner decision 2026-12-01): billed rows with a capture on the same unit,
+  // patient, date, doctor (care.doc op -> octa) and department (octa_dep). Never above billed.
+  const octaOf = (v) =>
+    ledger.docs.find((d) => d.unit === v.docUnit && d.op === v.doctor);
+  const matched = billed.filter((v) => {
+    const doc = octaOf(v);
+    return (
+      doc &&
+      ledger.leads.some(
+        (l) =>
+          l.unit === v.unit &&
+          l.uhid === v.uhid &&
+          l.date === v.date &&
+          l.doctor === doc.octa &&
+          l.dept === doc.dep,
+      )
+    );
+  }).length;
   return {
-    billed,
+    billed: billed.length,
+    matched,
     captured: inWin.length,
     advised: inWin.filter((r) => r.advised).length,
     converted: inWin.filter((r) => r.advised && r.converted).length,

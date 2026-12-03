@@ -1,4 +1,12 @@
 import type { AggregateSource } from "./engine.js";
+import {
+  CAPTURE_KEYS_EXISTS_SQL,
+  CAPTURE_KEYS_FRESH_MS,
+  CAPTURE_KEYS_MARK,
+  CAPTURE_SOURCE_MARK,
+  CAPTURE_KEYS_STAMP_SQL,
+  swapCaptureKeys,
+} from "./capture-keys.js";
 
 export const LIVE_LEADS = "care.opd_captured_ultimate";
 export const SUMMARY_LEADS = "care.captured_leads_summary";
@@ -151,24 +159,68 @@ export function withLeadSource(
         // An unreadable catalog or summary stays live.
       }
     })());
+  // Compliance's capture keys: the stored table while it is there and fresh, else built in the statement.
+  let keysReady: Promise<boolean> | undefined;
+  const storedKeys = () =>
+    (keysReady ??= (async () => {
+      try {
+        if (!(await source(CAPTURE_KEYS_EXISTS_SQL, []))[0]) return false;
+        const at = iso(
+          (await source(CAPTURE_KEYS_STAMP_SQL, []))[0]?.refreshed_at,
+        );
+        return !!at && Date.now() - Date.parse(at) <= CAPTURE_KEYS_FRESH_MS;
+      } catch (error) {
+        if (isTimeout(error)) throw error;
+        return false;
+      }
+    })());
+  // On the live view, inline capture keys read the lists' copy when there is one (capture-keys.ts).
+  let listCopy: Promise<boolean> | undefined;
+  const liveSql = async (sql: string) => {
+    const marked = LIVE_LEADS + CAPTURE_SOURCE_MARK;
+    if (!sql.includes(marked)) return sql;
+    listCopy ??= (async () => {
+      try {
+        return !!(await source(LIST_LEADS_EXISTS_SQL, []))[0];
+      } catch (error) {
+        if (isTimeout(error)) throw error;
+        return false;
+      }
+    })();
+    return (await listCopy) ? sql.replaceAll(marked, LIST_LEADS) : sql;
+  };
+  const leadQuery: AggregateSource = async (sql, values) => {
+    if (!sql.includes(LIVE_LEADS)) return source(sql, values);
+    await resolve();
+    if (info.kind === "live") return source(await liveSql(sql), values);
+    try {
+      return await source(sql.replaceAll(LIVE_LEADS, table), values);
+    } catch (error) {
+      if (isTimeout(error)) throw error;
+      console.error(
+        JSON.stringify({ event: "octa_lead_source_fell_back_to_live" }),
+      );
+      info.kind = "live";
+      info.refreshedAt = null;
+      info.stale = false;
+      return source(await liveSql(sql), values);
+    }
+  };
   return {
     info,
     query: async (sql, values) => {
-      if (!sql.includes(LIVE_LEADS)) return source(sql, values);
-      await resolve();
-      if (info.kind === "live") return source(sql, values);
-      try {
-        return await source(sql.replaceAll(LIVE_LEADS, table), values);
-      } catch (error) {
-        if (isTimeout(error)) throw error;
-        console.error(
-          JSON.stringify({ event: "octa_lead_source_fell_back_to_live" }),
-        );
-        info.kind = "live";
-        info.refreshedAt = null;
-        info.stale = false;
-        return source(sql, values);
-      }
+      if (!sql.includes(CAPTURE_KEYS_MARK)) return leadQuery(sql, values);
+      if (await storedKeys())
+        try {
+          return await leadQuery(swapCaptureKeys(sql, true), values);
+        } catch (error) {
+          if (isTimeout(error)) throw error;
+          console.error(
+            JSON.stringify({ event: "octa_capture_keys_fell_back_to_inline" }),
+          );
+          keysReady = Promise.resolve(false);
+        }
+      return leadQuery(swapCaptureKeys(sql, false), values);
     },
   };
 }

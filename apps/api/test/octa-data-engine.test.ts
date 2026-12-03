@@ -1,3 +1,4 @@
+import { LEAD_PAYOR } from "../src/octa/data/cohort.js";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { UNIT_BY_KEY, UNITS } from "../src/octa/units.js";
@@ -21,6 +22,8 @@ const filter: DataFilter = {
 const aggregate = {
   billed: 100,
   captured: 80,
+  // Billed rows with a capture on the recon key: compliance's numerator (owner, 2026-12-01).
+  capture_matched: 70,
   advised: 40,
   admitted: 30,
   his_adm: 35,
@@ -185,7 +188,7 @@ describe("OCTA metric engine", () => {
     const text = statements.join("\n");
     for (const leg of [
       "o.comptype",
-      "COALESCE(c.admission_payor,vp.t)",
+      LEAD_PAYOR,
       "ct.t",
       'm."company type"',
     ].slice(0, 3))
@@ -315,7 +318,12 @@ describe("OCTA metric engine", () => {
       numerator: 30,
       denominator: 40,
     });
-    expect(result.units[0].metrics.C4.value).toBe(80);
+    // Compliance = matched ÷ billed = 70 / 100, not captured ÷ billed (80 / 100).
+    expect(result.units[0].metrics.C4).toMatchObject({
+      value: 70,
+      numerator: 70,
+      denominator: 100,
+    });
     expect(result.units[0].metrics.C8.value).toBe(12);
     expect(result.units[0].facts).toMatchObject({
       billed: 100,

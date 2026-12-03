@@ -79,9 +79,11 @@ export const overviewLineOf = (department: string): string | null =>
   LINE_OF.get(department.trim().toLowerCase()) ?? null;
 
 /**
- * The specialties the CARE sheet leaves out of OPD billed in "OP to IP without ER" (owner decision
- * 2026-11-23, for Overview only): care.doc bi_doc labels, lower case. Not K21's list, which every
- * other without-ER figure in the app keeps.
+ * The non-admitting specialties (owner's list, 2026-12-02), the one list every "non-admitting" or
+ * "admitting" figure in the app uses: Overview, the Specialty filter, Insights, K21's OP to IP without
+ * ER and the Conversion page's OP to IP variants. care.doc bi_doc labels, lower case: the ten
+ * specialties, plus spellings of the same ones (dietician and dietitian for Dietetics; diabetology for
+ * Endocrinology, per the mapping sheet Ritesh Mittal signed off, ClickUp 86bc0v3zp: BBSR2 DIABETOLOGY).
  */
 export const SHEET_NON_ADMITTING = [
   "anaesthesiology",
@@ -92,6 +94,7 @@ export const SHEET_NON_ADMITTING = [
   "dietician",
   "dietitian",
   "endocrinology",
+  "diabetology",
   "interventional radiology",
   "nuclear medicine",
   "physiotherapy",

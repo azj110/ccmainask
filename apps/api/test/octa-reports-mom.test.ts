@@ -48,6 +48,8 @@ describe("the Reports page's month-on-month grid", () => {
       doctor: "Dr A",
       billed: 100,
       captured: 80,
+      // Billed rows with a capture on the recon key (owner decision 2026-12-01).
+      matched: 75,
       advised: 10,
       admitted: 6,
       his_adm: 8,
@@ -60,6 +62,7 @@ describe("the Reports page's month-on-month grid", () => {
       doctor: "Dr B",
       billed: 0,
       captured: 0,
+      matched: 0,
       advised: 0,
       admitted: 0,
       his_adm: 0,
@@ -72,6 +75,7 @@ describe("the Reports page's month-on-month grid", () => {
       doctor: "Dr C",
       billed: 50,
       captured: 40,
+      matched: 40,
       advised: 5,
       admitted: 2,
       his_adm: 3,
@@ -147,8 +151,9 @@ describe("the Reports page's month-on-month grid", () => {
   });
   it("fills billed, compliance, HIS admissions, OP to IP, pipeline and revenue", () => {
     const a = grid().momData[0]!;
+    // Compliance % is matched ÷ billed: 75 / 100 = 0.75, beside the 80 captured.
     expect(a.slice(12, 25)).toEqual([
-      100, 80, 0.8, 10, 0.125, 6, 8, 0.08, 4, 0.4, 2.35, 2, 0.2,
+      100, 80, 0.75, 10, 0.125, 6, 8, 0.08, 4, 0.4, 2.35, 2, 0.2,
     ]);
     expect(a[25]).toBeNull();
     expect(a[26]).toBe(150000);
@@ -207,7 +212,7 @@ describe("the Reports section reads its month-on-month grid", () => {
             revenue_known: 0,
           },
         ];
-      if (sql.includes(" on_page,"))
+      if (sql.includes(" band,COUNT(*) leads,"))
         return [
           {
             department: "Cardiology",

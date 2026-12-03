@@ -255,7 +255,8 @@ export function poolMetrics(units: Result["units"]): Result["units"][number] {
   }
   const facts: Record<string, number | null> = {};
   for (const key of new Set(units.flatMap((u) => Object.keys(u.facts)))) {
-    const rows = key === "billed" ? units : conversion;
+    // A unit's own matched is a share of its own billed, so pools as billed does.
+    const rows = key === "billed" || key === "matched" ? units : conversion;
     facts[key] =
       rows.length && rows.every((u) => typeof u.facts[key] === "number")
         ? rows.reduce((n, u) => n + u.facts[key]!, 0)
@@ -484,7 +485,7 @@ const MOM_SERVICE_CARD: Record<string, string> = {
   LAB: "lab",
   Pharmacy: "pharm",
 };
-const FLASH_HEADERS = [
+export const FLASH_HEADERS = [
   "Department",
   "Doctor",
   "OPD Billed",
@@ -680,6 +681,8 @@ export function buildPayload(
       // Compliance trend, on the card's basis (COPC rolled into Banjara).
       billed: factSeries((u) => u.facts.conversionBilled ?? null),
       captured: factSeries((u) => u.facts.captured ?? null),
+      // Compliance's numerator by month (owner decision 2026-12-01): billed rows with a capture.
+      matched: factSeries((u) => u.facts.conversionMatched ?? null),
       // KPI sheet K01: the Conversion page's billed is every specialty's, as Compliance's.
       pageBilled: factSeries((u) => u.facts.conversionBilled ?? null),
       // K21, OP to IP without ER (the sheet's ideal logic): headline admissions / headline billed.
@@ -694,6 +697,15 @@ export function buildPayload(
       lostPct: factSeries((u) =>
         pct(u.facts.lost ?? null, u.facts.advised ?? null),
       ),
+      // The Conversion trend pop-up's counts (review 2026-12-02): each rate above is one of these over
+      // another, so a quarter is its months' counts added, never an average of monthly rates.
+      advised: factSeries((u) => u.facts.advised ?? null),
+      admitted: factSeries((u) => u.facts.admitted ?? null),
+      lost: factSeries((u) => u.facts.lost ?? null),
+      hisAdm: factSeries((u) => u.facts.hisAdm ?? null),
+      headlineAdmitted: factSeries((u) => u.facts.headlineAdmitted ?? null),
+      headlineBilled: factSeries((u) => u.facts.headlineBilled ?? null),
+      admittingAdmitted: factSeries((u) => u.facts.admittingAdmitted ?? null),
     };
     // USG has no Command Center card; its monthly rate pools the same way the cards' do.
     const usgSeries = factSeries((u) => u.facts.usgPct ?? null);
@@ -770,6 +782,11 @@ export function buildPayload(
               emrNow: emrOf(now).n,
               emrPrevious: previous
                 ? emrOf(aggregate(previous.units, eligible(card))).n
+                : null,
+              // All the previous window's captures: the Vision AI share is of these, not of matched.
+              previousCaptured: previous
+                ? (aggregate(previous.units, eligible(card)).facts.captured ??
+                  null)
                 : null,
             }
           : {}),
@@ -1069,6 +1086,27 @@ export function buildPayload(
       filter.base === "op"
         ? homeScorecard.history.opipNoER
         : unavailableSeries(),
+    // Counts behind the trend pop-up (review 2026-12-02). Leads read: matched, captured, advised,
+    // admitted and lost. Headline read (always the OP base's figures): HIS admissions with ER (K20's
+    // numerator), K21's without ER, and the admitting specialties' with ER, over K21's billed.
+    matched: homeScorecard.history.matched,
+    captured: homeScorecard.history.captured,
+    advised: homeScorecard.history.advised,
+    admitted: homeScorecard.history.admitted,
+    lost: homeScorecard.history.lost,
+    ...(filter.base === "op"
+      ? {
+          hisAdm: homeScorecard.history.hisAdm,
+          headlineAdmitted: homeScorecard.history.headlineAdmitted,
+          headlineBilled: homeScorecard.history.headlineBilled,
+          admittingAdmitted: homeScorecard.history.admittingAdmitted,
+        }
+      : {
+          hisAdm: unavailableSeries(),
+          headlineAdmitted: unavailableSeries(),
+          headlineBilled: unavailableSeries(),
+          admittingAdmitted: unavailableSeries(),
+        }),
   };
   const ageBuckets = pipelineAgeBuckets(f);
   const moveHospital = Array.isArray(home.metrics.U11?.value)
@@ -1181,6 +1219,8 @@ export function buildPayload(
         // Compliance only: the owner kept it unfiltered (SOURCE_COHORT.md, 2026-11-06).
         billed: n("conversionBilled"),
         captured: n("captured"),
+        // Compliance's numerator (owner decision 2026-12-01): billed rows with a capture.
+        matched: n("conversionMatched"),
         // The rules on conversion figures, whose numerators are already page-filtered.
         pageBilled: page.billed,
         pageCaptured: page.captured,
@@ -1318,12 +1358,15 @@ export function buildPayload(
         // COPC rolled into Banjara, as the rate and the coordinator total (owner decision).
         billed: get("conversionBilled"),
         captured: get("captured"),
+        // Owner decision 2026-12-01: rate = matched ÷ billed, billed rows with a capture on the key.
+        matched: get("conversionMatched"),
         rate: val(home, "U4"),
         depts: [],
         coordinators: [],
         coordTotal: {
           billed: get("conversionBilled"),
           captured: get("captured"),
+          matched: get("conversionMatched") as number | null,
           rate: val(home, "U4"),
         },
         emrOctaSplit: { octa: null, emr: null },
@@ -1333,6 +1376,7 @@ export function buildPayload(
           capture: homeScorecard.kpiSeries.compliance,
           billed: homeScorecard.history.billed,
           captured: homeScorecard.history.captured,
+          matched: homeScorecard.history.matched,
         },
         recon: {
           capNotBilled: { vol: null, leak: null, rows: [] },
@@ -1342,6 +1386,8 @@ export function buildPayload(
       conversion: {
         cards: {
           ...pageCohort(get),
+          // capPct's numerator (owner decision 2026-12-01): billed rows with a capture.
+          matched: get("conversionMatched"),
           capPct: val(home, "U4"),
           advised: get("advised"),
           advPct: val(home, "U5"),

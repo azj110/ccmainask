@@ -39,11 +39,21 @@ import {
   CONSULT_FEE_PROCEDURE_SQL,
   CONSULT_FEE_REFRESH_SQL,
   LIST_LEADS_SQL,
+  LEAD_SOURCE_EXISTS_SQL,
+  LEAD_SOURCE_SQL,
 } from "./lead-source.js";
+import {
+  CAPTURE_KEYS_EXISTS_SQL,
+  CAPTURE_KEYS_PROCEDURE_SQL,
+  CAPTURE_KEYS_REFRESH_SQL,
+  CAPTURE_KEYS_STAMP_SQL,
+} from "./capture-keys.js";
 import { SLM_OWN_PAGES } from "./projection.js";
 import { canonicalUnits, savedInputs } from "./saved-inputs.js";
 import { listUsers, userUnits } from "../platform/users.js";
 import { sectionRead, SECTION_PAGES, type SectionPage } from "./sections.js";
+// WhatsApp phase 2 (lane trg-engine): "data refreshed" record for triggers. Best effort, never throws.
+import { noteDataRefresh } from "../whatsapp/triggers/engine-refresh.js";
 
 /** One read as a browser would ask for it: the same statements land under the same keys. */
 export type WarmTask = {
@@ -483,6 +493,57 @@ async function refreshStored(
   }
 }
 
+/**
+ * Compliance's stored capture keys (docs/sql/octa-capture-keys.sql): rebuilt each warm-up when missing
+ * or older than the leads summary they are built from, before any figure is read, so the warm-up's own
+ * statements read them. Only when the procedure exists; a failure is logged and statements build the
+ * keys themselves.
+ */
+export async function refreshCaptureKeys(): Promise<
+  "refreshed" | "fresh" | "absent" | "failed"
+> {
+  const started = Date.now();
+  try {
+    const outcome = await warmSource.connect(
+      async (query) => {
+        if (!(await query(CAPTURE_KEYS_PROCEDURE_SQL, []))[0]) return "absent";
+        if ((await query(CAPTURE_KEYS_EXISTS_SQL, []))[0]) {
+          const at = (await query(CAPTURE_KEYS_STAMP_SQL, []))[0]?.refreshed_at;
+          const built = at ? Date.parse(String(at)) : NaN;
+          const summary = (await query(LEAD_SOURCE_EXISTS_SQL, []))[0]
+            ? (await query(LEAD_SOURCE_SQL, []))[0]?.refreshed_at
+            : null;
+          const source = summary ? Date.parse(String(summary)) : NaN;
+          if (
+            built >= source ||
+            (Number.isNaN(source) && built > Date.now() - 3600_000)
+          )
+            return "fresh";
+        }
+        await query(CAPTURE_KEYS_REFRESH_SQL, []);
+        return "refreshed";
+      },
+      { budgetMs: TASK_BUDGET_MS, statementMs: TASK_BUDGET_MS - 5_000 },
+    );
+    if (outcome === "refreshed")
+      console.log(
+        JSON.stringify({
+          event: "octa_capture_keys_refreshed",
+          ms: Date.now() - started,
+        }),
+      );
+    return outcome;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "octa_capture_keys_refresh_failed",
+        message: String((error as Error)?.message ?? error).slice(0, 200),
+      }),
+    );
+    return "failed";
+  }
+}
+
 /** K06's stored fees (docs/sql/octa-consult-fee.sql). */
 export const refreshConsultFee = (listsRebuilt: boolean) =>
   refreshStored(
@@ -576,6 +637,7 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   };
   // Lists read no cache, so their table is kept fresh whether or not the cache is on.
   await refreshListLeads(now);
+  await refreshCaptureKeys();
   const store = figureCache.store();
   if (!store) {
     result.stopped = "no_table";
@@ -706,5 +768,10 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
     }
   }
   result.notReached = plan.length - index;
+  // WhatsApp phase 2 (lane trg-engine, PRD T2.2): a run that warmed this stamp's figures records
+  // "data refreshed" once per new stamp, so triggers that wait for fresh data check it once. A run
+  // that stopped busy or because new data landed under it leaves that to the next run.
+  if (result.stopped === "finished" || result.stopped === "time")
+    await noteDataRefresh(stamp, new Date());
   return finish();
 }

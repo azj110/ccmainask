@@ -437,7 +437,8 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
   const f = () => {
     const fx = metricFixture("2026-03-31");
     fx.insert("doc", [
-      ["HITECH", "A", "dr.a", "Cardiology", "DR A", "c", "c"],
+      // octa_dep as the captures write their department, so a bill can meet its capture.
+      ["HITECH", "A", "dr.a", "Cardiology", "DR A", "Raw dr.a", "c"],
       ["HITECH", "B", "dr.b", "Neurology", "DR B", "n", "n"],
     ]);
     fx.insert("opd_captured_ultimate", [
@@ -473,10 +474,14 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
   };
   it("Compliance", async () => {
     const { cards } = await read("compliance", { department: "Cardiology" });
+    // Owner decision 2026-12-01: rate = matched ÷ billed. Bill 1 (10 March) meets dr.a's capture of
+    // UHID 1 that day; bill 2 (11 March) has only the capture of UHID 2 dated 20 March, another
+    // date, so 1 of 2 bills: 50%, though captured also reads 2.
     expect(cards).toMatchObject({
       billed: 2,
       captured: 2,
-      rate: 100,
+      matched: 1,
+      rate: 50,
       emr: 0,
       octa: 2,
     });
@@ -526,7 +531,7 @@ describe("page-filter tiles are the server's and reconcile with its rows", () =>
     const cube = (whole.patch.db as { pipeline: { cube: unknown[][] } })
       .pipeline.cube;
     expect(cards.leads).toBe(
-      cube.filter((r) => r[2] === "Dr A").reduce((n, r) => n + Number(r[6]), 0),
+      cube.filter((r) => r[2] === "Dr A").reduce((n, r) => n + Number(r[5]), 0),
     );
     // Both open leads are 21 and 26 days old on 31 March.
     expect((await read("pipeline", { age: "15–30 days" })).cards.leads).toBe(2);
@@ -1008,11 +1013,11 @@ describe("review findings on the section reads", () => {
       fulfilledBase: 1,
     });
   });
-  it("a Pipeline tile counts only its on-page doctors when one group holds two", async () => {
+  it("a Pipeline tile counts every doctor a group holds, a non-admitting one too", async () => {
     const f = metricFixture("2026-03-31");
     f.insert("doc", [
       ["HITECH", "A", "dr.on", "Cardiology", "Same Label", "c", "c"],
-      // Same label through a second key, off the page by its excluded specialty.
+      // Same label through a second key, in a non-admitting specialty: still counted (2026-12-02).
       ["HITECH", "B", "dr.off", "Dental", "Same Label", "c", "c"],
     ]);
     f.insert("arpd", [
@@ -1033,9 +1038,9 @@ describe("review findings on the section reads", () => {
       cardFilter: { challenge: "(blank)" },
     });
     f.close();
-    expect(list.summary!.total).toBe(1);
+    expect(list.summary!.total).toBe(3);
     expect(tile.cards!.leads).toBe(list.summary!.total);
-    expect(tile.cards!.valueL).toBe(1);
+    expect(tile.cards!.valueL).toBe(1 + 2 * 9);
   });
   it("a coordinator's name is changed only when it is wholly 'dr'", async () => {
     const f = metricFixture("2026-03-31");

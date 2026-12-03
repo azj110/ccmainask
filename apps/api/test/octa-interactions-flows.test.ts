@@ -56,16 +56,16 @@ describe("drill chain", () => {
     const html = run("conversionDoctorRows('Neurology')");
     expect(html).toContain("Dr C");
     expect(html).toContain("openDoctor(");
-    expect(html).toContain("toggleConvDoctor(");
+    // Department -> doctor only (review 2026-12-02): nothing opens below a doctor.
+    expect(html).not.toContain("toggleConvDoctor(");
   });
 
-  it("walks Doctor to Payor to a patient list with exact server filters", async () => {
+  it("has no payor rows under a doctor; the patient list still takes exact server filters", async () => {
     const drill = vi.fn(async () => {});
     const { run } = bootApp(withDoctors, { drill });
     run("toggleConvDept('Neurology');toggleConvDoctor('Neurology','Dr C')");
     const html = run("conversionDoctorRows('Neurology')");
-    expect(html).toContain("CTI");
-    expect(html).toContain("Non-CTI");
+    expect(html).not.toContain("CTI patients");
     run("convPatients('Neurology','Dr C','CTI')");
     // The table's own labels, over everyone advised, not only the open leads.
     expect(drill).toHaveBeenCalledWith("advised", {

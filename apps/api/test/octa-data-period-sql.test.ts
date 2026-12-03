@@ -406,7 +406,40 @@ it.each([
     // Deliberate change since build/formulas: a window with no source rows is unavailable, not a zero.
     // Everything else, including that window's other metrics, must still match exactly.
     const same = (a: MetricsUnit[], b: MetricsUnit[]) => {
-      const [now, then] = [strip(a), strip(b)];
+      // Added since build/formulas (review 2026-12-02): the admitting specialties' admissions with ER,
+      // a new fact the frozen statements never read. Its own values are tested in octa-review-1202.
+      const dropNew = (v: unknown): unknown =>
+        JSON.parse(
+          JSON.stringify(v, (k, x) =>
+            k === "admittingAdmitted" ? undefined : x,
+          ),
+        );
+      const [now, then] = [strip(dropNew(a) as MetricsUnit[]), strip(b)];
+      // Deliberate since build/formulas (owner decision 2026-12-01): compliance is matched ÷ billed,
+      // the billed rows with a capture on the recon key. The denominator is unchanged; the numerator
+      // is the matched fact and never exceeds it. Hand-worked values: the test after this one.
+      now.forEach((unit, i) => {
+        const was = then[i]!;
+        for (const id of ["C4", "U4"]) {
+          const [m, w] = [unit.metrics[id], was.metrics[id]];
+          if (m && typeof m.numerator === "number") {
+            expect(m.numerator).toBe(unit.facts.conversionMatched);
+            expect(m.denominator).toBe(w?.denominator);
+            expect(m.numerator).toBeLessThanOrEqual(m.denominator!);
+          }
+          delete unit.metrics[id];
+          delete was.metrics[id];
+        }
+        delete unit.facts.matched;
+        delete unit.facts.conversionMatched;
+        // The comparison table carries every unit's facts.
+        const table = unit.metrics.C10?.value;
+        if (Array.isArray(table))
+          for (const row of table as Record<string, unknown>[]) {
+            delete row.matched;
+            delete row.conversionMatched;
+          }
+      });
       now.forEach((unit, i) => {
         // New, and not a metric: what the billing feed holds for the unit.
         delete unit.billing;
@@ -489,6 +522,44 @@ it.each([
     const before = windows(legacy);
     expect(before).toHaveLength(windows(current).length);
     windows(current).forEach((p, i) => same(p.units, before[i].units));
+    expect(f.errors).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+it("compliance is the billed rows with a capture over billed, never above 100% (owner, 2026-12-01)", async () => {
+  // Hitech, 29 Feb to 15 Mar 2024: three dates. Each date bills two mapped visits on its UHID
+  // ("OP  Doctor" and "OP Doctor", one OCTA doctor) and one visit with no UHID (not billed), so
+  // billed = 6. Captured = 8: two imported captures per date on that UHID (6), the 9999 lead and
+  // its "Other doctor" copy (rank 2 and purnika's are not imported). Matched: both bills of a date
+  // meet the date's capture key (UHID, date, Doctor A, cardiology); the two captures of one bill
+  // count it once and 9999 has no bill, so matched = 6 and compliance = 6 / 6 = 100%, not 8 / 6.
+  const f = fixture();
+  try {
+    const result = await createMetricsLoader(f.source)(
+      {
+        from: "2024-02-29",
+        to: "2024-03-15",
+        unitKeys: ["hitech"],
+        base: "advised",
+        payor: "All",
+        casemix: "All",
+      },
+      false,
+    );
+    const [hitech] = result.units;
+    expect(hitech!.facts).toMatchObject({
+      billed: 6,
+      captured: 8,
+      matched: 6,
+      conversionMatched: 6,
+    });
+    expect(hitech!.metrics.U4).toMatchObject({
+      numerator: 6,
+      denominator: 6,
+      value: 100,
+    });
     expect(f.errors).toEqual([]);
   } finally {
     f.close();

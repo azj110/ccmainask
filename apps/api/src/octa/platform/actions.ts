@@ -112,6 +112,8 @@ const parseSelection = (input: SelectionInput): Selection => {
   const { kind, filters } = parsed.data;
   const patient = DATASETS[kind].shape === "patient";
   if (
+    // The Pipeline page's list is a download only: a mail selection carries no focus to narrow it.
+    kind === "pipelineFocus" ||
     (filters.ageSubset !== undefined && kind !== "pipeline") ||
     !narrowingFits(kind, filters) ||
     (filters.department !== undefined &&

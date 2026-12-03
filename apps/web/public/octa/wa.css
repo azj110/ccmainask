@@ -1,0 +1,735 @@
+/* Settings → WhatsApp. Each lane appends its own block under its heading; nothing here is pinned. */
+
+/* wa-contracts: section shell */
+.wa-admin {
+  margin-top: 8px;
+}
+.wa-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.wa-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.wa-tab {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--slate2);
+  cursor: pointer;
+}
+.wa-tab[aria-selected="true"] {
+  color: var(--navy3);
+  border-bottom-color: var(--navy3);
+}
+.wa-panel {
+  padding: 14px 0;
+  min-height: 80px;
+  /* Wide tables scroll inside the panel on a phone; the page itself never scrolls sideways. */
+  overflow-x: auto;
+  max-width: 100%;
+}
+.wa-panel input,
+.wa-panel select,
+.wa-panel textarea {
+  max-width: 100%;
+}
+
+/* ===== Connection tab (wa-connector): add rules below this line ===== */
+.wa-conn {
+  display: grid;
+  gap: 14px;
+}
+.wa-conn-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.wa-conn-card h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.wa-conn-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 14px;
+}
+.wa-conn-field {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.wa-conn-field input {
+  font: inherit;
+  font-weight: 400;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.wa-conn-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.wa-conn-secrets {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.wa-ok {
+  color: #1b7a3a;
+}
+.wa-bad {
+  color: #b42318;
+}
+.wa-conn-health {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+}
+.wa-conn-health dt {
+  color: var(--slate2);
+}
+.wa-conn-health dd {
+  margin: 0;
+}
+.wa-conn-sub {
+  margin: 12px 0 6px;
+  font-size: 13px;
+}
+.wa-conn-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+/* ----- end Connection ----- */
+
+/* ===== Templates tab (wa-templates): add rules below this line ===== */
+
+.wa-tpl-bar,
+.wa-tpl-head,
+.wa-tpl-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.wa-tpl-head h3 {
+  margin: 0;
+}
+.wa-tpl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wa-tpl-table th,
+.wa-tpl-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.wa-tpl-table th {
+  color: var(--slate2);
+  font-weight: 600;
+}
+.wa-tpl-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--navy3);
+  cursor: pointer;
+}
+.wa-tpl-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.wa-tpl-approved {
+  color: var(--green);
+  border-color: var(--green);
+}
+.wa-tpl-rejected_by_admin,
+.wa-tpl-rejected_by_meta,
+.wa-tpl-disabled {
+  color: var(--red);
+  border-color: var(--red);
+}
+.wa-tpl-awaiting_admin,
+.wa-tpl-with_meta,
+.wa-tpl-paused {
+  color: var(--amber);
+  border-color: var(--amber2);
+}
+.wa-tpl-builder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: flex-start;
+}
+.wa-tpl-form {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wa-tpl-form input,
+.wa-tpl-form textarea,
+.wa-tpl-form select {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  max-width: 100%;
+}
+.wa-tpl-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.wa-tpl-inserts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wa-tpl-insert {
+  padding: 3px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+  font: inherit;
+  font-size: 12px;
+  color: var(--navy3);
+  cursor: pointer;
+}
+.wa-tpl-count {
+  font-size: 12px;
+  color: var(--slate2);
+}
+.wa-tpl-over,
+.wa-tpl-err {
+  color: var(--red);
+  font-size: 12px;
+}
+.wa-tpl-button,
+.wa-tpl-approval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.wa-tpl-approval h4 {
+  width: 100%;
+  margin: 0;
+}
+.wa-tpl-trail {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--slate);
+}
+.wa-tpl-phone {
+  flex: 0 0 280px;
+  max-width: 100%;
+  padding: 14px 10px;
+  border: 8px solid var(--ink);
+  border-radius: 28px;
+  background: #e5ddd5;
+}
+.wa-tpl-screen {
+  min-height: 220px;
+}
+.wa-tpl-bubble {
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #111;
+  word-wrap: break-word;
+}
+.wa-tpl-bh {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.wa-tpl-media {
+  background: #d9d9d9;
+  border-radius: 6px;
+  padding: 18px 8px;
+  text-align: center;
+  margin-bottom: 6px;
+  color: #555;
+}
+.wa-tpl-bf {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #777;
+}
+.wa-tpl-pbtn {
+  margin-top: 4px;
+  background: #fff;
+  border-radius: 8px;
+  padding: 7px;
+  text-align: center;
+  color: #0a7cff;
+  font-size: 13px;
+}
+
+/* ----- end Templates ----- */
+
+/* ===== Recipients, Delivery log, My WhatsApp (wa-recipients): add rules below this line ===== */
+
+.wa-rc-test,
+.wa-rc-form,
+.wa-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+.wa-rc-test h3,
+.wa-rc-form h3,
+.wa-rc-test p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.wa-rc-form[hidden] {
+  display: none;
+}
+.wa-ts-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex-basis: 100%;
+}
+.wa-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wa-table th,
+.wa-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.wa-st {
+  font-weight: 600;
+}
+.wa-st-failed,
+.wa-st-refused,
+.wa-st-uncertain {
+  color: var(--red);
+}
+.wa-st-delivered,
+.wa-st-read {
+  color: var(--green);
+}
+.wa-mine {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.4);
+}
+.wa-mine[hidden] {
+  display: none;
+}
+.wa-mine-box {
+  width: min(420px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--slate);
+}
+.wa-mine-box h3 {
+  margin: 0 0 8px;
+}
+
+/* ----- end Recipients ----- */
+
+/* ===== Triggers tab: builder, groups, limits, firing log (trg-builder-ui): add rules below this line ===== */
+.wa-trg {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.wa-trg-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wa-trg-nav-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--card);
+  font: inherit;
+  color: var(--slate);
+  cursor: pointer;
+}
+.wa-trg-nav-btn[aria-pressed="true"] {
+  background: var(--teal-bg);
+  border-color: var(--navy3);
+  color: var(--navy3);
+  font-weight: 600;
+}
+.wa-trg-bar,
+.wa-trg-head,
+.wa-trg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.wa-trg-head h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.wa-trg-builder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: 16px;
+  align-items: start;
+}
+.wa-trg-form {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.wa-trg-sec {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.wa-trg-sec legend {
+  font-weight: 700;
+  color: var(--ink);
+  padding: 0 4px;
+}
+.wa-trg-sec h4 {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+.wa-trg-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.8;
+  min-width: 0;
+}
+.wa-trg-line input[type="number"] {
+  width: 6em;
+}
+.wa-trg-grow {
+  flex: 1 1 260px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.wa-trg-grow input {
+  flex: 1;
+  min-width: 0;
+}
+.wa-trg-cond,
+.wa-trg-group,
+.wa-trg-step,
+.wa-trg-grp,
+.wa-trg-box,
+.wa-trg-approval {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.wa-trg-cond {
+  background: var(--paper);
+}
+.wa-trg-group {
+  border-left: 3px solid var(--navy3);
+}
+.wa-trg-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.wa-trg-preset {
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--card);
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--navy3);
+  cursor: pointer;
+}
+.wa-trg-preset:hover,
+.wa-trg-preset:focus-visible {
+  background: var(--teal-bg);
+}
+.wa-trg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+}
+.wa-trg-err:empty {
+  display: none;
+}
+.wa-trg-err,
+.wa-trg-warn {
+  color: var(--red);
+  font-size: 13px;
+  margin: 0;
+}
+.wa-trg-summary {
+  position: sticky;
+  top: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--teal-bg);
+  padding: 10px 12px;
+  min-width: 0;
+}
+.wa-trg-summary h4 {
+  margin: 0 0 6px;
+}
+.wa-trg-summary ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.wa-trg-errs {
+  margin-top: 8px;
+  color: var(--red);
+}
+.wa-trg-picker {
+  display: grid;
+  gap: 6px;
+}
+.wa-trg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wa-trg-chipbtn {
+  border: 1px solid var(--navy3);
+  border-radius: 999px;
+  background: var(--teal-bg);
+  color: var(--navy3);
+  padding: 2px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.wa-trg-options {
+  max-height: 220px;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+.wa-trg-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.wa-trg-table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wa-trg-table th,
+.wa-trg-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.wa-trg-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.wa-trg-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--navy3);
+  text-decoration: underline;
+  cursor: pointer;
+  text-align: left;
+}
+.wa-trg-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--hairline);
+  color: var(--slate);
+  white-space: nowrap;
+}
+.wa-trg-active,
+.wa-trg-approved {
+  background: var(--green-bg);
+  color: var(--green);
+}
+.wa-trg-awaiting_admin,
+.wa-trg-paused {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+.wa-trg-rejected_by_admin {
+  background: var(--red-bg);
+  color: var(--red);
+}
+.wa-trg-v-fired {
+  color: var(--red);
+  font-weight: 600;
+}
+.wa-trg-v-clear {
+  color: var(--green);
+}
+.wa-trg-v-not_checked {
+  color: var(--slate2);
+}
+.wa-trg-grid .wa-trg-cell {
+  text-align: center;
+  padding: 4px;
+}
+.wa-trg-diff {
+  background: var(--amber-bg);
+}
+.wa-trg-trail {
+  padding-left: 18px;
+  margin: 0;
+}
+.wa-trg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.wa-trg progress {
+  width: 220px;
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .wa-trg-builder {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wa-trg-summary {
+    position: static;
+  }
+  .wa-trg-line select {
+    max-width: 100%;
+  }
+}
+
+/* ----- end Triggers ----- */
+
+/* ===== In-app alerts on the Command Center and Insights (trg-alerts): add rules below this line ===== */
+.wa-alerts {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--card);
+}
+.wa-alerts[hidden] {
+  display: none;
+}
+.wa-al-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.wa-al-all {
+  margin-left: auto;
+}
+.wa-al-item {
+  padding: 8px 0 8px 10px;
+  border-top: 1px solid var(--line2);
+  border-left: 3px solid var(--slate2);
+}
+.wa-al-high {
+  border-left-color: var(--red);
+}
+.wa-al-normal {
+  border-left-color: var(--amber);
+}
+.wa-al-pri {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.wa-al-high .wa-al-pri {
+  color: var(--red);
+}
+.wa-al-lines {
+  margin: 4px 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+.wa-al-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.wa-al-actions input {
+  width: min(260px, 60vw);
+}
+.wa-al-box {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+}
+.wa-al-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+/* ----- end Alerts ----- */

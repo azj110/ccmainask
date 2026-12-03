@@ -60,12 +60,12 @@ const STATES = [
 ] as const;
 const CARD = { lost: "lost", pipeline: "pipeline", olderOpen: "olderOpen" };
 const CTI = ["Corporate Credit", "corporate cash", " TPA Credit ", "INSURANCE"];
-const NON_CTI = ["International Cash", "ESI/CGHS Cash", "Something new"];
+const NON_CTI = ["ESI/CGHS Credit", "ESI/CGHS Cash", "Something new"];
 
 /**
  * One lead per payor case in every list. Returns the UHIDs each group must hold, so the proof is the
- * rows themselves and not only their count. Every case also has a dental lead: the Pipeline page's
- * filter drops it from pipeline and older-open, while Lost holds every specialty (KPI sheet K12).
+ * rows themselves and not only their count. Every case also has a dental lead, held by every list:
+ * Lost holds every specialty (KPI sheet K12), the pipeline every open lead (owner decision 2026-12-02).
  */
 function seed(
   fixture: ReturnType<typeof metricFixture>,
@@ -102,7 +102,7 @@ function seed(
     visit(viaVisit, "CASH PATIENT");
     const nonCti = NON_CTI.map((payor, i) => lead(`non-${i}`, payor));
     // admission_payor wins over a CTI visit.
-    const leadWins = lead("lead-wins", "International Cash");
+    const leadWins = lead("lead-wins", "ESI/CGHS Credit");
     visit(leadWins, "CASH PATIENT");
     const none = lead("no-payor");
     const twoTypes = lead("two-types");
@@ -111,22 +111,9 @@ function seed(
     const otherDate = lead("other-date");
     visit(otherDate, "CASH PATIENT", "2020-01-01");
     const dentalCti = lead("dental-cti", "INSURANCE", "D");
-    const dentalNon = lead("dental-non", "International Cash", "D");
-    const allSpecialties = kind === "lost";
-    const ctiRows = [
-      ...cti,
-      surgical,
-      viaVisit,
-      ...(allSpecialties ? [dentalCti] : []),
-    ];
-    const nonRows = [
-      ...nonCti,
-      leadWins,
-      none,
-      twoTypes,
-      otherDate,
-      ...(allSpecialties ? [dentalNon] : []),
-    ];
+    const dentalNon = lead("dental-non", "ESI/CGHS Credit", "D");
+    const ctiRows = [...cti, surgical, viaVisit, dentalCti];
+    const nonRows = [...nonCti, leadWins, none, twoTypes, otherDate, dentalNon];
     expected[kind] = {
       CTI: ctiRows,
       "Non-CTI": nonRows,
@@ -476,7 +463,7 @@ describe("exports honor the on-screen filters", () => {
       lead("open-cost", { date: "2026-03-20", payor: "INSURANCE" }, "Cost"),
       lead(
         "open-other",
-        { date: "2026-03-20", payor: "International Cash" },
+        { date: "2026-03-20", payor: "ESI/CGHS Credit" },
         "Family",
       ),
       lead("open-blank", { date: "2026-03-20" }),

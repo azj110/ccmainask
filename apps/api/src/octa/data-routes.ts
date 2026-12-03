@@ -25,9 +25,12 @@ import {
   ageSubsetSchema,
   challengeSchema,
   departmentSchema,
+  labelListJsonSchema,
+  labelListSchema,
   labelSchema,
   listRequest,
   narrowingFits,
+  pipelineFocusSchema,
   procedureSchema,
   reasonGroupSchema,
   type DrillFilter,
@@ -89,24 +92,13 @@ const payloadQuery = common
   .strict()
   .refine((q) => (q.detail === "history") === (q.part !== undefined));
 // Page filters narrow the tiles only. Scope and masking stay as for the unfiltered section.
-// Several departments at once (a saved view): a JSON list of department labels.
-const departmentsSchema = z
-  .string()
-  .max(8000)
-  .transform((text, ctx) => {
-    try {
-      const list = z.array(labelSchema).min(1).max(100).parse(JSON.parse(text));
-      return [...new Set(list)];
-    } catch {
-      ctx.addIssue({ code: "custom", message: "invalid departments" });
-      return z.NEVER;
-    }
-  });
+// Several departments or doctors at once (a saved view, a multi-select): a JSON list of table labels.
 const sectionQuery = common
   .extend({
     department: labelSchema.optional(),
-    departments: departmentsSchema.optional(),
+    departments: labelListJsonSchema.optional(),
     doctor: labelSchema.optional(),
+    doctors: labelListJsonSchema.optional(),
     coordinator: labelSchema.optional(),
     slm: labelSchema.optional(),
     age: labelSchema.optional(),
@@ -125,9 +117,13 @@ const drillQuery = common
     department: departmentSchema.optional(),
     deptLabel: labelSchema.optional(),
     doctorLabel: labelSchema.optional(),
+    deptLabels: labelListJsonSchema.optional(),
+    doctorLabels: labelListJsonSchema.optional(),
     slm: labelSchema.optional(),
     service: labelSchema.optional(),
     adviceFlag: adviceFlagSchema.optional(),
+    // The Pipeline page's patient list (drill kind pipelineFocus) only.
+    focus: pipelineFocusSchema.optional(),
     doctor: z.string().trim().min(1).max(200).optional(),
     page: z
       .string()
@@ -156,6 +152,7 @@ const kinds = new Set([
   "captured",
   "advised",
   "admitted",
+  "pipelineFocus",
 ]);
 
 const unavailableUnit = (key: string): MetricsUnit => ({
@@ -199,7 +196,16 @@ function hideCombinedOpdVolume(
     own.some((u) => typeof u.facts.billed !== "number")
       ? null
       : own.reduce((n, u) => n + (u.facts.billed as number), 0);
+  // Matched on the same own basis as that billed, so it never reads above it.
+  payload.db.compliance.matched =
+    payload.db.compliance.billed === null ||
+    own.some((u) => typeof u.facts.matched !== "number")
+      ? null
+      : own.reduce((n, u) => n + (u.facts.matched as number), 0);
   payload.db.compliance.trend.billed = payload.db.compliance.trend.billed.map(
+    () => null,
+  );
+  payload.db.compliance.trend.matched = payload.db.compliance.trend.matched.map(
     () => null,
   );
   payload.db.conversion.cards.billed = null;
@@ -207,6 +213,7 @@ function hideCombinedOpdVolume(
     () => null,
   );
   payload.db.compliance.coordTotal.billed = null;
+  payload.db.compliance.coordTotal.matched = null;
   for (const scorecard of [
     payload,
     ...Object.values(payload.units),
@@ -218,7 +225,11 @@ function hideCombinedOpdVolume(
       card.previousNumerator = null;
       card.previousDenominator = null;
       if ("emrNow" in card)
-        Object.assign(card, { emrNow: null, emrPrevious: null });
+        Object.assign(card, {
+          emrNow: null,
+          emrPrevious: null,
+          previousCaptured: null,
+        });
     }
     const counts = (scorecard as { kpiCounts?: KpiCounts }).kpiCounts ?? {};
     for (const c of Object.values(counts)) {
@@ -230,6 +241,7 @@ function hideCombinedOpdVolume(
   for (const unit of Object.values(payload.units))
     if (unit.ruleInput) {
       unit.ruleInput.billed = null;
+      unit.ruleInput.matched = null;
       unit.ruleInput.pageBilled = null;
     }
 }
@@ -288,12 +300,19 @@ function doctorCompliance(u: MetricsUnit, conversionOnlyCopc: boolean) {
     return {
       billed: null,
       captured: null,
+      matched: null,
       reason:
         "Not available because this unit's captures include COPC, which isn't among your units.",
     };
+  // Owner decision 2026-12-01: compliance is matched ÷ billed, his billed visits with a capture on
+  // the recon key, on the same basis as the billed beside it.
+  const rolled = typeof u.facts.conversionBilled === "number";
   return {
-    billed: u.facts.conversionBilled ?? u.facts.billed ?? null,
+    billed: rolled ? u.facts.conversionBilled! : (u.facts.billed ?? null),
     captured: u.facts.captured ?? null,
+    matched: rolled
+      ? (u.facts.conversionMatched ?? null)
+      : (u.facts.matched ?? null),
   };
 }
 
@@ -394,7 +413,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               kind !== "pipeline") ||
             ("challenge" in q &&
               q.challenge !== undefined &&
-              !["pipeline", "olderOpen"].includes(kind)) ||
+              !["pipeline", "olderOpen", "pipelineFocus"].includes(kind)) ||
+            (kind === "pipelineFocus") !==
+              ("focus" in q && q.focus !== undefined) ||
             ("procedure" in q && q.procedure !== undefined && kind !== "opp") ||
             ("reasonGroup" in q &&
               q.reasonGroup !== undefined &&
@@ -416,6 +437,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           lost: "conversion",
           pipeline: "pipeline",
           olderOpen: "pipeline",
+          pipelineFocus: "pipeline",
           neverCalled: "slm",
           calls: "slm",
           converted: "slm",
@@ -553,6 +575,12 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           ...("doctorLabel" in q && q.doctorLabel !== undefined
             ? { doctorLabel: labelSchema.parse(q.doctorLabel) }
             : {}),
+          ...("deptLabels" in q && q.deptLabels !== undefined
+            ? { deptLabels: labelListSchema.parse(q.deptLabels) }
+            : {}),
+          ...("doctorLabels" in q && q.doctorLabels !== undefined
+            ? { doctorLabels: labelListSchema.parse(q.doctorLabels) }
+            : {}),
           ...("slm" in q && q.slm !== undefined
             ? { slm: labelSchema.parse(q.slm) }
             : {}),
@@ -561,6 +589,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
             : {}),
           ...("adviceFlag" in q && q.adviceFlag !== undefined
             ? { adviceFlag: adviceFlagSchema.parse(q.adviceFlag) }
+            : {}),
+          ...("focus" in q && q.focus !== undefined
+            ? { focus: pipelineFocusSchema.parse(q.focus) }
             : {}),
         };
         const page = "page" in q ? Number(q.page) : 1,
@@ -571,10 +602,17 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           from,
           to,
           role: profile.role,
-          doctorScoped: !!doctor || filter.doctorLabel !== undefined,
+          doctorScoped:
+            !!doctor ||
+            filter.doctorLabel !== undefined ||
+            filter.doctorLabels !== undefined ||
+            listRequest.getStore()?.narrowing.listDoctors !== undefined,
           ...(slmScope ? { slmScoped: true } : {}),
           departmentScoped:
-            filter.department !== undefined || filter.deptLabel !== undefined,
+            filter.department !== undefined ||
+            filter.deptLabel !== undefined ||
+            filter.deptLabels !== undefined ||
+            listRequest.getStore()?.narrowing.listDepartments !== undefined,
           ...(filter.ageSubset ? { ageSubset: filter.ageSubset } : {}),
           ...(conversionOnlyCopc ? { copcConversionOnly: true } : {}),
           ...(mode === "drill"
@@ -635,6 +673,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                 "department",
                 "departments",
                 "doctor",
+                "doctors",
                 "coordinator",
                 "slm",
                 "age",
