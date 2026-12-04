@@ -9,7 +9,7 @@
  * DPDP (owner decisions 27 Nov and 3 Dec 2026): UHID is shown; patient name, phone, email, age, date of
  * birth and address are never selected, nor free-text clinical notes.
  */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { UNITS } from "../../apps/api/src/octa/units.js";
@@ -235,7 +235,27 @@ const TABLES = [
   "refresh_log",
   "data_status",
   "emr_note",
+  // Clinical and follow-up tables (owner, 4 Dec 2026), from data/cc_ai/clinical/*.sql.
+  "prescription_read",
+  "prescription_service",
+  "lead_followup",
+  "lead_notes",
+  "procedure_billed",
+  "lead_procedure",
+  "patient_journey",
 ];
+/**
+ * Clinical and follow-up tables, each tested against Redshift on 4 Dec 2026 (PTCA at Hitech, Nov 2026:
+ * 38 encounters, ₹55.19 L procedure net, as Ritesh's analysis). Run after advice_next and emr_note_next.
+ */
+const CLINICAL = ["prescription", "followup", "procedure"]
+  .map((f) =>
+    readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "clinical", `${f}.sql`),
+      "utf8",
+    ).trimEnd(),
+  )
+  .join("\n\n");
 const swap = TABLES.map(
   (t) => `  DROP TABLE IF EXISTS cc_ai.${t}_old;
   ALTER TABLE cc_ai.${t} RENAME TO ${t}_old;
@@ -366,6 +386,8 @@ const build = `  -- OPD visits: compliance's capture flag (capture-keys.ts), the
     e.lab_advised, e.ct_scan_advised, e.mri_advised, e.pet_scan_advised, e.usg_advised, e.xray_advised
   FROM care.emr e JOIN ${U} u ON LOWER(TRIM(e.facilityname))=LOWER(TRIM(u.admission_facility));
 
+${CLINICAL}
+
   -- How fresh each source is, read once a day.
   DROP TABLE IF EXISTS cc_ai.data_status_next;
   CREATE TABLE cc_ai.data_status_next AS
@@ -374,6 +396,7 @@ const build = `  -- OPD visits: compliance's capture flag (capture-keys.ts), the
   UNION ALL SELECT 'advice', MAX(cons_date)::date FROM care.octa_list_leads
   UNION ALL SELECT 'billing', MAX("invoice date")::date FROM care.master
   UNION ALL SELECT 'emr', MAX(encounterdate)::date FROM care.emr
+  UNION ALL SELECT 'vision', MAX("date")::date FROM care.vision
   UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';`;
 // ---- Masked copy for non-analysts (owner, 4 Dec 2026): schema cc_ai_m holds the same objects with
 // every UHID replaced by a salted hash; line-level billing is left out. The salt is in cc_ai_secret,
@@ -393,6 +416,9 @@ const MASKED = [
   "octa_call",
   "octa_staff_day",
   "data_status",
+  // No clinical text or billing lines: these two may go to the masked copy.
+  "lead_procedure",
+  "patient_journey",
 ];
 const masked = `
   -- One pass over the catalogue (Redshift allows one open cursor), then one statement set per object.

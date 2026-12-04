@@ -302,6 +302,7 @@ describe("Claude connector", () => {
         "specialty_compare",
         "slm_performance",
         "update_profile",
+        "lead_detail",
         "get_result",
         "my_units",
         "get_kpis",

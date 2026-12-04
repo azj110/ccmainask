@@ -14,6 +14,13 @@ CREATE TABLE IF NOT EXISTS cc_ai.slm_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.refresh_log (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.data_status (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.emr_note (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.prescription_read (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.prescription_service (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.lead_followup (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.lead_notes (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.procedure_billed (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.lead_procedure (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.patient_journey (placeholder SMALLINT);
 
 CREATE SCHEMA IF NOT EXISTS cc_ai_secret;
 CREATE TABLE IF NOT EXISTS cc_ai_secret.salt (salt VARCHAR(64));
@@ -177,6 +184,272 @@ BEGIN
     e.lab_advised, e.ct_scan_advised, e.mri_advised, e.pet_scan_advised, e.usg_advised, e.xray_advised
   FROM care.emr e JOIN cc_ai.unit_map u ON LOWER(TRIM(e.facilityname))=LOWER(TRIM(u.admission_facility));
 
+  -- Prescription reads (care.vision: OCTA's Vision AI read of each captured prescription). Analysts
+  -- only, not in the masked copy. Name, phone and gender left out; remarks are the doctor's written
+  -- plan/advice, with <br/> turned into ' / ' and phone numbers replaced by [phone]. Lead columns come
+  -- from cc_ai.advice on unit, UHID, consult date and doctor (admission-advised leads, duplicates out).
+  DROP TABLE IF EXISTS cc_ai.prescription_read_next;
+  CREATE TABLE cc_ai.prescription_read_next DISTKEY(uhid) SORTKEY(consult_date) AS
+  SELECT DISTINCT u.unit_key, u.unit, u.cluster, u.conversion_unit_key, v."date"::date AS consult_date,
+    TRIM(v.uhid::varchar) AS uhid, UPPER(REGEXP_REPLACE(TRIM(v.doctor),' +',' ')) AS doctor, UPPER(TRIM(v.department)) AS department,
+    NULLIF(TRIM(v.admissiontype),'None') AS admission_type,
+    CASE WHEN v.admissiontype IN ('Surgery','MM','DC') THEN 1 ELSE 0 END AS admission_advised,
+    CASE WHEN v.ctscan='1' THEN 1 ELSE 0 END AS ct, CASE WHEN v.mri='1' THEN 1 ELSE 0 END AS mri,
+    CASE WHEN v.petct='1' THEN 1 ELSE 0 END AS petct, CASE WHEN v.usg='1' THEN 1 ELSE 0 END AS usg,
+    CASE WHEN v.xray='1' THEN 1 ELSE 0 END AS xray, CASE WHEN v.lab='1' THEN 1 ELSE 0 END AS lab,
+    CASE WHEN v.ispharmacy='Pharmacy Advised' THEN 1 ELSE 0 END AS pharmacy,
+    NULLIF(TRIM(v.service_name),'') AS service_name,
+    CASE WHEN LOWER(TRIM(COALESCE(v.remarks,''))) IN ('','none','nil','-','.','..','no','1','na','n/a') THEN NULL
+      ELSE REGEXP_REPLACE(REGEXP_REPLACE(TRIM(v.remarks),'<br */?>',' / '),'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') END AS remarks,
+    a.lead_outcome, a.slm, CASE WHEN a.unit_key IS NOT NULL THEN 1 ELSE 0 END AS has_capture
+  FROM care.vision v JOIN cc_ai.unit_map u ON LOWER(TRIM(v.location))=LOWER(TRIM(u.octa_location))
+  LEFT JOIN (SELECT unit_key, uhid, consult_date, doctor,
+      MAX(CASE WHEN admission_advised=1 AND is_duplicate=0 THEN lead_outcome END) AS lead_outcome, MAX(slm) AS slm
+    FROM cc_ai.advice_next GROUP BY 1, 2, 3, 4) a
+    ON a.unit_key=u.unit_key AND a.uhid=TRIM(v.uhid::varchar) AND a.consult_date=v."date"::date
+    AND a.doctor=UPPER(REGEXP_REPLACE(TRIM(v.doctor),' +',' '));
+
+  -- One row per advised service on a prescription read: the named procedure (service_name, mostly on
+  -- Surgery advice) with its family, plus each diagnostic/pharmacy flag as its own row.
+  DROP TABLE IF EXISTS cc_ai.prescription_service_next;
+  CREATE TABLE cc_ai.prescription_service_next DISTKEY(uhid) SORTKEY(consult_date) AS
+  WITH p AS (SELECT * FROM cc_ai.prescription_read_next)
+  SELECT unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, doctor, department, admission_type,
+    lead_outcome, slm, service_name AS service,
+    CASE
+      WHEN UPPER(service_name) ~ 'PTCA|ANGIOPLASTY|STENT IMPLANTATION|CORONARY STENT' THEN 'PTCA'
+      WHEN UPPER(service_name) ~ 'ANGIOGRAM|ANGIOGRAPHY|CHECK ANGIO|(^|[^A-Z])CAG([^A-Z]|$)' THEN 'CAG / angiogram'
+      WHEN UPPER(service_name) ~ '(^|[^A-Z])(EPS|RFA)([^A-Z]|$)|EP STUDY|(CARDIAC|AF|SVT|VT) ABLATION' THEN 'EP study'
+      WHEN UPPER(service_name) ~ 'CABG|(^|[^A-Z])(MVR|AVR|DVR|MICS|VSD)([^A-Z]|$)|VALVE REPLACEMENT|BENTALL|OPEN HEART|ASD SURGICAL' THEN 'CABG / cardiac surgery'
+      WHEN UPPER(service_name) ~ 'PACEMAKER|AICD|(^|[^A-Z])(ICD|PPI|CRT-?[DP]?)([^A-Z]|$)|PG CHANGE|ASD CLOSURE|DEVICE CLOSURE|TAVI|TAVR' THEN 'Device'
+      ELSE 'Other surgery' END AS service_family
+  FROM p WHERE service_name IS NOT NULL
+  UNION ALL SELECT unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, doctor, department, admission_type, lead_outcome, slm, 'CT', 'CT' FROM p WHERE ct=1
+  UNION ALL SELECT unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, doctor, department, admission_type, lead_outcome, slm, 'MRI', 'MRI' FROM p WHERE mri=1
+  UNION ALL SELECT unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, doctor, department, admission_type, lead_outcome, slm, 'PET-CT', 'PET' FROM p WHERE petct=1
+  UNION ALL SELECT unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, doctor, department, admission_type, lead_outcome, slm, 'USG', 'USG' FROM p WHERE usg=1
+  UNION ALL SELECT unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, doctor, department, admission_type, lead_outcome, slm, 'X-ray', 'X-ray' FROM p WHERE xray=1
+  UNION ALL SELECT unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, doctor, department, admission_type, lead_outcome, slm, 'Lab', 'Lab' FROM p WHERE lab=1
+  UNION ALL SELECT unit_key, unit, cluster, conversion_unit_key, consult_date, uhid, doctor, department, admission_type, lead_outcome, slm, 'Pharmacy', 'Pharmacy' FROM p WHERE pharmacy=1;
+
+-- SWAP: prescription_read, prescription_service   (analysts only; do NOT add to MASKED)
+-- DOC: prescription_read (analysts only): one row per OCTA Vision AI prescription read (care.vision, Nov 2025 on; units from their OCTA start). unit_key, consult_date, uhid, doctor, department, admission_type (Surgery/MM/DC/OPP), admission_advised, ct, mri, petct, usg, xray, lab, pharmacy (0/1), service_name (named procedure, mostly on Surgery advice), remarks (doctor's written plan/advice, ' / ' separated), lead_outcome, slm (from advice when an admission lead matches), has_capture. prescription_service: one row per advised service: same keys + service, service_family (PTCA, CAG / angiogram, EP study, CABG / cardiac surgery, Device, Other surgery, CT, MRI, PET, USG, X-ray, Lab, Pharmacy). PTCA advice = service_family='PTCA'. Search remarks with ILIKE after filtering unit, department and dates.
+
+  -- Lead follow-up (owner, 4 Dec 2026): one row per advised lead (duplicates out), with its OCTA ticket,
+  -- calls, the next follow-up from OCTA's rescheduler only, and comments. Analysts only (comment text):
+  -- not in the masked copy. A lead's ticket: same unit and patient, ticketed 3 days before to 7 days
+  -- after the consult, the admission ticket (Surgery, MM, DC) first, then the closest date. Tickets with
+  -- no unit (Hitech's) are not matched (owner, 4 Dec 2026), so Hitech has no ticket, calls or follow-up.
+  -- The next follow-up is the latest-created rescheduler row of the ticket (= OCTA's ticket.rescheduler_utc).
+  DROP TABLE IF EXISTS cc_ai.lead_followup_next;
+  CREATE TABLE cc_ai.lead_followup_next DISTKEY(uhid) SORTKEY(unit_key, consult_date) AS
+  WITH l AS (
+    SELECT unit_key, conversion_unit_key, consult_date, uhid, department, department_label, doctor_label, slm,
+      lead_outcome, last_activity_date, call_disposition, lead_disposition
+    FROM cc_ai.advice_next WHERE admission_advised=1 AND is_duplicate=0),
+  ln AS (
+    SELECT u.unit_key, TRIM(c.uhid::varchar) uhid, c.cons_date::date consult_date, UPPER(TRIM(c.department)) department,
+      MAX(TRIM(c.note)) note
+    FROM care.octa_list_leads c JOIN cc_ai.unit_map u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location))
+    WHERE c.admission=1 AND NULLIF(TRIM(c.note),'') IS NOT NULL AND c.note NOT IN ('nan','NaN','None')
+    GROUP BY 1, 2, 3, 4),
+  tk AS (
+    SELECT l.unit_key, l.uhid, l.consult_date, l.department, t.ticket_id,
+      ROW_NUMBER() OVER (PARTITION BY l.unit_key, l.uhid, l.consult_date, l.department
+        ORDER BY CASE WHEN t.admission_advice IN ('Surgery','MM','DC') THEN 0 ELSE 1 END,
+          ABS(DATEDIFF(day, l.consult_date, t.ticket_date)), t.ticket_date, t.ticket_id) rn
+    FROM l JOIN cc_ai.octa_ticket t ON t.unit_key=l.unit_key AND t.uhid=l.uhid
+      AND t.ticket_date BETWEEN l.consult_date-3 AND l.consult_date+7),
+  tk1 AS (SELECT * FROM tk WHERE rn=1),
+  rs AS (
+    SELECT ticket_id, DATEADD(minute,330,scheduled_utc) next_followup_at, completed, title,
+      COUNT(*) OVER (PARTITION BY ticket_id) reschedules,
+      ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_utc DESC, scheduled_utc DESC) rn
+    FROM octa.rescheduler WHERE ticket_id IN (SELECT ticket_id FROM tk1)),
+  ca AS (
+    SELECT ticket_id, COUNT(*) calls_total, MAX(DATEADD(minute,330,call_utc)) last_call_at
+    FROM octa.call WHERE ticket_id IN (SELECT ticket_id FROM tk1) GROUP BY 1),
+  nt AS (
+    SELECT ticket_id, note_text, COUNT(*) OVER (PARTITION BY ticket_id) ticket_notes,
+      ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY note_utc DESC, note_id DESC) rn
+    FROM octa.note WHERE ticket_id IN (SELECT ticket_id FROM tk1) AND NULLIF(TRIM(note_text),'') IS NOT NULL)
+  SELECT l.unit_key, l.conversion_unit_key, l.consult_date, l.uhid, l.department_label, l.doctor_label, l.slm,
+    l.lead_outcome, l.lead_disposition, tk1.ticket_id, l.last_activity_date, l.call_disposition AS last_call_disposition,
+    ca.last_call_at, COALESCE(ca.calls_total, 0) AS calls_total,
+    CASE WHEN rs.ticket_id IS NOT NULL THEN 1 ELSE 0 END AS has_followup,
+    rs.next_followup_at, rs.title AS followup_reason, COALESCE(rs.reschedules, 0) AS reschedules,
+    CASE WHEN rs.completed THEN 1 ELSE 0 END AS followup_completed,
+    CASE WHEN rs.ticket_id IS NOT NULL AND NOT rs.completed AND l.lead_outcome='Open'
+      AND rs.next_followup_at::date < DATEADD(minute,330,GETDATE())::date
+      THEN DATEDIFF(day, rs.next_followup_at::date, DATEADD(minute,330,GETDATE())::date) ELSE 0 END AS followup_overdue_days,
+    REGEXP_REPLACE(ln.note,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS lead_remark,
+    REGEXP_REPLACE(COALESCE(nt.note_text, ln.note),'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS latest_comment,
+    (CASE WHEN ln.note IS NOT NULL THEN 1 ELSE 0 END) + COALESCE(nt.ticket_notes, 0) AS comments_count
+  FROM l
+  LEFT JOIN ln ON ln.unit_key=l.unit_key AND ln.uhid=l.uhid AND ln.consult_date=l.consult_date AND ln.department=l.department
+  LEFT JOIN tk1 ON tk1.unit_key=l.unit_key AND tk1.uhid=l.uhid AND tk1.consult_date=l.consult_date AND tk1.department=l.department
+  LEFT JOIN rs ON rs.ticket_id=tk1.ticket_id AND rs.rn=1
+  LEFT JOIN ca ON ca.ticket_id=tk1.ticket_id
+  LEFT JOIN nt ON nt.ticket_id=tk1.ticket_id AND nt.rn=1;
+
+  -- Lead comments, one row each: the captured row's remark (no time or author in the source) and the
+  -- OCTA ticket's notes with their author. Analysts only. Phone numbers become [phone].
+  DROP TABLE IF EXISTS cc_ai.lead_notes_next;
+  CREATE TABLE cc_ai.lead_notes_next DISTKEY(uhid) SORTKEY(unit_key, consult_date) AS
+  WITH rep AS (
+    SELECT rep_id, full_name FROM (SELECT rep_id, full_name,
+      ROW_NUMBER() OVER (PARTITION BY rep_id ORDER BY snapshot_date DESC) rn FROM octa.representative_daily) x WHERE rn=1)
+  SELECT f.unit_key, f.uhid, f.consult_date, f.department_label, f.slm, f.ticket_id, NULL::timestamp AS note_at,
+    NULL::varchar(256) AS author, 'lead remark'::varchar(16) AS source, f.lead_remark AS note_text
+  FROM cc_ai.lead_followup_next f WHERE f.lead_remark IS NOT NULL
+  UNION ALL
+  SELECT f.unit_key, f.uhid, f.consult_date, f.department_label, f.slm, f.ticket_id, DATEADD(minute,330,n.note_utc),
+    COALESCE(rep.full_name, n.creator_id), 'ticket note',
+    REGEXP_REPLACE(n.note_text,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]')
+  FROM cc_ai.lead_followup_next f JOIN octa.note n ON n.ticket_id=f.ticket_id
+  LEFT JOIN rep ON rep.rep_id=n.creator_id
+  WHERE NULLIF(TRIM(n.note_text),'') IS NOT NULL;
+
+-- DOC:
+-- Follow-up and comments (analysts only; tables lead_followup, lead_notes, rebuilt daily).
+-- lead_followup: one row per advised lead (duplicates out): unit_key, consult_date, uhid, department_label, doctor_label, slm, lead_outcome, lead_disposition, ticket_id, last_activity_date, last_call_disposition, last_call_at, calls_total, has_followup, next_followup_at (OCTA rescheduler only, IST), followup_reason, reschedules, followup_completed, followup_overdue_days (open leads), lead_remark, latest_comment, comments_count.
+-- lead_notes: unit_key, uhid, consult_date, department_label, slm, ticket_id, note_at, author, source ('lead remark' has no time or author; 'ticket note'), note_text.
+-- Hitech has no OCTA ticket in the data: no calls, follow-up date or ticket notes there; its lead_remark still shows. A follow-up date exists only when the SLM rescheduled.
+
+-- Builder B: clinical procedure views for cc_ai.refresh_daily(). Place AFTER emr_note_next, advice_next,
+-- admission_next and opd_visit_next are built. Add procedure_billed, lead_procedure, patient_journey to TABLES.
+-- Calibrated 4 Dec 2026: Hitech, invoices 1-30 Nov 2026, PTCA = 38 encounters, procedure net 55,18,813
+-- (1VD 26, 2VD 9, 3VD 1, other 2; CTI 31), matching Ritesh's 4 Dec analysis. POBA (4) is its own family.
+-- care.master UHIDs carry '.0' or 'nan'; normalised with SPLIT_PART(uhid,'.',1).
+--
+-- DOC:
+-- procedure_billed (analysts): one row per encounter x procedure_family from billing procedure lines
+--   (cardiology, CTVS, vascular, neuro-intervention; stents, wires and consumables excluded):
+--   PTCA, POBA, CAG, Device, EP study/ablation, IVUS/OCT/FFR/IVL, Cardiac surgery, Peripheral intervention,
+--   Neuro intervention, Vascular surgery. vessels 1VD/2VD/3VD from the service name; procedure_net = net of
+--   those lines only (not the whole bill); first_invoice_date; rendering/advising/consulting doctor; payor_group.
+-- lead_procedure: each advised lead (is_duplicate=0) with what the patient had billed at the same conversion
+--   unit from 15 days before to 90 days after the consult: first_procedure_family, vessels, days_to_procedure
+--   (negative = billed before the advice was logged), procedure_families, had_ptca, admitted.
+-- patient_journey: one row per unit and UHID: first_seen, consults, admissions, advice, procedures, ptca,
+--   total_billed_net (from Nov 2025), last payor, emr_notes. History starts Nov 2025.
+--
+-- MASKED: patient_journey, lead_procedure (no text, no billing lines). procedure_billed analysts only.
+
+  DROP TABLE IF EXISTS cc_ai.procedure_billed_next;
+  CREATE TABLE cc_ai.procedure_billed_next DISTKEY(uhid) SORTKEY(first_invoice_date) AS
+  WITH f AS (
+    SELECT b.unit_key, b.conversion_unit_key, NULLIF(SPLIT_PART(b.uhid, '.', 1), 'nan') AS uhid, b.encounter_no, b.opip, b.invoice_date, b.admission_date, b.department,
+      b.under_package, b.rendering_doctor, b.advising_doctor, b.consulting_doctor, b.payor_type, b.payor_group, b.net_amount,
+      CASE
+      WHEN b.service_name ~* 'guide wire|additional|implantation charges|equipment|rent|asst cardiologist|maint|physiotherapy' THEN NULL
+      WHEN b.service_name ~* '(^|[^a-z])poba([^a-z]|$)' THEN 'POBA'
+      WHEN b.service_name ~* 'ptca|coronary (balloon )?angioplasty|angiography with angioplasty' AND b.service_name !~* 'peripheral' THEN 'PTCA'
+      WHEN b.service_name ~* 'ivus|i v u s|optical coherence|(^|[^a-z])oct([^a-z]|$)|(^|[^a-z])ffr([^a-z]|$)|(^|[^a-z])ivl([^a-z]|$)|lithotripsy' THEN 'IVUS/OCT/FFR/IVL'
+      WHEN b.service_name ~* 'pacemaker|pace maker|pacing|aicd|(^|[^a-z])crt|combo device|device|asd|vsd|(^|[^a-z])pda([^a-z]|$)|pg change' AND b.service_name !~* '(^|[^a-z])tpi' THEN 'Device'
+      WHEN b.department='CARDIOLOGY' AND b.service_name ~* 'ep study|(^|[^a-z])eps([^a-z]|$)|ablation|mapping' THEN 'EP study/ablation'
+      WHEN b.service_name ~* 'cabg|(^|[^a-z])(mvr|avr|dvr)([^a-z]|$)|valve replacement|bentall|tavi|tavr' THEN 'Cardiac surgery'
+      WHEN b.service_name ~* 'peripheral|(^|[^a-z])pta([^a-z]|$)|fistuloplasty' THEN 'Peripheral intervention'
+      WHEN b.service_name ~* 'cerebral angio|coil|embolis|thrombectomy' THEN 'Neuro intervention'
+      WHEN b.department='CARDIOLOGY' AND b.service_name ~* 'angiogra|angio[. ]|(^|[^a-z])cag([^a-z]|$)|(^|[^a-z])lhc([^a-z]|$)|dx cat' THEN 'CAG'
+      WHEN b.department='VASCULAR & ENDOVASCULAR SURGERY' AND b.service_name ~* 'surgeon[)]|fistula|varicose|cat [0-9]+' AND b.service_name !~* 'asst|anesthetist|operation theatre' THEN 'Vascular surgery'
+    END AS procedure_family,
+      CASE WHEN b.service_name ~* '3 ?vd|triple' THEN 3 WHEN b.service_name ~* '2 ?vd|2 stent|double vessel' THEN 2 WHEN b.service_name ~* '1 ?vd|single vessel|1 stent' THEN 1 END AS vrank
+    FROM cc_ai.billing b
+    WHERE b.invoice_date >= '2025-11-01'
+      AND b.department IN ('CARDIOLOGY','CARDIOTHORACIC SURGERY','VASCULAR & ENDOVASCULAR SURGERY','INTERVENTION NEURO RADIOLOGY'))
+  SELECT unit_key, MAX(conversion_unit_key) AS conversion_unit_key, uhid, encounter_no, MAX(opip) AS opip,
+    MIN(invoice_date) AS first_invoice_date, MIN(admission_date) AS admission_date, procedure_family,
+    CASE MAX(vrank) WHEN 3 THEN '3VD' WHEN 2 THEN '2VD' WHEN 1 THEN '1VD' END AS vessels,
+    UPPER(TRIM(MAX(rendering_doctor))) AS rendering_doctor, UPPER(TRIM(MAX(advising_doctor))) AS advising_doctor,
+    UPPER(TRIM(MAX(consulting_doctor))) AS consulting_doctor, MAX(department) AS department,
+    MAX(payor_type) AS payor_type, MAX(payor_group) AS payor_group, COUNT(*) AS lines,
+    SUM(net_amount) AS procedure_net, MAX(CASE WHEN under_package='Yes' THEN 1 ELSE 0 END) AS under_package
+  FROM f WHERE procedure_family IS NOT NULL
+  GROUP BY unit_key, uhid, encounter_no, procedure_family
+  ;
+
+  DROP TABLE IF EXISTS cc_ai.lead_procedure_next;
+  CREATE TABLE cc_ai.lead_procedure_next DISTKEY(uhid) SORTKEY(consult_date) AS
+  WITH a AS (
+    SELECT unit_key, conversion_unit_key, consult_date, uhid, department, doctor, department_label, doctor_label, slm,
+      advice_type, lead_outcome, estimate_value, payor_group
+    FROM cc_ai.advice_next WHERE admission_advised=1 AND is_duplicate=0),
+  m AS (
+    SELECT a.unit_key, a.consult_date, a.uhid, a.department, a.doctor, p.procedure_family, p.vessels, p.procedure_net,
+      COALESCE(p.admission_date, p.first_invoice_date) AS procedure_date,
+      ROW_NUMBER() OVER (PARTITION BY a.unit_key, a.consult_date, a.uhid, a.department, a.doctor
+        ORDER BY COALESCE(p.admission_date, p.first_invoice_date), CASE p.procedure_family WHEN 'PTCA' THEN 1 WHEN 'Cardiac surgery' THEN 2 WHEN 'Device' THEN 3 ELSE 9 END) AS rn
+    FROM a JOIN cc_ai.procedure_billed_next p ON p.conversion_unit_key=a.conversion_unit_key AND p.uhid=a.uhid
+      AND COALESCE(p.admission_date, p.first_invoice_date) BETWEEN a.consult_date-15 AND a.consult_date+90),
+  agg AS (
+    SELECT unit_key, consult_date, uhid, department, doctor, COUNT(*) AS procedures,
+      LISTAGG(DISTINCT procedure_family, ', ') WITHIN GROUP (ORDER BY procedure_family) AS procedure_families,
+      MAX(CASE WHEN procedure_family='PTCA' THEN 1 ELSE 0 END) AS had_ptca, SUM(procedure_net) AS procedure_net_total
+    FROM m GROUP BY 1, 2, 3, 4, 5),
+  adm AS (
+    SELECT DISTINCT a.unit_key, a.consult_date, a.uhid, a.department, a.doctor
+    FROM a JOIN cc_ai.admission_next x ON x.conversion_unit_key=a.conversion_unit_key AND x.uhid=a.uhid
+      AND x.admission_date BETWEEN a.consult_date-15 AND a.consult_date+90 AND x.is_dialysis=0 AND x.is_opp=0)
+  SELECT a.*, f.procedure_family AS first_procedure_family, f.vessels AS first_procedure_vessels,
+    f.procedure_date AS first_procedure_date, DATEDIFF(day, a.consult_date, f.procedure_date) AS days_to_procedure,
+    COALESCE(g.procedures, 0) AS procedures, g.procedure_families, COALESCE(g.had_ptca, 0) AS had_ptca,
+    g.procedure_net_total, CASE WHEN d.uhid IS NOT NULL THEN 1 ELSE 0 END AS admitted
+  FROM a
+  LEFT JOIN m f ON f.rn=1 AND f.unit_key=a.unit_key AND f.consult_date=a.consult_date AND f.uhid=a.uhid AND f.department=a.department AND f.doctor=a.doctor
+  LEFT JOIN agg g ON g.unit_key=a.unit_key AND g.consult_date=a.consult_date AND g.uhid=a.uhid AND g.department=a.department AND g.doctor=a.doctor
+  LEFT JOIN adm d ON d.unit_key=a.unit_key AND d.consult_date=a.consult_date AND d.uhid=a.uhid AND d.department=a.department AND d.doctor=a.doctor
+  ;
+
+  DROP TABLE IF EXISTS cc_ai.patient_journey_next;
+  CREATE TABLE cc_ai.patient_journey_next DISTKEY(uhid) SORTKEY(unit_key) AS
+  WITH v AS (
+    SELECT unit_key, uhid, MIN(visit_date) AS first_visit, MAX(visit_date) AS last_visit, COUNT(*) AS consults
+    FROM cc_ai.opd_visit_next GROUP BY 1, 2),
+  vp AS (
+    SELECT unit_key, uhid, payor_type, payor_group FROM (
+      SELECT unit_key, uhid, payor_type, payor_group, ROW_NUMBER() OVER (PARTITION BY unit_key, uhid ORDER BY visit_date DESC) AS rn
+      FROM cc_ai.opd_visit_next) z WHERE rn=1),
+  a AS (
+    SELECT unit_key, uhid, MIN(admission_date) AS first_admission, MAX(admission_date) AS last_admission_date, COUNT(*) AS admissions
+    FROM cc_ai.admission_next WHERE is_dialysis=0 AND is_opp=0 GROUP BY 1, 2),
+  d AS (
+    SELECT unit_key, uhid, MIN(consult_date) AS first_advice, MAX(consult_date) AS last_advice, COUNT(*) AS advice_count,
+      SUM(admission_advised) AS admission_advised
+    FROM cc_ai.advice_next WHERE is_duplicate=0 GROUP BY 1, 2),
+  p AS (
+    SELECT unit_key, uhid, COUNT(*) AS procedures,
+      SUM(CASE WHEN procedure_family IN ('PTCA','POBA','CAG','Device','EP study/ablation','IVUS/OCT/FFR/IVL') THEN 1 ELSE 0 END) AS cath_procedures,
+      SUM(CASE WHEN procedure_family='PTCA' THEN 1 ELSE 0 END) AS ptca, MAX(first_invoice_date) AS last_procedure_date,
+      SUM(procedure_net) AS procedure_net
+    FROM cc_ai.procedure_billed_next GROUP BY 1, 2),
+  bl AS (
+    SELECT unit_key, NULLIF(SPLIT_PART(uhid, '.', 1), 'nan') AS uhid, SUM(net_amount) AS total_billed_net
+    FROM cc_ai.billing WHERE invoice_date >= '2025-11-01' GROUP BY 1, 2),
+  e AS (
+    SELECT unit_key, uhid, COUNT(*) AS emr_notes, MIN(encounter_date) AS first_emr_date, MAX(encounter_date) AS last_emr_date FROM cc_ai.emr_note_next GROUP BY 1, 2),
+  k AS (
+    SELECT unit_key, uhid FROM v UNION SELECT unit_key, uhid FROM a UNION SELECT unit_key, uhid FROM d
+    UNION SELECT unit_key, uhid FROM p UNION SELECT unit_key, uhid FROM e)
+  SELECT k.unit_key, um.conversion_unit_key, k.uhid,
+    LEAST(COALESCE(v.first_visit, '2099-12-31'), COALESCE(a.first_admission, '2099-12-31'), COALESCE(d.first_advice, '2099-12-31'), COALESCE(e.first_emr_date, '2099-12-31'))::date AS first_seen,
+    GREATEST(COALESCE(v.last_visit, '1900-01-01'), COALESCE(a.last_admission_date, '1900-01-01'), COALESCE(d.last_advice, '1900-01-01'), COALESCE(e.last_emr_date, '1900-01-01'))::date AS last_seen,
+    v.first_visit, COALESCE(v.consults, 0) AS consults, COALESCE(a.admissions, 0) AS admissions, a.first_admission, a.last_admission_date,
+    COALESCE(d.advice_count, 0) AS advice_count, COALESCE(d.admission_advised, 0) AS admission_advised,
+    COALESCE(p.procedures, 0) AS procedures, COALESCE(p.cath_procedures, 0) AS cath_procedures, COALESCE(p.ptca, 0) AS ptca,
+    p.last_procedure_date, p.procedure_net, bl.total_billed_net, vp.payor_type AS last_payor_type, vp.payor_group AS last_payor_group,
+    COALESCE(e.emr_notes, 0) AS emr_notes
+  FROM k JOIN cc_ai.unit_map um ON um.unit_key=k.unit_key
+  LEFT JOIN v ON v.unit_key=k.unit_key AND v.uhid=k.uhid
+  LEFT JOIN vp ON vp.unit_key=k.unit_key AND vp.uhid=k.uhid
+  LEFT JOIN a ON a.unit_key=k.unit_key AND a.uhid=k.uhid
+  LEFT JOIN d ON d.unit_key=k.unit_key AND d.uhid=k.uhid
+  LEFT JOIN p ON p.unit_key=k.unit_key AND p.uhid=k.uhid
+  LEFT JOIN bl ON bl.unit_key=k.unit_key AND bl.uhid=k.uhid
+  LEFT JOIN e ON e.unit_key=k.unit_key AND e.uhid=k.uhid
+  WHERE k.uhid IS NOT NULL
+  ;
+
   -- How fresh each source is, read once a day.
   DROP TABLE IF EXISTS cc_ai.data_status_next;
   CREATE TABLE cc_ai.data_status_next AS
@@ -185,6 +458,7 @@ BEGIN
   UNION ALL SELECT 'advice', MAX(cons_date)::date FROM care.octa_list_leads
   UNION ALL SELECT 'billing', MAX("invoice date")::date FROM care.master
   UNION ALL SELECT 'emr', MAX(encounterdate)::date FROM care.emr
+  UNION ALL SELECT 'vision', MAX("date")::date FROM care.vision
   UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';
 
   DROP TABLE IF EXISTS cc_ai.opd_visit_old;
@@ -232,6 +506,41 @@ BEGIN
   ALTER TABLE cc_ai.emr_note_next RENAME TO emr_note;
   DROP TABLE cc_ai.emr_note_old;
   GRANT SELECT ON cc_ai.emr_note TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.prescription_read_old;
+  ALTER TABLE cc_ai.prescription_read RENAME TO prescription_read_old;
+  ALTER TABLE cc_ai.prescription_read_next RENAME TO prescription_read;
+  DROP TABLE cc_ai.prescription_read_old;
+  GRANT SELECT ON cc_ai.prescription_read TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.prescription_service_old;
+  ALTER TABLE cc_ai.prescription_service RENAME TO prescription_service_old;
+  ALTER TABLE cc_ai.prescription_service_next RENAME TO prescription_service;
+  DROP TABLE cc_ai.prescription_service_old;
+  GRANT SELECT ON cc_ai.prescription_service TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.lead_followup_old;
+  ALTER TABLE cc_ai.lead_followup RENAME TO lead_followup_old;
+  ALTER TABLE cc_ai.lead_followup_next RENAME TO lead_followup;
+  DROP TABLE cc_ai.lead_followup_old;
+  GRANT SELECT ON cc_ai.lead_followup TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.lead_notes_old;
+  ALTER TABLE cc_ai.lead_notes RENAME TO lead_notes_old;
+  ALTER TABLE cc_ai.lead_notes_next RENAME TO lead_notes;
+  DROP TABLE cc_ai.lead_notes_old;
+  GRANT SELECT ON cc_ai.lead_notes TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.procedure_billed_old;
+  ALTER TABLE cc_ai.procedure_billed RENAME TO procedure_billed_old;
+  ALTER TABLE cc_ai.procedure_billed_next RENAME TO procedure_billed;
+  DROP TABLE cc_ai.procedure_billed_old;
+  GRANT SELECT ON cc_ai.procedure_billed TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.lead_procedure_old;
+  ALTER TABLE cc_ai.lead_procedure RENAME TO lead_procedure_old;
+  ALTER TABLE cc_ai.lead_procedure_next RENAME TO lead_procedure;
+  DROP TABLE cc_ai.lead_procedure_old;
+  GRANT SELECT ON cc_ai.lead_procedure TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.patient_journey_old;
+  ALTER TABLE cc_ai.patient_journey RENAME TO patient_journey_old;
+  ALTER TABLE cc_ai.patient_journey_next RENAME TO patient_journey;
+  DROP TABLE cc_ai.patient_journey_old;
+  GRANT SELECT ON cc_ai.patient_journey TO GROUP cc_ai_readers;
 
   -- One pass over the catalogue (Redshift allows one open cursor), then one statement set per object.
   SELECT salt INTO mask_salt FROM cc_ai_secret.salt LIMIT 1;
@@ -239,7 +548,7 @@ BEGIN
   mask_cols := '';
   mask_all := '';
   FOR mask_c IN SELECT table_name::varchar AS tn, column_name::varchar AS cn FROM information_schema.columns
-      WHERE table_schema = 'cc_ai' AND table_name IN ('unit_map', 'opd_visit', 'admission', 'advice', 'doctor_month', 'specialty_month', 'slm_month', 'refresh_log', 'emr_advice', 'octa_ticket', 'octa_activity', 'octa_call', 'octa_staff_day', 'data_status')
+      WHERE table_schema = 'cc_ai' AND table_name IN ('unit_map', 'opd_visit', 'admission', 'advice', 'doctor_month', 'specialty_month', 'slm_month', 'refresh_log', 'emr_advice', 'octa_ticket', 'octa_activity', 'octa_call', 'octa_staff_day', 'data_status', 'lead_procedure', 'patient_journey')
       ORDER BY table_name, ordinal_position LOOP
     IF mask_c.tn <> mask_prev AND mask_prev <> '' THEN
       mask_all := mask_all || mask_prev || '^' || mask_cols || '~';

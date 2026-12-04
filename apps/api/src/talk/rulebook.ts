@@ -27,9 +27,9 @@ const list = (...keys: string[]) =>
 export const TOPICS: Record<string, string> = {
   start: `CARE Hospitals: Command Center connector. OPD, OP to IP, OCTA advice and leads, billing, for CARE units only.
 How to work:
-1. Every rule and definition is Command Center's (ccmain code and metric spec); never invent one. Load a topic only when the question needs it: units, payor, conversion, leads, kpis, services, data.
+1. Every rule and definition is Command Center's (ccmain code and metric spec); never invent one. Load a topic only when the question needs it: units, payor, conversion, leads, kpis, services, data, clinical (prescriptions, procedures, EMR), followup (follow-up dates, calls, SLM comments).
 2. Before solving a question, recall(question): the team may already have an approved decision or a worked query.
-3. Prefer the fixed tools (kpi_summary, op_to_ip, volume_trend, pipeline, doctor_impact, doctor_trend, specialty_compare, slm_performance) over SQL; use query_data for anything else. A 'still running' answer is collected with get_result.
+3. Prefer the fixed tools (kpi_summary, op_to_ip, volume_trend, pipeline, doctor_impact, doctor_trend, specialty_compare, slm_performance, lead_detail) over SQL; use query_data for anything else. A 'still running' answer is collected with get_result.
 4. Aggregate in SQL; ask for totals and trends before patient lists.
 5. Always say unit, dates and base.
 6. Data is D-1: tables are rebuilt each morning; refresh_log gives the dates they run to.
@@ -79,6 +79,19 @@ lead_outcome (cohort.ts): Converted, Lost (lostLead), Aged out (agedOutLead), No
 doctor_label and department_label are Command Center's care.doc mapping ('(unmapped)' when it has none).
 Analysts see real UHIDs; everyone else reads the same objects with UHIDs hashed (same patient, same code) and no billing lines (see About you). Patient name, phone, age and address are never available.
 SQL tips: Redshift; avoid aliases that are reserved words (month, year, date, user, open); use DATE_TRUNC('month', d) and TO_CHAR(d, 'YYYY-MM'); filter billing by date and unit first.`,
+  clinical: `Clinical tables (rebuilt daily; Nov 2025 on). Analysts only, except lead_procedure and patient_journey (everyone, hashed UHIDs).
+- prescription_read: one row per OCTA Vision AI read of a captured prescription (care.vision). unit_key, consult_date, uhid, doctor, department, admission_type (Surgery/MM/DC/OPP), admission_advised, ct, mri, petct, usg, xray, lab, pharmacy (0/1), service_name (named procedure, mostly on Surgery advice, ~4% of rows), remarks (doctor's written plan, ' / ' separated, phones masked), lead_outcome, slm (when an admission lead matches), has_capture.
+- prescription_service: one row per advised service: same keys + service, service_family (PTCA, CAG / angiogram, EP study, CABG / cardiac surgery, Device, Other surgery, CT, MRI, PET, USG, X-ray, Lab, Pharmacy). PTCA advised = service_family='PTCA'.
+- procedure_billed: one row per encounter x procedure_family from billing procedure lines (cardiology, CTVS, vascular, neuro-intervention; stents, wires, consumables out): PTCA, POBA, CAG, Device, EP study/ablation, IVUS/OCT/FFR/IVL, Cardiac surgery, Peripheral intervention, Neuro intervention, Vascular surgery. unit_key, conversion_unit_key, uhid, encounter_no, opip, admission_date, first_invoice_date, vessels (1VD/2VD/3VD), rendering_doctor, advising_doctor, consulting_doctor, department, lines, payor_type, payor_group, under_package, procedure_net (those lines only, not the whole bill). PTCA done = COUNT(DISTINCT encounter_no) with procedure_family='PTCA' by first_invoice_date (Hitech Nov 2026 = 38).
+- lead_procedure: each advised lead (is_duplicate=0): unit_key, conversion_unit_key, consult_date, uhid, department, doctor, department_label, doctor_label, slm, advice_type, lead_outcome, estimate_value, payor_group, first_procedure_family, first_procedure_vessels, first_procedure_date, days_to_procedure (billed at the conversion unit 15 days before to 90 after the consult; negative = billed before advice logged), procedures, procedure_families, had_ptca, procedure_net_total, admitted.
+- patient_journey: one row per unit and uhid: first_seen, last_seen, first_visit, consults, admissions, first_admission, last_admission_date, advice_count, admission_advised, procedures, cath_procedures, ptca, last_procedure_date, procedure_net, total_billed_net, last_payor_type, last_payor_group, emr_notes.
+- emr_note (see data): EMR text per encounter: complaints, history, examination, diagnosis, plan_of_care.
+How to use: advice to procedure = prescription_service (advised) vs procedure_billed (done) vs lead_procedure (did that lead get it). Text (remarks, emr_note): filter unit, department and dates first, then ILIKE. Give counts, not patient lists, unless asked; never show names or phones (not stored).`,
+  followup: `Follow-up and comments (analysts only; rebuilt daily). Tools: lead_detail (one patient), slm_performance with followup=true (by SLM).
+- lead_followup: one row per advised lead (duplicates out): unit_key, conversion_unit_key, consult_date, uhid, department_label, doctor_label, slm, lead_outcome, lead_disposition, ticket_id, last_activity_date, last_call_disposition, last_call_at, calls_total, has_followup, next_followup_at (OCTA rescheduler only, IST; latest-created reschedule), followup_reason, reschedules, followup_completed, followup_overdue_days (open leads past the date), lead_remark, latest_comment, comments_count.
+- lead_notes: unit_key, uhid, consult_date, department_label, slm, ticket_id, note_at, author, source ('lead remark': the captured row's note, no time or author; 'ticket note': OCTA ticket note with author), note_text. Phones are [phone].
+Ticket match: same unit and patient, ticketed 3 days before to 7 days after the consult; the admission ticket (Surgery, MM, DC) first, then the closest date.
+Gaps: OCTA tickets with no unit (almost all Hitech's) are not matched (owner, 4 Dec 2026), so Hitech has no ticket, calls, follow-up date or ticket notes; its lead_remark still shows. A follow-up date exists only when the SLM rescheduled, so no date is not proof of no follow-up: also read calls_total and last_call_at.`,
 };
 
 for (const [k, v] of Object.entries(ANALYST_TOPICS))

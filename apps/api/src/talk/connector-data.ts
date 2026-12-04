@@ -45,7 +45,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "get_context",
     description:
-      "Command Center's rules and the analyst method, one topic at a time. Call 'start' once per chat. Rules: units, payor, conversion, leads, kpis, services, data (SQL tables), team (approved notes). Analyst: method, metrics, terms, diagnose, causes, standards, plan, answers, playbook, limits.",
+      "Command Center's rules and the analyst method, one topic at a time. Call 'start' once per chat. Rules: units, payor, conversion, leads, kpis, services, data (SQL tables), clinical (prescriptions, procedures, EMR), followup (follow-up dates, calls, comments), team (approved notes). Analyst: method, metrics, terms, diagnose, causes, standards, plan, answers, playbook, limits.",
     inputSchema: {
       type: "object",
       properties: { topic: { type: "string", enum: [...TOPIC_KEYS, "team"] } },
@@ -230,7 +230,7 @@ DATA_TOOLS.push({
 DATA_TOOLS.push({
   name: "slm_performance",
   description:
-    "SLM lead outcomes, Command Center counting: advised, converted, lost, aged out, not counted, open, converted %. by month optional.",
+    "SLM lead outcomes, Command Center counting: advised, converted, lost, aged out, not counted, open, converted %. by month optional. followup=true (analysts): calls, next follow-up set, overdue, untouched open leads.",
   inputSchema: {
     type: "object",
     properties: {
@@ -238,6 +238,7 @@ DATA_TOOLS.push({
       from_month: MONTH,
       to_month: MONTH,
       by_month: { type: "boolean" },
+      followup: { type: "boolean" },
     },
     required: ["units", "from_month", "to_month"],
     additionalProperties: false,
@@ -273,6 +274,20 @@ DATA_TOOLS.push({
   },
 });
 DATA_TOOLS.push({
+  name: "lead_detail",
+  description:
+    "Analysts: one patient's leads at a unit: follow-up, calls, comments, prescription, procedures, EMR.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      unit: ONE_UNIT,
+      uhid: { type: "string", maxLength: 30 },
+    },
+    required: ["unit", "uhid"],
+    additionalProperties: false,
+  },
+});
+DATA_TOOLS.push({
   name: "get_result",
   description: "Collect a query that answered 'still running' (its ticket).",
   inputSchema: {
@@ -284,6 +299,10 @@ DATA_TOOLS.push({
 });
 
 export const DATA_TOOL_NAMES = new Set(DATA_TOOLS.map((t) => t.name));
+
+/** Tables only analysts and admins read: clinical text, prescription reads, procedures, SLM comments. */
+export const ANALYST_ONLY =
+  /\b(emr_note|prescription_read|prescription_service|procedure_billed|lead_followup|lead_notes)\b/i;
 
 export type DataContext = {
   userId: string;
@@ -402,6 +421,39 @@ COALESCE(c.advised, 0) AS advised, ROUND(100.0 * COALESCE(c.advised, 0) / NULLIF
 COALESCE(c.converted, 0) AS octa_converted, ROUND(100.0 * COALESCE(c.converted, 0) / NULLIF(c.advised, 0), 1) AS advised_conversion_pct,
 COALESCE(ad.admissions, 0) AS admissions, o.headline_billed, COALESCE(ad.headline_admitted, 0) AS headline_admitted, ROUND(100.0 * COALESCE(ad.headline_admitted, 0) / NULLIF(o.headline_billed, 0), 1) AS op_to_ip_pct
 FROM o LEFT JOIN c ON c.u=o.u LEFT JOIN ad ON ad.u=o.u ORDER BY 1`;
+}
+
+/** Follow-up discipline on advised leads by SLM (lead_followup, OCTA rescheduler dates). */
+export function followupSql(args: Args): string {
+  const { lo, hi } = span(args);
+  const units = inList(unitKeys(args.units, false));
+  const open = "lead_outcome='Open'";
+  return `SELECT unit_key AS unit, slm, COUNT(*) AS advised, SUM(CASE WHEN lead_outcome='Converted' THEN 1 ELSE 0 END) AS converted,
+  SUM(CASE WHEN ${open} THEN 1 ELSE 0 END) AS open_leads, SUM(CASE WHEN ticket_id IS NOT NULL THEN 1 ELSE 0 END) AS with_ticket,
+  SUM(CASE WHEN calls_total > 0 THEN 1 ELSE 0 END) AS called, ROUND(AVG(calls_total::float), 1) AS calls_per_lead,
+  SUM(CASE WHEN ${open} AND has_followup=1 AND followup_completed=0 THEN 1 ELSE 0 END) AS open_with_next_followup,
+  SUM(CASE WHEN followup_overdue_days > 0 THEN 1 ELSE 0 END) AS open_overdue, ROUND(AVG(CASE WHEN followup_overdue_days > 0 THEN followup_overdue_days END), 1) AS avg_days_overdue,
+  SUM(CASE WHEN ${open} AND has_followup=0 AND calls_total=0 THEN 1 ELSE 0 END) AS open_untouched,
+  SUM(CASE WHEN comments_count > 0 THEN 1 ELSE 0 END) AS with_comment
+FROM cc_ai.lead_followup WHERE unit_key IN (${units}) AND consult_date >= '${lo}' AND consult_date < '${hi}'
+GROUP BY 1, 2 ORDER BY 1, 4 DESC`;
+}
+
+/** One patient's leads at a unit: the sections lead_detail shows, in order. */
+export function leadDetailSql(args: Args): { title: string; sql: string }[] {
+  const unit = String(args.unit ?? "");
+  if (!UNIT_KEYS.includes(unit)) throw new ToolInputError("Unknown unit.");
+  const uhid = String(args.uhid ?? "").trim();
+  if (!/^[A-Za-z0-9./-]{3,30}$/.test(uhid))
+    throw new ToolInputError("Give the patient's UHID.");
+  const w = `unit_key=${lit(unit)} AND uhid=${lit(uhid)}`;
+  return [
+    { title: "Leads and follow-up", sql: `SELECT consult_date, department_label, doctor_label, slm, lead_outcome, lead_disposition, ticket_id, calls_total, last_call_at, last_call_disposition, next_followup_at, followup_reason, reschedules, followup_completed, followup_overdue_days, comments_count FROM cc_ai.lead_followup WHERE ${w} ORDER BY consult_date DESC LIMIT 20` },
+    { title: "Comments", sql: `SELECT consult_date, note_at, author, source, note_text FROM cc_ai.lead_notes WHERE ${w} ORDER BY consult_date DESC, note_at DESC LIMIT 30` },
+    { title: "Prescription reads", sql: `SELECT consult_date, doctor, department, admission_type, service_name, remarks, ct, mri, petct, usg, lab FROM cc_ai.prescription_read WHERE ${w} ORDER BY consult_date DESC LIMIT 15` },
+    { title: "Procedures billed", sql: `SELECT first_invoice_date, encounter_no, opip, procedure_family, vessels, rendering_doctor, payor_group, procedure_net FROM cc_ai.procedure_billed WHERE ${w} ORDER BY first_invoice_date DESC LIMIT 20` },
+    { title: "EMR notes", sql: `SELECT encounter_date, doctor, department, provisional_diagnosis, diagnosis, plan_of_care, surgery_name, follow_up_date FROM cc_ai.emr_note WHERE ${w} ORDER BY encounter_date DESC LIMIT 10` },
+  ];
 }
 
 /** How a finished table is shown; travels in a get_result ticket so any Lambda can finish it. */
@@ -559,6 +611,10 @@ export async function callDataTool(
       throw new ToolInputError(
         "Line-level billing is available to analysts only. Ask an admin for Analyst access, or ask for totals another way.",
       );
+    if (ctx.schema === "cc_ai_m" && ANALYST_ONLY.test(sql))
+      throw new ToolInputError(
+        "Clinical notes, prescription reads, procedures and SLM comments are available to analysts only (owner, 4 Dec 2026). Ask an admin for Analyst access.",
+      );
     try {
       return present(await ctx.run(forSchema(sql, ctx.schema)), fmt);
     } catch (e) {
@@ -677,7 +733,7 @@ ${await aboutYou(ctx)}`;
     case "specialty_compare":
       return answer(specialtySql(args), "csv:60");
     case "slm_performance":
-      return answer(slmSql(args), "csv:300");
+      return answer(args.followup === true ? followupSql(args) : slmSql(args), "csv:300");
     case "doctor_trend":
       return answer(doctorTrendSql(args), "csv:200");
     case "update_profile": {
@@ -691,6 +747,14 @@ ${await aboutYou(ctx)}`;
         throw new ToolInputError("Give at least one field to save.");
       const saved = await ctx.memory.setProfile(ctx.userId, patch);
       return `Saved to your profile: ${JSON.stringify(saved)}`;
+    }
+    case "lead_detail": {
+      if (ctx.schema === "cc_ai_m")
+        throw new ToolInputError("Patient-level follow-up, comments and clinical notes are available to analysts only (owner, 4 Dec 2026).");
+      const out: string[] = [];
+      for (const part of leadDetailSql(args))
+        out.push(`## ${part.title}\n${await answer(part.sql, "csv:30")}`);
+      return out.join("\n\n");
     }
     case "kpi_summary":
       return answer(kpiSummarySql(args), "csv:100");
