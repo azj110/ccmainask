@@ -375,7 +375,12 @@ export const pipelineDoctorJoin = (
   `LEFT JOIN (${LEAD_DOC_SELECT}) ${alias} ON ${alias}.doc_unit=${docUnit} AND ${alias}.k=LOWER(${doctor})`;
 /** True when a lead counts in the pipeline: on or after the cut-over, or a Pipeline page doctor's. */
 export const pipelineLead = (consDate: string, alias: string) =>
-  `(${consDate}::date >= '${PIPELINE_CUTOVER}' OR COALESCE(${alias}.pipeline_page,0)=1)`;
+  // Owner decision 2026-12-04: before 1 Dec the pipeline is Power BI's — every mapped doctor's open
+  // lead (the source narrowing in specialty.ts leaves unmapped doctors out), not only the admitting
+  // departments' Pipeline page doctors.
+  reportedRules.on
+    ? "1=1"
+    : `(${consDate}::date >= '${PIPELINE_CUTOVER}' OR COALESCE(${alias}.pipeline_page,0)=1)`;
 /**
  * The page tables' department and doctor label per captured doctor: one single mapped value or
  * nothing, so a list narrowed by a label holds exactly the rows that table row counted.

@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { reportedRules } from "../src/octa/data/reported-rules.js";
 import { reportedSql, withReportedRules } from "../src/octa/data/specialty.js";
-import { agedOutLead, pastLife, withinLife } from "../src/octa/data/cohort.js";
+import {
+  agedOutLead,
+  pastLife,
+  pipelineLead,
+  withinLife,
+} from "../src/octa/data/cohort.js";
 import { UNITS } from "../src/octa/units.js";
 
 // Owner decision 2026-12-04 (client release): before 1 Dec 2026 every figure matches the units' Power BI
@@ -80,5 +85,13 @@ describe("the 90-day life of a lead", () => {
     expect(withinLife("d")).toBe("(d > current_date-90 OR d < '2026-12-01')");
     expect(pastLife("d")).toBe("(d <= current_date-90 AND d >= '2026-12-01')");
     expect(agedOutLead("c.")).toContain("c.cons_date::date >= '2026-12-01'");
+  });
+});
+
+describe("the pipeline's doctors", () => {
+  it("are every mapped doctor's, as Power BI's, not only the admitting departments'", () => {
+    expect(pipelineLead("c.cons_date", "ld")).toBe("1=1");
+    reportedRules.on = false;
+    expect(pipelineLead("c.cons_date", "ld")).toContain("pipeline_page");
   });
 });
