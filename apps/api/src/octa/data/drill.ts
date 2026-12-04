@@ -534,6 +534,8 @@ function validate(
           "pageCohort",
           "doctorKeys",
           "slmScope",
+          // A split pair's member (units.ts UNIT_GROUPS), set by the route, never by the browser.
+          "split",
           "uhids",
           "exceptUhids",
           "sortBy",
@@ -541,6 +543,7 @@ function validate(
         ].includes(key),
     ) ||
     !narrowingFits(kind, filter) ||
+    (filter.split !== undefined && filter.split !== true) ||
     (filter.payorName !== undefined &&
       !labelSchema.safeParse(filter.payorName).success) ||
     (filter.admissionType !== undefined &&
@@ -1451,6 +1454,7 @@ const PIPELINE_FOCUS_KEYS: readonly string[] = [
   "doctor",
   "doctorKeys",
   "slmScope",
+  "split",
   "focus",
   "challenge",
   "slm",
