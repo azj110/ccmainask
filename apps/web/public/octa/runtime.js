@@ -3170,15 +3170,24 @@
         ? { ...window.OCTA_RENDER.filters(), ...scope }
         : actionFilters(kind, scope);
     const q = filterQuery(filters);
-    if (filters.department !== undefined && !q.has("unit"))
+    // A combined unit (owner decision 2026-12-03): a member is that unit, split as the page reads it;
+    // Vizag's Both is its two units. Never the pair's own name, which is no unit to the server.
+    const group = unitGroup(q.get("unit"));
+    const member = group?.members.find((m) => m.key === q.get("member"));
+    const units = member
+      ? { unitKey: member.key, ...(group.split ? { split: true } : {}) }
+      : group
+        ? { unitKeys: group.members.map((m) => m.key) }
+        : q.has("unit")
+          ? { unitKey: q.get("unit") }
+          : { unitKeys: me.units.map((u) => u.key) };
+    if (filters.department !== undefined && !units.unitKey)
       throw new Error("Choose one authorized unit for department export");
     const body = {
       format,
       kind,
       // "All units" is every unit in this user's scope; the server re-checks each.
-      ...(q.has("unit")
-        ? { unitKey: q.get("unit") }
-        : { unitKeys: me.units.map((u) => u.key) }),
+      ...units,
       from: q.get("from"),
       to: q.get("to"),
       payor: q.get("payor") || "All",
