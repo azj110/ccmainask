@@ -234,6 +234,7 @@ const TABLES = [
   "slm_month",
   "refresh_log",
   "data_status",
+  "emr_note",
 ];
 const swap = TABLES.map(
   (t) => `  DROP TABLE IF EXISTS cc_ai.${t}_old;
@@ -346,6 +347,25 @@ const build = `  -- OPD visits: compliance's capture flag (capture-keys.ts), the
   SELECT GETDATE() AS refreshed_at, (SELECT MAX(visit_date) FROM cc_ai.opd_visit_next) AS opd_through,
     (SELECT MAX(admission_date) FROM cc_ai.admission_next) AS admission_through, (SELECT MAX(consult_date) FROM cc_ai.advice_next) AS advice_through;
 
+  -- EMR consultation notes (owner, 4 Dec 2026): the clinical text for analysts and admins only. Not in
+  -- the masked copy. Patient name, date of birth and phone are left out (age in years instead), and a
+  -- phone number written inside the text is replaced by [phone].
+  DROP TABLE IF EXISTS cc_ai.emr_note_next;
+  CREATE TABLE cc_ai.emr_note_next DISTKEY(uhid) SORTKEY(encounter_date) AS
+  SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key, e.encounterdate::date AS encounter_date,
+    TRIM(e.registrationno::varchar) AS uhid, e.gender AS sex,
+    CASE WHEN e.dateofbirth IS NOT NULL THEN DATEDIFF(year, e.dateofbirth, e.encounterdate) END AS age_years,
+    UPPER(REGEXP_REPLACE(TRIM(e.doctorname),' +',' ')) AS doctor, UPPER(TRIM(e.department)) AS department,
+    ${["chiefcomplaints AS chief_complaints", "history", "pasthistory AS past_history", "examination", "provisionaldiagnosis AS provisional_diagnosis", "diagnosis", "planofcare AS plan_of_care", "medicationadvice AS medication_advice"]
+      .map((c) => {
+        const [src, as] = c.split(" AS ");
+        return `REGEXP_REPLACE(e.${src},'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS ${as ?? src}`;
+      })
+      .join(",\n    ")},
+    e.surgery_name, e.admission_advised_type, e.follow_up_date,
+    e.lab_advised, e.ct_scan_advised, e.mri_advised, e.pet_scan_advised, e.usg_advised, e.xray_advised
+  FROM care.emr e JOIN ${U} u ON LOWER(TRIM(e.facilityname))=LOWER(TRIM(u.admission_facility));
+
   -- How fresh each source is, read once a day.
   DROP TABLE IF EXISTS cc_ai.data_status_next;
   CREATE TABLE cc_ai.data_status_next AS
@@ -353,6 +373,7 @@ const build = `  -- OPD visits: compliance's capture flag (capture-keys.ts), the
   UNION ALL SELECT 'admission', MAX(admissiondate)::date FROM care.admission_report
   UNION ALL SELECT 'advice', MAX(cons_date)::date FROM care.octa_list_leads
   UNION ALL SELECT 'billing', MAX("invoice date")::date FROM care.master
+  UNION ALL SELECT 'emr', MAX(encounterdate)::date FROM care.emr
   UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';`;
 // ---- Masked copy for non-analysts (owner, 4 Dec 2026): schema cc_ai_m holds the same objects with
 // every UHID replaced by a salted hash; line-level billing is left out. The salt is in cc_ai_secret,

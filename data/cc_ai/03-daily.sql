@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS cc_ai.specialty_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.slm_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.refresh_log (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.data_status (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.emr_note (placeholder SMALLINT);
 
 CREATE SCHEMA IF NOT EXISTS cc_ai_secret;
 CREATE TABLE IF NOT EXISTS cc_ai_secret.salt (salt VARCHAR(64));
@@ -155,6 +156,27 @@ BEGIN
   SELECT GETDATE() AS refreshed_at, (SELECT MAX(visit_date) FROM cc_ai.opd_visit_next) AS opd_through,
     (SELECT MAX(admission_date) FROM cc_ai.admission_next) AS admission_through, (SELECT MAX(consult_date) FROM cc_ai.advice_next) AS advice_through;
 
+  -- EMR consultation notes (owner, 4 Dec 2026): the clinical text for analysts and admins only. Not in
+  -- the masked copy. Patient name, date of birth and phone are left out (age in years instead), and a
+  -- phone number written inside the text is replaced by [phone].
+  DROP TABLE IF EXISTS cc_ai.emr_note_next;
+  CREATE TABLE cc_ai.emr_note_next DISTKEY(uhid) SORTKEY(encounter_date) AS
+  SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key, e.encounterdate::date AS encounter_date,
+    TRIM(e.registrationno::varchar) AS uhid, e.gender AS sex,
+    CASE WHEN e.dateofbirth IS NOT NULL THEN DATEDIFF(year, e.dateofbirth, e.encounterdate) END AS age_years,
+    UPPER(REGEXP_REPLACE(TRIM(e.doctorname),' +',' ')) AS doctor, UPPER(TRIM(e.department)) AS department,
+    REGEXP_REPLACE(e.chiefcomplaints,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS chief_complaints,
+    REGEXP_REPLACE(e.history,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS history,
+    REGEXP_REPLACE(e.pasthistory,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS past_history,
+    REGEXP_REPLACE(e.examination,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS examination,
+    REGEXP_REPLACE(e.provisionaldiagnosis,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS provisional_diagnosis,
+    REGEXP_REPLACE(e.diagnosis,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS diagnosis,
+    REGEXP_REPLACE(e.planofcare,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS plan_of_care,
+    REGEXP_REPLACE(e.medicationadvice,'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS medication_advice,
+    e.surgery_name, e.admission_advised_type, e.follow_up_date,
+    e.lab_advised, e.ct_scan_advised, e.mri_advised, e.pet_scan_advised, e.usg_advised, e.xray_advised
+  FROM care.emr e JOIN cc_ai.unit_map u ON LOWER(TRIM(e.facilityname))=LOWER(TRIM(u.admission_facility));
+
   -- How fresh each source is, read once a day.
   DROP TABLE IF EXISTS cc_ai.data_status_next;
   CREATE TABLE cc_ai.data_status_next AS
@@ -162,6 +184,7 @@ BEGIN
   UNION ALL SELECT 'admission', MAX(admissiondate)::date FROM care.admission_report
   UNION ALL SELECT 'advice', MAX(cons_date)::date FROM care.octa_list_leads
   UNION ALL SELECT 'billing', MAX("invoice date")::date FROM care.master
+  UNION ALL SELECT 'emr', MAX(encounterdate)::date FROM care.emr
   UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';
 
   DROP TABLE IF EXISTS cc_ai.opd_visit_old;
@@ -204,6 +227,11 @@ BEGIN
   ALTER TABLE cc_ai.data_status_next RENAME TO data_status;
   DROP TABLE cc_ai.data_status_old;
   GRANT SELECT ON cc_ai.data_status TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.emr_note_old;
+  ALTER TABLE cc_ai.emr_note RENAME TO emr_note_old;
+  ALTER TABLE cc_ai.emr_note_next RENAME TO emr_note;
+  DROP TABLE cc_ai.emr_note_old;
+  GRANT SELECT ON cc_ai.emr_note TO GROUP cc_ai_readers;
 
   -- One pass over the catalogue (Redshift allows one open cursor), then one statement set per object.
   SELECT salt INTO mask_salt FROM cc_ai_secret.salt LIMIT 1;
