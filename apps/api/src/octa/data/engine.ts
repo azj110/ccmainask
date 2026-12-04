@@ -44,6 +44,8 @@ import {
   VISIT_PAYOR,
   MASTER_PAYOR,
   ADMITTING_ADMISSION,
+  pastLife,
+  withinLife,
 } from "./cohort.js";
 import { withRedshift } from "../../redshift-source.js";
 import { LIST_LEADS, withLeadSource, type LeadSource } from "./lead-source.js";
@@ -55,8 +57,14 @@ import { checkRequest } from "@aster/runtime";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
 import { readFigures, type Figures } from "./figure-cache.js";
 import { requestBackfill } from "./backfill.js";
+import { withSplit } from "./split.js";
 import { groupMatrixSql, specialtyPeerRate } from "./sections.js";
-import { SPECIALTIES, withSpecialty, type Specialty } from "./specialty.js";
+import {
+  SPECIALTIES,
+  withSpecialty,
+  type Specialty,
+  withReportedRules,
+} from "./specialty.js";
 import {
   arpdCte,
   canonicalUnits,
@@ -99,6 +107,11 @@ export type DataFilter = {
    * units the viewer is authorized for, never beyond. Set only by the data route from the profile.
    */
   peerUnitKeys?: string[];
+  /**
+   * A member of a split group on its own (units.ts UNIT_GROUPS, owner decision 2026-12-03): nothing rolls
+   * into another unit, and admissions belong to the OPD that saw the patient (split.ts).
+   */
+  split?: true;
 };
 export type AggregateSource = (
   sql: string,
@@ -322,7 +335,7 @@ export const PIPELINE_AGE_LABELS = [
   "8–14 days",
   "15–30 days",
   "31–60 days",
-  "61–89 days",
+  "61+ days",
 ] as const;
 export const pipelineAgeBuckets = (
   facts: Record<string, number | null>,
@@ -750,7 +763,7 @@ function leadsSql(
   // KPI sheet K08-K13: every specialty. A user narrows by the Department filter (and its saved views).
   const leadPage = "1";
   const report = "kind='report' AND lead_page=1";
-  const pipe = "kind='open' AND cons_date::date > current_date-90";
+  const pipe = `kind='open' AND ${withinLife("cons_date::date")}`;
   const age = "current_date-cons_date::date";
   const single = (column: string, alias: string) =>
     `CASE WHEN COUNT(${column})=COUNT(*) AND COUNT(DISTINCT LOWER(${column}))=1 THEN MIN(INITCAP(${column})) END ${alias}`;
@@ -794,14 +807,14 @@ function leadsSql(
  SUM(CASE WHEN kind='report' AND admission=1 THEN "admission converted" ELSE 0 END) matrix_admitted,
  SUM(CASE WHEN kind='report' AND ${LOST} THEN 1 ELSE 0 END) matrix_lost,
  SUM(CASE WHEN ${pipe} THEN 1 ELSE 0 END) pipeline,
- SUM(CASE WHEN kind='open' AND cons_date::date <= current_date-90 THEN 1 ELSE 0 END) older_open,
+ SUM(CASE WHEN kind='open' AND ${pastLife("cons_date::date")} THEN 1 ELSE 0 END) older_open,
  AVG(CASE WHEN ${pipe} THEN (${age})::float END) pipeline_avg_age,
  SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 0 AND 7 THEN 1 ELSE 0 END) pipeline_age_0_7,
  SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 8 AND 14 THEN 1 ELSE 0 END) pipeline_age_8_14,
  SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 0 AND 14 THEN 1 ELSE 0 END) pipeline_age_0_14,
  SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 15 AND 30 THEN 1 ELSE 0 END) pipeline_age_15_30,
  SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 31 AND 60 THEN 1 ELSE 0 END) pipeline_age_31_60,
- SUM(CASE WHEN ${pipe} AND ${age} BETWEEN 61 AND 90 THEN 1 ELSE 0 END) pipeline_age_61_90,
+ SUM(CASE WHEN ${pipe} AND ${age} >= 61 THEN 1 ELSE 0 END) pipeline_age_61_90,
  SUM(CASE WHEN ${pipe} AND ${age} > 30 THEN 1 ELSE 0 END) pipeline_over_30,
  COUNT(DISTINCT CASE WHEN ${pipe} THEN NULLIF(TRIM(assigned),'') END) slms,
  SUM(CASE WHEN ${pipe} AND ${age}>=14 THEN 1 ELSE 0 END) stale,
@@ -2032,8 +2045,9 @@ export function createMetricsLoader(source: AggregateSource) {
         }
       }
       if (
-        unit.conversionInto ||
-        (unit.key === "banjara" && !filter.unitKeys.includes("copc"))
+        !filter.split &&
+        (unit.conversionInto ||
+          (unit.key === "banjara" && !filter.unitKeys.includes("copc")))
       ) {
         const reason = unit.conversionInto
           ? "Conversion metrics rolled into Banjara; OPD volume remains separate"
@@ -2534,7 +2548,10 @@ export function metricsRead(
     const lead = withLeadSource(query);
     const leads = {
       info: lead.info,
-      query: withSpecialty(lead.query, filter.specialty),
+      query: withSpecialty(
+        withReportedRules(withSplit(lead.query, filter)),
+        filter.specialty,
+      ),
     };
     const named = filter.doctor ? await resolveDoctor(query, filter) : null;
     const result = await createMetricsLoader(leads.query)(

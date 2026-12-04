@@ -98,7 +98,7 @@ export const leadAgeBounds: Record<
   "8-14": [8, 14],
   "15-30": [15, 30],
   "31-60": [31, 60],
-  "61-89": [61, 89],
+  "61-89": [61, 36500],
   over30: [31, 1000000],
   over7: [8, 1000000],
 };
@@ -378,7 +378,7 @@ export const pipelineAgeBounds: Record<
   z.infer<typeof ageSubsetSchema>,
   readonly [number, number]
 > = {
-  stale: [14, 89],
+  stale: [14, 36500],
   "0-7": [0, 7],
   "8-14": [8, 14],
   "8-30": [8, 30],
@@ -386,8 +386,8 @@ export const pipelineAgeBounds: Record<
   "0-14": [0, 14],
   "15-30": [15, 30],
   "31-60": [31, 60],
-  "61-89": [61, 89],
-  over30: [31, 89],
+  "61-89": [61, 36500],
+  over30: [31, 36500],
   // Day 14 alone: the overlap of the first age band and stale (D-19).
   "14": [14, 14],
 };

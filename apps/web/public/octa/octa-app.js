@@ -619,6 +619,7 @@ function octaGoCore(v, opts = {}) {
       ? ""
       : "none";
   if (typeof syncPersonaFilters === "function") syncPersonaFilters();
+  if (typeof syncDecNote === "function") syncDecNote(v);
   // Reports shows Payor, Period and Base, which its exports apply; its Unit and Range are its own.
   if (gf) {
     const dp = gf.querySelector(".dp-wrap");
@@ -639,6 +640,8 @@ function octaGoCore(v, opts = {}) {
     syncFilterViews(v);
     const gu = document.getElementById("gf-unit");
     if (gu && v === "reports") gu.style.display = "none";
+    const gm = document.getElementById("gf-member");
+    if (gm && v === "reports") gm.style.display = "none";
   }
   if (["compliance", "conversion", "pipeline", "slm"].includes(v))
     mountFiltersFor(v);
@@ -2713,7 +2716,7 @@ function renderConversion() {
           foot: fstepFoot({
             extra: [
               [
-                "Total pipeline as on today",
+                "Overall pipeline (since go-live)",
                 `<button type="button" class="lnk" onclick="event.stopPropagation();funnelStage('pipeline','Pipeline, as on today')">${fmtIN(per.today)}</button>${Number.isFinite(per.todayValueL) ? " · " + fmtIN(per.todayValueL, " L", "₹") : ""}`,
               ],
             ],
@@ -4517,7 +4520,7 @@ const CUBE_AGE_BANDS = {
   "8–14 days": ["8-13", "14"],
   "15–30 days": ["15-30"],
   "31–60 days": ["31-60"],
-  "61–89 days": ["61-89"],
+  "61+ days": ["61-89"],
 };
 /* The Pipeline page behind the page filters, recounted from one grouped read of every open lead.
    Row: [slm, department, doctor, challenge, band, leads, value ₹ L, days open summed, estimate yes]. */
@@ -5000,9 +5003,9 @@ function pipelineSnapshotHtml() {
   const notMarkedN = notMarked ? notMarked[1] : p.challenges.length ? 0 : null;
   const notMarkedPct = pct(notMarkedN, p.vol, "% untagged");
   return `
-  <div class="sec-title"><h2>All open leads, as on today</h2><div class="rule"></div><span class="note">every open lead under 90 days, whatever its advice date · <span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openModal('pipefull')">full UHID detail →</span></span></div>
+  <div class="sec-title"><h2>Overall pipeline</h2><div class="rule"></div><span class="note">every lead since go-live that is neither won nor lost, whatever its advice date · <span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openModal('pipefull')">full UHID detail →</span></span></div>
   <div class="grid g-kpi">
-    <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Source-open advised leads aged 0–89 days. Snapshot as of today. On day 91 a lead counts as Lost, reason Aged out.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
+    <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Advised leads the source still holds open, since go-live. From 1 Dec 2026 a lead advised on or after that date counts as Lost, reason Aged out, on day 91.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value${p.valueNote && !p.filtered ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '" onclick="event.stopPropagation()">i</span>' : ""}</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub">${p.valueNote && !p.filtered ? "Priced leads only · " : ""}view UHID detail →</div></div>
     <div class="ucard amber"><div class="u-lbl">Average Lead Age</div><div class="u-val">${octaDays(p.avgAge, "<small> days</small>")}</div><div class="u-sub">volume-weighted</div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Stale leads (≥14 days)',title:'Stale leads — UHID detail',sub:'Lead age 14 days or more',ageSubset:'stale',total:${Number.isFinite(p.stale.count) ? p.stale.count : "null"}})"><div class="u-lbl">Stale share (≥14 d)</div><div class="u-val">${fmtIN(p.stale.pct, "<small>%</small>")}</div><div class="u-sub"><span>${fmtIN(p.stale.count)} leads</span> · view UHID detail →</div></div>
@@ -5055,6 +5058,8 @@ function slmView() {
       pipe: tiles.pipe,
       pipePct: tiles.pipePct,
       pipeVal: tiles.pipeVal,
+      pipeWindow: tiles.pipeWindow,
+      pipeWindowVal: tiles.pipeWindowVal,
     },
     report: names.map((name) => {
       const list = rows.filter((r) => r[0] === name);
@@ -5140,9 +5145,9 @@ function renderSlm() {
     <div class="ocard">${icon(ic.adv)}<div class="oc-l">Total Advised Leads</div><div class="oc-v">${fmtIN(k.advised)}</div><div class="oc-p">(${octaPctText(k.advPct)})</div></div>
     <div class="ocard">${icon(ic.won)}<div class="oc-l">Won</div><div class="oc-v">${fmtIN(k.won)}</div><div class="oc-p">(${octaPctText(k.wonPct)})</div></div>
     <div class="ocard">${icon(ic.lost)}<div class="oc-l">Lost</div><div class="oc-v">${fmtIN(k.lost)}</div><div class="oc-p">(${octaPctText(k.lostPct)})</div></div>
-    <div class="ocard">${icon(ic.pipe)}<div class="oc-l">Pipeline · as on today</div><div class="oc-v">${fmtIN(k.pipe)}</div><div class="oc-p">(${octaPctText(k.pipePct)})</div></div>
-    <div class="ocard">${icon(ic.val)}<div class="oc-l">Pipeline Value · as on today</div><div class="oc-v">${k.pipeVal == null || !Number.isFinite(Number(k.pipeVal)) ? "Not available" : Number(k.pipeVal).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div><div class="oc-p">₹ lacs</div></div>
-    <div class="ocard">${icon(ic.pipe)}<div class="oc-l">SLM to Pipeline Ratio · as on today</div><div class="oc-v">${octaDays(k.slmRatio)}</div><div class="oc-p">open leads per SLM</div></div>
+    <div class="ocard">${icon(ic.pipe)}<div class="oc-l">Pipeline${convRangeLabel() ? " (" + octaText(convRangeLabel()) + ")" : ""}</div><div class="oc-v">${fmtIN(k.pipeWindow)}</div><div class="oc-p">Overall pipeline: ${fmtIN(k.pipe)}</div></div>
+    <div class="ocard">${icon(ic.val)}<div class="oc-l">Pipeline Value${convRangeLabel() ? " (" + octaText(convRangeLabel()) + ")" : ""}</div><div class="oc-v">${k.pipeWindowVal == null || !Number.isFinite(Number(k.pipeWindowVal)) ? "Not available" : Number(k.pipeWindowVal).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div><div class="oc-p">₹ lacs · Overall: ${k.pipeVal == null || !Number.isFinite(Number(k.pipeVal)) ? "Not available" : "₹" + Number(k.pipeVal).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " L"}</div></div>
+    <div class="ocard">${icon(ic.pipe)}<div class="oc-l">SLM to Pipeline Ratio · overall</div><div class="oc-v">${octaDays(k.slmRatio)}</div><div class="oc-p">open leads per SLM</div></div>
     <div class="ocard">${icon(ic.inc)}<div class="oc-l">SLM Incentive <span class="info" tabindex="0" data-tip="Binds to the SLM payout model once incentive rules are configured in CarePro.">i</span></div><div class="oc-v octa-na">Not available</div><div class="oc-p">&nbsp;</div></div>
   </div>
 
@@ -5211,7 +5216,7 @@ function renderSlm() {
   </tbody></table></div>
 
   <div class="eyebrow"><h2>Detailed SLM Conversion Report</h2></div>
-  <div class="tbl-wrap"><table id="tbl-slm-rep"><thead><tr><th>SLM</th><th>Total OPD Captured</th><th>Advised From Captured</th><th>Won</th><th>Won (%)</th><th>Lost</th><th>Lost (%)</th><th>Pipeline (as on today)</th><th>Pipeline (%) (as on today)</th><th>Pipeline (in window) <span class="info" tabindex="0" data-tip="Advised leads of the selected window still open: neither converted nor lost, and under 90 days old (on day 91 a lead is Lost, reason Aged out).">i</span></th><th>Prescription capture (%)</th><th>Advised to IP (%)</th></tr></thead><tbody></tbody></table></div>
+  <div class="tbl-wrap"><table id="tbl-slm-rep"><thead><tr><th>SLM</th><th>Total OPD Captured</th><th>Advised From Captured</th><th>Won</th><th>Won (%)</th><th>Lost</th><th>Lost (%)</th><th>Overall pipeline</th><th>Overall pipeline (%)</th><th>Pipeline (selected dates) <span class="info" tabindex="0" data-tip="Leads advised in the selected dates that are neither won nor lost. Overall pipeline: every open lead since go-live.">i</span></th><th>Prescription capture (%)</th><th>Advised to IP (%)</th></tr></thead><tbody></tbody></table></div>
 `;
   fillSlmReport();
 }
@@ -5352,7 +5357,7 @@ const PIPE_AGE_BUCKETS = [
   "8–14 days",
   "15–30 days",
   "31–60 days",
-  "61–89 days",
+  "61+ days",
 ];
 const ageBucketOf = (d) =>
   !Number.isFinite(d) || d < 0 || d >= 90
@@ -6785,6 +6790,8 @@ let gstate = {
   dateFrom: P.meta.window.from,
   dateTo: P.meta.window.to,
   datePreset: "Custom range",
+  // A combined unit's sub-filter: a member's key, or "" for Both (owner decision 2026-12-03).
+  member: "",
 };
 /*
  * CTI / Non-CTI on every page (owner decision 2026-12-03): the CARE payor mapping landed on 1 Dec and
@@ -12168,6 +12175,7 @@ const MATRIX_TO_SERVICE = {
   opusg: "usg",
 };
 function setActiveUnit(name) {
+  if (name !== renderPayload.selectedUnit) gstate.member = "";
   renderPayload.selectedUnit = name;
   ACTIVE_UNIT = name;
   const sel = document.getElementById("f-unit");
@@ -12225,6 +12233,7 @@ function populateUnitFilter(selected) {
 }
 async function onUnitFilterChange(v) {
   renderPayload.selectedUnit = v;
+  gstate.member = "";
   // A leader inside one unit: another unit stays at unit level; All units returns them home.
   const home = octaLeaderHome();
   if (home && gstate.persona === "unit") {
@@ -12280,6 +12289,105 @@ function syncPersonaFilters() {
         ? "none"
         : "";
   populateUnitFilter();
+  syncMemberFilter();
+}
+/* Owner decision 2026-12-04: rules that changed on 1 Dec 2026 (compliance %, pipeline, Flash/MoM) are
+   named on every page that shows them, whenever the dates reach December. Earlier months keep the
+   earlier rule (review 2026-12-03), so the note says their figures are unchanged. */
+const DEC_RULES_FROM = "2026-12-01";
+const DEC_NOTE_METRICS = {
+  command: ["Compliance %", "Pipeline"],
+  group: ["Compliance %", "Pipeline"],
+  cluster: ["Compliance %", "Pipeline"],
+  overview: ["Compliance %"],
+  insights: ["Compliance %"],
+  compliance: ["Compliance %"],
+  conversion: ["Pipeline"],
+  pipeline: ["Pipeline"],
+  slm: ["Pipeline"],
+  reports: ["Flash Report", "MOM Detailed Report"],
+};
+function syncDecNote(view) {
+  const gf = document.getElementById("gfilters");
+  if (
+    typeof gf?.parentNode?.insertBefore !== "function" ||
+    typeof document.createElement !== "function"
+  )
+    return;
+  let note = document.getElementById("dec-note");
+  const metrics = DEC_NOTE_METRICS[view];
+  // Reports read the current month (MTD vs LMTD) whatever the page dates say.
+  const to =
+    view === "reports"
+      ? new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10)
+      : gstate.dateTo || "";
+  const show = !!metrics && to >= DEC_RULES_FROM;
+  if (!show) {
+    if (note) note.hidden = true;
+    return;
+  }
+  if (!note) {
+    note = document.createElement("div");
+    note.id = "dec-note";
+    note.className = "dec-note";
+    note.setAttribute("role", "note");
+    gf.parentNode.insertBefore(note, gf.nextSibling);
+  }
+  note.hidden = false;
+  note.innerHTML =
+    "<b>" +
+    octaText(metrics.join(", ")) +
+    ":</b> From 1 Dec 2026 this figure uses the updated rule; figures before 1 Dec use the earlier rule and are unchanged.";
+}
+/* Combined units (owner decision 2026-12-03): Banjara Hills is Banjara Hills (IP) and COPC, Vizag is
+   Health City and Ramnagar. Picking one offers Both (the default) or either member, beside Unit. */
+function syncMemberFilter() {
+  const unitBox = document.getElementById("gf-unit");
+  if (!unitBox?.parentNode) return;
+  const name = renderPayload.selectedUnit ?? ACTIVE_UNIT;
+  const group = (window.OCTA?.unitGroups?.() || []).find(
+    (g) => g.label === name,
+  );
+  let box = document.getElementById("gf-member");
+  if (!group) {
+    if (box) box.style.display = "none";
+    if (gstate.member) gstate.member = "";
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "gfilter";
+    box.id = "gf-member";
+    unitBox.parentNode.insertBefore(box, unitBox.nextSibling);
+  }
+  box.style.display = "";
+  const options = [{ key: "", label: "Both" }].concat(group.members);
+  box.innerHTML =
+    '<span class="gf-lbl">' +
+    octaText(group.label) +
+    '</span><div class="seg" id="seg-member">' +
+    options
+      .map(
+        (o) =>
+          '<button type="button" data-member="' +
+          octaText(o.key) +
+          '"' +
+          (o.key === (gstate.member || "") ? ' class="on"' : "") +
+          ">" +
+          octaText(o.label) +
+          "</button>",
+      )
+      .join("") +
+    "</div>";
+  box.querySelectorAll("button").forEach((b) => {
+    b.onclick = () => {
+      const key = b.dataset.member || "";
+      if (key === (gstate.member || "")) return;
+      gstate.member = key;
+      syncMemberFilter();
+      return refreshForFilters();
+    };
+  });
 }
 
 /* ===================== COMMAND CENTER (review 2026-11-25) =====================
@@ -13959,6 +14067,8 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
   rememberAuthorizedScope(P.scope);
   syncPayorAvailability();
   populateUnitFilter(ACTIVE_UNIT);
+  syncMemberFilter();
+  syncDecNote(state.view);
   octaLoading = false;
   if (options.render !== false)
     go(options.view || state.view, { noPush: true });

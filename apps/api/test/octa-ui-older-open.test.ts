@@ -267,7 +267,7 @@ it.each([17, 0, null])(
     expect(html).not.toContain("Excluded from under-90 pipeline; not Lost");
     expect(html).not.toContain("View older open leads");
     expect(html).not.toContain("openOlderOpen");
-    expect(html).toContain("Source-open advised leads aged 0–89 days");
+    expect(html).toContain("Advised leads the source still holds open, since go-live");
   },
 );
 
@@ -359,7 +359,7 @@ it.each([17, 0, null])(
 );
 it("keeps day 90 out of operational age bands", async () => {
   const { context } = await boot();
-  expect(runInContext("ageBucketOf(89)", context)).toBe("61–89 days");
+  expect(runInContext("ageBucketOf(89)", context)).toBe("61+ days");
   expect(runInContext("ageBucketOf(90)", context)).toBe("Not available");
   expect(context.ncAgeBucket(90)).toBe("Not available");
 });

@@ -1,4 +1,4 @@
-import { CLUSTERS, UNIT_BY_KEY } from "../units.js";
+import { CLUSTERS, UNIT_BY_KEY, UNIT_GROUPS } from "../units.js";
 import type { OctaProfile } from "../platform-routes.js";
 import type { EffectiveConfiguration } from "../platform/configuration.js";
 import { billingLine, loadingLines } from "./freshness.js";
@@ -925,8 +925,17 @@ export function buildPayload(
   if (!result.units.length) throw new Error("No authorized unit data");
   // "All units" reads pooled counts, never the first unit and never averaged ratios.
   const pooledHome = result.units.length > 1;
+  // A combined unit (units.ts UNIT_GROUPS) reads under its own name, not "All units".
+  const pooledLabel =
+    UNIT_GROUPS.find(
+      (g) =>
+        // Banjara's Both reads Banjara itself (COPC rolled in), so its name is the unit's already.
+        !g.split &&
+        g.members.length === filter.unitKeys.length &&
+        g.members.every((m) => filter.unitKeys.includes(m.key)),
+    )?.label ?? ALL_UNITS;
   const home = pooledHome
-    ? { ...poolMetrics(result.units), key: "scope", label: ALL_UNITS }
+    ? { ...poolMetrics(result.units), key: "scope", label: pooledLabel }
     : result.units[0]!;
   const homeScorecard = scorecard(filter.unitKeys);
   type DoctorRow = {
@@ -1115,10 +1124,42 @@ export function buildPayload(
       )?.count ?? 0)
     : null;
   const pipelineSnapshot = get("pipeline");
+  // Combined units (owner decision 2026-12-03, units.ts UNIT_GROUPS): one row per pair wherever the
+  // hospitals are listed. Banjara's row already holds COPC (rolled in), so COPC's own row goes; Vizag's
+  // two rows become one pooled row under the pair's name.
+  const groupsHere = UNIT_GROUPS.filter((g) =>
+    g.members.every((m) => result.units.some((u) => u.key === m.key)),
+  );
+  const pooledGroups = groupsHere
+    .filter((g) => !g.split)
+    .map((g) => {
+      const members = result.units.filter((u) =>
+        g.members.some((m) => m.key === u.key),
+      );
+      return {
+        group: g,
+        keys: members.map((u) => u.key),
+        unit: { ...poolMetrics(members), key: g.key, label: g.label },
+      };
+    });
+  const shownUnits: { key: string; label: string; keys: string[] }[] = [];
+  for (const u of result.units) {
+    const g = groupsHere.find((x) => x.members.some((m) => m.key === u.key));
+    if (!g) shownUnits.push({ key: u.key, label: u.label, keys: [u.key] });
+    else if (g.split) {
+      if (u.key === g.members[0]!.key)
+        shownUnits.push({ key: u.key, label: u.label, keys: [u.key] });
+    } else if (!shownUnits.some((x) => x.key === g.key))
+      shownUnits.push({
+        key: g.key,
+        label: g.label,
+        keys: g.members.map((m) => m.key),
+      });
+  }
   const clusters = CLUSTERS.map((c) => ({
     name: c.label,
-    units: result.units
-      .filter((u) => clusterOf(u.key) === c.key)
+    units: shownUnits
+      .filter((u) => clusterOf(u.keys[0]!) === c.key)
       .map((u) => u.label),
   })).filter((c) => c.units.length);
   const unavailable = {
@@ -1274,8 +1315,11 @@ export function buildPayload(
   };
   const units = Object.fromEntries([
     ...result.units.map((u) => [u.label, unitEntry(u, [u.key])] as const),
+    ...pooledGroups.map(
+      (g) => [g.group.label, unitEntry(g.unit, g.keys)] as const,
+    ),
     ...(pooledHome
-      ? ([[ALL_UNITS, unitEntry(home, filter.unitKeys)]] as const)
+      ? ([[pooledLabel, unitEntry(home, filter.unitKeys)]] as const)
       : []),
   ]);
   const reasons = home.metrics.U11?.value;
@@ -1340,15 +1384,15 @@ export function buildPayload(
         CLUSTERS.find((c) => c.key === clusterOf(filter.unitKeys[0]!))?.label ??
         null,
       clusters,
-      units: result.units.map((u) => ({
+      units: shownUnits.map((u) => ({
         name: u.label,
         unitId: u.key,
         orgId: null,
         spoc: null,
         opsHead: null,
         services: [
-          ...(capable(u.key, "pet") ? ["PET-CT"] : []),
-          ...(capable(u.key, "linac") ? ["LINAC"] : []),
+          ...(u.keys.some((k) => capable(k, "pet")) ? ["PET-CT"] : []),
+          ...(u.keys.some((k) => capable(k, "linac")) ? ["LINAC"] : []),
         ],
       })),
       role: profile.role,

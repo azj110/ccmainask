@@ -395,3 +395,25 @@ it.each(["olderOpen", "lost"])(
     expect(csv.text).toContain(`"${kind === "olderOpen" ? "older" : "lost"}"`);
   },
 );
+
+// Review 2026-12-04: a split member's patient lists (units.ts UNIT_GROUPS) were refused as an unknown
+// filter field, so every list under Banjara Hills (IP) or COPC said "not available".
+it("reads a split member's list, and refuses split as anything but true", async () => {
+  await createExportLoader(f.source)(
+    { ...filter, unitKeys: ["copc"], split: true } as never,
+    "pipeline",
+    false,
+  ).catch((e: Error) => {
+    expect(e.message).not.toBe("Invalid drill request");
+  });
+  expect(f.source).toHaveBeenCalled();
+  f.source.mockClear();
+  await expect(
+    createExportLoader(f.source)(
+      { ...filter, unitKeys: ["copc"], split: "yes" } as never,
+      "pipeline",
+      false,
+    ),
+  ).rejects.toThrow("Invalid drill request");
+  expect(f.source).not.toHaveBeenCalled();
+});

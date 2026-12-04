@@ -259,7 +259,12 @@ describe("a failed load degrades instead of blocking the app (item 8)", () => {
     const r = await get("payload").expect(200);
     expect(r.body.meta.sourceStatus).toBe("source_unavailable");
     expect(r.body.db.compliance.billed).toBeNull();
-    expect(r.body.scope.units).toHaveLength(ALL.length);
+    // One row per combined unit: COPC is Banjara's, the two Vizag units one (owner decision 2026-12-03).
+    const combined = ALL.filter((k: string) => k !== "copc");
+    const vizag = combined.filter((k: string) => k.startsWith("vizag-"));
+    expect(r.body.scope.units).toHaveLength(
+      combined.length - (vizag.length === 2 ? 1 : 0),
+    );
     expect(JSON.stringify(r.body)).not.toContain("secret host failure");
   });
   it("serves the shell without touching the source or configuration", async () => {
@@ -550,5 +555,68 @@ describe("reads after first paint", () => {
   it("needs a part for history and refuses one elsewhere", async () => {
     await get("payload?detail=history").expect(400);
     await get("payload?detail=core&part=leads").expect(400);
+  });
+});
+
+// Owner decision 2026-12-03 (docs/combined-units-spec.md): Banjara Hills + COPC and the two Vizag
+// units are one entry each in the Unit filter, with a sub-filter for each member.
+describe("combined units and their sub-filter", () => {
+  const PAIRS = [...ALL, "vizag-healthcity", "vizag-ramnagar"];
+  beforeEach(() => {
+    vi.mocked(octaProfile).mockResolvedValue({ ...profile, unitKeys: PAIRS });
+    vi.mocked(loadMetrics).mockImplementation(async (f) => result(f.unitKeys));
+  });
+  const metricsFilter = () => vi.mocked(loadMetrics).mock.calls[0]![0];
+  it("reads Banjara's Both as Banjara itself, COPC rolled in, as always", async () => {
+    await get("payload?unit=banjara-hills").expect(200);
+    expect(metricsFilter().unitKeys).toEqual(["banjara", "copc"]);
+    expect(metricsFilter().split).toBeUndefined();
+  });
+  it("reads a Banjara member on its own, split by where the patient was seen", async () => {
+    const r = await get("payload?unit=banjara-hills&member=copc").expect(200);
+    expect(metricsFilter()).toMatchObject({ unitKeys: ["copc"], split: true });
+    // Under the pair's name, so the page keeps its unit.
+    expect(r.body.scope.homeUnit).toBe("Banjara Hills");
+    vi.mocked(loadMetrics).mockClear();
+    await get("payload?unit=banjara-hills&member=banjara").expect(200);
+    expect(metricsFilter()).toMatchObject({
+      unitKeys: ["banjara"],
+      split: true,
+    });
+    vi.mocked(loadSection).mockClear();
+    await get("section/conversion?unit=banjara-hills&member=copc").expect(200);
+    expect(vi.mocked(loadSection).mock.calls[0]![1]).toMatchObject({
+      unitKeys: ["copc"],
+      split: true,
+    });
+  });
+  it("reads Vizag's Both as the two units pooled, under its own name", async () => {
+    const r = await get("payload?unit=vizag").expect(200);
+    expect(metricsFilter().unitKeys).toEqual([
+      "vizag-healthcity",
+      "vizag-ramnagar",
+    ]);
+    expect(r.body.scope.homeUnit).toBe("Vizag");
+    expect(Object.keys(r.body.units)).toContain("Vizag");
+  });
+  it("lists each pair once among the hospitals", async () => {
+    const r = await get("payload").expect(200);
+    expect(r.body.scope.units.map((u: { unitId: string }) => u.unitId)).toEqual(
+      ["hitech", "banjara", "nampally", "vizag"],
+    );
+    expect(Object.keys(r.body.units)).toContain("Vizag");
+  });
+  it("refuses a member outside the pair or the profile", async () => {
+    await get("payload?unit=vizag&member=copc").expect(403);
+    await get("payload?unit=hitech&member=hitech").expect(403);
+    vi.mocked(octaProfile).mockResolvedValue({
+      ...profile,
+      unitKeys: ["banjara"],
+    });
+    await get("payload?unit=banjara-hills&member=copc").expect(403);
+    // Without COPC, Banjara is the masked view it always was, never a split.
+    vi.mocked(loadMetrics).mockClear();
+    await get("payload?unit=banjara-hills&member=banjara").expect(200);
+    expect(metricsFilter().split).toBeUndefined();
   });
 });

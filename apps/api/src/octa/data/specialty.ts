@@ -1,4 +1,5 @@
 import { UNITS } from "../units.js";
+import { REPORTED_RULES_TO, reportedRules } from "./reported-rules.js";
 import type { AggregateSource } from "./engine.js";
 import { OVERVIEW_LINES, SHEET_NON_ADMITTING } from "./overview.js";
 
@@ -96,3 +97,68 @@ export const withSpecialty = (
   !specialty || specialty === "All"
     ? source
     : (sql, values) => source(narrowSql(sql, specialty), values);
+
+/**
+ * Owner decision 2026-12-04 (client release): every figure before 1 Dec 2026 matches the units' Power BI.
+ * Power BI counts a unit from its go-live date and leaves out rows whose doctor has no department in
+ * care.doc (blank or unmapped doctors). Each source table a statement counts from is narrowed to that,
+ * so every card, table, list and trend follows one rule. From 1 Dec every billed doctor counts (the
+ * "(unmapped)" rows), as decided on 3 Dec. The go-live applies to every date.
+ */
+const RULE_TABLES = {
+  "care.opvisit": { ...TABLES["care.opvisit"], date: "date" },
+  "care.admission_report": {
+    ...TABLES["care.admission_report"],
+    date: "admissiondate",
+  },
+  "care.opd_captured_ultimate": {
+    ...TABLES["care.opd_captured_ultimate"],
+    date: "cons_date",
+  },
+  "care.octa_list_leads": {
+    ...TABLES["care.octa_list_leads"],
+    date: "cons_date",
+  },
+} as const;
+const goLiveCase = (
+  column: string,
+  field: "opvisit" | "captured" | "admission" | "master",
+) =>
+  `COALESCE(CASE LOWER(TRIM(${column})) ${UNITS.filter((u) => u[field])
+    .map((u) => `WHEN LOWER(${text(u[field]!)}) THEN ${text(u.goLive)}::date`)
+    .join(" ")} END,'1900-01-01'::date)`;
+/** unit|doctor keys with a department: the same test that keeps a doctor off the "(unmapped)" row. */
+const mappedSet = (column: "op_doc" | "octa_doc") =>
+  `(SELECT LOWER(TRIM(unit))||'|'||LOWER(RTRIM(${column})) FROM care.doc WHERE unit IS NOT NULL AND ${column} IS NOT NULL AND department_bi IS NOT NULL)`;
+const MASTER =
+  /(?<!\bt FROM )care\.master\b(?! \w+ ON TRIM)(\s+(?:WHERE|GROUP|JOIN|LEFT)\b|\s*\))?/g;
+export function reportedSql(sql: string): string {
+  const swapped = sql.replace(
+    SWAP,
+    (_all, table: keyof typeof RULE_TABLES, next: string | undefined) => {
+      const t = RULE_TABLES[table];
+      const day = `spr.${t.date}::date`;
+      // The same doctor clean-up the counts use (cohort.ts opDoctor, admissionDoctor, mappedLeadJoin).
+      const name = `spr.${t.doctor}`;
+      const cleaned =
+        table === "care.opvisit"
+          ? `LOWER(REPLACE(REPLACE(TRIM(${name}),'  ',' '),'  ',' '))`
+          : table === "care.admission_report"
+            ? `LOWER(REPLACE(REPLACE(REGEXP_REPLACE(TRIM(${name}),'[[:cntrl:]]',''),'  ',' '),'  ',' '))`
+            : `LOWER(RTRIM(${name}))`;
+      const key = `COALESCE(${unitCase(`spr.${t.unit}`, t.field)}||'|'||${cleaned},'')`;
+      return `(SELECT spr.* FROM ${table} spr WHERE ${day} >= ${goLiveCase(`spr.${t.unit}`, t.field)} AND (${day} >= '${REPORTED_RULES_TO}'::date OR ${key} IN ${mappedSet(t.column)}))${next === undefined ? "" : ` spr${next}`}`;
+    },
+  );
+  // Billing (CT, MRI, PET and the rest) has no doctor rule here; only the go-live.
+  return swapped.replace(
+    MASTER,
+    (_all, next: string | undefined) =>
+      `(SELECT sprm.* FROM care.master sprm WHERE sprm."invoice date"::date >= ${goLiveCase('sprm."facility name"', "master")})${next === undefined ? "" : ` sprm${next}`}`,
+  );
+}
+/** Every statement of a read, narrowed to what Power BI counts (see reportedSql). */
+export const withReportedRules =
+  (source: AggregateSource): AggregateSource =>
+  (sql, values) =>
+    source(reportedRules.on ? reportedSql(sql) : sql, values);

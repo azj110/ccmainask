@@ -168,7 +168,7 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     // (review 2026-12-03).
     expect(html).toMatch(/Pipeline \([^)]+\)/);
     expect(html).not.toContain("these dates<");
-    expect(html).toContain("Total pipeline as on today");
+    expect(html).toContain("Overall pipeline (since go-live)");
   });
 
   it("says how many lost patients chose another hospital, from the lost reasons (review 2026-12-03)", () => {
@@ -251,7 +251,7 @@ describe("OCTA v21 PRD navigation behaviour", () => {
       " · open as on Mon, 2 Nov 2026</span>",
     );
     expect(node("view-pipeline").innerHTML).toContain(
-      "every open lead under 90 days, whatever its advice date",
+      "every lead since go-live that is neither won nor lost, whatever its advice date",
     );
   });
 

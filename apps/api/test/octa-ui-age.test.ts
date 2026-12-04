@@ -28,7 +28,7 @@ const input = (overrides: Record<string, unknown> = {}) => ({
     ["0–14 days", 70],
     ["15–30 days", 10],
     ["31–60 days", 10],
-    ["61–89 days", 10],
+    ["61+ days", 10],
   ],
   staleN: 40,
   over1moN: 20,

@@ -1,5 +1,6 @@
 import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
+import { withSplit } from "./split.js";
 import {
   capturedImport,
   CONVERSION_BILLS,
@@ -18,6 +19,8 @@ import {
   leadPayorName,
   lostReasonGroup,
   agedOutLead,
+  pastLife,
+  withinLife,
   agedOutWithinLost,
   LEAD_LIFE_DAYS,
   leadLostReason,
@@ -33,7 +36,7 @@ import {
 import { withRedshift } from "../../redshift-source.js";
 import { resolveDoctor, type AggregateSource } from "./engine.js";
 import { withLeadSource, type LeadSource } from "./lead-source.js";
-import { withSpecialty } from "./specialty.js";
+import { withSpecialty, withReportedRules } from "./specialty.js";
 import {
   arpdCte,
   savedInputs,
@@ -166,7 +169,7 @@ const LEAD_DOCTOR_KEY = (column: string) =>
 const CALLS_BY_LEAD = `SELECT uhid::varchar uhid,${LEAD_DOCTOR_KEY("doctor")} k,date::date d,MAX(CASE WHEN disposition='Call Completed' THEN 1 ELSE 0 END) call_done,MAX(CASE WHEN disposition IN ('DNP','DND','Wrong Number','Rescheduled Call') THEN 1 ELSE 0 END) call_tried,MAX(LEFT(activity_date,19)) call_last FROM care.call_center_data GROUP BY 1,2,3`;
 const LEADS_WITH_CALLS = `(SELECT c0.*,cc.call_done,cc.call_tried,cc.call_last FROM care.opd_captured_ultimate c0 LEFT JOIN (${CALLS_BY_LEAD}) cc ON cc.uhid=TRIM(c0.uhid::varchar) AND cc.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cc.d=c0.cons_date::date) c`;
 // Open: neither converted nor lost, and under 90 days old (a lead aged out is Lost, D-53).
-const OPEN_ADVISED = `c.admission=1 AND c."admission converted"=0 AND COALESCE(c."admission lost",0)<>1 AND c.cons_date::date > current_date-${LEAD_LIFE_DAYS}`;
+const OPEN_ADVISED = `c.admission=1 AND c."admission converted"=0 AND COALESCE(c."admission lost",0)<>1 AND ${withinLife("c.cons_date::date")}`;
 const CALL_STATUS =
   "CASE WHEN c.call_done=1 THEN 'Follow-up completed' WHEN c.call_tried=1 THEN 'Attempted, not completed' ELSE 'Not attempted' END";
 const CONVERSION_TYPE =
@@ -533,6 +536,8 @@ function validate(
           "pageCohort",
           "doctorKeys",
           "slmScope",
+          // A split pair's member (units.ts UNIT_GROUPS), set by the route, never by the browser.
+          "split",
           "uhids",
           "exceptUhids",
           "sortBy",
@@ -540,6 +545,7 @@ function validate(
         ].includes(key),
     ) ||
     !narrowingFits(kind, filter) ||
+    (filter.split !== undefined && filter.split !== true) ||
     (filter.payorName !== undefined &&
       !labelSchema.safeParse(filter.payorName).success) ||
     (filter.admissionType !== undefined &&
@@ -787,9 +793,9 @@ function listStatement(
     filter.payor === "All"
       ? ""
       : kind === "pipeline"
-        ? "o.date::date > current_date-90"
+        ? withinLife("o.date::date")
         : kind === "olderOpen"
-          ? "o.date::date <= current_date-90"
+          ? pastLife("o.date::date")
           : `o.date::date BETWEEN ${bind(filter.from)}::date AND ${bind(filter.to)}::date`;
   const visitPayor =
     filter.payor === "All"
@@ -804,8 +810,8 @@ function listStatement(
         ` AND ${payorIs(filter.payor, BILL_PAYOR)}`;
   const dates = open
     ? kind === "olderOpen"
-      ? "c.cons_date::date <= current_date-90"
-      : "c.cons_date::date > current_date-90 AND c.cons_date::date <= current_date"
+      ? pastLife("c.cons_date::date")
+      : `${withinLife("c.cons_date::date")} AND c.cons_date::date <= current_date`
     : `c.cons_date::date BETWEEN ${bind(filter.from)}::date AND ${bind(filter.to)}::date`;
   const age =
     filter.ageSubset === undefined
@@ -1405,7 +1411,10 @@ async function fromListSource<R extends SourceRows | DrillResult>(
             ? await resolveDoctor(query, filter)
             : null;
           const result = await read(
-            withSpecialty(list.query, filter.specialty),
+            withSpecialty(
+              withReportedRules(withSplit(list.query, filter)),
+              filter.specialty,
+            ),
             named?.filter ?? filter,
           );
           return {
@@ -1450,6 +1459,7 @@ const PIPELINE_FOCUS_KEYS: readonly string[] = [
   "doctor",
   "doctorKeys",
   "slmScope",
+  "split",
   "focus",
   "challenge",
   "slm",

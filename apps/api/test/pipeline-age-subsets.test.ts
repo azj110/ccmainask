@@ -326,7 +326,7 @@ it.each([10000, 10001])(
       .send(body("stale"))
       .expect(count === 10000 ? 200 : 413);
     expect(f.source).toHaveBeenCalledTimes(1);
-    expect(f.source.mock.calls[0][1].slice(-3)).toEqual([14, 89, 10001]);
+    expect(f.source.mock.calls[0][1].slice(-3)).toEqual([14, 36500, 10001]);
     if (count === 10000) expect(r.headers["x-export-row-count"]).toBe("10000");
     else expect(r.headers["content-disposition"]).toBeUndefined();
   },

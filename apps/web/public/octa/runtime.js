@@ -520,8 +520,20 @@
           (v === "group" && ["cxo", "admin"].includes(me?.profile.role))))
     );
   }
+  // The pair with this name or key, when this user holds the whole pair.
+  function unitGroup(name) {
+    return name
+      ? (me?.unitGroups || []).find((g) => g.label === name || g.key === name)
+      : undefined;
+  }
   function unitKey() {
-    const name = window.OCTA_RENDER?.filters().unit;
+    const f = window.OCTA_RENDER?.filters() || {};
+    const name = f.unit;
+    // A combined unit acts as its picked member, else its first (Banjara Hills, Health City).
+    const group = unitGroup(name);
+    if (group)
+      return (group.members.find((m) => m.key === f.member) || group.members[0])
+        .key;
     const u = me.units.find((u) => u.label === name || u.key === name);
     if (!u) throw new Error("Choose one authorized unit");
     return u.key;
@@ -534,7 +546,16 @@
     };
     const q = new URLSearchParams();
     const name = filters.unit;
-    if (name && !["All", "All units"].includes(name)) {
+    // A combined unit (owner decision 2026-12-03): Both, or one member from its sub-filter. Banjara's
+    // Both is Banjara itself (COPC rolled in), so it keeps the address it always had.
+    const group = unitGroup(name);
+    if (group) {
+      const member = group.members.find((m) => m.key === filters.member);
+      if (member) {
+        q.set("unit", group.key);
+        q.set("member", member.key);
+      } else q.set("unit", group.split ? group.members[0].key : group.key);
+    } else if (name && !["All", "All units"].includes(name)) {
       const unit = me.units.find((u) => u.key === name || u.label === name);
       if (!unit) throw new Error("Unit is not authorized");
       q.set("unit", unit.key);
@@ -585,7 +606,10 @@
     )
       throw new Error("Payload contract unavailable");
     for (const u of p.scope.units)
-      if (!me.units.some((a) => a.label === u.name || a.key === u.unitId))
+      if (
+        !me.units.some((a) => a.label === u.name || a.key === u.unitId) &&
+        !unitGroup(u.unitId)
+      )
         throw new Error("Payload scope mismatch");
     return p;
   }
@@ -1151,10 +1175,10 @@
     ["8–14 days", "8-14"],
     ["15–30 days", "15-30"],
     ["31–60 days", "31-60"],
-    ["61–89 days", "61-89"],
+    ["61+ days", "61-89"],
   ]);
   const AGE_BOUNDS = {
-    stale: [14, 89],
+    stale: [14, 36500],
     "0-7": [0, 7],
     "8-14": [8, 14],
     "8-30": [8, 30],
@@ -1163,8 +1187,8 @@
     "0-14": [0, 14],
     "15-30": [15, 30],
     "31-60": [31, 60],
-    "61-89": [61, 89],
-    over30: [31, 89],
+    "61-89": [61, 36500],
+    over30: [31, 36500],
     14: [14, 14],
   };
   // The token for the overlap of two age bands, or null when nothing can be in both.
@@ -1427,7 +1451,7 @@
     "0-14": "0–14 days",
     "15-30": "15–30 days",
     "31-60": "31–60 days",
-    "61-89": "61–89 days",
+    "61-89": "61+ days",
     over30: "More than 1 month",
     over7: "More than 7 days",
   };
@@ -1446,7 +1470,7 @@
     ["8-14", "8–14 days"],
     ["15-30", "15–30 days"],
     ["31-60", "31–60 days"],
-    ["61-89", "61–89 days"],
+    ["61-89", "61+ days"],
     ["over7", "More than 7 days"],
   ];
   // Each list's filters and order, from v21. facet names the server's option list for it.
@@ -1458,7 +1482,7 @@
         ["8-14", "8–14 days"],
         ["15-30", "15–30 days"],
         ["31-60", "31–60 days"],
-        ["61-89", "61–89 days"],
+        ["61-89", "61+ days"],
         ["stale", "14 days or more"],
       ],
     },
@@ -3146,15 +3170,24 @@
         ? { ...window.OCTA_RENDER.filters(), ...scope }
         : actionFilters(kind, scope);
     const q = filterQuery(filters);
-    if (filters.department !== undefined && !q.has("unit"))
+    // A combined unit (owner decision 2026-12-03): a member is that unit, split as the page reads it;
+    // Vizag's Both is its two units. Never the pair's own name, which is no unit to the server.
+    const group = unitGroup(q.get("unit"));
+    const member = group?.members.find((m) => m.key === q.get("member"));
+    const units = member
+      ? { unitKey: member.key, ...(group.split ? { split: true } : {}) }
+      : group
+        ? { unitKeys: group.members.map((m) => m.key) }
+        : q.has("unit")
+          ? { unitKey: q.get("unit") }
+          : { unitKeys: me.units.map((u) => u.key) };
+    if (filters.department !== undefined && !units.unitKey)
       throw new Error("Choose one authorized unit for department export");
     const body = {
       format,
       kind,
       // "All units" is every unit in this user's scope; the server re-checks each.
-      ...(q.has("unit")
-        ? { unitKey: q.get("unit") }
-        : { unitKeys: me.units.map((u) => u.key) }),
+      ...units,
       from: q.get("from"),
       to: q.get("to"),
       payor: q.get("payor") || "All",
@@ -4677,6 +4710,8 @@
     store,
     // Whether a page's tables have answered for the payload on screen.
     sectionLoaded: (view) => sections.get(payload)?.get(view) != null,
+    // Combined units this user holds whole, for the Unit filter's sub-filter (octa-app.js).
+    unitGroups: () => me?.unitGroups || [],
     canAccessSettings: () => !!me?.profile.admin && permitted("settings"),
     permitted: (view) => !!permitted(view),
     refetch,

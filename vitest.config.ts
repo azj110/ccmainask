@@ -5,5 +5,6 @@ export default defineConfig({
     exclude: ["**/node_modules/**", "**/dist/**", "infra/cdk/**"],
     globals: false,
     include: ["**/*.test.ts", "**/*.test.tsx"],
+    setupFiles: ["./apps/api/test/setup-reported-rules.ts"],
   },
 });

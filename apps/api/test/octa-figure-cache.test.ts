@@ -58,6 +58,7 @@ import {
 } from "../src/octa/data/sections.js";
 import { createScheduledEntry } from "../src/octa/platform/scheduled-entry.js";
 import { backfillDeps } from "../src/octa/data/backfill.js";
+import { runBackfill } from "../src/octa/data/figure-warm.js";
 import { deps, type Item } from "../src/octa/platform/store.js";
 import { UNITS, UNIT_BY_KEY } from "../src/octa/units.js";
 
@@ -1306,6 +1307,29 @@ describe("the warmer", () => {
     expect(r.stopped).toBe("finished");
   }, 120_000);
 
+  // Review 2026-12-03: two Banjara backfills were lost to a refresh mid-swap.
+  it("mid-rebuild: the backfill waits out the moment the summary is missing too", async () => {
+    cacheOn();
+    warmTiming.stampRetryMs = 1;
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const real = h.query;
+    let misses = 2;
+    h.query = async (sql, values) =>
+      sql.includes("pg_class") && misses-- > 0 ? [] : real(sql, values);
+    const r = await runBackfill({
+      filter: {
+        from: FROM,
+        to: TO,
+        unitKeys: ["hitech"],
+        payor: "All",
+        casemix: "All",
+        base: "op",
+      },
+      metrics: { periods: false, part: "core" },
+    });
+    h.query = real;
+    expect(r.outcome).toBe("warmed");
+  }, 120_000);
   it("mid-rebuild: gives up cleanly if the summary stays missing", async () => {
     cacheOn();
     warmTiming.stampRetryMs = 1;

@@ -611,7 +611,24 @@ it.each(["admin", "unit-user", "cluster-head", "cxo", "doctor"])(
       ui.context.OCTA_PAYLOAD.scope.units.map(
         (u: { unitId: string }) => u.unitId,
       ),
-    ).toEqual(me.units.map((u: { key: string }) => u.key));
+    ).toEqual(
+      // Combined units (owner decision 2026-12-03): COPC is Banjara's row and Vizag is one row,
+      // for a user who holds the whole pair (me.unitGroups).
+      me.units
+        .map((u: { key: string }) => u.key)
+        .flatMap((key: string) => {
+          const group = (
+            me.unitGroups as {
+              key: string;
+              split?: true;
+              members: { key: string }[];
+            }[]
+          ).find((g) => g.members.some((m) => m.key === key));
+          if (!group) return [key];
+          if (group.split) return key === group.members[0]!.key ? [key] : [];
+          return key === group.members[0]!.key ? [group.key] : [];
+        }),
+    );
   },
 );
 
@@ -905,7 +922,7 @@ it("uses the five approved age bands consistently in pipeline, lost, never-calle
     "8–14 days",
     "15–30 days",
     "31–60 days",
-    "61–89 days",
+    "61+ days",
   ];
   for (const [age, label] of [
     [0, labels[0]],
@@ -948,7 +965,7 @@ it("renders stale from explicit home counts including day 14 without unapproved 
   const { context, document } = await boot("admin");
   runInContext(
     `DB.pipeline.vol=100; DB.pipeline.stale={count:40,pct:40,over1mo:20};
-    DB.pipeline.ageBuckets=[['0–14 days',70],['15–30 days',10],['31–60 days',10],['61–89 days',10]];
+    DB.pipeline.ageBuckets=[['0–14 days',70],['15–30 days',10],['31–60 days',10],['61+ days',10]];
     renderPipeline();`,
     context,
   );
@@ -1053,8 +1070,8 @@ it.each([
     expect(source.drill).toHaveBeenCalledTimes(1);
     const [sql, params] = source.drill.mock.calls[0];
     expect(sql).toMatch(/^SELECT /);
-    // One read: only the page filter's two derived tables nest inside it.
-    expect(sql.match(/\bSELECT\b/g)!.length).toBeLessThanOrEqual(3);
+    // One read: the page filter's two derived tables and the reported-rules narrowing (specialty.ts) nest inside it.
+    expect(sql.match(/\bSELECT\b/g)!.length).toBeLessThanOrEqual(5);
     expect(sql).not.toMatch(/\bOFFSET\b/);
     expect(sql).toMatch(/LIMIT \$\d+$/);
     expect(params.at(-1)).toBe(10001);

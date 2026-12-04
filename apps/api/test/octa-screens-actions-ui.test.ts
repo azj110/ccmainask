@@ -604,7 +604,7 @@ it("#10 opens a list under its own title, and an overlap with nothing in it need
   expect(url).toContain("doctorLabel=Dr");
   // Page filter 61–89 days with a tile for 0-7 days: nothing can be in both.
   (ui.context.OCTA_RENDER as Record<string, unknown>).actionFilters = () => ({
-    age: "61–89 days",
+    age: "61+ days",
   });
   const before = fetches().length;
   await drill("pipeline", { ageSubset: "0-7" });

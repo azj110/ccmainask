@@ -26,6 +26,11 @@ export type UnitDef = {
   er: string | null;
   /** Conversion metrics roll this unit into another (COPC -> Banjara). */
   conversionInto?: string;
+  /**
+   * First day the unit is counted (owner decision 2026-12-04: match Power BI, which counts each unit
+   * from its go-live). Rows before it are left out of every figure (data/specialty.ts withReportedRules).
+   */
+  goLive: string;
 };
 
 export const CLUSTERS: { key: ClusterKey; label: string }[] = [
@@ -38,6 +43,7 @@ export const CLUSTERS: { key: ClusterKey; label: string }[] = [
 export const UNITS: UnitDef[] = [
   {
     key: "hitech",
+    goLive: "2025-11-06",
     label: "Hitech City",
     cluster: "hyderabad",
     opvisit: "HITECH CITY",
@@ -51,6 +57,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "banjara",
+    goLive: "2026-05-22",
     label: "Banjara Hills",
     cluster: "hyderabad",
     opvisit: "Banjara",
@@ -64,6 +71,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "copc",
+    goLive: "2026-05-22",
     label: "COPC Banjara",
     cluster: "hyderabad",
     opvisit: "COPC",
@@ -78,6 +86,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "nampally",
+    goLive: "2025-12-01",
     label: "Nampally",
     cluster: "hyderabad",
     opvisit: "NAMPALLY",
@@ -91,6 +100,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "malakpet",
+    goLive: "2026-05-29",
     label: "Malakpet",
     cluster: "hyderabad",
     opvisit: "MALAKPET",
@@ -104,6 +114,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "musheerabad",
+    goLive: "2026-05-28",
     label: "Musheerabad",
     cluster: "hyderabad",
     opvisit: "MSRD",
@@ -117,6 +128,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "vizag-ramnagar",
+    goLive: "2026-08-24",
     label: "Vizag Ramnagar",
     cluster: "andhra-pradesh",
     opvisit: "VISAKHA1",
@@ -130,6 +142,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "vizag-healthcity",
+    goLive: "2026-08-24",
     label: "Vizag Health City",
     cluster: "andhra-pradesh",
     opvisit: "VizagHC",
@@ -143,6 +156,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "bhubaneswar",
+    goLive: "2026-08-29",
     label: "Bhubaneswar",
     cluster: "odisha",
     opvisit: "BBSR2",
@@ -156,6 +170,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "raipur",
+    goLive: "2026-08-21",
     label: "Raipur",
     cluster: "central",
     opvisit: "RAIPUR",
@@ -170,6 +185,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     key: "indore",
+    goLive: "2026-08-17",
     label: "Indore",
     cluster: "central",
     opvisit: "CARECHL",
@@ -188,3 +204,37 @@ export const UNIT_BY_KEY = new Map(UNITS.map((u) => [u.key, u]));
 export function unitsInCluster(cluster: string): UnitDef[] {
   return UNITS.filter((u) => u.cluster === cluster);
 }
+
+/**
+ * Owner decision 2026-12-03: two pairs are one hospital in the Unit filter, with a sub-filter for each
+ * member (docs/combined-units-spec.md). The members stay real units everywhere in the data.
+ * split: the member views count by where the patient was seen (data/split.ts), so they add up to Both.
+ */
+export type UnitGroup = {
+  key: string;
+  label: string;
+  members: { key: string; label: string }[];
+  split?: true;
+};
+export const UNIT_GROUPS: UnitGroup[] = [
+  {
+    key: "banjara-hills",
+    label: "Banjara Hills",
+    members: [
+      { key: "banjara", label: "Banjara Hills (IP)" },
+      { key: "copc", label: "COPC" },
+    ],
+    split: true,
+  },
+  {
+    key: "vizag",
+    label: "Vizag",
+    members: [
+      { key: "vizag-healthcity", label: "Health City" },
+      { key: "vizag-ramnagar", label: "Ramnagar" },
+    ],
+  },
+];
+export const UNIT_GROUP_BY_KEY = new Map(UNIT_GROUPS.map((g) => [g.key, g]));
+export const groupOfUnit = (key: string) =>
+  UNIT_GROUPS.find((g) => g.members.some((m) => m.key === key));

@@ -24,7 +24,7 @@ import {
   pipelineFocusSchema,
   uhidsSchema,
 } from "../data/drill-filter.js";
-import { UNIT_BY_KEY } from "../units.js";
+import { UNIT_BY_KEY, groupOfUnit } from "../units.js";
 import { SPECIALTIES } from "../data/specialty.js";
 import {
   CUSTOM_REPORT,
@@ -49,6 +49,8 @@ const inputSchema = z
     unitKey: z.string().min(1).max(64).optional(),
     /** Multi-unit scope (cluster/group views). xlsx/pdf only; each must be authorized. */
     unitKeys: z.array(z.string().min(1).max(64)).min(1).max(32).optional(),
+    /** One member of a split pair, read as the page's sub-filter reads it (units.ts UNIT_GROUPS). */
+    split: z.literal(true).optional(),
     from: date,
     to: date,
     payor: z.enum(["All", "CTI", "Non-CTI"]).default("All"),
@@ -195,7 +197,8 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
               q.patientDetail === false ||
               q.format === "csv")) ||
           (q.kind !== "custom" &&
-            (q.customSource !== undefined || q.columns !== undefined))
+            (q.customSource !== undefined || q.columns !== undefined)) ||
+          (q.split && (units.length !== 1 || !groupOfUnit(units[0]!)?.split))
         )
           return void res.status(400).json({ error: "invalid_request" });
         const patientDetail = q.patientDetail ?? q.format !== "csv";
@@ -222,7 +225,12 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
               : units.some(
                     (key) =>
                       !UNIT_BY_KEY.has(key) || !profile.unitKeys.includes(key),
-                  )
+                  ) ||
+                  // A split member view is for a viewer who holds the whole pair, as on the page.
+                  (q.split &&
+                    !groupOfUnit(units[0]!)!.members.every((m) =>
+                      profile.unitKeys.includes(m.key),
+                    ))
                 ? "unit_scope_denied"
                 : !payloadPages(profile).includes(page)
                   ? "page_scope_denied"
@@ -240,6 +248,7 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
         if (!(await authorize())) return;
         detail = {
           ...(q.unitKeys ? { unitKeys: units } : { unitKey: q.unitKey }),
+          ...(q.split ? { split: true } : {}),
           kind: q.kind,
           page,
           from: q.from,
@@ -285,6 +294,7 @@ export function mountOctaExport(app: express.Express, ctx: OctaContext): void {
           from: q.from,
           to: q.to,
           unitKeys: units,
+          ...(q.split ? { split: true as const } : {}),
           payor: q.payor,
           casemix: q.casemix,
           base: q.base,

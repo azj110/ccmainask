@@ -221,7 +221,7 @@ export const pipelineAgeBuckets = (
     ["8–14 days", "pipelineAge8To14"],
     ["15–30 days", "pipelineAge15To30"],
     ["31–60 days", "pipelineAge31To60"],
-    ["61–89 days", "pipelineAge61To90"],
+    ["61+ days", "pipelineAge61To90"],
   ].map(([label, key]) => [label, facts[key] ?? null]);
 
 const BAD_LOST =

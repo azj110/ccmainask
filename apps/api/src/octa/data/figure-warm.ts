@@ -1,6 +1,6 @@
 import { checkRequest } from "@aster/runtime";
 import { withRedshift } from "../../redshift-source.js";
-import { UNITS } from "../units.js";
+import { UNITS, UNIT_GROUPS } from "../units.js";
 import {
   logDocConflicts,
   metricsCredentials,
@@ -131,11 +131,13 @@ function tasksFor(
   window: { from: string; to: string },
   sections: readonly SectionPage[] = WARM_SECTIONS,
   payor: DataFilter["payor"] = "All",
+  split = false,
 ): WarmTask[] {
-  const tag = `${unitKeys.length > 2 ? "all" : unitKeys[0]} ${window.from}${payor === "All" ? "" : " " + payor}`;
+  const tag = `${unitKeys.length > 2 ? "all" : unitKeys.join("+")} ${window.from}${payor === "All" ? "" : " " + payor}${split ? " split" : ""}`;
   const filter = (base: "op" | "advised"): DataFilter => ({
     ...window,
     unitKeys,
+    ...(split ? { split: true as const } : {}),
     payor,
     casemix: "All",
     base,
@@ -293,6 +295,20 @@ export function warmPlan(
     // SLMs open their own pages daily; each read is small next to a whole unit's.
     ...slms.slice(0, WARM_MAX_SLMS).flatMap((slm) => slmTasksFor(slm, current)),
     banjaraOnly(current),
+    // Combined units (owner decision 2026-12-03): a pair read together, and a split pair's members
+    // (data/split.ts), as their sub-filter asks for them (data-routes.ts).
+    ...UNIT_GROUPS.flatMap((g) =>
+      g.split
+        ? g.members.flatMap((m) =>
+            tasksFor([m.key], current, WARM_SECTIONS, "All", true),
+          )
+        : [
+            tasksFor(
+              g.members.map((m) => m.key),
+              current,
+            ),
+          ].flat(),
+    ),
     // CTI and Non-CTI are on every page (owner decision 2026-12-03): this month's for every hospital,
     // so the first payor view of the day is not a cold read. After every page's All.
     ...(lists[0]
@@ -833,12 +849,21 @@ export async function runBackfill(raw: unknown) {
   }
   const store = figureCache.store();
   if (!store) return done("no_table");
-  const stamp = await warmSource
-    .connect(readDataStamp, {
-      budgetMs: TASK_BUDGET_MS,
-      statementMs: STATEMENT_MS,
-    })
-    .catch(() => null);
+  // The refresh swaps its tables in by drop and rename, so the stamp can be missing for a moment:
+  // wait and ask again, as the warm run does (review 2026-12-03: two Banjara reads lost this way).
+  let stamp: string | null = null;
+  for (let attempt = 1; attempt <= STAMP_ATTEMPTS && !stamp; attempt++) {
+    stamp = await warmSource
+      .connect(readDataStamp, {
+        budgetMs: TASK_BUDGET_MS,
+        statementMs: STATEMENT_MS,
+      })
+      .catch(() => null);
+    if (!stamp && attempt < STAMP_ATTEMPTS)
+      await new Promise((resolve) =>
+        setTimeout(resolve, warmTiming.stampRetryMs),
+      );
+  }
   if (!stamp) return done("no_stamp");
   await publishStamp(store, stamp, Date.now());
   const inputs = await savedInputs(task.filter.unitKeys);

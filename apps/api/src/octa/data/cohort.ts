@@ -1,5 +1,6 @@
 import type { UnitDef } from "../units.js";
 import { SHEET_NON_ADMITTING } from "./overview.js";
+import { REPORTED_RULES_TO, reportedRules } from "./reported-rules.js";
 
 // Exact import tuple of the authorized Hitech PBIP: the only unit whose bi_doc labels are, by
 // definition, what the PBI page filter sees. Evidence and lineage: SOURCE_COHORT.md.
@@ -169,7 +170,21 @@ export const LEAD_LIFE_DAYS = 90;
  * converts later is marked converted by the source and is Won, never this. Column prefix: "" or "c.".
  */
 export const agedOutLead = (prefix = "") =>
-  `(${prefix}admission=1 AND ${prefix}"admission converted"=0 AND ${prefix}"admission lost"=0 AND ${prefix}cons_date::date <= current_date-${LEAD_LIFE_DAYS})`;
+  `(${prefix}admission=1 AND ${prefix}"admission converted"=0 AND ${prefix}"admission lost"=0 AND ${pastLife(`${prefix}cons_date::date`)})`;
+/**
+ * Owner decision 2026-12-04 (match Power BI before December): a lead advised before 1 Dec 2026 never
+ * ages out here. It stays open until the source marks it won or lost, as Power BI counts it; the
+ * 90-day life applies to leads advised from 1 Dec. date is an SQL date expression.
+ */
+export const LIFE_RULE_FROM = REPORTED_RULES_TO;
+export const withinLife = (date: string) =>
+  reportedRules.on
+    ? `(${date} > current_date-${LEAD_LIFE_DAYS} OR ${date} < '${LIFE_RULE_FROM}')`
+    : `${date} > current_date-${LEAD_LIFE_DAYS}`;
+export const pastLife = (date: string) =>
+  reportedRules.on
+    ? `(${date} <= current_date-${LEAD_LIFE_DAYS} AND ${date} >= '${LIFE_RULE_FROM}')`
+    : `${date} <= current_date-${LEAD_LIFE_DAYS}`;
 /** Marked lost by the source, with a reason that is a lost patient. */
 export const markedLostLead = (prefix = "") =>
   `(${prefix}admission=1 AND ${prefix}"admission converted"=0 AND ${prefix}"admission lost"=1 AND COALESCE(${prefix}lead_lost_reason,'') NOT IN (${BAD_LOST}))`;

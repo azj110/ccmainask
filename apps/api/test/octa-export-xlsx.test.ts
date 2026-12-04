@@ -511,6 +511,57 @@ describe("xlsx export", () => {
     await send(multi).expect(403);
   });
 
+  // Owner decision 2026-12-03: a combined unit's member exports as the page's sub-filter reads it.
+  it("exports a split member as the page reads it, only for a viewer who holds the pair", async () => {
+    viewer({ role: "unit-head", unitKeys: ["banjara", "copc"] });
+    const { from, to, format, kind } = input;
+    // The file's own check: every row is the exported unit's.
+    source.mockResolvedValueOnce({
+      rows: [{ ...row, unit: "banjaracopc" }],
+      status: "available",
+    });
+    const ok = await send({
+      from,
+      to,
+      format,
+      kind,
+      unitKey: "copc",
+      split: true,
+    });
+    expect(ok.status, JSON.stringify(events.at(-1))).toBe(200);
+    expect(source).toHaveBeenLastCalledWith(
+      expect.objectContaining({ unitKeys: ["copc"], split: true }),
+      "pipeline",
+      true,
+    );
+    expect(
+      events.find((e) => e.action === "octa.export.attempt")?.detail,
+    ).toMatchObject({ unitKey: "copc", split: true });
+    // Not a split pair, or not one unit: refused.
+    viewer({
+      role: "unit-head",
+      unitKeys: ["vizag-healthcity", "vizag-ramnagar"],
+    });
+    await send({
+      from,
+      to,
+      format,
+      kind,
+      unitKey: "vizag-healthcity",
+      split: true,
+    }).expect(400);
+    // Half the pair: no split view, as on the page.
+    viewer({ role: "unit-head", unitKeys: ["banjara"] });
+    await send({
+      from,
+      to,
+      format,
+      kind,
+      unitKey: "banjara",
+      split: true,
+    }).expect(403);
+  });
+
   it("round-trips binary bytes through the Lambda bridge as base64", async () => {
     const invoke = createNonclinicalLambdaHandler(() => app(), {
       allowedHost: "synthetic.test",

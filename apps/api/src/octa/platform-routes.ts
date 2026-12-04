@@ -31,7 +31,7 @@ import { randomBytes } from "node:crypto";
 import express from "express";
 import { z } from "zod";
 import type { OctaContext, OctaPrincipal } from "./context.js";
-import { CLUSTERS, UNITS, UNIT_BY_KEY } from "./units.js";
+import { CLUSTERS, UNITS, UNIT_BY_KEY, UNIT_GROUPS } from "./units.js";
 import { SLM_OWN_PAGES } from "./data/projection.js";
 import { SPECIALTIES } from "./data/specialty.js";
 import {
@@ -761,6 +761,10 @@ export function mountOctaPlatform(
         profile,
         ...navigation(profile, record?.user.pages),
         units,
+        // Combined units (owner decision 2026-12-03): only pairs this user holds whole.
+        unitGroups: UNIT_GROUPS.filter((g) =>
+          g.members.every((m) => profile.unitKeys.includes(m.key)),
+        ),
         clusters: CLUSTERS.filter((c) =>
           units.some((u) => u.cluster === c.key),
         ),

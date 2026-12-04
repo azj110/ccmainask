@@ -13,7 +13,7 @@ import {
   withLeadSource,
 } from "../../data/lead-source.js";
 import { groupMatrixSql } from "../../data/sections.js";
-import { withSpecialty } from "../../data/specialty.js";
+import { withSpecialty, withReportedRules } from "../../data/specialty.js";
 import { clusterAssignments } from "../../platform/users.js";
 import { istDate } from "../../platform/store.js";
 import { queryDelivery } from "../delivery-log.js";
@@ -71,10 +71,10 @@ export const realFigureSource: FigureSource = {
     const { value, figures } = await readFigures(
       async (query: AggregateSource) => {
         const lead = withLeadSource(query);
-        const rows = await withSpecialty(lead.query, filters.specialty)(
-          read.sql,
-          read.values,
-        );
+        const rows = await withSpecialty(
+          withReportedRules(lead.query),
+          filters.specialty,
+        )(read.sql, read.values);
         return { rows, stale: lead.info.stale };
       },
       {
