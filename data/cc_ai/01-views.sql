@@ -100,7 +100,10 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
 FROM care.octa_list_leads c JOIN cc_ai.unit_map u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.octa_location))
 LEFT JOIN (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(CASE WHEN department_bi IS NOT NULL THEN 1 ELSE 0 END) pipeline_page FROM care.doc WHERE (LOWER(bi_doc) IS NULL OR LOWER(bi_doc) NOT IN ('anaesthesiology','dental','dermatology','endocrinology','nuclear medicine','oncology/haematology','ophthalmology','physiotherapy','psychiatry','radiation oncology','emergency and acute care','diabetology')) GROUP BY LOWER(TRIM(unit)),LOWER(octa_doc)) pd ON pd.doc_unit=LOWER(TRIM(u.doctor_master_unit)) AND pd.k=LOWER(c.doctor)
 LEFT JOIN (SELECT s.unit_key,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(CASE WHEN LOWER(TRIM(o.comptype)) IN ('corporate cash','corporate credit') AND UPPER(o.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE o.comptype END)))=1 THEN MIN(CASE WHEN LOWER(TRIM(o.comptype)) IN ('corporate cash','corporate credit') AND UPPER(o.companyname) ~ 'AROG|PMJAY|AYUSHMAN|CGHS|ECHS|ESIC|EMPLOYEE HEALTH SCHEME|JOURNALIST HEALTH|(^|[^A-Z])(EHS|JHS)([^A-Z]|$)' THEN 'Scheme' ELSE o.comptype END) END t FROM care.opvisit o JOIN (SELECT unit_key, LOWER(TRIM(opvisit_unit)) op FROM cc_ai.unit_map) s ON LOWER(TRIM(o.unitname))=s.op GROUP BY s.unit_key,TRIM(o.registrationno::varchar),o.date) vp ON vp.unit_key=u.unit_key AND vp.r=TRIM(c.uhid::varchar) AND vp.dt=c.cons_date
-LEFT JOIN care.octa_census_payor cp ON cp.r=TRIM(c.uhid::varchar) LEFT JOIN care.octa_census_payor cp0 ON cp0.r=TRIM(c.uhid::varchar)||'.0';
+LEFT JOIN care.octa_census_payor cp ON cp.r=TRIM(c.uhid::varchar) LEFT JOIN care.octa_census_payor cp0 ON cp0.r=TRIM(c.uhid::varchar)||'.0'
+-- Late-binding: Command Center rebuilds care.octa_list_leads hourly by DROP and RENAME, which a bound
+-- view blocks (it did from 3 to 4 Dec 2026).
+WITH NO SCHEMA BINDING;
 
 -- Billing lines (care.master), patient details left out. payor_type scheme-aware.
 CREATE OR REPLACE VIEW cc_ai.billing AS
@@ -148,10 +151,5 @@ SELECT r.snapshot_date, r.rep_id, r.full_name AS staff_name, r.role, r.location 
   r.lead_assignment_count, r.lead_assigned_count, DATEADD(minute,330,r.last_login_utc) AS last_login_ist, r.logged
 FROM octa.representative_daily r JOIN cc_ai.unit_map u ON LOWER(TRIM(r.location))=LOWER(TRIM(u.octa_location));
 
--- How fresh each source is.
-CREATE OR REPLACE VIEW cc_ai.data_status AS
-SELECT 'opd_visit' AS source, MAX("date")::date AS latest_date FROM care.opvisit
-UNION ALL SELECT 'admission', MAX(admissiondate)::date FROM care.admission_report
-UNION ALL SELECT 'advice', MAX(cons_date)::date FROM care.octa_list_leads
-UNION ALL SELECT 'billing', MAX("invoice date")::date FROM care.master
-UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';
+-- data_status (how fresh each source is) is a daily table, built in 03-daily.sql: as a view it locked
+-- care.octa_list_leads.

@@ -4,6 +4,7 @@
 DROP VIEW IF EXISTS cc_ai.opd_visit;
 DROP VIEW IF EXISTS cc_ai.admission;
 DROP VIEW IF EXISTS cc_ai.advice;
+DROP VIEW IF EXISTS cc_ai.data_status;
 CREATE TABLE IF NOT EXISTS cc_ai.opd_visit (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.admission (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.advice (placeholder SMALLINT);
@@ -11,6 +12,7 @@ CREATE TABLE IF NOT EXISTS cc_ai.doctor_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.specialty_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.slm_month (placeholder SMALLINT);
 CREATE TABLE IF NOT EXISTS cc_ai.refresh_log (placeholder SMALLINT);
+CREATE TABLE IF NOT EXISTS cc_ai.data_status (placeholder SMALLINT);
 
 CREATE SCHEMA IF NOT EXISTS cc_ai_secret;
 CREATE TABLE IF NOT EXISTS cc_ai_secret.salt (salt VARCHAR(64));
@@ -153,6 +155,15 @@ BEGIN
   SELECT GETDATE() AS refreshed_at, (SELECT MAX(visit_date) FROM cc_ai.opd_visit_next) AS opd_through,
     (SELECT MAX(admission_date) FROM cc_ai.admission_next) AS admission_through, (SELECT MAX(consult_date) FROM cc_ai.advice_next) AS advice_through;
 
+  -- How fresh each source is, read once a day.
+  DROP TABLE IF EXISTS cc_ai.data_status_next;
+  CREATE TABLE cc_ai.data_status_next AS
+  SELECT 'opd_visit'::varchar(16) AS source, MAX("date")::date AS latest_date FROM care.opvisit
+  UNION ALL SELECT 'admission', MAX(admissiondate)::date FROM care.admission_report
+  UNION ALL SELECT 'advice', MAX(cons_date)::date FROM care.octa_list_leads
+  UNION ALL SELECT 'billing', MAX("invoice date")::date FROM care.master
+  UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';
+
   DROP TABLE IF EXISTS cc_ai.opd_visit_old;
   ALTER TABLE cc_ai.opd_visit RENAME TO opd_visit_old;
   ALTER TABLE cc_ai.opd_visit_next RENAME TO opd_visit;
@@ -188,6 +199,11 @@ BEGIN
   ALTER TABLE cc_ai.refresh_log_next RENAME TO refresh_log;
   DROP TABLE cc_ai.refresh_log_old;
   GRANT SELECT ON cc_ai.refresh_log TO GROUP cc_ai_readers;
+  DROP TABLE IF EXISTS cc_ai.data_status_old;
+  ALTER TABLE cc_ai.data_status RENAME TO data_status_old;
+  ALTER TABLE cc_ai.data_status_next RENAME TO data_status;
+  DROP TABLE cc_ai.data_status_old;
+  GRANT SELECT ON cc_ai.data_status TO GROUP cc_ai_readers;
 
   -- One pass over the catalogue (Redshift allows one open cursor), then one statement set per object.
   SELECT salt INTO mask_salt FROM cc_ai_secret.salt LIMIT 1;
