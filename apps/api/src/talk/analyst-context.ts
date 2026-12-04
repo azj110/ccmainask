@@ -267,7 +267,7 @@ It reads schema cc_ai only (Redshift). Aggregate in SQL and ask for totals and t
 Key views: opd_visit, admission, advice, billing, emr_advice, octa_ticket, octa_activity, octa_call, octa_staff_day, doctor_month, specialty_month, slm_month, unit_map, refresh_log, data_status (get_context data lists the columns).
 billing is ~14M rows: always filter by unit and date first.
 In advice, use is_duplicate = 0 to match the Command Center.
-octa_ticket for Hitech has no unit; use advice for unit counts.
+octa_ticket: Hitech's blank OCTA unit is filled from the prescription capture (unit_source); advice is still the base for unit lead counts.
 Avoid reserved-word aliases (month, year, date, user, open). Use DATE_TRUNC('month', d).
 Freshness: data is D-1, and the main tables rebuild every morning. Quote the "data through" date from refresh_log. Feed days are occasionally missing for all units; say so rather than reading them as a drop.
 History limits:

@@ -1,8 +1,8 @@
   -- Lead follow-up (owner, 4 Dec 2026): one row per advised lead (duplicates out), with its OCTA ticket,
   -- calls, the next follow-up from OCTA's rescheduler only, and comments. Analysts only (comment text):
   -- not in the masked copy. A lead's ticket: same unit and patient, ticketed 3 days before to 7 days
-  -- after the consult, the admission ticket (Surgery, MM, DC) first, then the closest date. Tickets with
-  -- no unit (Hitech's) are not matched (owner, 4 Dec 2026), so Hitech has no ticket, calls or follow-up.
+  -- after the consult, the admission ticket (Surgery, MM, DC) first, then the closest date. Tickets OCTA
+  -- left without a unit (mostly Hitech's) carry the unit octa_ticket gives them.
   -- The next follow-up is the latest-created rescheduler row of the ticket (= OCTA's ticket.rescheduler_utc).
   DROP TABLE IF EXISTS cc_ai.lead_followup_next;
   CREATE TABLE cc_ai.lead_followup_next DISTKEY(uhid) SORTKEY(unit_key, consult_date) AS
@@ -21,7 +21,7 @@
       ROW_NUMBER() OVER (PARTITION BY l.unit_key, l.uhid, l.consult_date, l.department
         ORDER BY CASE WHEN t.admission_advice IN ('Surgery','MM','DC') THEN 0 ELSE 1 END,
           ABS(DATEDIFF(day, l.consult_date, t.ticket_date)), t.ticket_date, t.ticket_id) rn
-    FROM l JOIN cc_ai.octa_ticket t ON t.unit_key=l.unit_key AND t.uhid=l.uhid
+    FROM l JOIN cc_ai.octa_ticket_next t ON t.unit_key=l.unit_key AND t.uhid=l.uhid
       AND t.ticket_date BETWEEN l.consult_date-3 AND l.consult_date+7),
   tk1 AS (SELECT * FROM tk WHERE rn=1),
   rs AS (
@@ -77,4 +77,4 @@
 -- Follow-up and comments (analysts only; tables lead_followup, lead_notes, rebuilt daily).
 -- lead_followup: one row per advised lead (duplicates out): unit_key, consult_date, uhid, department_label, doctor_label, slm, lead_outcome, lead_disposition, ticket_id, last_activity_date, last_call_disposition, last_call_at, calls_total, has_followup, next_followup_at (OCTA rescheduler only, IST), followup_reason, reschedules, followup_completed, followup_overdue_days (open leads), lead_remark, latest_comment, comments_count.
 -- lead_notes: unit_key, uhid, consult_date, department_label, slm, ticket_id, note_at, author, source ('lead remark' has no time or author; 'ticket note'), note_text.
--- Hitech has no OCTA ticket in the data: no calls, follow-up date or ticket notes there; its lead_remark still shows. A follow-up date exists only when the SLM rescheduled.
+-- A follow-up date exists only when the SLM rescheduled.

@@ -131,20 +131,16 @@ FROM care.emr e JOIN cc_ai.unit_map u ON LOWER(TRIM(e.facilityname))=LOWER(TRIM(
 -- OCTA work: tickets, activity, calls, staff by day. Free-text notes and event detail are left out.
 -- CARE Hospitals only: a ticket is kept when its unit is in ccmain's unit map. Activity and calls follow
 -- the kept tickets; staff rows follow CARE locations.
-CREATE OR REPLACE VIEW cc_ai.octa_ticket AS
-SELECT t.ticket_id, TRIM(t.uhid::varchar) AS uhid, t.unit AS octa_unit, u.unit_key, u.unit,
-  DATEADD(minute,330,t.ticket_date_utc)::date AS ticket_date, t.stage_name, t.substage_code, t.status, t.probability,
-  t.specialty, UPPER(REGEXP_REPLACE(TRIM(t.doctor_name),' +',' ')) AS doctor, t.admission_advice,
-  t.assigned_names, t.creator_name, DATEADD(minute,330,t.modified_utc) AS modified_ist, t.last_activity
-FROM octa.ticket t JOIN cc_ai.unit_map u ON LOWER(TRIM(t.unit))=LOWER(TRIM(u.octa_location));
-
+-- octa_ticket is a daily table (03-daily.sql): blank-unit tickets get their unit there (owner, 4 Dec 2026).
 CREATE OR REPLACE VIEW cc_ai.octa_activity AS
 SELECT ticket_id, event_type, DATEADD(minute,330,event_ts_utc) AS event_ist, event_date_ist AS event_date, actor, status_to
-FROM octa.activity_event WHERE ticket_id IN (SELECT ticket_id FROM cc_ai.octa_ticket);
+FROM octa.activity_event WHERE ticket_id IN (SELECT ticket_id FROM cc_ai.octa_ticket)
+WITH NO SCHEMA BINDING;
 
 CREATE OR REPLACE VIEW cc_ai.octa_call AS
 SELECT call_id, ticket_id, DATEADD(minute,330,call_utc) AS call_ist, call_date_ist AS call_date, total_duration_sec, has_recording
-FROM octa.call WHERE ticket_id IN (SELECT ticket_id FROM cc_ai.octa_ticket);
+FROM octa.call WHERE ticket_id IN (SELECT ticket_id FROM cc_ai.octa_ticket)
+WITH NO SCHEMA BINDING;
 
 CREATE OR REPLACE VIEW cc_ai.octa_staff_day AS
 SELECT r.snapshot_date, r.rep_id, r.full_name AS staff_name, r.role, r.location AS octa_location, u.unit_key, r.unit_id,
