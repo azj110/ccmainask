@@ -31,7 +31,7 @@ const labels = [
   "8–14 days",
   "15–30 days",
   "31–60 days",
-  "61–89 days",
+  "61+ days",
 ];
 const input = (unit: string): Record<string, number | null> => ({
   pipeline: unit === "hitech" ? 10 : 0,
@@ -203,7 +203,7 @@ it("allowlists exact bucket labels, finite nonnegative counts and five rows even
         ["8–14 days", 2],
         ["15–30 days", 2],
         ["31–60 days", 2],
-        ["61–89 days", 3],
+        ["61+ days", 3],
         ["SYNTHETIC-PHI", 123],
       ];
       payload.units["Hitech City"].ruleInput.ageBuckets = [
@@ -211,7 +211,7 @@ it("allowlists exact bucket labels, finite nonnegative counts and five rows even
         ["8–14 days", Infinity],
         ["15–30 days", 1.5],
         ["31–60 days", -2],
-        ["61–89 days", 3],
+        ["61+ days", 3],
       ];
     }
     return payload;

@@ -28,7 +28,7 @@ const labels = [
   "8–14 days",
   "15–30 days",
   "31–60 days",
-  "61–89 days",
+  "61+ days",
 ];
 
 it("propagates K28 buckets and strictly over-30 count per unit, not the home-unit counts", async () => {

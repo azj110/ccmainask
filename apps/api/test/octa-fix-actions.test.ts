@@ -1489,7 +1489,7 @@ describe("#11 Pipeline filters", () => {
     [{ "pipe-dept": "Cardiology" }, 10, 6],
     [{ "pipe-doctor": "Dr C" }, 5, 5],
     [{ "pipe-age": "0–7 days" }, 4, 0],
-    [{ "pipe-age": "61–89 days" }, 3, 3],
+    [{ "pipe-age": "61+ days" }, 3, 3],
     [{ "pipe-chal": "Estimate" }, 9, 9],
   ])("%j shows the server's volume and stale", async (filter, vol, stale) => {
     const ui = await withTiles(conversionPayload, "pipeline", filter, {
@@ -1516,7 +1516,7 @@ describe("#11 Pipeline filters", () => {
       "8–14 days",
       "15–30 days",
       "31–60 days",
-      "61–89 days",
+      "61+ days",
     ]);
     expect(p.ageBuckets.map((b: unknown[]) => b[1])).toEqual([0, 2, 0, 0, 3]);
     expect(p.challenges).toEqual([

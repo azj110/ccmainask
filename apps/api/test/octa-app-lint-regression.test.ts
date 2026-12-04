@@ -97,7 +97,8 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Pipeline page's action funnel (owner-approved mockup) above its as-on-today tiles, the age chart,
   // challenge chart and SLM-wise table it replaces gone. Re-pinned 2026-12-02: the OP to IP note
   // states the new 45-day ER rule (same UHID and department, admission advised; owner decision).
+  // Re-pinned 2026-12-04: pipeline reads period first and Overall pipeline (since go-live) below it.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("294f907733f81324c92cb70e1fad3efb26257f3234ffaa8926bf702d8bb62902");
+  ).toBe("9f220cd3339f73edc4b811625a3a63f85ce76f71a69a50529f121be22fea78ab");
 });

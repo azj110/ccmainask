@@ -131,7 +131,7 @@ const AGE_LABELS = [
   "8–14 days",
   "15–30 days",
   "31–60 days",
-  "61–89 days",
+  "61+ days",
 ];
 function copyAgeBuckets(value: unknown): [string, number | null][] {
   return AGE_LABELS.map((label, i) => {

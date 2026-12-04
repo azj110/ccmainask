@@ -1175,10 +1175,10 @@
     ["8–14 days", "8-14"],
     ["15–30 days", "15-30"],
     ["31–60 days", "31-60"],
-    ["61–89 days", "61-89"],
+    ["61+ days", "61-89"],
   ]);
   const AGE_BOUNDS = {
-    stale: [14, 89],
+    stale: [14, 36500],
     "0-7": [0, 7],
     "8-14": [8, 14],
     "8-30": [8, 30],
@@ -1187,8 +1187,8 @@
     "0-14": [0, 14],
     "15-30": [15, 30],
     "31-60": [31, 60],
-    "61-89": [61, 89],
-    over30: [31, 89],
+    "61-89": [61, 36500],
+    over30: [31, 36500],
     14: [14, 14],
   };
   // The token for the overlap of two age bands, or null when nothing can be in both.
@@ -1451,7 +1451,7 @@
     "0-14": "0–14 days",
     "15-30": "15–30 days",
     "31-60": "31–60 days",
-    "61-89": "61–89 days",
+    "61-89": "61+ days",
     over30: "More than 1 month",
     over7: "More than 7 days",
   };
@@ -1470,7 +1470,7 @@
     ["8-14", "8–14 days"],
     ["15-30", "15–30 days"],
     ["31-60", "31–60 days"],
-    ["61-89", "61–89 days"],
+    ["61-89", "61+ days"],
     ["over7", "More than 7 days"],
   ];
   // Each list's filters and order, from v21. facet names the server's option list for it.
@@ -1482,7 +1482,7 @@
         ["8-14", "8–14 days"],
         ["15-30", "15–30 days"],
         ["31-60", "31–60 days"],
-        ["61-89", "61–89 days"],
+        ["61-89", "61+ days"],
         ["stale", "14 days or more"],
       ],
     },

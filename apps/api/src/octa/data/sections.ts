@@ -25,6 +25,7 @@ import {
   emrCapture,
   HIS_DOCTOR,
   LEAD_LIFE_DAYS,
+  withinLife,
   pipelineDoctorJoin,
   pipelineLead,
   leadChallenge,
@@ -44,7 +45,7 @@ import {
 } from "./cohort.js";
 import { serviceCoverage } from "./saved-inputs.js";
 import { LIST_LEADS, LIVE_LEADS, withLeadSource } from "./lead-source.js";
-import { withSpecialty } from "./specialty.js";
+import { withSpecialty, withReportedRules } from "./specialty.js";
 import {
   admissionInsight,
   adviceInsight,
@@ -129,7 +130,7 @@ export const PIPELINE_AGE_BANDS: Record<string, readonly string[]> = {
   "8–14 days": ["8-13", "14"],
   "15–30 days": ["15-30"],
   "31–60 days": ["31-60"],
-  "61–89 days": ["61-89"],
+  "61+ days": ["61-89"],
 };
 const round1 = (n: number | null) =>
   n === null ? null : Math.round(n * 10) / 10;
@@ -250,7 +251,7 @@ const sum = (rows: Row[], key: string): number | null =>
 const FAILED = "Not available";
 // Lost is the source's lost marks and the leads aged out at 90 days (cohort.lostLead, D-50/D-53);
 // OPEN is what is left of the advised: neither won nor lost, under 90 days old.
-const OPEN = `admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-${LEAD_LIFE_DAYS} AND cons_date::date <= current_date`;
+const OPEN = `admission=1 AND "admission converted"=0 AND "admission lost"=0 AND ${withinLife("cons_date::date")} AND cons_date::date <= current_date`;
 // The pipeline's open leads: OPEN, and the pipeline's one cohort rule (cohort.pipelineLead: every lead
 // from PIPELINE_CUTOVER, the Pipeline page doctor rule before it). ld is that rule's doctor join.
 const PIPELINE_DOCTOR_JOIN = pipelineDoctorJoin(
@@ -880,7 +881,7 @@ function reconTrendSql(
   };
 }
 
-function slmSql(filter: DataFilter) {
+function slmSql(filter: DataFilter, inputs?: SavedInputs) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes(filter, values);
   const f = bind(filter.from),
@@ -891,8 +892,10 @@ function slmSql(filter: DataFilter) {
     // One reference to leads: a second would evaluate the captured view again. Grouped to
     // department and doctor so the page filters and each row's expansion read the same counts.
     sql: `${ctes},
- l AS (SELECT l.*,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} AND ${PIPELINE_LEAD} THEN 1 ELSE 0 END is_open,CASE WHEN ${PIPELINE_LEAD} THEN 1 ELSE 0 END pipeline_lead FROM leads l ${PIPELINE_DOCTOR_JOIN})
- SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND pipeline_lead=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND cons_date::date > current_date-${LEAD_LIFE_DAYS} THEN 1 ELSE 0 END) pipeline_window FROM l ${LEAD_JOIN} WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ l AS (SELECT l.*,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} AND ${PIPELINE_LEAD} THEN 1 ELSE 0 END is_open,CASE WHEN ${PIPELINE_LEAD} THEN 1 ELSE 0 END pipeline_lead FROM leads l ${PIPELINE_DOCTOR_JOIN}),
+ price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
+ ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
+ SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND pipeline_lead=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND ${withinLife("cons_date::date")} THEN 1 ELSE 0 END) pipeline_window,SUM(CASE WHEN in_window=1 AND pipeline_lead=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND ${withinLife("cons_date::date")} THEN ar.price END)/1e5 pipeline_window_value FROM l ${LEAD_JOIN} LEFT JOIN price_doc pd ON pd.doc_unit=LOWER(TRIM(l.doc_unit)) AND pd.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=pd.dept WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -947,7 +950,7 @@ function callCoverageSql(filter: DataFilter) {
     t = bind(filter.to);
   const since = `DATEADD(month,-12,DATE_TRUNC('month',${t}::date))`;
   // Open: neither converted nor lost, and under 90 days old (a lead aged out is Lost, D-53).
-  const open = `COALESCE(l.conv,0)=0 AND COALESCE(l.lost,0)<>1 AND l.d > current_date-${LEAD_LIFE_DAYS}`;
+  const open = `COALESCE(l.conv,0)=0 AND COALESCE(l.lost,0)<>1 AND ${withinLife("l.d")}`;
   const hospitals = filter.unitKeys
     .map((key) => {
       const unit = UNIT_BY_KEY.get(key)!;
@@ -2900,7 +2903,7 @@ export function createSectionLoader(source: AggregateSource) {
       return finish({ db: { pipeline } });
     }
     if (section === "slm") {
-      const rows = await read(slmSql(filter));
+      const rows = await read(slmSql(filter, inputs));
       if (!rows) return blocked(tables.slm, FAILED);
       available.push("slmReport");
       // The call-centre feed is its own statement: a failure there blanks only its two tables.
@@ -2987,6 +2990,8 @@ export function createSectionLoader(source: AggregateSource) {
           pipeValUnpriced: open.valueUnpriced,
           // Owner decision 2026-11-09: the window's own open leads too, as the SLM PBIP counts them.
           pipeWindow: total(kept, "pipeline_window"),
+          // Owner decision 2026-12-04: the period pipeline leads, with its value; overall below it.
+          pipeWindowVal: total(kept, "pipeline_window_value"),
         };
       }
       const slmTotal = (key: string) => sum(rows, key);
@@ -3054,6 +3059,7 @@ export function createSectionLoader(source: AggregateSource) {
               pipe: slmTotal("pipeline"),
               pipePct: pct(slmTotal("pipeline"), slmTotal("advised")),
               pipeWindow: slmTotal("pipeline_window"),
+              pipeWindowVal: slmTotal("pipeline_window_value"),
               rxCap: rxCap(rows),
             },
             ...calls,
@@ -3154,7 +3160,7 @@ export const sectionRead =
   (query: AggregateSource): Promise<SectionResult> =>
     createSectionLoader(
       withSpecialty(
-        withSplit(withLeadSource(query).query, filter),
+        withReportedRules(withSplit(withLeadSource(query).query, filter)),
         filter.specialty,
       ),
     )(section, filter, options);

@@ -184,7 +184,7 @@ async function boot(olderOpen: number | null = 17, role = "admin") {
     ["8–14 days", 1],
     ["15–30 days", 1],
     ["31–60 days", 1],
-    ["61–89 days", 1],
+    ["61+ days", 1],
   ];
   for (const unit of Object.values(p.units) as {
     ruleInput: Record<string, unknown>;
@@ -407,7 +407,7 @@ const bands = [
   ["8–14 days", "8-14"],
   ["15–30 days", "15-30"],
   ["31–60 days", "31-60"],
-  ["61–89 days", "61-89"],
+  ["61+ days", "61-89"],
 ];
 it.each(["pipe-age", "pf-age"])(
   "normalizes actual %s labels for list and CSV",

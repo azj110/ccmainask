@@ -18,7 +18,7 @@ import {
   type HotList,
 } from "./figure-cache.js";
 import { withLeadSource } from "./lead-source.js";
-import { withSpecialty } from "./specialty.js";
+import { withSpecialty, withReportedRules } from "./specialty.js";
 
 /*
  * List summaries (a list's count, tiles and value) through the figure cache. Aggregates only: the
@@ -35,7 +35,10 @@ export const listSummaryRead =
     const list = withLeadSource(query, { needsListColumns: true });
     const named = filter.doctor ? await resolveDoctor(query, filter) : null;
     const result = await createListSummaryLoader(
-      withSpecialty(withSplit(list.query, filter), filter.specialty),
+      withSpecialty(
+        withReportedRules(withSplit(list.query, filter)),
+        filter.specialty,
+      ),
     )(named?.filter ?? filter, kind, patientDetail);
     return {
       ...result,
