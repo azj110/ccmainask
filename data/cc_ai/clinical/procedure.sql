@@ -2,7 +2,7 @@
 -- admission_next and opd_visit_next are built. Add procedure_billed, lead_procedure, patient_journey to TABLES.
 -- Calibrated 4 Dec 2026: Hitech, invoices 1-30 Nov 2026, PTCA = 38 encounters, procedure net 55,18,813
 -- (1VD 26, 2VD 9, 3VD 1, other 2; CTI 31), matching Ritesh's 4 Dec analysis. POBA (4) is its own family.
--- care.master UHIDs carry '.0' or 'nan'; normalised with SPLIT_PART(uhid,'.',1).
+-- care's master UHIDs carry '.0' or 'nan'; normalised with SPLIT_PART(uhid,'.',1).
 --
 -- DOC:
 -- procedure_billed (analysts): one row per encounter x procedure_family from billing procedure lines

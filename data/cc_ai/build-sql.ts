@@ -39,6 +39,8 @@ import {
   payorIs,
 } from "../../apps/api/src/octa/data/cohort.js";
 import { captureKeysProcedureSql } from "../../apps/api/src/octa/data/capture-keys.js";
+import { reportedSql } from "../../apps/api/src/octa/data/specialty.js";
+import { reportedRules } from "../../apps/api/src/octa/data/reported-rules.js";
 
 /**
  * Compliance's capture keys exactly as Command Center builds them (capture-keys.ts, owner decision
@@ -103,7 +105,8 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   o.companyname AS company_name, o.comptype AS company_type,
   ${VISIT_PAYOR} AS payor_type,
   ${groupOf(VISIT_PAYOR)} AS payor_group
-FROM care.opvisit o JOIN ${U} u ON UPPER(TRIM(o.unitname))=UPPER(TRIM(u.opvisit_unit));
+FROM care.opvisit o JOIN ${U} u ON UPPER(TRIM(o.unitname))=UPPER(TRIM(u.opvisit_unit))
+WITH NO SCHEMA BINDING;
 
 -- HIS admissions. Command Center rules: is_er = admitted from Emergency; OPP and DIALYSIS by admission_from.
 -- payor_type from the company name's billing type, scheme-aware.
@@ -122,9 +125,10 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   ct.company_type AS payor_type,
   ${groupOf("ct.company_type")} AS payor_group
 FROM care.admission_report a JOIN ${U} u ON LOWER(TRIM(a.facility))=LOWER(TRIM(u.admission_facility))
-LEFT JOIN cc_ai.company_type ct ON ct.company_key=LOWER(TRIM(a.companyname));
+LEFT JOIN cc_ai.company_type ct ON ct.company_key=LOWER(TRIM(a.companyname))
+WITH NO SCHEMA BINDING;
 
--- OCTA prescription capture and advice: care.octa_list_leads, ccmain's stored copy of care.opd_captured_ultimate
+-- OCTA prescription capture and advice: care's octa_list_leads, ccmain's stored copy of care's opd_captured_ultimate
 -- (rebuilt by ccmain at 9, 12, 3, 6 and 9 IST; reading the view directly takes ~30 s). Lead outcome per Command Center:
 -- converted, lost (marked lost with a counted reason, or aged out after 90 days), else open (pipeline).
 -- Command Center counts is_duplicate=0 only (Hitech City, Mar 2026: 1,110 advised of 1,134 rows).
@@ -160,11 +164,11 @@ FROM care.octa_list_leads c JOIN ${U} u ON LOWER(TRIM(c.location))=LOWER(TRIM(u.
 LEFT JOIN (${LEAD_DOC_SELECT}) pd ON pd.doc_unit=LOWER(TRIM(u.doctor_master_unit)) AND pd.k=LOWER(c.doctor)
 LEFT JOIN (${visitPayorSelect(VISIT_SCOPE)}) vp ON ${visitPayorOn("u")}
 ${CENSUS_PAYOR_JOIN}
--- Late-binding: Command Center rebuilds care.octa_list_leads hourly by DROP and RENAME, which a bound
+-- Late-binding: Command Center rebuilds care's octa_list_leads hourly by DROP and RENAME, which a bound
 -- view blocks (it did from 3 to 4 Dec 2026).
 WITH NO SCHEMA BINDING;
 
--- Billing lines (care.master), patient details left out. payor_type scheme-aware.
+-- Billing lines (care's master), patient details left out. payor_type scheme-aware.
 CREATE OR REPLACE VIEW cc_ai.billing AS
 SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   TRIM(m."registration no"::varchar) AS uhid, TRIM(m."encounter no"::varchar) AS encounter_no, m.opip,
@@ -177,7 +181,10 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   m."company name" AS company_name, m."company type" AS company_type,
   ${MASTER_PAYOR} AS payor_type, ${groupOf(MASTER_PAYOR)} AS payor_group,
   m."gross amount" AS gross_amount, m."total disc" AS discount, m."net amount" AS net_amount, m."state name" AS state
-FROM care.master m JOIN ${U} u ON LOWER(TRIM(m."facility name"))=LOWER(TRIM(u.billing_facility));
+FROM care.master m JOIN ${U} u ON LOWER(TRIM(m."facility name"))=LOWER(TRIM(u.billing_facility))
+-- Late-binding: these views read care's doctor map and source tables through ccmain's Power BI rule, and
+-- a bound view would block Command Center rebuilding any of them.
+WITH NO SCHEMA BINDING;
 
 -- EMR advice flags only (no history, examination, diagnosis or other free text).
 CREATE OR REPLACE VIEW cc_ai.emr_advice AS
@@ -207,7 +214,7 @@ SELECT r.snapshot_date, r.rep_id, r.full_name AS staff_name, r.role, r.location 
 FROM octa.representative_daily r JOIN ${U} u ON LOWER(TRIM(r.location))=LOWER(TRIM(u.octa_location));
 
 -- data_status (how fresh each source is) is a daily table, built in 03-daily.sql: as a view it locked
--- care.octa_list_leads.
+-- care's octa_list_leads.
 `;
 
 // ---- D-1 daily tables (owner, 3 Dec 2026: the connector may answer on yesterday's data for speed).
@@ -451,7 +458,9 @@ const masked = `
   mask_prev := '';
   mask_cols := '';
   mask_all := '';
-  FOR mask_c IN SELECT table_name::varchar AS tn, column_name::varchar AS cn FROM information_schema.columns
+  -- svv_columns, not information_schema: it also lists late-binding views (octa_activity, octa_call),
+  -- which information_schema leaves out, so their masked copies stopped refreshing on 4 Dec 2026.
+  FOR mask_c IN SELECT table_name::varchar AS tn, column_name::varchar AS cn FROM svv_columns
       WHERE table_schema = 'cc_ai' AND table_name IN (${MASKED.map((m) => `'${m}'`).join(", ")})
       ORDER BY table_name, ordinal_position LOOP
     IF mask_c.tn <> mask_prev AND mask_prev <> '' THEN
@@ -475,6 +484,18 @@ const masked = `
     EXECUTE 'GRANT SELECT ON cc_ai_m.' || mask_prev || ' TO GROUP cc_ai_readers_m';
   END LOOP;`;
 
+/**
+ * ccmain's Power BI rules (owner decision 2026-12-04, reported-rules.ts): each unit counts from its go-live,
+ * and before 1 Dec 2026 rows whose doctor has no care.doc department are left out. ccmain applies them by
+ * narrowing every read of care's opvisit, care's admission_report, care's octa_list_leads and care's master
+ * (reportedSql); the connector runs its SQL through the same function. Lead ageing (no 90-day ageing
+ * before 1 Dec) comes with cohort.ts. Source freshness (data_status) is not narrowed.
+ */
+const ruled = (text: string) => (reportedRules.on ? reportedSql(text) : text);
+const FRESHNESS = "  -- How fresh each source is, read once a day.";
+const fresh = build.indexOf(FRESHNESS);
+if (fresh < 0) throw new Error("build-sql.ts: data_status block moved");
+const ruledBuild = ruled(build.slice(0, fresh)) + build.slice(fresh);
 const dailySql = `-- GENERATED by data/cc_ai/build-sql.ts. D-1 daily tables for the Claude connector; writes only in cc_ai.
 -- First time: run 01-views.sql, then this file, then 01-views.sql again (octa_activity and octa_call), then CALL cc_ai.refresh_daily();
 -- The public names opd_visit, admission and advice become tables (they were views before 4 Dec 2026).
@@ -507,7 +528,7 @@ DECLARE
   mask_n INTEGER;
   mask_i INTEGER;
 BEGIN
-${build}
+${ruledBuild}
 
 ${swap}
 ${masked}
@@ -521,6 +542,6 @@ GRANT EXECUTE ON PROCEDURE cc_ai.refresh_daily() TO cc_ai_refresher;
 `;
 
 const here = dirname(fileURLToPath(import.meta.url));
-writeFileSync(join(here, "01-views.sql"), sql, "utf8");
+writeFileSync(join(here, "01-views.sql"), ruled(sql), "utf8");
 writeFileSync(join(here, "03-daily.sql"), dailySql, "utf8");
 console.log("wrote 01-views.sql", sql.length, "chars");

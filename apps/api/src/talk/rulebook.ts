@@ -48,7 +48,8 @@ In the tables: opd_visit.headline_eligible = a headline billed visit; admission.
   leads: `Advice and leads (cc_ai.advice). Command Center counts is_duplicate=0 only.
 ${DEFINITIONS.lost}
 ${DEFINITIONS.pipeline}
-lead_outcome (cohort.ts): Converted, Lost (lostLead), Aged out (agedOutLead), Not counted (closed as lost with a reason lostLead leaves out), Open. counts_in_pipeline = Command Center's pipeline cohort (before ${PIPELINE_CUTOVER} only Pipeline-page doctors).`,
+lead_outcome (cohort.ts): Converted, Lost (lostLead), Aged out (agedOutLead), Not counted (closed as lost with a reason lostLead leaves out), Open. counts_in_pipeline = Command Center's pipeline cohort (before ${PIPELINE_CUTOVER} only Pipeline-page doctors).
+Power BI rule (ccmain, owner 4 Dec 2026), already applied in every table: each unit counts from its go-live; before 1 Dec 2026 rows whose doctor has no care.doc department are left out and leads never age out (Lost before December = the source's lost marks only); billing gets the go-live only.`,
   // Lost and pipeline are in leads, CTI in payor; services have their own topic (4,000-character cap).
   kpis: list(
     "opd",
