@@ -101,3 +101,16 @@ describe("a pooled connection", () => {
     expect(db.end).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("every statement sent", () => {
+  it("leaves dialysis-source admissions out of the admission table (owner 2026-12-05)", async () => {
+    await withRedshift(
+      (query) => query("SELECT COUNT(*) FROM care.admission_report a", []),
+      load,
+    );
+    const sent = db.query.mock.calls[0]![0] as { text: string };
+    expect(sent.text).toContain(
+      "FROM (SELECT * FROM care.admission_report ndx WHERE COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS') a",
+    );
+  });
+});

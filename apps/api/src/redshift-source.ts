@@ -9,6 +9,7 @@ import {
   loadRedshiftCredentials,
   type RedshiftCredentials,
 } from "./redshift.js";
+import { withoutDialysis } from "./octa/data/no-dialysis.js";
 
 /**
  * A caller-owned place to keep one clean connection between runs, for a job that opens hundreds in a
@@ -151,7 +152,8 @@ export function withRedshift<T>(
           const started = Date.now();
           if (abandoned || left <= 0)
             throw new Error("Metric budget exhausted");
-          const query = { text, values, query_timeout: left };
+          // Dialysis-source admissions are out of every admission base (octa/data/no-dialysis.ts).
+          const query = { text: withoutDialysis(text), values, query_timeout: left };
           try {
             return (await requestWait(() => client.query(query))).rows;
           } catch (error) {
