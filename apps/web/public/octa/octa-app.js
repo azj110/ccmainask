@@ -756,6 +756,7 @@ function applyFilters() {
   state.slm = (fsl && fsl.value) || "";
   syncConvDeptsButton();
   syncCompDeptsButton();
+  syncSlmButtons();
   const v = state.view;
   const chosen = {};
   for (const id of PAGE_FILTER_IDS[v] || []) {
@@ -2162,7 +2163,113 @@ function compDoctorNames() {
 }
 const compDocsChosen = () =>
   COMP_DOCS.length ? COMP_DOCS : [pf("cf-doctor")].filter(Boolean);
+/* Conversion doctors and SLM departments and doctors: several at once, as on Compliance (owner 2026-12-05). */
+let CONV_DOCS = [];
+let SLM_DEPTS = [];
+let SLM_DOCS = [];
+const listOr = (list, id) => (list.length ? list : [pf(id)].filter(Boolean));
+const convDeptsChosen = () => listOr(CONV_DEPTS, "conv-dept");
+const convDocsChosen = () => listOr(CONV_DOCS, "conv-doctor");
+const slmDeptsChosen = () => listOr(SLM_DEPTS, "slm-dept");
+const slmDocsChosen = () => listOr(SLM_DOCS, "slm-doctor");
+/* No doctor chosen keeps every doctor. */
+const inConvDoc = (name) => {
+  const docs = convDocsChosen();
+  return !docs.length || docs.includes(name);
+};
+/* The doctor list follows the departments chosen. */
+function convDoctorNames() {
+  const depts = convDeptsChosen();
+  const names = new Set();
+  Object.entries(DB.conversion.deptDoctors || {}).forEach(([d, rows]) => {
+    if (depts.length && !depts.includes(d)) return;
+    rows.forEach((x) => names.add(x[0]));
+  });
+  return [...names].sort();
+}
+const slmDeptNames = () =>
+  [...new Set((DB.slm.reportDetail || []).map((r) => r[1]))].sort();
+function slmDoctorNames() {
+  const depts = slmDeptsChosen();
+  return [
+    ...new Set(
+      (DB.slm.reportDetail || [])
+        .filter((r) => !depts.length || depts.includes(r[1]))
+        .map((r) => r[2]),
+    ),
+  ].sort();
+}
+/* One list into its hidden single select (one name) and the page's buttons, then the page redraws. */
+function setMultiList(id, list) {
+  const single = document.getElementById(id);
+  if (single) single.value = list.length === 1 ? list[0] : "";
+}
+function setConvDocs(list) {
+  CONV_DOCS = [...new Set(list)];
+  setMultiList("conv-doctor", CONV_DOCS);
+  syncConvDeptsButton();
+  applyFilters();
+}
+function clearConvDocs() {
+  CONV_DOCS = [];
+  syncConvDeptsButton();
+}
+function setSlmDepts(list) {
+  SLM_DEPTS = [...new Set(list)];
+  setMultiList("slm-dept", SLM_DEPTS);
+  // A doctor outside the departments now chosen no longer applies.
+  const keep = new Set(slmDoctorNames());
+  SLM_DOCS = slmDocsChosen().filter((n) => keep.has(n));
+  setMultiList("slm-doctor", SLM_DOCS);
+  syncSlmButtons();
+  applyFilters();
+}
+function setSlmDocs(list) {
+  SLM_DOCS = [...new Set(list)];
+  setMultiList("slm-doctor", SLM_DOCS);
+  syncSlmButtons();
+  applyFilters();
+}
+function clearSlmDepts() {
+  SLM_DEPTS = [];
+  syncSlmButtons();
+}
+function clearSlmDocs() {
+  SLM_DOCS = [];
+  syncSlmButtons();
+}
+function syncSlmButtons() {
+  const d = document.getElementById("slm-depts-btn");
+  if (d)
+    d.textContent = msButtonText(SLM_DEPTS, pf("slm-dept"), "departments");
+  const o = document.getElementById("slm-docs-btn");
+  if (o) o.textContent = msButtonText(SLM_DOCS, pf("slm-doctor"), "doctors");
+}
+function toggleConvDocs(force) {
+  msToggle("conv-docs", force);
+}
+function toggleSlmDepts(force) {
+  msToggle("slm-depts", force);
+}
+function toggleSlmDocs(force) {
+  msToggle("slm-docs", force);
+}
 const MS_FILTERS = {
+  "conv-docs": {
+    names: convDoctorNames,
+    chosen: convDocsChosen,
+    set: (list) => setConvDocs(list),
+  },
+  "slm-depts": {
+    names: slmDeptNames,
+    chosen: slmDeptsChosen,
+    set: (list) => setSlmDepts(list),
+  },
+  "slm-docs": {
+    names: slmDoctorNames,
+    chosen: slmDocsChosen,
+    set: (list) => setSlmDocs(list),
+  },
   "cf-depts": {
     names: compDeptNames,
     chosen: compDeptsChosen,
@@ -2285,7 +2392,11 @@ function filterChips() {
       ? CONV_DEPTS
       : [pf("conv-dept")].filter(Boolean)
     ).forEach((n) => chips.push(["conv-depts", n]));
-    if (pf("conv-doctor")) chips.push(["conv-doctor", pf("conv-doctor")]);
+    convDocsChosen().forEach((n) => chips.push(["conv-docs", n]));
+  } else if (v === "slm") {
+    slmDeptsChosen().forEach((n) => chips.push(["slm-depts", n]));
+    slmDocsChosen().forEach((n) => chips.push(["slm-docs", n]));
+    if (pf("slm-slm")) chips.push(["slm-slm", pf("slm-slm"), label("slm-slm")]);
   } else
     for (const id of PAGE_FILTER_IDS[v] || []) {
       const value = document.getElementById(id)?.value;
@@ -2328,6 +2439,9 @@ function removeFilterChip(key, value) {
   const without = (list) => list.filter((n) => n !== value);
   if (key === "cf-depts") return setCompDepts(without(compDeptsChosen()));
   if (key === "cf-docs") return setCompDocs(without(compDocsChosen()));
+  if (key === "conv-docs") return setConvDocs(without(convDocsChosen()));
+  if (key === "slm-depts") return setSlmDepts(without(slmDeptsChosen()));
+  if (key === "slm-docs") return setSlmDocs(without(slmDocsChosen()));
   if (key === "conv-depts")
     return setConvDepts(
       without(
@@ -2346,6 +2460,9 @@ function clearConvDepts() {
   syncConvDeptsButton();
 }
 function syncConvDeptsButton() {
+  const o = document.getElementById("conv-docs-btn");
+  if (o)
+    o.textContent = msButtonText(CONV_DOCS, pf("conv-doctor"), "doctors");
   const b = document.getElementById("conv-depts-btn");
   if (!b) return;
   b.textContent =
@@ -2359,6 +2476,10 @@ function setConvDepts(list) {
   CONV_DEPTS = [...new Set(list)];
   const single = document.getElementById("conv-dept");
   if (single) single.value = CONV_DEPTS.length === 1 ? CONV_DEPTS[0] : "";
+  // A doctor outside the departments now chosen no longer applies.
+  const keep = new Set(convDoctorNames());
+  CONV_DOCS = convDocsChosen().filter((n) => keep.has(n));
+  setMultiList("conv-doctor", CONV_DOCS);
   syncConvDeptsButton();
   applyFilters();
 }
@@ -2473,7 +2594,8 @@ async function deleteConvView() {
 function conversionView() {
   const cv = DB.conversion;
   const dept = pf("conv-dept"),
-    doc = pf("conv-doctor");
+    docs = convDocsChosen(),
+    doc = docs.length > 0;
   // Several departments ticked (or a saved view): the page is about all of them.
   const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
   if (!dept && !doc && !many) return cv;
@@ -2481,7 +2603,7 @@ function conversionView() {
   const doctorRows = Object.entries(cv.deptDoctors || {}).flatMap(
     ([d, rows]) =>
       inDept(d)
-        ? rows.filter((x) => !doc || x[0] === doc).map((x) => [d, ...x])
+        ? rows.filter((x) => inConvDoc(x[0])).map((x) => [d, ...x])
         : [],
   );
   // Rows: [department, doctor, billed, -, -, captured, -, advised, -, admitted, -, lost, -, spillover]
@@ -2520,7 +2642,8 @@ function conversionView() {
     onlySet({
       department: many ? "" : dept,
       departments: many ? JSON.stringify(many) : "",
-      doctor: doc,
+      doctor: docs.length === 1 ? docs[0] : "",
+      doctors: docs.length > 1 ? JSON.stringify(docs) : "",
     }),
   );
   return {
@@ -2573,13 +2696,12 @@ function funnelStage(kind, title, service, stage) {
 function convPeriodRows() {
   const pp = DB.conversion.periodPipeline;
   if (!pp || !Array.isArray(pp.rows)) return null;
-  const dept = pf("conv-dept"),
-    doc = pf("conv-doctor");
+  const dept = pf("conv-dept");
   const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
   return pp.rows.filter(
     (r) =>
       (many ? many.includes(r[0]) : !dept || r[0] === dept) &&
-      (!doc || r[1] === doc),
+      inConvDoc(r[1]),
   );
 }
 const convSum = (rows, i) => rows.reduce((n, r) => n + (Number(r[i]) || 0), 0);
@@ -2666,13 +2788,12 @@ function convCountDelta(curr, prev) {
 function convLostToDate() {
   const rows = DB.conversion.lostToDate;
   if (!Array.isArray(rows)) return null;
-  const dept = pf("conv-dept"),
-    doc = pf("conv-doctor");
+  const dept = pf("conv-dept");
   const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
   const kept = rows.filter(
     (r) =>
       (many ? many.includes(r[0]) : !dept || r[0] === dept) &&
-      (!doc || r[1] === doc),
+      inConvDoc(r[1]),
   );
   return [convSum(kept, 2), convPriced(kept, 3, 2)];
 }
@@ -3219,7 +3340,7 @@ function openConvTrend(focus) {
   drawConvTrend();
 }
 const cv0Filtered = () =>
-  !!(pf("conv-dept") || pf("conv-doctor") || CONV_DEPTS.length > 1);
+  !!(pf("conv-dept") || convDocsChosen().length || CONV_DEPTS.length > 1);
 const MON_INDEX = {
   Jan: 0,
   Feb: 1,
@@ -3542,13 +3663,12 @@ let SVC_CURRENT = null;
 const SVC_OPEN = { depts: {}, doctors: {} };
 /* The page's department and doctor filters carry into every tab. */
 function svcRows(detail) {
-  const dept = pf("conv-dept"),
-    doc = pf("conv-doctor");
+  const dept = pf("conv-dept");
   const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
   return (detail?.deptDoc || []).filter(
     (r) =>
       (many ? many.includes(r[0]) : !dept || r[0] === dept) &&
-      (!doc || r[1] === doc),
+      inConvDoc(r[1]),
   );
 }
 const svcSum = (rows, i) =>
@@ -3720,7 +3840,7 @@ function renderServiceTab(tab) {
     return;
   }
   const filtered =
-    !!pf("conv-dept") || !!pf("conv-doctor") || CONV_DEPTS.length > 1;
+    !!pf("conv-dept") || convDocsChosen().length > 0 || CONV_DEPTS.length > 1;
   const rows = svcRows(detail);
   const f = detail.funnel;
   const captured = filtered ? svcSum(rows, 2) : f.captured;
@@ -3944,9 +4064,8 @@ function convPatients(dept, doctor, payor, slm) {
 }
 function conversionDoctorList(dept) {
   const cv = DB.conversion;
-  const doc = pf("conv-doctor");
   const served = cv.deptDoctors?.[dept];
-  if (Array.isArray(served)) return served.filter((x) => !doc || x[0] === doc);
+  if (Array.isArray(served)) return served.filter((x) => inConvDoc(x[0]));
   if (dept === "Cardiology" && cv.cardiologyDoctors?.length)
     return cv.cardiologyDoctors;
   return (ADVISED_DETAIL?.opip?.deptDoc || [])
@@ -5109,20 +5228,26 @@ function pipelineSnapshotHtml() {
 /* The SLM page behind the page filters, recounted from the SLM, department and doctor rows. */
 function slmView() {
   const s = DB.slm;
-  const dept = pf("slm-dept"),
-    doc = pf("slm-doctor"),
+  const depts = slmDeptsChosen(),
+    docs = slmDocsChosen(),
     slm = pf("slm-slm");
-  if (!dept && !doc && !slm) return s;
+  if (!depts.length && !docs.length && !slm) return s;
   const rows = (s.reportDetail || []).filter(
     (r) =>
-      (!dept || r[1] === dept) &&
-      (!doc || r[2] === doc) &&
+      (!depts.length || depts.includes(r[1])) &&
+      (!docs.length || docs.includes(r[2])) &&
       (!slm || r[0] === slm),
   );
   const total = (list, i) => sumOf(list, (r) => r[i]);
   const tiles = serverCards(
     "slm",
-    onlySet({ department: dept, doctor: doc, slm }),
+    onlySet({
+      department: depts.length === 1 ? depts[0] : "",
+      departments: depts.length > 1 ? JSON.stringify(depts) : "",
+      doctor: docs.length === 1 ? docs[0] : "",
+      doctors: docs.length > 1 ? JSON.stringify(docs) : "",
+      slm,
+    }),
   );
   const names = [...new Set(rows.map((r) => r[0]))];
   return {
@@ -6271,10 +6396,10 @@ const PAGE_FILTERS = {
   compliance:
     '<select id="cf-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="cf-depts-btn" class="gf-sel" onclick="toggleCompDepts()" aria-expanded="false">All ▾</button><div id="cf-depts-panel" class="dept-panel" style="display:none"></div></div><select id="cf-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearCompDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="cf-docs-btn" class="gf-sel" onclick="toggleCompDocs()" aria-expanded="false">All ▾</button><div id="cf-docs-panel" class="dept-panel" style="display:none"></div></div>',
   conversion:
-    '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="conv-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
+    '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><select id="conv-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="conv-docs-btn" class="gf-sel" onclick="toggleConvDocs()" aria-expanded="false">All ▾</button><div id="conv-docs-panel" class="dept-panel" style="display:none"></div></div>',
   // The Pipeline page slices by its own cards, bands and challenges (owner-approved mockup, 2026-12-02).
   pipeline: "",
-  slm: '<div class="gfilter"><span class="gf-lbl">Department</span><select id="slm-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="slm-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">SLM</span><select id="slm-slm" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
+  slm: '<select id="slm-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearSlmDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="slm-depts-btn" class="gf-sel" onclick="toggleSlmDepts()" aria-expanded="false">All ▾</button><div id="slm-depts-panel" class="dept-panel" style="display:none"></div></div><select id="slm-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearSlmDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="slm-docs-btn" class="gf-sel" onclick="toggleSlmDocs()" aria-expanded="false">All ▾</button><div id="slm-docs-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">SLM</span><select id="slm-slm" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
 };
 function mountFiltersFor(v) {
   const slot = document.getElementById("page-filters-slot");
@@ -6291,9 +6416,13 @@ function mountFiltersFor(v) {
   // The multi-department buttons say what is chosen after every redraw.
   syncConvDeptsButton();
   syncCompDeptsButton();
+  syncSlmButtons();
   renderFilterChips();
   // These two pages count pipeline from the Pipeline table, read only once a filter needs it.
-  if (["conversion", "slm"].includes(v) && Object.keys(saved).length)
+  const multi =
+    (v === "conversion" && (CONV_DEPTS.length || CONV_DOCS.length)) ||
+    (v === "slm" && (SLM_DEPTS.length || SLM_DOCS.length));
+  if (["conversion", "slm"].includes(v) && (Object.keys(saved).length || multi))
     window.OCTA?.loadSection?.("pipeline");
 }
 /* The page's Payor select is the global Payor filter: same value, same server read. */
@@ -6922,6 +7051,9 @@ async function resetFilters() {
     .querySelectorAll("#page-filters-slot select")
     .forEach((el) => (el.value = ""));
   if (typeof clearConvDepts === "function") clearConvDepts();
+  CONV_DOCS = [];
+  SLM_DEPTS = [];
+  SLM_DOCS = [];
   if (typeof clearCompDepts === "function") clearCompDepts();
   if (typeof clearCompDocs === "function") clearCompDocs();
   const click = (sel) => document.querySelector(sel);
@@ -13993,8 +14125,21 @@ function filterViewNow() {
     if (el.id && el.value) selects[el.id] = el.value;
   });
   const departments =
-    v === "conversion" ? CONV_DEPTS : v === "compliance" ? COMP_DEPTS : [];
-  const doctors = v === "compliance" ? COMP_DOCS : [];
+    v === "conversion"
+      ? CONV_DEPTS
+      : v === "compliance"
+        ? COMP_DEPTS
+        : v === "slm"
+          ? SLM_DEPTS
+          : [];
+  const doctors =
+    v === "compliance"
+      ? COMP_DOCS
+      : v === "conversion"
+        ? CONV_DOCS
+        : v === "slm"
+          ? SLM_DOCS
+          : [];
   return {
     payor: gstate.payor,
     specialty: gstate.specialty || "All",
@@ -14132,10 +14277,16 @@ async function filterViewPick(i) {
   COMP_DEPTS = [];
   COMP_DOCS = [];
   CONV_DEPTS = [];
+  CONV_DOCS = [];
+  SLM_DEPTS = [];
+  SLM_DOCS = [];
   PAGE_FILTER_STATE[v] = { ...(f.selects || {}) };
   if (v === "compliance") COMP_DEPTS = [...(f.departments || [])];
   if (v === "compliance") COMP_DOCS = [...(f.doctors || [])];
   if (v === "conversion") CONV_DEPTS = [...(f.departments || [])];
+  if (v === "conversion") CONV_DOCS = [...(f.doctors || [])];
+  if (v === "slm") SLM_DEPTS = [...(f.departments || [])];
+  if (v === "slm") SLM_DOCS = [...(f.doctors || [])];
   return refreshForFilters();
 }
 /* The top filters' buttons, as the filters stand. */
@@ -14422,6 +14573,25 @@ renderPayload.actionFilters = (kind) => {
     const value = document.getElementById(id)?.value;
     if (value) filters[key] = value;
   }
+  const chosen =
+    state.view === "compliance"
+      ? [compDeptsChosen(), compDocsChosen()]
+      : state.view === "conversion"
+        ? [convDeptsChosen(), convDocsChosen()]
+        : state.view === "slm"
+          ? [slmDeptsChosen(), slmDocsChosen()]
+          : null;
+  if (LABELS && chosen) {
+    const [depts, docs] = chosen;
+    if (depts.length > 1) {
+      delete filters.deptLabel;
+      filters.deptLabels = JSON.stringify(depts);
+    } else if (depts.length === 1) filters.deptLabel = depts[0];
+    if (docs.length > 1) {
+      delete filters.doctorLabel;
+      filters.doctorLabels = JSON.stringify(docs);
+    } else if (docs.length === 1) filters.doctorLabel = docs[0];
+  }
   return filters;
 };
 // The custom builder's columns once generated; the file then matches the preview.
@@ -14658,6 +14828,12 @@ Object.assign(window, {
   // Compliance: several departments and doctors, chips, sorting, the patient list (inline handlers).
   toggleCompDocs,
   clearCompDocs,
+  toggleConvDocs,
+  clearConvDocs,
+  toggleSlmDepts,
+  toggleSlmDocs,
+  clearSlmDepts,
+  clearSlmDocs,
   msSearch,
   msTickAll,
   msApply,
