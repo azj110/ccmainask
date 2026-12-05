@@ -8036,3 +8036,18 @@ button.pf-card:hover {
 .dec-note[hidden] {
   display: none;
 }
+/* Owner decision 2026-12-05: services read "Available in the next release" (octa-app.js NEXT_RELEASE). */
+.next-release {
+  font-size: 15px;
+  font-weight: 600;
+  color: #6b7280;
+}
+.next-release-panel {
+  margin: 18px 0;
+  padding: 22px;
+  border: 1px dashed #c9d2e0;
+  border-radius: 8px;
+  color: #4b5563;
+  font-size: 14px;
+  text-align: center;
+}

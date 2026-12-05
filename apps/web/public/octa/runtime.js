@@ -2737,14 +2737,21 @@
         card(grid, "OP consults", count(m.D1), why("D1", m.D1), m.D1);
         card(grid, "Advised", percent(m.D3), why("D3", m.D3), m.D3);
         card(grid, opLabel("IP"), percent(m.D2), why("D2", m.D2), m.D2);
-        // Services wait for their release (owner decision 2026-12-05, octa-app.js SERVICES_RELEASED).
-        if (window.OCTA_SERVICES_RELEASED !== false) {
-          // PET hides where the hospital does not offer it (PRD Doctor page).
-          if (m.D9)
-            card(grid, opLabel("PET"), percent(m.D9), why("D9", m.D9), m.D9);
-          card(grid, opLabel("CT"), percent(m.D10), why("D10", m.D10), m.D10);
-          card(grid, opLabel("MRI"), percent(m.D11), why("D11", m.D11), m.D11);
-          card(grid, opLabel("Pharmacy"), percent(m.D8), why("D8", m.D8), m.D8);
+        // Services wait for their release (owner decision 2026-12-05, octa-app.js SERVICES_RELEASED):
+        // their cards stay, reading "Available in the next release".
+        const released = window.OCTA_SERVICES_RELEASED !== false;
+        const later = "Available in the next release";
+        // PET hides where the hospital does not offer it (PRD Doctor page).
+        const services = [
+          ...(m.D9 ? [["PET", "D9"]] : []),
+          ["CT", "D10"],
+          ["MRI", "D11"],
+          ["Pharmacy", "D8"],
+        ];
+        for (const [label, id] of services) {
+          if (released)
+            card(grid, opLabel(label), percent(m[id]), why(id, m[id]), m[id]);
+          else card(grid, opLabel(label), later, "", m[id]);
         }
         const lostCard = card(
           grid,

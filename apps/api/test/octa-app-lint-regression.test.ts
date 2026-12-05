@@ -98,8 +98,8 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // challenge chart and SLM-wise table it replaces gone. Re-pinned 2026-12-02: the OP to IP note
   // states the new 45-day ER rule (same UHID and department, admission advised; owner decision).
   // Re-pinned 2026-12-04: pipeline reads period first and Overall pipeline (since go-live) below it.
-  // Re-pinned 2026-12-05: services hidden for the first client release (SERVICES_RELEASED).
+  // Re-pinned 2026-12-05: services read "Available in the next release" (SERVICES_RELEASED).
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("6b45a780482b0db46d5c75b4954951c28bde2263601603f26e544c25938528e1");
+  ).toBe("72d6938cdf3158674169f2bcb50ae06dbfcea158bfe8fd2dbc98e3d3e0506081");
 });

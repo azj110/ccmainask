@@ -4,8 +4,8 @@ if (!P || P.meta?.schemaVersion !== "v21.1")
   throw new Error("OCTA v21.1 payload required");
 
 /* Owner decision 2026-12-05: the first client release publishes admission conversion and compliance
-   only. Every service (PET-CT, CT, MRI, USG, LINAC, OPP, Pharmacy, Lab) stays hidden until released:
-   set this to true to bring them all back. */
+   only. Every service (PET-CT, CT, MRI, USG, LINAC, OPP, Pharmacy, Lab) keeps its card and tab, which
+   read "Available in the next release" instead of a figure; set this to true to release them. */
 // Tests that check the services' own logic set OCTA_FORCE_SERVICES; the app never does.
 const SERVICES_RELEASED = window.OCTA_FORCE_SERVICES === true;
 window.OCTA_SERVICES_RELEASED = SERVICES_RELEASED;
@@ -38,6 +38,19 @@ const SERVICE_TABS = [
   "LINAC",
   "OPP",
 ];
+const NEXT_RELEASE = "Available in the next release";
+const nextReleaseCard = (k) => ({
+  ...k,
+  nextRelease: true,
+  currentValue: null,
+  previousValue: null,
+  series: [],
+  target: null,
+  targetApproved: false,
+  statusBands: null,
+  note: null,
+  reason: null,
+});
 const serviceShown = (key) =>
   SERVICES_RELEASED ||
   (!SERVICE_KEYS.includes(key) &&
@@ -2679,7 +2692,6 @@ function renderConversion() {
       "LINAC",
       "OPP",
     ]
-      .filter(serviceShown)
       .map(
         (s) =>
           `<button class="${s === "Admission" ? "on" : ""}" onclick="svcTab(this,'${s}')">Conversion – ${s}</button>`,
@@ -3480,7 +3492,14 @@ function svcTab(btn, svc) {
       s && s.host === id ? "" : "none";
   for (const id of ["svc-opp", "svc-linac", "svc-other"])
     if (!s || s.host !== id) document.getElementById(id).innerHTML = "";
-  if (s) renderServiceTab(svc);
+  if (s && !serviceShown(svc))
+    document.getElementById(s.host).innerHTML =
+      '<div class="next-release-panel">Conversion – ' +
+      octaText(s.name) +
+      ": " +
+      NEXT_RELEASE.toLowerCase() +
+      ".</div>";
+  else if (s) renderServiceTab(svc);
   syncTrendPanels();
 }
 /* ---------------------------------------------------------------------------
@@ -12052,7 +12071,16 @@ function scopedKpiCards(scope, label, units) {
     activeKpis(scope === "unit" ? scorecard : scorecard || {}, definitions)
       .map((k) => {
         const best = scopeBest(k, all);
-        return kpiCard(
+        // A service not yet released: its card stays, with words for a figure (owner, 2026-12-05).
+        const card = (view) =>
+          k.nextRelease
+            ? '<div class="kcard neutral next-release-card"><div class="k-top"><div class="k-lbl">' +
+              octaText(view.label) +
+              '</div></div><div class="k-val"><span class="next-release">' +
+              NEXT_RELEASE +
+              '</span></div><div class="k-foot"></div></div>'
+            : kpiCard(view);
+        return card(
           homeCardView(
             {
               label: k.label,
@@ -12182,7 +12210,7 @@ function activeKpis(
           ?.value === false,
     );
   return cards
-    .filter((k) => serviceShown(k.key))
+    .map((k) => (serviceShown(k.key) ? k : nextReleaseCard(k)))
     .filter((k) =>
       // Spec E: LINAC is hidden where the unit has no Radiation Oncology department.
       k.key === "linac"
