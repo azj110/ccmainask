@@ -177,13 +177,21 @@ export const agedOutLead = (prefix = "") =>
  * 90-day life applies to leads advised from 1 Dec. date is an SQL date expression.
  */
 export const LIFE_RULE_FROM = REPORTED_RULES_TO;
+// Owner decision 2026-12-05: no lead is aged out or marked lost here, whatever its age or advice date;
+// won and lost come from the source only, and every other advised lead is pipeline "until we say so".
+// The 90-day life stays in the code (the older tests' rules) and comes back by switching it on here.
+export const AGE_OUT_LEADS = false;
 export const withinLife = (date: string) =>
   reportedRules.on
-    ? `(${date} > current_date-${LEAD_LIFE_DAYS} OR ${date} < '${LIFE_RULE_FROM}')`
+    ? AGE_OUT_LEADS
+      ? `(${date} > current_date-${LEAD_LIFE_DAYS} OR ${date} < '${LIFE_RULE_FROM}')`
+      : "1=1"
     : `${date} > current_date-${LEAD_LIFE_DAYS}`;
 export const pastLife = (date: string) =>
   reportedRules.on
-    ? `(${date} <= current_date-${LEAD_LIFE_DAYS} AND ${date} >= '${LIFE_RULE_FROM}')`
+    ? AGE_OUT_LEADS
+      ? `(${date} <= current_date-${LEAD_LIFE_DAYS} AND ${date} >= '${LIFE_RULE_FROM}')`
+      : "1=0"
     : `${date} <= current_date-${LEAD_LIFE_DAYS}`;
 /** Marked lost by the source, with a reason that is a lost patient. */
 export const markedLostLead = (prefix = "") =>

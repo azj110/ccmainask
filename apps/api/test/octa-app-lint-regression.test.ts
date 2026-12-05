@@ -101,5 +101,5 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Re-pinned 2026-12-05: services read "Available in the next release" (SERVICES_RELEASED).
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("72d6938cdf3158674169f2bcb50ae06dbfcea158bfe8fd2dbc98e3d3e0506081");
+  ).toBe("662a310f01388b02769fec5919554f73915da2faff8ecb736b7889af65d6f829");
 });

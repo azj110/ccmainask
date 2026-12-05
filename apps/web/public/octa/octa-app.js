@@ -4140,7 +4140,7 @@ const convKeysOf = (hidden) =>
     .filter((h) => CONV_ORDER.includes(h) && h !== "dept");
 /* KPI sheet K18 and spec D-53, worded as the server counts them (sections.spilloverSql, cohort.lostLead). */
 const CONV_COL_TIPS = {
-  lost: "Advised leads in the window marked lost by the unit, plus leads still open on day 91 after the consult, which count as lost with the reason Aged out. A lead that converts later is Won.",
+  lost: "Advised leads in the window marked lost in the source data. A lead the source has not marked won or lost stays in the pipeline, whatever its age.",
   spill:
     "Converted leads admitted in the selected dates whose consult was in the calendar month before the month of admission. Across several months, each admission is compared with the month before its own. The admission is the patient's first HIS admission at the unit within 90 days of the consult.",
   periodPipe:
@@ -5069,7 +5069,7 @@ function renderPipeline() {
             : "")
         : '<tr><td colspan="6">No records for this selection</td></tr>'
     }</tbody></table></div></div>`;
-  root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost (under 90 days). Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, case mix, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
+  root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost in the source data, whatever their age. Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, case mix, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
 }
 /** The open pipeline as on today, whatever the advice date: what the funnel above does not show. */
 function pipelineSnapshotHtml() {
@@ -5081,7 +5081,7 @@ function pipelineSnapshotHtml() {
   return `
   <div class="sec-title"><h2>Overall pipeline</h2><div class="rule"></div><span class="note">every lead since go-live that is neither won nor lost, whatever its advice date · <span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openModal('pipefull')">full UHID detail →</span></span></div>
   <div class="grid g-kpi">
-    <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Advised leads the source still holds open, since go-live. From 1 Dec 2026 a lead advised on or after that date counts as Lost, reason Aged out, on day 91.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
+    <div class="ucard teal"><div class="u-lbl">Pipeline Volume <span class="info" tabindex="0" data-tip="Advised leads the source still holds open, since go-live: neither won nor lost in the source data, whatever their age.">i</span></div><div class="u-val">${fmtIN(p.vol)}</div><div class="u-sub"><span class="q-link" style="cursor:pointer;color:var(--navy3);font-weight:600" onclick="openPipeDetail({})">UHID detail →</span></div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Full pipeline value',title:'Pipeline value — UHID detail',sub:'All open leads${p.valueLacs == null ? "" : " · ₹" + octaArg(p.valueLacs) + " L"}'})"><div class="u-lbl">Pipeline Value${p.valueNote && !p.filtered ? ' <span class="info" tabindex="0" data-tip="' + octaText(p.valueNote) + '" onclick="event.stopPropagation()">i</span>' : ""}</div><div class="u-val">${fmtIN(p.valueLacs, "<small> L</small>", "₹")}</div><div class="u-sub">${p.valueNote && !p.filtered ? "Priced leads only · " : ""}view UHID detail →</div></div>
     <div class="ucard amber"><div class="u-lbl">Average Lead Age</div><div class="u-val">${octaDays(p.avgAge, "<small> days</small>")}</div><div class="u-sub">volume-weighted</div></div>
     <div class="ucard clickable" onclick="openPipeDetail({label:'Stale leads (≥14 days)',title:'Stale leads — UHID detail',sub:'Lead age 14 days or more',ageSubset:'stale',total:${Number.isFinite(p.stale.count) ? p.stale.count : "null"}})"><div class="u-lbl">Stale share (≥14 d)</div><div class="u-val">${fmtIN(p.stale.pct, "<small>%</small>")}</div><div class="u-sub"><span>${fmtIN(p.stale.count)} leads</span> · view UHID detail →</div></div>

@@ -80,11 +80,11 @@ describe("the source tables a statement counts from", () => {
   });
 });
 
-describe("the 90-day life of a lead", () => {
-  it("applies only to leads advised from 1 Dec 2026", () => {
-    expect(withinLife("d")).toBe("(d > current_date-90 OR d < '2026-12-01')");
-    expect(pastLife("d")).toBe("(d <= current_date-90 AND d >= '2026-12-01')");
-    expect(agedOutLead("c.")).toContain("c.cons_date::date >= '2026-12-01'");
+describe("the life of a lead", () => {
+  it("never ages a lead out: won and lost come from the source only (owner, 2026-12-05)", () => {
+    expect(withinLife("d")).toBe("1=1");
+    expect(pastLife("d")).toBe("1=0");
+    expect(agedOutLead("c.")).toContain("1=0");
   });
 });
 
