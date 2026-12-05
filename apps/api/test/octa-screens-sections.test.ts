@@ -354,7 +354,9 @@ describe("compliance", () => {
     // Date-bounded to the 12 months before the window's month, and the K05/K07 same-day key.
     for (const s of sql) {
       expect(s).toContain("DATEADD(month,-12,DATE_TRUNC('month',");
-      expect(s).toMatch(/\.uhid=.*\.d=.*\.doc=.*\.dep=/);
+      // UHID + date + doctor; the department is not compared (owner request 2026-12-05).
+      expect(s).toMatch(/\.uhid=.*\.d=.*\.doc=/);
+      expect(s).not.toMatch(/\.dep=/);
     }
   });
   it("leaves billed-not-captured blank under a case mix, and a failed read blanks only its charts", async () => {

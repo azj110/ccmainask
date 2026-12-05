@@ -838,8 +838,8 @@ const MONTH_OF = (column: string) =>
 const MAPPED_LEAD_JOIN = mappedLeadJoin("LOWER(TRIM(l.doc_unit))", "l.doctor");
 /**
  * KPI sheet K05/K07 by month, the same rule as the Recon lists (drill.ts capturedNotBilled,
- * billedNotCaptured): a capture and an OPD bill match on UHID + date + doctor + department within the
- * unit, the bill's doctor and department read in OCTA's spelling through care.doc (op_doc -> octa_doc,
+ * billedNotCaptured): a capture and an OPD bill match on UHID + date + doctor within the unit (the
+ * department dropped 2026-12-05, see capture-keys.ts), the bill's doctor and department read in OCTA's spelling through care.doc (op_doc -> octa_doc,
  * octa_dep). Captured, not billed counts the Captured card's doctors (MAPPED_DOCTORS), as its list
  * does; billed, not captured counts each distinct visit row, as its list does. base is the month's
  * captures or visits, so a month with none reads as no figure rather than a zero. The captured side
@@ -864,20 +864,20 @@ function reconTrendSql(
   const billPayor =
     filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`;
   // A bill keyed in OCTA's spelling; a doctor care.doc doesn't map keeps a NULL key and never matches.
-  const bills = `SELECT LOWER(s.loc) loc,TRIM(o.registrationno::varchar) uhid,o.date::date d,${docKeyOf("dm.octa")} doc,dm.odep dep,o.patientname,o.doctorname,o.companyname,o.comptype FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=LOWER(TRIM(s.doc_unit)) AND dm.k=${docKeyOf("o.doctorname")} WHERE o.date BETWEEN ${since} AND ${t}::date${billPayor}`;
+  const bills = `SELECT LOWER(s.loc) loc,TRIM(o.registrationno::varchar) uhid,o.date::date d,${docKeyOf("dm.octa")} doc,o.patientname,o.doctorname,o.companyname,o.comptype FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=LOWER(TRIM(s.doc_unit)) AND dm.k=${docKeyOf("o.doctorname")} WHERE o.date BETWEEN ${since} AND ${t}::date${billPayor}`;
   if (side === "capNotBilled")
     return {
       values,
       sql: `${ctes},
- b AS (SELECT DISTINCT loc,uhid,d,doc,dep FROM (${bills}) x)
- SELECT ${MONTH_OF("l.cons_date::date")} ym,COUNT(*) base,SUM(CASE WHEN b.uhid IS NULL THEN 1 ELSE 0 END) n,COUNT(l.uhid) captured,SUM(CASE WHEN ${emrCapture("l.")} AND l.uhid IS NOT NULL THEN 1 ELSE 0 END) emr FROM leads l ${MAPPED_LEAD_JOIN} LEFT JOIN b ON b.loc=LOWER(TRIM(l.location)) AND b.uhid=TRIM(l.uhid::varchar) AND b.d=l.cons_date::date AND b.doc=${docKeyOf("l.doctor")} AND b.dep=LOWER(TRIM(l.department)) WHERE ${MAPPED_LEAD} AND l.cons_date::date BETWEEN ${since} AND ${t}::date GROUP BY 1 ORDER BY 1`,
+ b AS (SELECT DISTINCT loc,uhid,d,doc FROM (${bills}) x)
+ SELECT ${MONTH_OF("l.cons_date::date")} ym,COUNT(*) base,SUM(CASE WHEN b.uhid IS NULL THEN 1 ELSE 0 END) n,COUNT(l.uhid) captured,SUM(CASE WHEN ${emrCapture("l.")} AND l.uhid IS NOT NULL THEN 1 ELSE 0 END) emr FROM leads l ${MAPPED_LEAD_JOIN} LEFT JOIN b ON b.loc=LOWER(TRIM(l.location)) AND b.uhid=TRIM(l.uhid::varchar) AND b.d=l.cons_date::date AND b.doc=${docKeyOf("l.doctor")} WHERE ${MAPPED_LEAD} AND l.cons_date::date BETWEEN ${since} AND ${t}::date GROUP BY 1 ORDER BY 1`,
     };
   return {
     values,
     sql: `${ctes},
- v AS (SELECT DISTINCT loc,d,uhid,patientname,doctorname,companyname,comptype,doc,dep FROM (${bills}) x),
- cap AS (SELECT DISTINCT LOWER(TRIM(location)) loc,TRIM(uhid::varchar) uhid,cons_date::date d,${docKeyOf("doctor")} doc,LOWER(TRIM(department)) dep FROM leads WHERE cons_date::date BETWEEN ${since} AND ${t}::date)
- SELECT ${MONTH_OF("v.d")} ym,COUNT(*) base,SUM(CASE WHEN cap.uhid IS NULL THEN 1 ELSE 0 END) n FROM v LEFT JOIN cap ON cap.loc=v.loc AND cap.uhid=v.uhid AND cap.d=v.d AND cap.doc=v.doc AND cap.dep=v.dep GROUP BY 1 ORDER BY 1`,
+ v AS (SELECT DISTINCT loc,d,uhid,patientname,doctorname,companyname,comptype,doc FROM (${bills}) x),
+ cap AS (SELECT DISTINCT LOWER(TRIM(location)) loc,TRIM(uhid::varchar) uhid,cons_date::date d,${docKeyOf("doctor")} doc FROM leads WHERE cons_date::date BETWEEN ${since} AND ${t}::date)
+ SELECT ${MONTH_OF("v.d")} ym,COUNT(*) base,SUM(CASE WHEN cap.uhid IS NULL THEN 1 ELSE 0 END) n FROM v LEFT JOIN cap ON cap.loc=v.loc AND cap.uhid=v.uhid AND cap.d=v.d AND cap.doc=v.doc GROUP BY 1 ORDER BY 1`,
   };
 }
 

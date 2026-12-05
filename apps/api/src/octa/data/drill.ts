@@ -218,12 +218,13 @@ const namesIn = (
 const DOCTOR_KEY = (column: string) =>
   `LOWER(REGEXP_REPLACE(TRIM(${column}),' +',' '))`;
 /**
- * KPI sheet K05/K07 match key: UHID + date + doctor + department, within the unit (owner, 2026-11-18).
- * A bill's doctor and department are read in OCTA's spelling through care.doc (op_doc -> octa_doc,
- * octa_dep); a bill whose doctor care.doc doesn't map can't match, so it stays billed-not-captured.
+ * KPI sheet K05/K07 match key: UHID + date + doctor, within the unit (owner, 2026-11-18; department
+ * dropped 2026-12-05, as in capture-keys.ts: the doctor carries it, and care.doc's octa_dep spelling
+ * drifted). A bill's doctor is read in OCTA's spelling through care.doc (op_doc -> octa_doc); a bill
+ * whose doctor care.doc doesn't map can't match, so it stays billed-not-captured.
  */
 const billKeys = (from: string, to: string, filter: DrillFilter) =>
-  `SELECT DISTINCT LOWER(${unitCase("o.unitname", "opvisit")}) loc,TRIM(o.registrationno::varchar) uhid,o.date d,${DOCTOR_KEY("dm.octa")} doc,dm.odep dep FROM care.opvisit o LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf(unitCase("o.unitname", "opvisit"))} AND dm.k=${DOCTOR_KEY("o.doctorname")} WHERE o.date BETWEEN ${from} AND ${to} AND LOWER(TRIM(o.unitname)) IN (${namesIn(filter, "opvisit")})`;
+  `SELECT DISTINCT LOWER(${unitCase("o.unitname", "opvisit")}) loc,TRIM(o.registrationno::varchar) uhid,o.date d,${DOCTOR_KEY("dm.octa")} doc FROM care.opvisit o LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf(unitCase("o.unitname", "opvisit"))} AND dm.k=${DOCTOR_KEY("o.doctorname")} WHERE o.date BETWEEN ${from} AND ${to} AND LOWER(TRIM(o.unitname)) IN (${namesIn(filter, "opvisit")})`;
 /**
  * The page tables' label for a billed visit (sections.ts visit_map): keyed by the HIS doctor's op_doc,
  * one single mapped value or nothing, so a list narrowed by a label holds the rows that cell counted.
@@ -254,8 +255,8 @@ const billedVisitRows = (
       LEFT JOIN (${VISIT_LABEL_SELECT}) vm ON vm.du=${docUnitOf("o.location")} AND vm.k=${DOCTOR_KEY("o.doctorname")}${
         notCaptured
           ? `
-      LEFT JOIN (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,${DOCTOR_KEY("x.doctor")} doc,LOWER(TRIM(x.department)) dep FROM care.opd_captured_ultimate x WHERE ${capturedImport("x.")} AND x.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(x.location)) IN (${namesIn(filter, "captured")})) cap
-        ON cap.loc=LOWER(o.location) AND cap.uhid=o.uhid AND cap.d=o.date AND cap.doc=${DOCTOR_KEY("dm.octa")} AND cap.dep=dm.odep
+      LEFT JOIN (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,${DOCTOR_KEY("x.doctor")} doc FROM care.opd_captured_ultimate x WHERE ${capturedImport("x.")} AND x.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(x.location)) IN (${namesIn(filter, "captured")})) cap
+        ON cap.loc=LOWER(o.location) AND cap.uhid=o.uhid AND cap.d=o.date AND cap.doc=${DOCTOR_KEY("dm.octa")}
       WHERE cap.uhid IS NULL`
           : ""
       }) c`;
@@ -328,7 +329,7 @@ const capturedNotBilled = (
   return `(SELECT c0.*,COALESCE(tf.fee,bf.fee) consult_fee FROM care.opd_captured_ultimate c0
       LEFT JOIN (SELECT LOWER(TRIM(unit)) du,${DOCTOR_KEY("octa_doc")} k,MAX(CASE WHEN fee>0 THEN fee END) fee FROM care.doc WHERE octa_doc IS NOT NULL GROUP BY 1,2) tf ON tf.du=${docUnitOf("c0.location")} AND tf.k=${DOCTOR_KEY("c0.doctor")}
       LEFT JOIN ${CONSULT_FEE_TABLE} bf ON bf.loc=LOWER(TRIM(c0.location)) AND bf.k=${DOCTOR_KEY("c0.doctor")}
-      LEFT JOIN (${billKeys(from, to, filter)}) b ON b.loc=LOWER(TRIM(c0.location)) AND b.uhid=TRIM(c0.uhid::varchar) AND b.d=c0.cons_date::date AND b.doc=${DOCTOR_KEY("c0.doctor")} AND b.dep=LOWER(TRIM(c0.department))
+      LEFT JOIN (${billKeys(from, to, filter)}) b ON b.loc=LOWER(TRIM(c0.location)) AND b.uhid=TRIM(c0.uhid::varchar) AND b.d=c0.cons_date::date AND b.doc=${DOCTOR_KEY("c0.doctor")}
       WHERE c0.cons_date::date BETWEEN ${from} AND ${to} AND LOWER(TRIM(c0.location)) IN (${namesIn(filter, "captured")}) AND b.uhid IS NULL) c`;
 };
 /** Days before an admission an advised lead counts towards it (the engine's capture_bounds). */

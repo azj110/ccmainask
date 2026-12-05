@@ -133,3 +133,11 @@ it("writes a procedure that builds the keys once from the leads summary", () => 
   );
   expect(sql).not.toContain("octa-ck");
 });
+
+// Owner request 2026-12-05: a capture keys on its doctor, never on how care.doc spells the department
+// (Malakpet's octa_dep held "ctvs", "gynaecology" while captures said the full names).
+it("keys a capture on location, UHID, date and doctor, not the department", () => {
+  const inline = swapCaptureKeys(captureKeysCte("'malakpet'", "'2026-12-01'", "'2026-12-05'"), false);
+  expect(inline).not.toMatch(/odep|x\.department/);
+  expect(captureKeysProcedureSql()).not.toMatch(/odep|x\.department/);
+});
