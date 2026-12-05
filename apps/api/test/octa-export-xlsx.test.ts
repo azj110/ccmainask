@@ -696,7 +696,13 @@ describe("datasets", () => {
         const at = (name: string) => rows[head]!.indexOf(name);
         const drB = rows.find((c) => c[1] === "Dr B")!;
         expect(drB).toBeDefined();
-        expect(drB[0]).toBe("Neurology");
+        // Owner request 2026-12-05: a matrix, the department once on its total row, then a grand total.
+        expect(drB[0] ?? "").toBe("");
+        const neuro = rows[rows.indexOf(drB) - 1]!;
+        expect(neuro.slice(0, 2)).toEqual(["Neurology", "Total"]);
+        expect(neuro[at(billedHeader)]).toBe(2);
+        const grand = rows.find((c) => c[0] === "Total")!;
+        expect(grand[at(billedHeader)]).toBe(3);
         expect(drB[at(billedHeader)]).toBe(2);
         expect(drB[at(pipelineHeader)]).toBe(0);
         const drA = rows.find((c) => c[1] === "Dr A")!;

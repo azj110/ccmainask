@@ -3276,18 +3276,16 @@
       timeZone: "Asia/Kolkata",
     });
     const url = URL.createObjectURL(await r.blob());
-    const a = element("a", null, document.body, {
-      href: url,
-      download:
-        "octa-" +
-        kind +
-        "-" +
-        (body.unitKey ?? "all-units") +
-        "-" +
-        (asOnToday ? "as-on-" + today : body.from + "-" + body.to) +
-        "." +
-        format,
-    });
+    const name =
+      "octa-" +
+      kind +
+      "-" +
+      (body.unitKey ?? "all-units") +
+      "-" +
+      (asOnToday ? "as-on-" + today : body.from + "-" + body.to) +
+      "." +
+      format;
+    const a = element("a", null, document.body, { href: url, download: name });
     show(
       status === "partial"
         ? "Downloaded. Some details are not available in this file."
@@ -3297,8 +3295,46 @@
       a.click();
     } finally {
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
+    savedFile(url, name, status === "partial");
+  }
+  // Many browsers refuse a save that a script starts once the file has come back, since the user's
+  // click was seconds earlier. The ready box's link is the user's own click, so the file always saves.
+  function savedFile(url, name, partial) {
+    document.getElementById("octa-saved")?.close?.();
+    const d = element("dialog", null, document.body, {
+      id: "octa-saved",
+      className: "modal octa-modal octa-confirm",
+    });
+    element(
+      "h3",
+      "Your file is ready",
+      element("div", null, element("div", null, d, { className: "m-hd" })),
+    );
+    element("p", name, d);
+    element(
+      "p",
+      "If it isn't in your downloads, press Save file." +
+        (partial ? " Some details are not available in this file." : ""),
+      d,
+    );
+    const actions = element("div", null, d, { className: "m-actions" });
+    element("a", "Save file", actions, {
+      href: url,
+      download: name,
+      className: "btn-primary",
+      onclick: () => setTimeout(() => d.close(), 300),
+    });
+    element("button", "Close", actions, {
+      type: "button",
+      className: "btn-secondary",
+      onclick: () => d.close(),
+    });
+    d.addEventListener("close", () => {
+      d.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    d.showModal?.();
   }
   // Draft from the server, the user edits, each recipient is one request (README composer contract).
   async function composeAction(action, options = {}) {

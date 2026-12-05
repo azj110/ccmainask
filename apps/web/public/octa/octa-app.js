@@ -5164,6 +5164,13 @@ function renderPipeline() {
       : null,
     age: rest.reduce((t, [, s]) => t + s.age, 0),
   };
+  const allSum = {
+    n: v.ranked.reduce((t, [, s]) => t + s.n, 0),
+    v: v.ranked.some(([, s]) => Number.isFinite(s.v))
+      ? v.ranked.reduce((t, [, s]) => t + (s.v ?? 0), 0)
+      : null,
+    age: v.ranked.reduce((t, [, s]) => t + s.age, 0),
+  };
   const slmRow = (name, s, i) => {
     const on = i != null && PF.slm === name;
     const w = Math.max(2, Math.round((s.n / (v.sel.n || 1)) * 100));
@@ -5191,10 +5198,22 @@ function renderPipeline() {
         ? top.map(([name, s], i) => slmRow(name, s, i)).join("") +
           (rest.length
             ? slmRow(`All other SLMs (${rest.length})`, restSum, null)
-            : "")
+            : "") +
+          // Every report shows its total (owner request 2026-12-05).
+          slmRow("Total", allSum, null).replace("<tr>", '<tr class="total-row">')
         : '<tr><td colspan="6">No records for this selection</td></tr>'
     }</tbody></table></div></div>`;
   root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost in the source data, whatever their age. Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, case mix, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
+}
+/** The Stale & valuable total: leads and value add up, the age is lead-weighted. */
+function staleHotTotal(rows) {
+  const leads = rows.reduce((t, r) => t + (Number(r[3]) || 0), 0);
+  const value = rows.reduce((t, r) => t + (Number(r[4]) || 0), 0);
+  const age = leads
+    ? rows.reduce((t, r) => t + (Number(r[5]) || 0) * (Number(r[3]) || 0), 0) /
+      leads
+    : null;
+  return `<tr class="total-row"><td>Total</td><td></td><td></td><td>${fmtIN(leads)}</td><td>${octaFixed(value, 2)}</td><td>${age == null ? "—" : octaDays(Math.round(age), " days")}</td></tr>`;
 }
 /** The open pipeline as on today, whatever the advice date: what the funnel above does not show. */
 function pipelineSnapshotHtml() {
@@ -5217,7 +5236,7 @@ function pipelineSnapshotHtml() {
   <div class="card" style="margin-top:14px;border-left:4px solid var(--red)">
     <div class="sec-title" style="margin:0 0 8px"><h2 style="color:var(--red)">Stale & valuable</h2><div class="rule"></div><button class="btn-primary" onclick="octaWorkNow()"${p.staleHot.length ? "" : ' disabled title="No stale leads to send"'}>⚡ Work now — send to SLMs</button></div>
     <div class="tbl-wrap" style="border:none;box-shadow:none"><table style="min-width:0"><thead><tr><th>SLM</th><th>Doctor</th><th>Department</th><th>Leads</th><th>Value ₹L</th><th>Avg Age</th></tr></thead><tbody>
-    ${p.staleHot.length ? p.staleHot.map((r) => `<tr><td><span class="slm-name">${r[0]}</span></td><td>${octaDoctorLink(r[1])}</td><td class="wrap">${r[2]}</td><td>${fmtIN(r[3])}</td><td>${octaFixed(r[4], 2)}</td><td><span class="pill neutral">${octaDays(r[5], " days")}</span></td></tr>`).join("") : '<tr><td colspan="6">No records for this selection</td></tr>'}
+    ${p.staleHot.length ? p.staleHot.map((r) => `<tr><td><span class="slm-name">${r[0]}</span></td><td>${octaDoctorLink(r[1])}</td><td class="wrap">${r[2]}</td><td>${fmtIN(r[3])}</td><td>${octaFixed(r[4], 2)}</td><td><span class="pill neutral">${octaDays(r[5], " days")}</span></td></tr>`).join("") + staleHotTotal(p.staleHot) : '<tr><td colspan="6">No records for this selection</td></tr>'}
     </tbody></table></div>
   </div>
 
@@ -7749,9 +7768,8 @@ function renderReports() {
     <div class="ccp-grid" id="cb-cols"></div>
     <div class="cb-lbl" style="margin-top:14px">Chart (optional)</div>
     <div class="cb-chartopts">
-      <div class="cb-field"><label>Chart type</label><select id="cb-chart-type" class="exc-sel"><option value="">None</option><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option><option value="doughnut">Doughnut</option></select></div>
+      <div class="cb-field"><label>Chart type</label><select id="cb-chart-type" class="exc-sel"><option value="">Table</option><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option><option value="doughnut">Doughnut</option></select></div>
       <div class="cb-field"><label>Metric</label><select id="cb-chart-metric" class="exc-sel"></select></div>
-      <div class="cb-field"><label>Group by</label><select id="cb-chart-group" class="exc-sel"><option value="dept">Department</option><option value="doctor">Doctor (top 12)</option></select></div>
       <button class="btn" onclick="generateCustomReport()">Generate report</button>
     </div>
   </div>
@@ -7868,8 +7886,121 @@ function reportRows() {
     (r) => (!fd || r[0] === fd) && (!fdoc || r[1] === fdoc),
   );
 }
+/* Owner request 2026-12-05: every report shows totals, departments once with their doctors beneath,
+   then a grand total. The same rows as the file's (apps/api platform/report-matrix.ts): a count is a
+   sum, a rate is rebuilt from its parts (denominator-weighted), and what no sum can rebuild is blank. */
+const MATRIX_RATE_OVER = {
+  "Conv% Adv (MTD)": "Adm Advised",
+  "OP→IP% MTD": "OPD Billed",
+  "Lost%": "Adm Advised",
+  "Compliance %": "OPD Billed",
+  "Advised %": "OPD Captured",
+  "OP To IP Conv %": "OPD Billed",
+  "Pipeline %": "Advised from Captured",
+  "Lost %": "Advised from Captured",
+};
+const MATRIX_COUNTS = new Set([
+  "OPD Billed",
+  "Adm Advised",
+  "Adm from Advised",
+  "Pipeline",
+  "Lost",
+  "OPD Captured",
+  "Advised from Captured",
+  "Admitted from Advised",
+  "Admitted (HIS)",
+  "Lost Leads",
+]);
+const MATRIX_PRICED = new Set([
+  "Pipeline Value ₹L",
+  "Pipeline Value (Lacs)",
+  "Revenue",
+]);
+function matrixTotal(header, i, rows, at) {
+  const values = rows.map((r) => r[i] ?? null);
+  if (MATRIX_COUNTS.has(header))
+    return values.every((v) => typeof v === "number")
+      ? values.reduce((a, b) => a + b, 0)
+      : null;
+  if (MATRIX_PRICED.has(header)) {
+    const known = values.filter((v) => typeof v === "number");
+    return known.length
+      ? Math.round(known.reduce((a, b) => a + b, 0) * 100) / 100
+      : null;
+  }
+  if (/Adv-Adm/.test(header)) {
+    let adv = 0,
+      adm = 0;
+    for (const v of values) {
+      const m = typeof v === "string" ? /^(\d+)-(\d+)$/.exec(v) : null;
+      if (!m) return null;
+      adv += Number(m[1]);
+      adm += Number(m[2]);
+    }
+    return adv + "-" + adm;
+  }
+  const d = MATRIX_RATE_OVER[header] === undefined ? -1 : at(MATRIX_RATE_OVER[header]);
+  if (d < 0) return null;
+  let weighted = 0,
+    weight = 0;
+  for (const r of rows) {
+    const w = r[d];
+    if (typeof w !== "number") return null;
+    if (w === 0) continue;
+    if (typeof r[i] !== "number") return null;
+    weighted += r[i] * w;
+    weight += w;
+  }
+  return weight ? weighted / weight : null;
+}
+function reportMatrix(headers, rows) {
+  if (headers[0] !== "Department" || headers[1] !== "Doctor" || !rows.length)
+    return rows;
+  const at = (name) => headers.indexOf(name);
+  const totalRow = (group, first, second) =>
+    headers.map((h, i) =>
+      i === 0 ? first : i === 1 ? second : matrixTotal(h, i, group, at),
+    );
+  const byDept = new Map();
+  rows.forEach((r) => {
+    const dept = String(r[0] ?? "");
+    byDept.set(dept, [...(byDept.get(dept) || []), r]);
+  });
+  const out = [];
+  for (const [dept, doctors] of byDept) {
+    out.push(totalRow(doctors, dept, "Total"));
+    doctors.forEach((r) => out.push(["", ...r.slice(1)]));
+  }
+  if (byDept.size > 1) out.push(totalRow(rows, "Total", ""));
+  return out;
+}
+const FLASH_KEYS = [
+  "Department",
+  "Doctor",
+  "OPD Billed",
+  "Adm Advised",
+  "Adm from Advised",
+  "Pipeline",
+  "Pipeline Value ₹L",
+  "Conv% Adv (MTD)",
+  "Conv% Adv (LMTD)",
+  "OP→IP% MTD",
+  "OP→IP% LMTD",
+  "MoM Var",
+  "Lost",
+  "Lost%",
+];
+/* The MOM grid and the custom report follow the page's Department and Doctor, as the file does. */
+function momRows() {
+  const fd = (document.getElementById("rep-dept") || {}).value || "";
+  const fdoc = (document.getElementById("rep-doctor") || {}).value || "";
+  return reportMatrix(
+    MOM_HEADERS,
+    MOM_DATA.filter((r) => (!fd || r[0] === fd) && (!fdoc || r[1] === fdoc)),
+  );
+}
 function fillReport() {
-  const rows = reportRows();
+  const rows = reportMatrix(FLASH_KEYS, reportRows());
   const mom = (v) =>
     v == null || !Number.isFinite(Number(v))
       ? "Not available"
@@ -7879,36 +8010,39 @@ function fillReport() {
           ? `<span style="color:var(--red)">▼ ${octaFixed(Math.abs(v), 2)}%</span>`
           : `<span style="color:var(--slate2)">— 0.00%</span>`;
   const tb = document.querySelector("#tbl-report tbody");
-  // group by dept with subtotal rows
   let html = "";
-  const byDept = {};
+  let dept = "";
   rows.forEach((r) => {
-    (byDept[r[0]] = byDept[r[0]] || []).push(r);
-  });
-  Object.keys(byDept).forEach((dept) => {
-    const drs = byDept[dept];
-    const add = (sum, value) =>
-      sum == null || value == null ? null : sum + value;
-    const tot = drs.reduce(
-      (a, r) => ({
-        b: add(a.b, r[2]),
-        adv: add(a.adv, r[3]),
-        adm: add(a.adm, r[4]),
-        pipe: add(a.pipe, r[5]),
-        // Priced leads only (K16): a doctor with no ARPD adds nothing, and says so on his row.
-        pv: r[6] == null ? a.pv : (a.pv ?? 0) + r[6],
-        lost: add(a.lost, r[12]),
-      }),
-      { b: 0, adv: 0, adm: 0, pipe: 0, pv: null, lost: 0 },
-    );
-    const cell = (i, text, doctor) =>
-      flashOpens(i, doctor)
+    const grand = r[0] === "Total" && r[1] === "";
+    const total = grand || r[1] === "Total";
+    if (total && !grand) dept = r[0];
+    const doctor = total ? "" : r[1];
+    // A department's total opens its lists for that department; the grand total is figures only.
+    const cell = (i, text) =>
+      !grand && flashOpens(i, doctor)
         ? `<td style="cursor:pointer" onclick="flashCell(${i},'${octaText(octaArg(dept))}'${doctor ? `,'${octaText(octaArg(doctor))}'` : ""})">${text}</td>`
         : `<td>${text}</td>`;
-    html += `<tr class="total-row"><td>${octaText(dept)}</td><td>TOTAL</td>${cell(2, fmtIN(tot.b))}${cell(3, fmtIN(tot.adv))}${cell(4, fmtIN(tot.adm))}${cell(5, fmtIN(tot.pipe))}${cell(6, tot.pv == null && tot.pipe > 0 ? "No ARPD" : octaFixed(tot.pv ?? 0, 2))}${cell(7, octaPercent(ratioPct(tot.adm, tot.adv), 1))}<td>—</td><td>—</td><td>—</td><td>—</td>${cell(12, fmtIN(tot.lost))}<td>—</td></tr>`;
-    drs.forEach((r) => {
-      html += `<tr><td></td><td>${octaDoctorLink(r[1])}</td>${cell(2, fmtIN(r[2]), r[1])}${cell(3, fmtIN(r[3]), r[1])}${cell(4, fmtIN(r[4]), r[1])}${cell(5, fmtIN(r[5]), r[1])}${cell(6, r[6] == null && r[5] > 0 ? "No ARPD" : octaFixed(r[6], 2), r[1])}${cell(7, octaPercent(r[7], 1), r[1])}${cell(8, octaPercent(r[8], 1), r[1])}${cell(9, octaPercent(r[9], 1), r[1])}${cell(10, octaPercent(r[10], 1), r[1])}${cell(11, mom(r[11]), r[1])}${cell(12, fmtIN(r[12]), r[1])}${cell(13, octaPercent(r[13], 1), r[1])}</tr>`;
-    });
+    const pv =
+      r[6] == null && r[5] > 0 ? "No ARPD" : octaFixed(r[6] ?? 0, 2);
+    html +=
+      `<tr${total ? ` class="total-row${grand ? " grand-total" : ""}"` : ""}>` +
+      `<td>${total ? octaText(grand ? "Grand total" : dept) : ""}</td>` +
+      `<td>${total ? "TOTAL" : octaDoctorLink(r[1])}</td>` +
+      cell(2, fmtIN(r[2])) +
+      cell(3, fmtIN(r[3])) +
+      cell(4, fmtIN(r[4])) +
+      cell(5, fmtIN(r[5])) +
+      cell(6, pv) +
+      cell(7, octaPercent(r[7], 1)) +
+      (total
+        ? "<td>—</td>" + cell(9, octaPercent(r[9], 1)) + "<td>—</td><td>—</td>"
+        : cell(8, octaPercent(r[8], 1)) +
+          cell(9, octaPercent(r[9], 1)) +
+          cell(10, octaPercent(r[10], 1)) +
+          cell(11, mom(r[11]))) +
+      cell(12, fmtIN(r[12])) +
+      cell(13, octaPercent(r[13], 1)) +
+      "</tr>";
   });
   // One missing-value mark in this table: a muted dash, the words in its tooltip.
   tb.innerHTML = html.replace(
@@ -7917,6 +8051,8 @@ function fillReport() {
   );
   applyFlashColClasses();
   applyFlashColVisibility();
+  const mb = document.querySelector("#tbl-mom tbody");
+  if (mb) mb.innerHTML = momRowsHTML();
 }
 /* ---- Flash Report: add / remove columns ---- */
 const FLASH_COLS = [
@@ -8089,9 +8225,15 @@ function generateCustomReport() {
         "</th>",
     )
     .join("");
-  body.innerHTML = MOM_DATA.map((r) => {
+  const rows = momRows();
+  body.innerHTML = rows.map((r) => {
     const isTotal = r[1] === "" || r[1] === "Total";
-    const cls = r[0] === "Total" ? "mom-grand" : isTotal ? "mom-dept" : "";
+    const cls =
+      r[0] === "Total" && r[1] === ""
+        ? "mom-grand total-row grand-total"
+        : isTotal
+          ? "mom-dept total-row"
+          : "";
     return (
       '<tr class="' +
       cls +
@@ -8118,59 +8260,27 @@ function generateCustomReport() {
       (document.getElementById("cb-chart-metric") || {}).value,
       10,
     );
-    const group =
-      (document.getElementById("cb-chart-group") || {}).value || "dept";
+    // By department, from the table's own department totals; one department shows its doctors.
+    const depts = rows.filter((r) => r[1] === "Total");
     let labels = [],
       data = [];
     if (!isNaN(metric)) {
-      if (group === "dept") {
-        MOM_DATA.forEach((r) => {
-          if (
-            r[1] === "Total" &&
-            r[0] !== "Total" &&
-            typeof r[metric] === "number"
-          ) {
+      if (depts.length > 1) {
+        depts.forEach((r) => {
+          if (typeof r[metric] === "number") {
             labels.push(r[0]);
             data.push(pctScaleForChart(r[metric], metric));
           }
         });
-        // The Reports grid sends doctor rows only: a department is the sum of its doctors,
-        // and a rate is worked out again from those sums (part ÷ whole), not averaged.
-        if (!labels.length) {
-          const RATE_PARTS = { 14: [13, 12], 16: [15, 13], 19: [18, 12] };
-          const byDept = new Map();
-          MOM_DATA.forEach((r) => {
-            if (!r[0] || r[0] === "Total" || r[1] === "Total") return;
-            const t = byDept.get(r[0]) || {};
-            [12, 13, 15, 18, 20, 23].forEach((i) => {
-              if (typeof r[i] === "number") t[i] = (t[i] || 0) + r[i];
-            });
-            byDept.set(r[0], t);
-          });
-          [...byDept.entries()]
-            .map(([dept, t]) => {
-              const parts = RATE_PARTS[metric];
-              const v = parts
-                ? t[parts[1]]
-                  ? t[parts[0]] / t[parts[1]]
-                  : null
-                : (t[metric] ?? null);
-              return [dept, v];
-            })
-            .filter(([, v]) => v != null)
-            .forEach(([dept, v]) => {
-              labels.push(dept);
-              data.push(pctScaleForChart(v, metric));
-            });
-        }
       } else {
-        const docs = MOM_DATA.filter(
-          (r) =>
-            r[1] &&
-            r[1] !== "Total" &&
-            r[0] !== "Total" &&
-            typeof r[metric] === "number",
-        )
+        const docs = rows
+          .filter(
+            (r) =>
+              r[1] &&
+              r[1] !== "Total" &&
+              r[0] !== "Total" &&
+              typeof r[metric] === "number",
+          )
           .map((r) => [r[1], pctScaleForChart(r[metric], metric)])
           .sort((a, b) => b[1] - a[1])
           .slice(0, 12);
@@ -8260,6 +8370,8 @@ function exportReportXLS() {
 
 /* ---------------- MOM Detailed Report (from uploaded Wayforward tracker) ---------------- */
 function momFmt(v, col) {
+  // A matrix row leaves Department (a doctor beneath it) or Doctor (the grand total) empty, not missing.
+  if (v === "" && col < 2) return "";
   if (v === "" || v == null) return '<span class="mom-empty">—</span>';
   // percentage columns (stored as fractions in source)
   const pctCols = new Set([14, 16, 19, 21, 24]); // Compliance%, Advised%, OP To IP%, Pipeline%, Lost%
@@ -8274,10 +8386,15 @@ function momFmt(v, col) {
   return octaText(v);
 }
 function momRowsHTML() {
-  return MOM_DATA.map((r) => {
+  return momRows().map((r) => {
     const row = r.slice(0, MOM_HEADERS.length); // drop trailing Lost remarks
     const isTotal = row[1] === "" || row[1] === "Total";
-    const cls = row[0] === "Total" ? "mom-grand" : isTotal ? "mom-dept" : "";
+    const cls =
+      row[0] === "Total" && row[1] === ""
+        ? "mom-grand total-row grand-total"
+        : isTotal
+          ? "mom-dept total-row"
+          : "";
     return (
       '<tr class="' +
       cls +
@@ -14693,10 +14810,15 @@ function applyTableSort(table, { idx, dir }) {
   const body = table.tBodies[0];
   const groups = [];
   const pinned = [];
-  const nested = table.id === "tbl-report";
+  // The Reports matrices: a department's total heads its doctors; the grand total stays last.
+  const nested = ["tbl-report", "tbl-mom", "tbl-custom"].includes(table.id);
   for (const row of [...body.rows]) {
     const child = row.matches(".drill-row,.matrix-drill,.comp-drill");
-    if (row.classList.contains("total-row") && !nested) pinned.push(row);
+    if (
+      row.classList.contains("grand-total") ||
+      (row.classList.contains("total-row") && !nested)
+    )
+      pinned.push(row);
     else if (
       (child || (nested && !row.classList.contains("total-row"))) &&
       groups.length

@@ -3,6 +3,7 @@ import { RULES_CUTOVER } from "../data/cohort.js";
 import type { DrillFilter } from "../data/drill-filter.js";
 import { loadMetrics } from "../data/engine.js";
 import { buildPayload, FLASH_HEADERS } from "../data/payload.js";
+import { reportMatrix } from "./report-matrix.js";
 import { loadSection } from "../data/sections.js";
 import type { OctaProfile } from "../platform-routes.js";
 import { UNITS, UNIT_BY_KEY } from "../units.js";
@@ -461,7 +462,11 @@ async function reportTable(
     throw gap();
   return {
     columns: headers as string[],
-    rows: rows as Cell[][],
+    // Flash and MoM read as the page draws them: departments once, with totals (report-matrix.ts).
+    rows:
+      dataset === "opportunity"
+        ? (rows as Cell[][])
+        : (reportMatrix(headers as string[], rows as Cell[][]) as Cell[][]),
     status: "available",
   };
 }
