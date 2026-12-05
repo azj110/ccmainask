@@ -5170,7 +5170,12 @@ function slmView() {
 }
 function renderSlm() {
   const s = slmView(),
-    k = s.cards;
+    // The period pipeline and its value sit on the report total for the whole unit (owner 2026-12-04).
+    k = {
+      ...s.cards,
+      pipeWindow: s.cards?.pipeWindow ?? s.reportTotal?.pipeWindow,
+      pipeWindowVal: s.cards?.pipeWindowVal ?? s.reportTotal?.pipeWindowVal,
+    };
   const rev = (a) => a.slice().reverse();
   const m = s.monthly;
   // The data's own months, newest first, as the Input tables: a header always sits over its value.
