@@ -757,16 +757,27 @@ describe("hero cards (review 2026-11-25)", () => {
         "JSON.stringify(kpiTrend([], {n:[1,1,1,1,1,1,1,1,1,9,1,1,5], d:[2,2,2,2,2,2,2,2,2,10,2,10,10]}))",
       ),
     );
-    // Nov 25 .. Nov 26 with Nov 26 running: Q4 26 is not whole, so Q1..Q3 26.
-    expect(q.labels).toEqual(["Q1 26", "Q2 26", "Q3 26"]);
+    // Nov 25 .. Nov 26 with Nov 26 running: Q4 26 so far is October alone.
+    expect(q.labels).toEqual(["Q2 26", "Q3 26", "Q4 (Oct)"]);
     expect(q.points[0]).toBe(50);
     // Jul-Sept: 11 of 14, not the mean of 50%, 90% and 50%.
-    expect(q.points[2]).toBeCloseTo(78.571, 2);
+    expect(q.points[1]).toBeCloseTo(78.571, 2);
+    expect(q.points[2]).toBe(10);
+    // Data that begins mid-quarter draws the months it has, and says which.
+    const late = JSON.parse(
+      p.run(
+        "JSON.stringify(kpiTrend([], {n:[null,null,null,null,null,null,null,null,null,1,3,1,1], d:[null,null,null,null,null,null,null,null,null,2,4,2,2]}))",
+      ),
+    );
+    expect(late.labels).toEqual(["Q3 (Aug–Sept)", "Q4 (Oct)"]);
+    // Aug-Sept: 4 of 6; Oct: 1 of 2.
+    expect(late.points[0]).toBeCloseTo(66.667, 2);
+    expect(late.points[1]).toBe(50);
     // Counts: the sum of a quarter's months.
     const c = JSON.parse(
       p.run("JSON.stringify(kpiTrend([], {n:[1,1,1,1,1,1,1,1,1,1,1,1,1]}).points)"),
     );
-    expect(c).toEqual([3, 3, 3]);
+    expect(c).toEqual([3, 3, 1]);
     p.run("gstate.period='MoM'");
     expect(
       JSON.parse(p.run("JSON.stringify(kpiTrend([1,2,3,4,5,6,7,8,9,70,71,72,80]).points)")),

@@ -7021,22 +7021,23 @@ const TREND_MONTH = {
   Dec: 11,
 };
 /* A run of months as one figure: a rate from its summed parts (never an average of rates), a count
-   as their sum. Any month missing leaves the figure unknown. */
+   as their sum. Months with no figure (before a source's data begins) are left out, and the caller
+   names the months that were used; with none, the figure is unknown. */
+function trendMonthsWith(idx, counts) {
+  const ok = (list, i) =>
+    typeof list?.[i] === "number" && Number.isFinite(list[i]);
+  return idx.filter(
+    (i) => ok(counts?.n, i) && (!counts?.d || ok(counts.d, i)),
+  );
+}
 function trendRollup(idx, counts) {
-  if (!counts?.n) return null;
-  const at = (list, i) =>
-    typeof list?.[i] === "number" && Number.isFinite(list[i]) ? list[i] : null;
+  const used = trendMonthsWith(idx, counts);
+  if (!used.length) return null;
   let n = 0,
     d = 0;
-  for (const i of idx) {
-    const a = at(counts.n, i);
-    if (a == null) return null;
-    n += a;
-    if (counts.d) {
-      const b = at(counts.d, i);
-      if (b == null) return null;
-      d += b;
-    }
+  for (const i of used) {
+    n += counts.n[i];
+    if (counts.d) d += counts.d[i];
   }
   return counts.d ? (d ? (n / d) * 100 : null) : n;
 }
@@ -7070,11 +7071,30 @@ function kpiTrend(series, counts) {
       const key = "Q" + (Math.floor(m / 3) + 1) + " " + (yr || "");
       quarters.set(key, [...(quarters.get(key) || []), i]);
     });
-    const whole = [...quarters.entries()].filter(([, idx]) => idx.length === 3);
-    const last = whole.slice(-3);
+    // The quarter in progress shows its completed months, named as such (the running month is
+    // already left out above).
+    const done = [...quarters.entries()];
+    // A quarter the data only partly covers is drawn from its months and names them.
+    const short = (i) => String(months[i]).split(" ")[0];
+    const named = done.map(([key, idx]) => {
+      const used = trendMonthsWith(idx, counts);
+      const q = key.split(" ")[0];
+      const label =
+        used.length === 3 || !used.length
+          ? key
+          : q +
+            " (" +
+            short(used[0]) +
+            (used.length > 1 ? "–" + short(used[used.length - 1]) : "") +
+            ")";
+      return [label, trendRollup(idx, counts)];
+    });
+    // Quarters before any data are no points.
+    while (named.length && named[0][1] == null) named.shift();
+    const last = named.slice(-3);
     return trim(
-      last.map(([, idx]) => trendRollup(idx, counts)),
-      last.map(([key]) => key),
+      last.map(([, v]) => v),
+      last.map(([label]) => label),
     );
   }
   const all = cut(series);
