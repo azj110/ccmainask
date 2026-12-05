@@ -626,6 +626,9 @@ describe("Recon lists (owner decision 2026-11-17)", () => {
     expect(sql).toContain("l.d BETWEEN a.admissiondate-45 AND a.admissiondate");
     expect(sql).toContain("'Converted in CRM, no HIS admission'");
     expect(sql).toContain("'ER-route admission'");
+    // ER by its ER number, not by the admission source (owner 2026-12-05, as Power BI).
+    expect(sql).toContain("WHEN NULLIF(TRIM(c.ernumber::varchar),'') IS NOT NULL THEN 'ER-route admission'");
+    expect(sql).not.toContain("admission_from))='EMERGENCY'");
     expect(sql).toContain("UNION ALL");
     // Every admission, whoever the doctor: the doctor page filter is not applied.
     expect(sql).not.toContain("ld.k IS NOT NULL");

@@ -333,8 +333,9 @@ const capturedNotBilled = (
 };
 /** Days before an admission an advised lead counts towards it (the engine's capture_bounds). */
 const ADVICE_DAYS = 45;
+// An ER admission is one with an ER number, not one whose source reads Emergency (owner 2026-12-05, as Power BI).
 const RECON_REMARK = `CASE WHEN c.his=0 THEN 'Converted in CRM, no HIS admission'
-  WHEN UPPER(TRIM(c.admission_from))='EMERGENCY' THEN 'ER-route admission'
+  WHEN NULLIF(TRIM(c.ernumber::varchar),'') IS NOT NULL THEN 'ER-route admission'
   WHEN c.leads=0 AND UPPER(TRIM(c.admission_from)) IN ('ELECTIVE','DIALYSIS','CHEMOTHERAPY','DAY CARE') THEN 'Direct / planned admission'
   WHEN c.leads=0 THEN 'Not captured on CarePro'
   WHEN c.advised=0 THEN 'Captured · never marked advised'
@@ -347,18 +348,18 @@ const admissionRecon = (filter: DrillFilter, bind: (v: unknown) => string) => {
   const from = `${bind(filter.from)}::date`,
     to = `${bind(filter.to)}::date`;
   const admissions = (lo: string, hi: string) =>
-    `SELECT DISTINCT ${unitCase("facility", "admission")} AS location,admissiondate,TRIM(registrationno::varchar) uhid,patientname,doctorname,speciality,companyname,admission_from FROM care.admission_report WHERE admissiondate BETWEEN ${lo} AND ${hi} AND LOWER(TRIM(facility)) IN (${namesIn(filter, "admission")})`;
+    `SELECT DISTINCT ${unitCase("facility", "admission")} AS location,admissiondate,TRIM(registrationno::varchar) uhid,patientname,doctorname,speciality,companyname,admission_from,ernumber FROM care.admission_report WHERE admissiondate BETWEEN ${lo} AND ${hi} AND LOWER(TRIM(facility)) IN (${namesIn(filter, "admission")})`;
   const leads = (lo: string, hi: string) =>
     `SELECT LOWER(TRIM(location)) loc,TRIM(uhid::varchar) uhid,cons_date::date d,admission,"admission converted" conv,name,doctor,department,estimate_payors,admission_payor FROM care.opd_captured_ultimate WHERE ${capturedImport()} AND cons_date::date BETWEEN ${lo} AND ${hi} AND LOWER(TRIM(location)) IN (${namesIn(filter, "captured")})`;
-  return `(SELECT a.location,a.admissiondate AS cons_date,a.uhid,a.patientname AS name,UPPER(TRIM(COALESCE(dm.dept,a.speciality))) AS department,COALESCE(dm.octa,a.doctorname) AS doctor,a.companyname AS estimate_payors,NULL::varchar admission_payor,1 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS},a.admission_from,1 his,a.leads,a.advised
-      FROM (SELECT a.location,a.admissiondate,a.uhid,a.patientname,a.doctorname,a.speciality,a.companyname,a.admission_from,COUNT(l.uhid) leads,COALESCE(MAX(l.admission),0) advised,COALESCE(MAX(CASE WHEN l.admission=1 THEN l.conv END),0) conv
+  return `(SELECT a.location,a.admissiondate AS cons_date,a.uhid,a.patientname AS name,UPPER(TRIM(COALESCE(dm.dept,a.speciality))) AS department,COALESCE(dm.octa,a.doctorname) AS doctor,a.companyname AS estimate_payors,NULL::varchar admission_payor,1 admission,0 "admission converted",0 "admission lost",${LEAD_ONLY_NULLS},a.admission_from,1 his,a.leads,a.advised,a.ernumber
+      FROM (SELECT a.location,a.admissiondate,a.uhid,a.patientname,a.doctorname,a.speciality,a.companyname,a.admission_from,a.ernumber,COUNT(l.uhid) leads,COALESCE(MAX(l.admission),0) advised,COALESCE(MAX(CASE WHEN l.admission=1 THEN l.conv END),0) conv
         FROM (${admissions(from, to)}) a
         LEFT JOIN (${leads(`${from}-${ADVICE_DAYS}`, to)}) l ON l.uhid=a.uhid AND l.loc=LOWER(a.location) AND l.d BETWEEN a.admissiondate-${ADVICE_DAYS} AND a.admissiondate
-        GROUP BY 1,2,3,4,5,6,7,8) a
+        GROUP BY 1,2,3,4,5,6,7,8,9) a
       LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=${docUnitOf("a.location")} AND dm.k=LOWER(REGEXP_REPLACE(TRIM(a.doctorname),' +',' '))
       WHERE a.conv=0
     UNION ALL
-    SELECT l.loc,l.d,l.uhid,l.name,UPPER(TRIM(l.department)),l.doctor,l.estimate_payors,l.admission_payor,1,1,0,${LEAD_ONLY_NULLS},NULL::varchar,0,1,1
+    SELECT l.loc,l.d,l.uhid,l.name,UPPER(TRIM(l.department)),l.doctor,l.estimate_payors,l.admission_payor,1,1,0,${LEAD_ONLY_NULLS},NULL::varchar,0,1,1,NULL::varchar
       FROM (${leads(from, to)}) l
       LEFT JOIN (${admissions(from, `${to}+${ADVICE_DAYS}`)}) a ON a.uhid=l.uhid AND LOWER(a.location)=l.loc AND a.admissiondate BETWEEN l.d AND l.d+${ADVICE_DAYS}
       WHERE l.admission=1 AND l.conv=1 AND a.uhid IS NULL) c`;
