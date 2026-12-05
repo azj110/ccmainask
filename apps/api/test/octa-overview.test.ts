@@ -741,6 +741,37 @@ describe("hero cards (review 2026-11-25)", () => {
       JSON.parse(p.run("JSON.stringify(kpiTrend([70,71,72,80]).points)")),
     ).toEqual([71, 72, 80]);
   });
+  it("draw quarters for QoQ and twelve months for YoY (owner request 2026-12-05)", () => {
+    const p = page("unit-head", ["Hitech City"], CARD);
+    const labels = JSON.parse(p.run("JSON.stringify(P.meta.monthLabels)"));
+    expect(labels).toHaveLength(13);
+    p.run("gstate.period='YoY'");
+    const yoy = JSON.parse(
+      p.run("JSON.stringify(kpiTrend([1,2,3,4,5,6,7,8,9,10,11,12,80]))"),
+    );
+    expect(yoy.points).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    p.run("gstate.period='QoQ'");
+    // A quarter's rate is its summed counts, never the average of its months' rates.
+    const q = JSON.parse(
+      p.run(
+        "JSON.stringify(kpiTrend([], {n:[1,1,1,1,1,1,1,1,1,9,1,1,5], d:[2,2,2,2,2,2,2,2,2,10,2,10,10]}))",
+      ),
+    );
+    // Nov 25 .. Nov 26 with Nov 26 running: Q4 26 is not whole, so Q1..Q3 26.
+    expect(q.labels).toEqual(["Q1 26", "Q2 26", "Q3 26"]);
+    expect(q.points[0]).toBe(50);
+    // Jul-Sept: 11 of 14, not the mean of 50%, 90% and 50%.
+    expect(q.points[2]).toBeCloseTo(78.571, 2);
+    // Counts: the sum of a quarter's months.
+    const c = JSON.parse(
+      p.run("JSON.stringify(kpiTrend([], {n:[1,1,1,1,1,1,1,1,1,1,1,1,1]}).points)"),
+    );
+    expect(c).toEqual([3, 3, 3]);
+    p.run("gstate.period='MoM'");
+    expect(
+      JSON.parse(p.run("JSON.stringify(kpiTrend([1,2,3,4,5,6,7,8,9,70,71,72,80]).points)")),
+    ).toEqual([70, 71, 72]);
+  });
   it("name capture's two sources and the advice card in words", () => {
     const p = page("unit-head", ["Hitech City"], CARD);
     expect(p.run("cardInfo('compliance')")).toContain(

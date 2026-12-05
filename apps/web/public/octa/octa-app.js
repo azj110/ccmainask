@@ -6809,7 +6809,7 @@ function opipNoteOf(unitName) {
 function kpiCard(cfg) {
   if (P.config.targetApproved !== true || cfg.targetApproved !== true)
     cfg = { ...cfg, target: null };
-  const t = kpiTrend(cfg.series || []);
+  const t = kpiTrend(cfg.series || [], cfg.trendCounts);
   const s = t.points;
   const explicit = cfg.currentValue !== undefined;
   // The trend leaves the running month out; the figure itself is the dates'.
@@ -6924,7 +6924,17 @@ function kpiCard(cfg) {
   // period values printed under the trendline, not only on hover
   const spanHTML = s.some((v) => v != null)
     ? '<div class="k-months">' +
-      t.labels.map((l) => "<span>" + l + "</span>").join("") +
+      // Twelve months print their first and last only; every point keeps its label on hover.
+      t.labels
+        .map(
+          (l, i) =>
+            "<span>" +
+            (t.labels.length <= 6 || i === 0 || i === t.labels.length - 1
+              ? l
+              : "") +
+            "</span>",
+        )
+        .join("") +
       "</div>"
     : "";
   return (
@@ -6995,24 +7005,85 @@ function monthRunning() {
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
   return d.getDate() < last || to === P.meta.today;
 }
-function kpiTrend(series) {
-  // The last three completed months (review 2026-11-25): a running month is no point on a trend.
+const TREND_MONTH = {
+  Jan: 0,
+  Feb: 1,
+  Mar: 2,
+  Apr: 3,
+  May: 4,
+  Jun: 5,
+  Jul: 6,
+  Aug: 7,
+  Sep: 8,
+  Sept: 8,
+  Oct: 9,
+  Nov: 10,
+  Dec: 11,
+};
+/* A run of months as one figure: a rate from its summed parts (never an average of rates), a count
+   as their sum. Any month missing leaves the figure unknown. */
+function trendRollup(idx, counts) {
+  if (!counts?.n) return null;
+  const at = (list, i) =>
+    typeof list?.[i] === "number" && Number.isFinite(list[i]) ? list[i] : null;
+  let n = 0,
+    d = 0;
+  for (const i of idx) {
+    const a = at(counts.n, i);
+    if (a == null) return null;
+    n += a;
+    if (counts.d) {
+      const b = at(counts.d, i);
+      if (b == null) return null;
+      d += b;
+    }
+  }
+  return counts.d ? (d ? (n / d) * 100 : null) : n;
+}
+/* The hero cards' trendline follows Period (owner request 2026-12-05): MoM the last three completed
+   months, QoQ the last three completed calendar quarters, YoY the last twelve completed months (the
+   source starts Dec 2025, so there is no earlier year to draw; the card's change is still vs last year).
+   counts: the card's monthly parts ({n, d}, or {n} for a count), aligned with P.meta.monthLabels. */
+function kpiTrend(series, counts) {
+  // A running month is no point on a trend (review 2026-11-25).
   const drop = monthRunning() ? 1 : 0;
-  const all = (series || []).slice(0, drop ? -1 : undefined);
-  const n = Math.min(3, all.length);
-  let points = n ? all.slice(-n) : [];
-  // A service whose billing began inside the window has no first month: draw the months it has
-  // (two or more) rather than calling the whole trend unavailable.
-  while (
-    points.length > 2 &&
-    (points[0] == null || !Number.isFinite(points[0]))
-  )
-    points = points.slice(1);
-  const months = (P.meta.monthLabels || []).slice(0, drop ? -1 : undefined);
+  const cut = (list) => (list || []).slice(0, drop ? -1 : undefined);
+  const months = cut(P.meta.monthLabels);
+  const period = typeof gstate !== "undefined" ? gstate.period : "MoM";
+  const trim = (points, labels) => {
+    // A service whose billing began inside the window has no first period: draw what it has.
+    while (
+      points.length > 2 &&
+      (points[0] == null || !Number.isFinite(points[0]))
+    ) {
+      points = points.slice(1);
+      labels = labels.slice(1);
+    }
+    return { points, labels, unit: "period" };
+  };
+  if (period === "QoQ") {
+    const quarters = new Map();
+    months.forEach((label, i) => {
+      const [mon, yr] = String(label).split(" ");
+      const m = TREND_MONTH[mon];
+      if (m === undefined) return;
+      const key = "Q" + (Math.floor(m / 3) + 1) + " " + (yr || "");
+      quarters.set(key, [...(quarters.get(key) || []), i]);
+    });
+    const whole = [...quarters.entries()].filter(([, idx]) => idx.length === 3);
+    const last = whole.slice(-3);
+    return trim(
+      last.map(([, idx]) => trendRollup(idx, counts)),
+      last.map(([key]) => key),
+    );
+  }
+  const all = cut(series);
+  const n = Math.min(period === "YoY" ? 12 : 3, all.length);
+  const points = n ? all.slice(-n) : [];
   const labels = points.length
     ? months.slice(-points.length).map((l) => String(l).split(" ")[0])
     : [];
-  return { points, labels, unit: "period" };
+  return trim(points, labels);
 }
 
 /* ---------------- GLOBAL FILTERS + PERSONA (v2.1) ---------------- */
@@ -12972,7 +13043,7 @@ function homeCardView(cfg, k, scorecard) {
     pd = num(k.previousDenominator),
     sn = (own.n || []).map(num);
   const sd = (own.d || []).map(num);
-  let out = { ...cfg };
+  let out = { ...cfg, trendCounts: { n: sn, d: sd } };
   if (k.key === "compliance") {
     out.extra = homeSourceSeg();
     if (HOME_UI.src !== "all") {
@@ -12993,6 +13064,7 @@ function homeCardView(cfg, k, scorecard) {
         currentValue: rate(n, d),
         previousValue: rate(pn, pd),
         series: sn.map((v, i) => rate(v, sd[i])),
+        trendCounts: { n: sn, d: sd },
         // The target and the best hospital are the whole rate's, not one source's.
         targetApproved: false,
         target: null,
@@ -13014,6 +13086,7 @@ function homeCardView(cfg, k, scorecard) {
     currentValue: n,
     previousValue: pn,
     series: sn,
+    trendCounts: { n: sn },
     target: goal(out.target),
     targetApproved: out.targetApproved === true && d != null,
     illustrative: goal(out.illustrative),
