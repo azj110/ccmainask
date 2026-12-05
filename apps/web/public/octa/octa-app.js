@@ -1538,10 +1538,10 @@ function renderCompliance() {
     `<div class="pit-panel">
   <div class="grid g-kpi comp-cards" style="margin-top:16px">
     <div class="ucard"><div class="u-lbl">OPD Billed <span class="info" tabindex="0" data-tip="OPD consults billed in HIS during the window.">i</span></div><div class="u-val">${fmtIN(r.billed)}</div><div class="u-sub">${compCountVsLast(r.billed, card?.previousDenominator, r.filtered)}</div></div>
-    <div class="ucard teal"><div class="u-lbl">Prescription Capture <span class="info" tabindex="0" data-tip="Prescription capture = billed OPD visits with a prescription captured for the same patient, date, doctor and department ÷ OPD billed × 100. It can't pass 100%: a capture with no bill counts under Captured, not billed. The figure in brackets is the billed visits captured.">i</span></div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")} <small class="u-count">(${fmtIN(r.matched)})</small></div><div class="u-sub">${complianceVsLast(r)}</div></div>
+    <div class="ucard teal"><div class="u-lbl">Prescription Capture <span class="info" tabindex="0" data-tip="Prescription capture = billed OPD visits with a prescription captured for the same patient, date and doctor ÷ OPD billed × 100. It can't pass 100%: a capture with no bill counts under Captured, not billed. The figure in brackets is the billed visits captured.">i</span></div><div class="u-val">${fmtIN(r.rate, "<small>%</small>")} <small class="u-count">(${fmtIN(r.matched)})</small></div><div class="u-sub">${complianceVsLast(r)}</div></div>
     <div class="ucard teal" style="cursor:pointer" onclick="openSourceSplit(event)"><div class="u-lbl">Vision AI vs EMR <span class="info" tabindex="0" data-tip="How the captured prescriptions came in: Vision AI or direct EMR entry.">i</span></div>
       ${octaPct == null || emrPct == null ? '<div class="u-val">Not available</div>' : `<div class="split-kpi" aria-hidden="true"><div class="split-seg octa" data-source="OCTA" style="width:${octaPct}%"></div><div class="split-seg emr" data-source="EMR" style="width:${emrPct}%"></div></div><div class="split-legend"><span class="lg-item" data-source="OCTA"><i class="dot-octa"></i>Vision AI · ${fmtIN(r.emrOctaSplit.octa)}</span><span class="lg-item" data-source="EMR"><i class="dot-emr"></i>EMR · ${fmtIN(r.emrOctaSplit.emr)}</span></div><div class="u-val split-val" data-source="OCTA">${fmtIN(octaPct, "<small>% Vision AI</small>")}</div><div class="u-sub" data-source="EMR">EMR ${octaPctText(emrPct)} ${compShareVsLast(r, octaPct)}</div>`}</div>
-    <div class="ucard"><div class="u-lbl">Captured, not billed <span class="info" tabindex="0" data-tip="Prescriptions captured with no OPD bill in HIS for the same patient, date, doctor and department. Revenue leakage = this count × the standard consultation charge (the average consultation tariff on this list).">i</span></div><div class="u-val" id="recon-capnotbilled">…</div><div class="u-sub">100% via Vision AI</div><div class="u-val2" id="recon-leakage">…</div><button type="button" class="mx-action comp-list-btn" onclick="openCompPatientList('capNotBilled')">View patient list →</button></div>
+    <div class="ucard"><div class="u-lbl">Captured, not billed <span class="info" tabindex="0" data-tip="Prescriptions captured with no OPD bill in HIS for the same patient, date and doctor. Revenue leakage = this count × the standard consultation charge (the average consultation tariff on this list).">i</span></div><div class="u-val" id="recon-capnotbilled">…</div><div class="u-sub">100% via Vision AI</div><div class="u-val2" id="recon-leakage">…</div><button type="button" class="mx-action comp-list-btn" onclick="openCompPatientList('capNotBilled')">View patient list →</button></div>
   </div>
   ${diagPanel("compliance")}
   </div>
@@ -12771,7 +12771,7 @@ const DEC_NOTE_METRICS = {
 };
 /* What the updated compliance rule is, under the note (owner, 2026-12-05). */
 const DEC_COMPLIANCE_RULE =
-  "From 1 Dec, Compliance % = OPD billed visits that have a prescription capture for the same patient, date, doctor and department ÷ OPD billed, so it never passes 100%. Before 1 Dec it is prescriptions captured ÷ OPD billed.";
+  "From 1 Dec, Compliance % = OPD billed visits that have a prescription capture for the same patient, date and doctor ÷ OPD billed, so it never passes 100%. Before 1 Dec it is prescriptions captured ÷ OPD billed.";
 /* What a Payor or Specialty choice counts, in a line under the filters (owner, 2026-12-05). The words
    come from the server (/me filterNotes, data/filter-notes.ts), built from the rules the queries use. */
 function syncFilterExplain(view) {
@@ -13966,7 +13966,7 @@ function homeSpecialtyCards(view) {
       })
       .join("");
   const how =
-    "OP billed, captured and admitted in HIS count each doctor's department from the doctor master (care.doc), as the department tables do; dialysis admissions are left out. Capture % = billed visits with a capture for the same patient, date, doctor and department ÷ billed, so it never passes 100%. Advice % = advised ÷ captured. Converted % = admitted out of advice ÷ advised. OP to IP % = admitted in HIS ÷ OP billed. OP to IP % can pass 100% when a patient is admitted without an OPD bill in that department and window. Click a count for its patients; admitted in HIS has no patient list." +
+    "OP billed, captured and admitted in HIS count each doctor's department from the doctor master (care.doc), as the department tables do; dialysis admissions are left out. Capture % = billed visits with a capture for the same patient, date and doctor ÷ billed, so it never passes 100%. Advice % = advised ÷ captured. Converted % = admitted out of advice ÷ advised. OP to IP % = admitted in HIS ÷ OP billed. OP to IP % can pass 100% when a patient is admitted without an OPD bill in that department and window. Click a count for its patients; admitted in HIS has no patient list." +
     (units.some((u) => Object.values(OV_PARENT).includes(u.key))
       ? " COPC is counted with Banjara Hills."
       : "");

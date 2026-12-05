@@ -89,8 +89,8 @@ export const CAPTURE_KEYS_REFRESH_SQL = "CALL care.refresh_octa_capture_keys()";
 export const captureKeysProcedureSql =
   () => `-- OCTA compliance: the capture keys, stored.
 --
--- Why: compliance % = billed OPD visits with a capture on the same location, UHID, date, doctor and
--- department ÷ OPD billed (owner decision 2026-12-01). Building those keys inside every statement
+-- Why: compliance % = billed OPD visits with a capture on the same location, UHID, date and doctor
+-- ÷ OPD billed (owner decision 2026-12-01; department dropped 2026-12-05). Building those keys inside every statement
 -- added about 1.5 s to each over the leads summary, and far more whenever the app reads the live
 -- view, which timed the warm-up out. This builds them once.
 --
