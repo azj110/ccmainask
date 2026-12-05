@@ -3,6 +3,47 @@ let P = window.OCTA_PAYLOAD;
 if (!P || P.meta?.schemaVersion !== "v21.1")
   throw new Error("OCTA v21.1 payload required");
 
+/* Owner decision 2026-12-05: the first client release publishes admission conversion and compliance
+   only. Every service (PET-CT, CT, MRI, USG, LINAC, OPP, Pharmacy, Lab) stays hidden until released:
+   set this to true to bring them all back. */
+// Tests that check the services' own logic set OCTA_FORCE_SERVICES; the app never does.
+const SERVICES_RELEASED = window.OCTA_FORCE_SERVICES === true;
+window.OCTA_SERVICES_RELEASED = SERVICES_RELEASED;
+const SERVICE_KEYS = [
+  "opp",
+  "linac",
+  "pet",
+  "ct",
+  "mri",
+  "pharm",
+  "lab",
+  "usg",
+];
+const SERVICE_MATRIX_KEYS = [
+  "opct",
+  "opmri",
+  "oppet",
+  "oplinac",
+  "oppharm",
+  "oplab",
+  "opusg",
+];
+const SERVICE_TABS = [
+  "PET-CT",
+  "CT",
+  "MRI",
+  "USG",
+  "LAB",
+  "Pharmacy",
+  "LINAC",
+  "OPP",
+];
+const serviceShown = (key) =>
+  SERVICES_RELEASED ||
+  (!SERVICE_KEYS.includes(key) &&
+    !SERVICE_MATRIX_KEYS.includes(key) &&
+    !SERVICE_TABS.includes(key));
+
 // Escape at the output boundary; never alter payload identities.
 function octaText(value) {
   return String(value ?? "").replace(
@@ -2627,7 +2668,23 @@ function renderConversion() {
   const variants = cv.filtered ? null : DB.conversion.opipVariants;
   document.getElementById("view-conversion").innerHTML = `
   <div class="svc-tabs" id="svc-tabs">
-    ${["Admission", "PET-CT", "CT", "MRI", "USG", "LAB", "Pharmacy", "LINAC", "OPP"].map((s) => `<button class="${s === "Admission" ? "on" : ""}" onclick="svcTab(this,'${s}')">Conversion – ${s}</button>`).join("")}
+    ${[
+      "Admission",
+      "PET-CT",
+      "CT",
+      "MRI",
+      "USG",
+      "LAB",
+      "Pharmacy",
+      "LINAC",
+      "OPP",
+    ]
+      .filter(serviceShown)
+      .map(
+        (s) =>
+          `<button class="${s === "Admission" ? "on" : ""}" onclick="svcTab(this,'${s}')">Conversion – ${s}</button>`,
+      )
+      .join("")}
   </div>
   <div id="svc-admission">
     ${diagPanel("opip")}
@@ -9986,6 +10043,7 @@ const LEAGUE_SERVICES = [
   "LAB",
   "Pharmacy",
 ];
+MATRIX_KPIS_DEF = MATRIX_KPIS_DEF.filter((k) => serviceShown(k.key));
 let ACTIVE_LEAGUE_SERVICE = "Admission";
 let ACTIVE_LEAGUE_SCOPE = null; // {units, label}
 // Stale lead rows are supplied by the scoped payload; age begins at advice.
@@ -12124,6 +12182,7 @@ function activeKpis(
           ?.value === false,
     );
   return cards
+    .filter((k) => serviceShown(k.key))
     .filter((k) =>
       // Spec E: LINAC is hidden where the unit has no Radiation Oncology department.
       k.key === "linac"
@@ -12554,12 +12613,14 @@ const OV_SERVICES = [
   ["usg", "USG"],
   ["lab", "Lab"],
   ["pharm", "Pharmacy"],
-];
+].filter(([k]) => serviceShown(k));
 function setOvService(key) {
   HOME_UI.service = OV_SERVICES.some(([k]) => k === key) ? key : "admission";
   redrawHome();
 }
 function ovServiceTabs() {
+  // One service left (the first release): no picker.
+  if (OV_SERVICES.length < 2) return "";
   return (
     '<div class="league-tabs ov-svc" role="group" aria-label="Service">' +
     OV_SERVICES.map(

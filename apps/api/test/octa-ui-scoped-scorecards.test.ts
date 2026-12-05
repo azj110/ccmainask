@@ -84,7 +84,14 @@ function boot() {
       return nodes.get(id)!;
     },
   };
-  const context = createContext({ document, console, OCTA_PAYLOAD: p });
+  // The services' own scoped logic is checked here, so they are shown (owner hid them for the first
+  // release, 2026-12-05: octa-app.js SERVICES_RELEASED).
+  const context = createContext({
+    document,
+    console,
+    OCTA_PAYLOAD: p,
+    OCTA_FORCE_SERVICES: true,
+  });
   context.window = context;
   runInContext(readFileSync(new URL("octa-app.js", assets), "utf8"), context);
   return { p, context, document };

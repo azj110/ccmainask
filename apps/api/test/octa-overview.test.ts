@@ -167,7 +167,9 @@ describe("overview windows and statements", () => {
     expect(q.sql).toContain("JOIN hscope s ON LOWER(TRIM(e.location))=s.loc");
     expect(q.sql).toContain("e.admission=1");
     expect(q.sql).toContain("a.a_date-45 AND a.a_date");
-    expect(q.sql).toContain("COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er");
+    expect(q.sql).toContain(
+      "COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er",
+    );
     expect(q.sql).toContain(") admitting_er FROM headline_admissions");
     expect(q.sql).toContain("NOT IN ('OPP','DIALYSIS')");
     expect(q.sql).toContain("<>'DIALYSIS'");
@@ -494,6 +496,8 @@ function page(role: string, names: string[], setup = "") {
       },
     },
     OCTA_PAYLOAD: p,
+    // These tests check the services too; the first client release hides them (octa-app.js).
+    OCTA_FORCE_SERVICES: true,
     Chart: class {
       static defaults = { font: {} };
       destroy() {}
