@@ -162,8 +162,9 @@ describe("overview windows and statements", () => {
     const q = overviewRatesSql(filter, overviewTrendWindows(filter));
     const used = [...q.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
     expect(new Set(used).size).toBe(q.values.length);
-    // Not the CARE sheet's ER number: the 45-day lookback on the same UHID and department, advised.
-    expect(q.sql).not.toContain("ernumber");
+    // ER is an admission with an ER number (as Power BI reads it); the 45-day lookback on the same
+    // UHID and department, advised, decides which of them are OP conversions.
+    expect(q.sql).toContain("x.ernumber FROM care.admission_report x");
     expect(q.sql).toContain("JOIN hscope s ON LOWER(TRIM(e.location))=s.loc");
     expect(q.sql).toContain("e.admission=1");
     expect(q.sql).toContain("a.a_date-45 AND a.a_date");
@@ -572,20 +573,26 @@ describe("Command Center tables", () => {
     expect(heads).toHaveLength(16);
   });
 
-  it("colours at or above the benchmark, and an approved target replaces it", () => {
+  it("colours green at or above target, amber up to 10% below, red further below; an approved target replaces the benchmark (owner, 2026-12-05)", () => {
     const p = page("unit-head", ["Hitech City"]);
     const mom = (h: string) =>
       h.slice(h.indexOf("ov-mom"), h.indexOf("</table>", h.indexOf("ov-mom")));
     const html = mom(p.html("command"));
     expect(html).toContain("Benchmark 95.00% and above");
     expect(html).toMatch(/ov-now ov-ok">99\.50%/);
-    expect(html).toMatch(/ov-lm">94\.90%/);
+    // 94.90% is under 95% but at least 90% of it: amber.
+    expect(html).toMatch(/ov-lm ov-amber">94\.90%/);
     p.run(
       "P.config.effective={hitech:{'command-center':{targets:{COMPLIANCE_TARGET:{value:1,approval:'approved'}}}}}",
     );
     const set = mom(p.html("command"));
     expect(set).toContain("Target 100.00% and above");
-    expect(set).toMatch(/ov-now">99\.50%/);
+    expect(set).toMatch(/ov-now ov-amber">99\.50%/);
+    p.run(
+      "P.config.effective={hitech:{'command-center':{targets:{COMPLIANCE_TARGET:{value:1.2,approval:'approved'}}}}}",
+    );
+    // 99.50% of a 120% target is under 108% (90% of it): red.
+    expect(mom(p.html("command"))).toMatch(/ov-now ov-red">99\.50%/);
   });
 
   it("shows without ER by the Conversion page's rule, and says when that read failed", () => {
@@ -600,7 +607,7 @@ describe("Command Center tables", () => {
     const html = tab(p.html("command"));
     expect(last(html)).toContain("45 days before");
     expect(html).toContain("OP to IP % without non-admitting specialties");
-    expect(last(html)).toMatch(/ov-now">5\.80%/);
+    expect(last(html)).toMatch(/ov-now ov-red">5\.80%/);
     expect(last(html)).toMatch(/ov-ok">8\.20%/);
     p.run(
       "for (const k of ['advice','conversion','opipEr','opipNoEr']) delete P.overview.rates[k];P.meta.unavailable={overviewRates:{status:'source_unavailable',reason:'Not available'}}",

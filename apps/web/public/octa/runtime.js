@@ -4722,6 +4722,7 @@
     sectionLoaded: (view) => sections.get(payload)?.get(view) != null,
     // Combined units this user holds whole, for the Unit filter's sub-filter (octa-app.js).
     unitGroups: () => me?.unitGroups || [],
+    filterNotes: () => me?.filterNotes || {},
     canAccessSettings: () => !!me?.profile.admin && permitted("settings"),
     permitted: (view) => !!permitted(view),
     refetch,

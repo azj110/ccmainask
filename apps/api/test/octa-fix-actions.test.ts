@@ -915,8 +915,9 @@ describe("#18 add user and clusters", () => {
       [config("hitech", "odisha"), config("nampally", "none")] as never,
     );
     expect(before.scope.clusters.map((c) => c.name)).toContain("Hyderabad");
+    // Odisha, saved before the two clusters (2026-12-05), is Outside Hyderabad.
     expect(after.scope.clusters).toEqual([
-      { name: "Odisha", units: ["Hitech City"] },
+      { name: "Outside Hyderabad", units: ["Hitech City"] },
     ]);
   });
 });

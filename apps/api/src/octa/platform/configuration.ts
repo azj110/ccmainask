@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Item } from "./store.js";
+import { LEGACY_UNIT_CLUSTER } from "../units.js";
 
 export type EffectiveValue<T> = {
   value: T | null;
@@ -195,7 +196,15 @@ export function normalizeConfiguration(
   input: { page: string; unitKey: string; clusterKey: string },
 ) {
   const approved = targetApproval(records.targets);
-  const scopes = [input.unitKey, input.clusterKey, "group"];
+  // A value saved at the unit's cluster before the two clusters (2026-12-05) still applies, after
+  // the new cluster's own.
+  const legacy = LEGACY_UNIT_CLUSTER[input.unitKey];
+  const scopes = [
+    input.unitKey,
+    input.clusterKey,
+    ...(legacy && legacy !== input.clusterKey ? [legacy] : []),
+    "group",
+  ];
   const visible = (page: string) =>
     ["command-center", "settings", page].includes(input.page);
   // Scope-major settings inherit each field; an invalid narrow override never falls back.

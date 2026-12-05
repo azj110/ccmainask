@@ -623,7 +623,7 @@ function headlineSql(filter: DataFilter, periods: Period[]): Statement {
   const totals = `SELECT unit_key,period_id,COUNT(*) headline_admission_rows,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN registrationno END) admitting_admitted,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN er_only=1 THEN registrationno END) er_only,SUM(CASE WHEN registrationno IS NOT NULL AND (specialty_conflict=1 OR attribution_unknown=1) THEN 1 ELSE 0 END) admission_unknown${filtered ? "" : ",COUNT(*) admission_feed_rows"} FROM headline_admissions GROUP BY unit_key,period_id`;
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
- ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}${feed},
+ ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality,a.ernumber FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}${feed},
  ${
    filtered
      ? `h AS (${totals}),
@@ -665,7 +665,7 @@ export function headlineDepartmentSql(filter: DataFilter): Statement {
         };
   return {
     sql: `WITH ${scope},${windows},${doctor.cte}${company.cte}
- ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}
+ ${headlineCtes(`SELECT s.unit_key,s.doc_unit,w.period_id,a.registrationno,a.admissiondate,a.facility,a.admission_from,a.doctorname,a.speciality,a.ernumber FROM care.admission_report a JOIN scope s ON LOWER(TRIM(a.facility))=s.adm JOIN windows w ON a.admissiondate BETWEEN w.f AND w.t ${doctor.join} ${company.join} WHERE a.admissiondate BETWEEN ${lo} AND ${hi} AND ${doctor.where} AND ${ctx.payor("ct.t")}`)}
  SELECT COALESCE(INITCAP(headline_specialty),'(unmapped)') department,COUNT(CASE WHEN COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS' THEN 1 END) his_adm,COUNT(CASE WHEN eligible=1 THEN registrationno END) headline_admitted,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN registrationno END) admitting_admitted FROM headline_admissions${rolled.length ? ` WHERE unit_key NOT IN (${rolled.map((k) => `${ctx.bind(k)}::varchar`).join(",")})` : ""} GROUP BY 1 ORDER BY 1`,
     values: ctx.values,
   };

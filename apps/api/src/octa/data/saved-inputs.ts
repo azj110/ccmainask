@@ -1,7 +1,7 @@
 import { masterUhid, SERVICES } from "./cohort.js";
 import { normalizeConfiguration } from "../platform/configuration.js";
 import { deps, type Item } from "../platform/store.js";
-import { UNITS, UNIT_BY_KEY } from "../units.js";
+import { UNITS, UNIT_BY_KEY, canonicalCluster } from "../units.js";
 
 /**
  * Admin-saved values the figures are computed from (owner decision 2026-11-07), read fresh on every
@@ -73,10 +73,11 @@ export async function savedInputs(
     const effective = normalizeConfiguration(records, {
       page: "settings",
       unitKey,
-      clusterKey:
+      clusterKey: canonicalCluster(
         (records.clusters?.value as Record<string, string> | undefined)?.[
           unitKey
         ] ?? UNIT_BY_KEY.get(unitKey)!.cluster,
+      ),
     });
     const arpd: SavedInputs["arpd"][string] = {};
     for (const [department, v] of Object.entries(effective.arpd))

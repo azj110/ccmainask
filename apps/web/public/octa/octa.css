@@ -7246,9 +7246,23 @@ dialog.octa-modal form input[readonly] {
   background: #f5f8ff;
   font-weight: 700;
 }
-.ov-mom td.ov-ok {
+.ov-mom td.ov-ok,
+.ov-spec td.ov-ok {
   background: #dcf3df;
   color: #00590a;
+  font-weight: 700;
+}
+/* Owner, 2026-12-05: up to 10% below target amber, further below red. */
+.ov-mom td.ov-amber,
+.ov-spec td.ov-amber {
+  background: #fff1d1;
+  color: #7a4a00;
+  font-weight: 700;
+}
+.ov-mom td.ov-red,
+.ov-spec td.ov-red {
+  background: #fde3e1;
+  color: #a1160c;
   font-weight: 700;
 }
 .ov-spec .ov-total > th,
@@ -7256,6 +7270,15 @@ dialog.octa-modal form input[readonly] {
 .ov-spec .ov-total > td.ov-now {
   background: #eef1f6;
   font-weight: 700;
+}
+.ov-spec .ov-total > td.ov-ok {
+  background: #dcf3df;
+}
+.ov-spec .ov-total > td.ov-amber {
+  background: #fff1d1;
+}
+.ov-spec .ov-total > td.ov-red {
+  background: #fde3e1;
 }
 .hcard .ov-spec th,
 .hcard .ov-spec td {
@@ -8032,6 +8055,23 @@ button.pf-card:hover {
   color: #5c4300;
   font-size: 12.5px;
   border-radius: 4px;
+}
+.dec-note .dec-rule {
+  display: block;
+  margin-top: 3px;
+}
+/* What a Payor or Specialty choice counts (owner, 2026-12-05). */
+.filter-explain {
+  margin: 6px 0 4px;
+  padding: 7px 12px;
+  border-left: 3px solid #4a6fd8;
+  background: #f1f5ff;
+  color: #27365c;
+  font-size: 12.5px;
+  border-radius: 4px;
+}
+.filter-explain[hidden] {
+  display: none;
 }
 .dec-note[hidden] {
   display: none;

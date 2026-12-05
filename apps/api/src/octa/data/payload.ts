@@ -1,4 +1,9 @@
-import { CLUSTERS, UNIT_BY_KEY, UNIT_GROUPS } from "../units.js";
+import {
+  CLUSTERS,
+  UNIT_BY_KEY,
+  UNIT_GROUPS,
+  canonicalCluster,
+} from "../units.js";
 import type { OctaProfile } from "../platform-routes.js";
 import type { EffectiveConfiguration } from "../platform/configuration.js";
 import { billingLine, loadingLines } from "./freshness.js";
@@ -528,8 +533,10 @@ export function buildPayload(
     configuration.find((c) => c.unitKey === key && c.page === "command-center");
   // Settings' cluster assignment wins; the constant is the default until one is saved.
   const clusterOf = (key: string) =>
-    configuration.find((c) => c.unitKey === key)?.clusterKey ??
-    UNIT_BY_KEY.get(key)?.cluster;
+    canonicalCluster(
+      configuration.find((c) => c.unitKey === key)?.clusterKey ??
+        UNIT_BY_KEY.get(key)?.cluster,
+    );
   const approvedTarget = (keys: string[], name = "COMPLIANCE_TARGET") => {
     const values = keys.map((key) => configFor(key)?.targets[name]);
     return values.length &&

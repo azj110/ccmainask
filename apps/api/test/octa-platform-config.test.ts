@@ -356,21 +356,27 @@ it("reloads Admin-approved fractions with version-bound audit provenance", async
 });
 
 it("uses unit then assigned cluster then group precedence, per field", async () => {
+  // A cluster saved under its name before the two clusters (2026-12-05) reads as Outside Hyderabad.
   await put("clusters", { hitech: "central" }).expect(200);
   await put("targets", {
-    COMPLIANCE_TARGET: { group: 0.8, hyderabad: 0.81, central: 0.9, hitech: 0 },
-    COMPLIANCE_RED: { group: 0.4, central: 0.5 },
+    COMPLIANCE_TARGET: {
+      group: 0.8,
+      hyderabad: 0.81,
+      "outside-hyderabad": 0.9,
+      hitech: 0,
+    },
+    COMPLIANCE_RED: { group: 0.4, "outside-hyderabad": 0.5 },
     COMPLIANCE_EXCELLENT: { group: 0.98 },
   }).expect(200);
   const result = (await read().expect(200)).body;
-  expect(result.clusterKey).toBe("central");
+  expect(result.clusterKey).toBe("outside-hyderabad");
   expect(result.targets.COMPLIANCE_TARGET).toMatchObject({
     value: 0,
     scope: "hitech",
   });
   expect(result.targets.COMPLIANCE_RED).toMatchObject({
     value: 0.5,
-    scope: "central",
+    scope: "outside-hyderabad",
   });
   expect(result.targets.COMPLIANCE_EXCELLENT).toMatchObject({
     value: 0.98,

@@ -745,7 +745,11 @@ describe("octa platform", () => {
       exportAndEmail: true,
       patientDetail: true,
     });
+    // Saved as Andhra Pradesh, read as Outside Hyderabad (two clusters, 2026-12-05).
     expect((await p("ch")).unitKeys.sort()).toEqual([
+      "bhubaneswar",
+      "indore",
+      "raipur",
       "vizag-healthcity",
       "vizag-ramnagar",
     ]);
@@ -778,7 +782,7 @@ describe("octa platform", () => {
       pages: ["pipeline", "reports"],
       landing: "pipeline",
       tabRow: true,
-      units: [{ key: "hitech", cluster: "andhra-pradesh" }],
+      units: [{ key: "hitech", cluster: "outside-hyderabad" }],
     });
     const ceo = await request(app())
       .get("/api/octa/me")
@@ -788,7 +792,7 @@ describe("octa platform", () => {
       landing: "command-center",
       tabRow: true,
     });
-    expect(ceo.body.clusters).toHaveLength(4);
+    expect(ceo.body.clusters).toHaveLength(2);
     // An Admin opens on the Command Center too, not on Settings (review 2026-11-25).
     const boss = await request(app())
       .get("/api/octa/me")

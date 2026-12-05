@@ -683,15 +683,21 @@ function octaGoCore(v, opts = {}) {
     const compliance = v === "compliance";
     if (period)
       period.style.display =
-        v === "pipeline" || (compliance && state.mode !== "trend")
+        v === "pipeline" ||
+        HOME_PERIOD_VIEWS.includes(v) ||
+        (compliance && state.mode !== "trend")
           ? "none"
           : "";
     const basis = document.getElementById("gf-basis");
     // Conversion always reads the captured / advised base (review 2026-12-02): no Base there.
     if (basis)
-      basis.style.display = compliance || v === "conversion" ? "none" : "";
+      basis.style.display =
+        compliance || v === "conversion" || HOME_PERIOD_VIEWS.includes(v)
+          ? "none"
+          : "";
     syncConvSpecialty(v);
     syncFilterViews(v);
+    syncFilterExplain(v);
     const gu = document.getElementById("gf-unit");
     if (gu && v === "reports") gu.style.display = "none";
     const gm = document.getElementById("gf-member");
@@ -6924,6 +6930,12 @@ async function resetFilters() {
     ["payor", "All"],
     ["specialty", "All"],
   ]) {
+    if (group === "specialty") {
+      gstate.specialty = "All";
+      CONV_SPEC.congo = false;
+      CONV_SPEC.adm = "All";
+      syncConvSpecialty(state.view);
+    }
     const btn = click(`[onclick="setSeg('${group}','${val}',this)"]`);
     if (btn) {
       gstate[group] = val;
@@ -6939,15 +6951,16 @@ async function resetFilters() {
   if (mom) setSeg("period", "MoM", mom);
   else refreshForFilters();
 }
-/* Conversion's Specialty filter (review 2026-12-02): All or CONGO, and Admitting / Non-admitting as a
-   filter of its own. The server reads one specialty value; CONGO's specialties are all admitting, so
+/* The Specialty filter (Conversion, review 2026-12-02; every page, owner 2026-12-05): All or CONGO, and
+   Admitting / Non-admitting as a filter of its own. The server reads one specialty value; CONGO's specialties are all admitting, so
    CONGO with Admitting is CONGO, and CONGO with Non-admitting has nothing in it and is not offered. */
 const CONV_SPEC = { congo: false, adm: "All" };
 function syncConvSpecialty(v) {
   const seg = document.getElementById("seg-specialty");
   const host = document.getElementById("gf-specialty");
   if (!seg || !host) return;
-  const on = v === "conversion";
+  // Every page that shows Specialty (owner, 2026-12-05); Settings shows no filters.
+  const on = v !== "settings";
   seg.querySelectorAll("button").forEach((b) => {
     if (/Admitting|Non-admitting/.test(b.textContent))
       b.style.display = on ? "none" : "";
@@ -6962,12 +6975,13 @@ function syncConvSpecialty(v) {
   if (cur === "Admitting" || cur === "Non-admitting") CONV_SPEC.adm = cur;
   else if (cur === "All") CONV_SPEC.adm = "All";
   if (!adm) {
+    if (typeof host.after !== "function") return;
     adm = document.createElement("div");
     adm.className = "gfilter";
     adm.id = "gf-admitting";
     host.after(adm);
   }
-  adm.style.display = "";
+  adm.style.display = host.style.display === "none" ? "none" : "";
   adm.innerHTML =
     '<span class="gf-lbl">Admitting</span><div class="seg" id="seg-admitting">' +
     ["All", "Admitting", "Non-admitting"]
@@ -6999,14 +7013,15 @@ function setConvSpecialty(kind, val) {
     if (val === "Non-admitting") CONV_SPEC.congo = false;
   }
   gstate.specialty = CONV_SPEC.congo ? "CONGO" : CONV_SPEC.adm;
-  syncConvSpecialty("conversion");
+  syncConvSpecialty(state.view);
+  syncFilterExplain();
   return refreshForFilters();
 }
 function setSeg(group, val, btn) {
-  if (group === "specialty" && state.view === "conversion")
-    return setConvSpecialty("spec", val);
+  if (group === "specialty") return setConvSpecialty("spec", val);
   if (group === "payor" && val !== "All" && !payorGroupsOn()) return;
   gstate[group] = val;
+  if (group === "payor") syncFilterExplain();
   btn.parentElement
     .querySelectorAll("button")
     .forEach((b) => b.classList.toggle("on", b === btn));
@@ -7209,7 +7224,23 @@ function toggleDatePicker() {
   if (show) {
     renderDatePresets();
     syncDateBounds();
+    placeDatePicker(p);
   }
+}
+/* The panel opens under its button, right-aligned; where the filter row wraps the button to the left
+   edge that pushed it off screen (owner, 2026-12-05). Keep it inside the window either way. */
+function placeDatePicker(p) {
+  p.style.left = "";
+  p.style.right = "";
+  if (typeof p.getBoundingClientRect !== "function") return;
+  const r = p.getBoundingClientRect();
+  const width = window.innerWidth || 0;
+  if (r.left >= 8) return;
+  p.style.right = "auto";
+  p.style.left = "0px";
+  const moved = p.getBoundingClientRect();
+  if (width && moved.right > width - 8)
+    p.style.left = Math.max(8 - moved.left, width - 8 - moved.right) + "px";
 }
 function closeDatePicker() {
   const p = document.getElementById("dp-panel");
@@ -8659,11 +8690,10 @@ function settingsThresholdRows(cfg) {
     ],
   );
 }
+// Two clusters (owner, 2026-12-05); units.ts CLUSTERS.
 const OCTA_CLUSTER_KEYS = [
   ["hyderabad", "Hyderabad"],
-  ["andhra-pradesh", "Andhra Pradesh"],
-  ["odisha", "Odisha"],
-  ["central", "Central"],
+  ["outside-hyderabad", "Outside Hyderabad"],
 ];
 const OCTA_ROLES = [
   "admin",
@@ -12387,18 +12417,61 @@ function syncPersonaFilters() {
    named on every page that shows them, whenever the dates reach December. Earlier months keep the
    earlier rule (review 2026-12-03), so the note says their figures are unchanged. */
 const DEC_RULES_FROM = "2026-12-01";
+/* Command Center levels: Period and Base sit on their hero cards, not in the filter bar. */
+const HOME_PERIOD_VIEWS = ["command", "group", "cluster"];
+// Pipeline is not named (owner, 2026-12-05): no lead is aged out, so its rule is the same either side.
 const DEC_NOTE_METRICS = {
-  command: ["Compliance %", "Pipeline"],
-  group: ["Compliance %", "Pipeline"],
-  cluster: ["Compliance %", "Pipeline"],
+  command: ["Compliance %"],
+  group: ["Compliance %"],
+  cluster: ["Compliance %"],
   overview: ["Compliance %"],
   insights: ["Compliance %"],
   compliance: ["Compliance %"],
-  conversion: ["Pipeline"],
-  pipeline: ["Pipeline"],
-  slm: ["Pipeline"],
   reports: ["Flash Report", "MOM Detailed Report"],
 };
+/* What the updated compliance rule is, under the note (owner, 2026-12-05). */
+const DEC_COMPLIANCE_RULE =
+  "From 1 Dec, Compliance % = OPD billed visits that have a prescription capture for the same patient, date, doctor and department ÷ OPD billed, so it never passes 100%. Before 1 Dec it is prescriptions captured ÷ OPD billed.";
+/* What a Payor or Specialty choice counts, in a line under the filters (owner, 2026-12-05). The words
+   come from the server (/me filterNotes, data/filter-notes.ts), built from the rules the queries use. */
+function syncFilterExplain(view) {
+  const gf = document.getElementById("gfilters");
+  if (
+    typeof gf?.parentNode?.insertBefore !== "function" ||
+    typeof document.createElement !== "function"
+  )
+    return;
+  const v = view || state.view;
+  const shown = (id) => {
+    const el = document.getElementById(id);
+    return !el || el.style.display !== "none";
+  };
+  const notes = window.OCTA?.filterNotes?.() || {};
+  const lines = [];
+  if (v !== "settings" && gstate.payor && gstate.payor !== "All")
+    lines.push(notes[gstate.payor]);
+  if (v !== "settings" && shown("gf-specialty")) {
+    if (CONV_SPEC.congo) lines.push(notes.CONGO);
+    if (CONV_SPEC.adm !== "All") lines.push(notes[CONV_SPEC.adm]);
+  }
+  let box = document.getElementById("filter-explain");
+  const text = lines.filter(Boolean);
+  if (!text.length) {
+    if (box) box.hidden = true;
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "filter-explain";
+    box.className = "filter-explain";
+    box.setAttribute("role", "note");
+    gf.parentNode.insertBefore(box, gf.nextSibling);
+  }
+  box.hidden = false;
+  box.innerHTML = text
+    .map((t) => "<div>" + octaText(t) + "</div>")
+    .join("");
+}
 function syncDecNote(view) {
   const gf = document.getElementById("gfilters");
   if (
@@ -12429,7 +12502,10 @@ function syncDecNote(view) {
   note.innerHTML =
     "<b>" +
     octaText(metrics.join(", ")) +
-    ":</b> From 1 Dec 2026 this figure uses the updated rule; figures before 1 Dec use the earlier rule and are unchanged.";
+    ":</b> From 1 Dec 2026 this figure uses the updated rule; figures before 1 Dec use the earlier rule and are unchanged." +
+    (metrics.includes("Compliance %")
+      ? '<span class="dec-rule">' + octaText(DEC_COMPLIANCE_RULE) + "</span>"
+      : "");
 }
 /* Combined units (owner decision 2026-12-03): Banjara Hills is Banjara Hills (IP) and COPC, Vizag is
    Health City and Ramnagar. Picking one offers Both (the default) or either member, beside Unit. */
@@ -12532,8 +12608,72 @@ function homeCardBar() {
     '<div class="home-bar"><span class="mtd-tag" title="Unless a different date range is selected, all figures are Month-to-Date">MTD by default</span><span class="gf-lbl">Show</span><div class="seg" role="group" aria-label="Cards show">' +
     b(!HOME_UI.num, false, "%") +
     b(HOME_UI.num, true, "Numbers") +
-    "</div></div>"
+    "</div>" +
+    homeBasisSeg() +
+    homePeriodSeg() +
+    "</div>"
   );
+}
+/* Base on the Command Center (owner, 2026-12-05): the hero cards only; the tables do not read it. */
+function homeBasisSeg() {
+  return (
+    '<span class="gf-lbl">Base</span><div class="seg" role="group" aria-label="Cards base">' +
+    [
+      ["adv", "Advised"],
+      ["op", "OP"],
+    ]
+      .map(
+        ([k, label]) =>
+          '<button type="button" class="' +
+          (BASIS === k ? "on" : "") +
+          '" aria-pressed="' +
+          (BASIS === k) +
+          "\" onclick=\"setHomeBasis('" +
+          k +
+          "')\">" +
+          label +
+          "</button>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function setHomeBasis(key) {
+  if (!["adv", "op"].includes(key)) return;
+  const top = document.querySelector(`[onclick="setBasis('${key}',this)"]`);
+  return setBasis(key, top);
+}
+/* Period on the Command Center (owner, 2026-12-05): only the hero cards' comparison (last month,
+   quarter or year, same days) and their trend lines. It does not move the dates, so the tables keep
+   the Date filter. */
+function homePeriodSeg() {
+  const on = gstate.period && gstate.period !== "off" ? gstate.period : "MoM";
+  return (
+    '<span class="gf-lbl">Period</span><div class="seg" role="group" aria-label="Cards compare with">' +
+    ["MoM", "QoQ", "YoY"]
+      .map(
+        (p) =>
+          '<button type="button" class="' +
+          (on === p ? "on" : "") +
+          '" aria-pressed="' +
+          (on === p) +
+          "\" onclick=\"setHomePeriod('" +
+          p +
+          "')\">" +
+          p +
+          "</button>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function setHomePeriod(val) {
+  if (!["MoM", "QoQ", "YoY"].includes(val)) return;
+  gstate.period = val;
+  document
+    .querySelectorAll("#seg-period button")
+    .forEach((b) => b.classList.toggle("on", b.textContent.trim() === val));
+  refreshForFilters();
 }
 function redrawHome() {
   rendered[state.view] = false;
@@ -12789,12 +12929,18 @@ const OV_METRICS = [
   {
     key: "opipNoEr",
     label: "OP to IP % without ER",
-    how: "Admissions in admitting specialties, less ER admissions not advised in OPD in the same department in the 45 days before (dialysis and OPP out) ÷ OPD billed less non-admitting specialties",
+    how: "Admissions in admitting specialties, less ER admissions (those with an ER number) not advised in OPD in the same department in the 45 days before (dialysis and OPP out) ÷ OPD billed less non-admitting specialties",
     benchmark: 8,
     target: null,
     page: "conversion",
   },
 ];
+/* Against a metric's target (owner, 2026-12-05): at or above it green, up to 10% below it (at least
+   90% of the target) amber, further below red. No target, or no figure: no colour. */
+function ovBand(v, target) {
+  if (v == null || !Number.isFinite(v) || target == null) return "";
+  return v >= target ? " ov-ok" : v >= target * 0.9 ? " ov-amber" : " ov-red";
+}
 const OV_PCT = (v) =>
   v == null || !Number.isFinite(v)
     ? '<span class="ov-na" title="Not available">—</span>'
@@ -13004,9 +13150,7 @@ function homeMomCard(view) {
           const cell = (v, cls) =>
             '<td class="num' +
             (cls || "") +
-            (v != null && Number.isFinite(v) && t.value != null && v >= t.value
-              ? " ov-ok"
-              : "") +
+            ovBand(v, t.value) +
             '">' +
             OV_PCT(v) +
             "</td>";
@@ -13071,7 +13215,7 @@ function homeMomCard(view) {
     many
       ? "Main KPIs by hospital, month on month"
       : "Main KPIs, month on month",
-    "green = at or above target · earlier months as on today",
+    "green = at or above target · amber = up to 10% below · red = more than 10% below · earlier months as on today",
     '<div class="tbl-wrap ov-wrap"><table class="tbl no-sort ov-mom"><thead><tr><th scope="col">Metric</th><th scope="col">Unit</th>' +
       heads
         .map(
@@ -13102,7 +13246,7 @@ function homeMomCard(view) {
         (hasPair
           ? " COPC's admissions are counted at Banjara Hills, so COPC has its own row for capture only."
           : "") +
-        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. The non-admitting specialties are anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry: their OPD bills and admissions are left out of both rates below OP to IP with ER. Without ER also leaves out an ER admission unless the same patient was advised admission in OPD in the same department in the 45 days before, as on the Conversion page.",
+        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. The non-admitting specialties are anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry: their OPD bills and admissions are left out of both rates below OP to IP with ER. Without ER also leaves out an ER admission (one with an ER number, whatever its admission type) unless the same patient was advised admission in OPD by a doctor of the same department in the 45 days before, as on the Conversion page and in Power BI.",
     },
   );
 }
@@ -13182,6 +13326,22 @@ function ovIndex() {
   return out;
 }
 /* One table row's cells: each measure for the last full month, then for the dates picked. */
+/* The CONGO table's rates against the same targets as the month-on-month table (owner, 2026-12-05):
+   capture, advice, conversion, and OP to IP with ER (admitted in HIS ÷ billed). Set per draw. */
+let OV_SPEC_TARGETS = {};
+const OV_SPEC_RATES = {
+  "matched/billed": "compliance",
+  "advised/captured": "advice",
+  "admitted/advised": "conversion",
+  "his/billed": "opipEr",
+};
+function ovSpecTargets(units) {
+  OV_SPEC_TARGETS = {};
+  for (const [rate, key] of Object.entries(OV_SPEC_RATES)) {
+    const m = OV_METRICS.find((x) => x.key === key);
+    if (m) OV_SPEC_TARGETS[rate] = ovTarget(m, units).value;
+  }
+}
 function ovCells(v, scope, flags) {
   const mark = (html, why) =>
     why
@@ -13222,6 +13382,7 @@ function ovCells(v, scope, flags) {
   const rate = (a, b, p) =>
     '<td class="num ov-r' +
     (p === "cur" ? " ov-now" : "") +
+    ovBand(ratioPct(v[p][a], v[p][b]), OV_SPEC_TARGETS[a + "/" + b]) +
     '">' +
     OV_PCT(ratioPct(v[p][a], v[p][b])) +
     "</td>";
@@ -13412,6 +13573,7 @@ function homeSpecialtyCards(view) {
       name: P.scope.units.find((x) => x.unitId === u.key)?.name || u.label,
     }));
   const many = units.length > 1;
+  ovSpecTargets(ovUnits(view));
   const none = { prev: ovBlank(), cur: ovBlank(), departments: [] };
   const of = (u, l) => index[u.key]?.[l.key] || none;
   const scopeOf = (u, l) => {
@@ -13467,6 +13629,8 @@ function homeSpecialtyCards(view) {
       ? " COPC is counted with Banjara Hills."
       : "");
   const masked = (sp.rows || []).some((r) => r[4] === null);
+  const bands =
+    " Rates are green at or above target (the same targets as the month-on-month table; OP to IP % uses OP to IP with ER), amber up to 10% below it, red further below.";
   const card = (name, sub, first, second, body, right) =>
     body
       ? homeCard(
@@ -13476,7 +13640,7 @@ function homeSpecialtyCards(view) {
               ? " · OP billed and captured are not shown: they include COPC, which isn't among your units"
               : ""),
           ovTable(first, second, body),
-          { cls: "ov-card", right, how },
+          { cls: "ov-card", right, how: how + bands },
         )
       : "";
   const click = "click a count for its patients";
@@ -14512,6 +14676,8 @@ Object.assign(window, {
   octaLeadStamp,
   // Command Center and Insights (inline handlers).
   setHomeNumbers,
+  setHomePeriod,
+  setHomeBasis,
   setHomeSource,
   setOvService,
   setOvCluster,
