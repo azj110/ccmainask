@@ -18,6 +18,16 @@ import {
 import { DATA_TOOLS, DATA_TOOL_NAMES, callDataTool } from "./connector-data.js";
 import type { Resumer, Runner } from "./cc-ai.js";
 import type { MemoryStore } from "./memory.js";
+// --- am-feedgate ---
+import {
+  DATA_STATUS_TOOL,
+  FEEDGATE_TOOL_NAMES,
+  callDataStatus,
+  withFeedWarning,
+} from "./tools.js";
+import { gateFor } from "../action/feed-gate.js";
+import { readFeedGateSettings } from "../action/feed-alarm.js";
+// --- end am-feedgate ---
 
 /**
  * Talk to Command Center: an MCP connector (Streamable HTTP, stateless JSON) with its own small
@@ -448,6 +458,8 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                 ),
                 ...TOOLS,
                 RULES_TOOL,
+                // --- am-feedgate --- listed where cc_ai is configured
+                ...(options.ccAi?.masked ? [DATA_STATUS_TOOL] : []),
               ],
             });
             break;
@@ -455,6 +467,26 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
           case "tools/call": {
             try {
               const name = String(params.name ?? "");
+              // --- am-feedgate --- data_status, and one feed gate (masked copy: counts only) for every call
+              const feedRun = options.ccAi?.masked?.run;
+              const feedCtx = async () => ({
+                readFn: readAs,
+                userId: (await identify()).userId,
+                gate: feedRun
+                  ? gateFor(feedRun, "cc_ai_m", readFeedGateSettings)
+                  : null,
+              });
+              if (FEEDGATE_TOOL_NAMES.has(name)) {
+                const status = await callDataStatus(
+                  params.arguments,
+                  await feedCtx(),
+                );
+                reply({
+                  content: [{ type: "text", text: JSON.stringify(status) }],
+                });
+                break;
+              }
+              // --- end am-feedgate ---
               const out = DATA_TOOL_NAMES.has(name)
                 ? await (async () => {
                     const me = await identify();
@@ -521,11 +553,22 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                       return result;
                     })()
                   : await callTool(name, params.arguments, readAs);
+              // --- am-feedgate --- US-0.5: one warning line when the dates cover an incomplete unit-day
+              const shown = feedRun
+                ? await withFeedWarning(
+                    name,
+                    params.arguments,
+                    out,
+                    await feedCtx(),
+                  )
+                : out;
+              // --- end am-feedgate ---
               reply({
                 content: [
                   {
                     type: "text",
-                    text: typeof out === "string" ? out : JSON.stringify(out),
+                    text:
+                      typeof shown === "string" ? shown : JSON.stringify(shown),
                   },
                 ],
               });
