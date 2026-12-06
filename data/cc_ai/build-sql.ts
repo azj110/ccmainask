@@ -269,7 +269,7 @@ const swap = TABLES.map(
   DROP TABLE cc_ai.${t}_old;
   GRANT SELECT ON cc_ai.${t} TO GROUP cc_ai_readers;`,
 ).join("\n");
-const ADMISSIONS = `SELECT s.unit_key, s.doc_unit, a.registrationno, a.encounterno, a.admissiondate, a.facility, a.admission_from, a.doctorname, a.speciality FROM care.admission_report a JOIN ${SCOPE} s ON LOWER(TRIM(a.facility))=s.adm`;
+const ADMISSIONS = `SELECT s.unit_key, s.doc_unit, a.registrationno, a.encounterno, a.admissiondate, a.facility, a.admission_from, a.ernumber, a.doctorname, a.speciality FROM care.admission_report a JOIN ${SCOPE} s ON LOWER(TRIM(a.facility))=s.adm`;
 const build = `  -- OPD visits: compliance's capture flag (capture-keys.ts), the headline cohort's eligible specialty
   -- (VISIT_ELIGIBLE) and care.doc labels.
   DROP TABLE IF EXISTS cc_ai.opd_visit_next;
