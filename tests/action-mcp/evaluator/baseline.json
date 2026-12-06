@@ -1,0 +1,5 @@
+{
+  "note": "Pass rate of the last release (scripted client). Raise it when a release improves; never lower it without the integrator's say-so.",
+  "release": "am-factory initial, 2026-12-07",
+  "passRate": 1
+}
