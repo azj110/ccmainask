@@ -7,6 +7,9 @@
  */
 import type { SettingDefinition } from "../contracts.js";
 import { isDay } from "./calendar.js";
+// --- am-review ---
+import { REVIEW_SETTING_DEFINITIONS } from "../review/settings-defs.js";
+// --- end am-review ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed: SettingDefinition["allowed"] | { kind: "days" };
@@ -97,6 +100,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
     allowed: { kind: "days" },
     bestPractice: "",
   },
+  // --- am-review --- digest, review pack and email notices (owner decision 2026-12-07: all configurable)
+  ...REVIEW_SETTING_DEFINITIONS,
+  // --- end am-review ---
 ];
 
 export const definitionFor = (key: string) =>
