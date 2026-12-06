@@ -49,7 +49,7 @@ In the tables: opd_visit.headline_eligible = a headline billed visit; admission.
 ${DEFINITIONS.lost}
 ${DEFINITIONS.pipeline}
 lead_outcome (cohort.ts): Converted, Lost (lostLead), Aged out (agedOutLead), Not counted (closed as lost with a reason lostLead leaves out), Open. counts_in_pipeline = Command Center's pipeline cohort (before ${PIPELINE_CUTOVER} only Pipeline-page doctors).
-Power BI rule (ccmain, owner 4 Dec 2026), already applied in every table: each unit counts from its go-live; before 1 Dec 2026 rows whose doctor has no care.doc department are left out and leads never age out (Lost before December = the source's lost marks only); billing gets the go-live only.`,
+Command Center's Power BI rules, already applied in every table: each unit counts from its go-live; before 1 Dec 2026 rows whose doctor has no care.doc department are left out (billing: go-live only). No lead ages out or is marked lost by Command Center: won and lost come from the source only (owner 5 Dec 2026), so Aged out is always 0. Dialysis-source admissions are in no admission base; an ER admission is one with an ER number (is_er).`,
   // Lost and pipeline are in leads, CTI in payor; services have their own topic (4,000-character cap).
   kpis: list(
     "opd",

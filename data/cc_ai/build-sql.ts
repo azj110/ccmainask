@@ -40,6 +40,7 @@ import {
 } from "../../apps/api/src/octa/data/cohort.js";
 import { captureKeysProcedureSql } from "../../apps/api/src/octa/data/capture-keys.js";
 import { reportedSql } from "../../apps/api/src/octa/data/specialty.js";
+import { withoutDialysis } from "../../apps/api/src/octa/data/no-dialysis.js";
 import { reportedRules } from "../../apps/api/src/octa/data/reported-rules.js";
 
 /**
@@ -108,7 +109,8 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
 FROM care.opvisit o JOIN ${U} u ON UPPER(TRIM(o.unitname))=UPPER(TRIM(u.opvisit_unit))
 WITH NO SCHEMA BINDING;
 
--- HIS admissions. Command Center rules: is_er = admitted from Emergency; OPP and DIALYSIS by admission_from.
+-- HIS admissions. Command Center rules (owner 5 Dec 2026, as Power BI): an ER admission is one with an ER
+-- number, never read from admission_from; dialysis-source admissions are left out of every base; OPP by admission_from.
 -- payor_type from the company name's billing type, scheme-aware.
 CREATE OR REPLACE VIEW cc_ai.v_admission AS
 SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
@@ -116,7 +118,7 @@ SELECT u.unit_key, u.unit, u.cluster, u.conversion_unit_key,
   UPPER(TRIM(a.speciality)) AS specialty, UPPER(REGEXP_REPLACE(TRIM(a.doctorname),' +',' ')) AS doctor,
   a.doctorname AS doctor_name_raw,
   UPPER(TRIM(COALESCE(a.admission_from,''))) AS admission_from,
-  CASE WHEN UPPER(COALESCE(a.admission_from,'')) LIKE '%EMERGENCY%' THEN 1 ELSE 0 END AS is_er,
+  CASE WHEN NULLIF(TRIM(a.ernumber),'') IS NULL THEN 0 ELSE 1 END AS is_er,
   CASE WHEN NULLIF(TRIM(a.ernumber),'') IS NULL THEN 0 ELSE 1 END AS has_er_number,
   CASE WHEN UPPER(TRIM(COALESCE(a.admission_from,'')))='DIALYSIS' THEN 1 ELSE 0 END AS is_dialysis,
   CASE WHEN UPPER(TRIM(COALESCE(a.admission_from,'')))='OPP' THEN 1 ELSE 0 END AS is_opp,
@@ -491,7 +493,10 @@ const masked = `
  * (reportedSql); the connector runs its SQL through the same function. Lead ageing (no 90-day ageing
  * before 1 Dec) comes with cohort.ts. Source freshness (data_status) is not narrowed.
  */
-const ruled = (text: string) => (reportedRules.on ? reportedSql(text) : text);
+// Then ccmain's dialysis rule (no-dialysis.ts, owner 5 Dec 2026), after every other rewrite as ccmain
+// sends it (redshift-source.ts): no admission base counts a dialysis-source admission.
+const ruled = (text: string) =>
+  withoutDialysis(reportedRules.on ? reportedSql(text) : text);
 const FRESHNESS = "  -- How fresh each source is, read once a day.";
 const fresh = build.indexOf(FRESHNESS);
 if (fresh < 0) throw new Error("build-sql.ts: data_status block moved");
