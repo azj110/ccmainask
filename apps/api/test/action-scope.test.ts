@@ -239,7 +239,7 @@ describe("principal and scope check (US-0.1, US-0.3)", () => {
     const none: Principal = { ...unitHead, unitKeys: [] };
     expect(checkScope(none, "all")).toEqual({
       ok: false,
-      reason: "out_of_scope",
+      reason: "no_units", // contract change C4
       allowed: [],
     });
     expect(checkScope(none, []).ok).toBe(false);

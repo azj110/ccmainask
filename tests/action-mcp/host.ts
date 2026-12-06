@@ -16,20 +16,21 @@ import type {
   Principal,
   ScopeCheck,
   ToolCallRecord,
+  ToolOutcomeCode,
 } from "../../apps/api/src/action/contracts.js";
 import {
   synthetic,
   type SyntheticData,
 } from "../../scripts/action-mcp/synthetic.js";
 
-/**
- * Proposed budget for the Action MCP tools' definitions (bytes of the `tools/list` JSON). The existing
- * connector keeps its own list under 12,000 (talk-connector.test.ts); this is the Action share.
- * Integrator to confirm (.factory/decisions.md).
- */
-export const ACTION_TOOL_BUDGET_BYTES = 8000;
-/** No single tool definition may exceed this. */
-export const PER_TOOL_BUDGET_BYTES = 1500;
+// Budgets and the real-tool shape live in the contracts (integrator confirmed 2026-12-07).
+import {
+  ACTION_TOOL_BUDGET_BYTES,
+  PER_TOOL_BUDGET_BYTES,
+  type ToolDefinition,
+} from "../../apps/api/src/action/contracts.js";
+export { ACTION_TOOL_BUDGET_BYTES, PER_TOOL_BUDGET_BYTES };
+export type { ToolDefinition };
 
 /** The fixed "now" for tests: 10:00 IST on the day after the synthetic window ends. */
 export const DEFAULT_NOW = "2026-12-01T04:30:00.000Z";
@@ -68,24 +69,6 @@ export interface HostTool<A = Record<string, unknown>> {
   /** "write" tools are run through the security checklist. */
   kind: "read" | "write";
   handler: (ctx: ToolContext, args: A) => unknown | Promise<unknown>;
-}
-
-/**
- * A real tool as a lane writes it in `apps/api/src/action/**`: the host's shape, but the handler takes its
- * real dependencies (reader, store, clock) first, so it never imports test code.
- */
-export interface ToolDefinition<A, D> {
-  name: string;
-  description: string;
-  input: z.ZodType<A>;
-  roles?: readonly ActionRole[];
-  units?: (args: A) => readonly string[] | "all";
-  kind: "read" | "write";
-  handler: (
-    deps: D,
-    ctx: { principal: Principal; units: readonly string[]; now: () => Date },
-    args: A,
-  ) => unknown | Promise<unknown>;
 }
 
 /** Binds a real tool's dependencies to the host's synthetic data (or shared state) for a test. */
@@ -179,7 +162,7 @@ export class ToolHost {
     const record = (
       outcome: ToolCallRecord["outcome"],
       scope: readonly string[],
-      reason?: string,
+      reason?: ToolOutcomeCode,
     ) => {
       this.records.push({
         at: new Date(started).toISOString(),
@@ -240,7 +223,7 @@ export class ToolHost {
       return { ok: true, result };
     } catch (error) {
       // Reason code only: an error message may carry data.
-      record("error", scope.unitKeys, "handler_error");
+      record("error", scope.unitKeys, "error");
       return {
         ok: false,
         error: {

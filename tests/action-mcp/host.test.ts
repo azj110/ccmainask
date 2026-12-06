@@ -100,7 +100,7 @@ describe("in-process tool host", () => {
     expect(JSON.stringify(h.records)).not.toContain("SYN000001");
     expect(h.records[0]).toMatchObject({
       outcome: "error",
-      reason: "handler_error",
+      reason: "error",
     });
   });
 

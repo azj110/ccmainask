@@ -28,6 +28,7 @@ export const ACTION_ROLES = [
   "slm",
   "analyst",
   "prodigy-admin", // admin; also a process admin
+  "unit-staff", // OPD manager, finance, coordinator, unit user, doctor: read their units, no process power (am-scope C3)
 ] as const;
 export type ActionRole = (typeof ACTION_ROLES)[number];
 
@@ -59,7 +60,11 @@ export type ScopeCheck = (
   requestedUnits: readonly string[] | "all",
 ) =>
   | { ok: true; unitKeys: readonly string[] }
-  | { ok: false; reason: "out_of_scope"; allowed: readonly string[] };
+  | {
+      ok: false;
+      reason: "out_of_scope" | "no_units";
+      allowed: readonly string[];
+    };
 
 // ---------------------------------------------------------------------------------------------
 // Data completeness gate (Phase 0: US-0.4 – US-0.6)
@@ -84,7 +89,15 @@ export interface UnitDayStatus {
 export type IsActionable = (
   unitKey: string,
   day: string,
-) => Promise<{ actionable: true } | { actionable: false; reason: string }>;
+) => Promise<
+  | { actionable: true }
+  | {
+      actionable: false;
+      reason: string;
+      /** incomplete = checked and short; unchecked = no check yet; unreadable = the check could not be read. */
+      kind?: "incomplete" | "unchecked" | "unreadable";
+    }
+>;
 
 // ---------------------------------------------------------------------------------------------
 // Actions — the ledger (Phase 1)
@@ -183,6 +196,8 @@ export const actionSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable(),
   status: z.enum(ACTION_STATUSES),
+  /** Who an escalated action went to (US-1.15); absent or null when never escalated. */
+  escalatedTo: z.string().nullable().optional(),
   /** Number of times this action has slipped; second slip escalates. */
   slips: z.number().int().min(0),
   /** For proposals: the numbers behind it (US-1.5). Aggregates only. */
@@ -266,7 +281,10 @@ export type WriteResult<T> =
         | "invalid_transition"
         | "not_actionable_day"
         | "conflict"
+        | "not_found"
         | "refused";
+      /** Finer machine code, e.g. evidence_required, children_open, due_in_past. Never free text with data. */
+      code?: string;
       message: string;
     };
 
@@ -282,7 +300,11 @@ export interface SettingDefinition {
   allowed:
     | { kind: "int"; min: number; max: number }
     | { kind: "enum"; values: readonly string[] }
-    | { kind: "hours"; min: number; max: number };
+    | { kind: "hours"; min: number; max: number }
+    /** A list of YYYY-MM-DD days, e.g. the holiday calendar (am-ledger). */
+    | { kind: "days"; max: number }
+    /** A list of e-mail addresses, e.g. alarm recipients (am-feedgate). */
+    | { kind: "emails"; max: number };
   bestPractice: number | string;
 }
 
@@ -308,15 +330,30 @@ export interface SimulationReport {
 // Tool-call record (Phase 0: US-0.10). Phase 4 moves it to locked storage.
 // ---------------------------------------------------------------------------------------------
 
+/** Every refusal or failure code a tool call can end with (am-scope C2, am-factory R2). Codes only, never text. */
+export const TOOL_OUTCOME_CODES = [
+  "out_of_scope",
+  "no_units",
+  "sql_refused",
+  "role_not_allowed",
+  "invalid_input",
+  "unknown_tool",
+  "not_actionable_day",
+  "session_expired",
+  "error",
+] as const;
+export type ToolOutcomeCode = (typeof TOOL_OUTCOME_CODES)[number];
+
 export interface ToolCallRecord {
   at: string;
   userId: string;
-  role: ActionRole;
+  /** "none" = a caller with no Command Center record (am-scope C1). */
+  role: ActionRole | "none";
   tool: string;
   /** Units the call was limited to after the scope check. */
   scope: readonly string[];
   outcome: "ok" | "refused" | "error";
-  reason?: string;
+  reason?: ToolOutcomeCode;
   ms: number;
   // Never: arguments with patient content, results, names, phone numbers.
 }
@@ -328,12 +365,14 @@ export interface ToolCallRecord {
 export const NOTICE_KINDS = [
   "action_new",
   "action_reminder",
+  "action_update", // accepted, edited, note, evidence, reopened, closed (am-ledger)
   "verify_request",
   "escalation",
   "digest",
   "worklist",
   "approval_waiting",
   "alarm",
+  "setting_changed", // tell the other process admin (US-1.17, am-ledger)
 ] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
@@ -352,3 +391,32 @@ export type Notify = (notice: Notice) => Promise<{
   delivered: Channel[];
   failed: { channel: Channel; reason: string }[];
 }>;
+
+// ---------------------------------------------------------------------------------------------
+// Action MCP tools (am-factory R1, R3). Real tools in apps/api/src/action/** are written to this shape;
+// the test host binds their dependencies (tests/action-mcp/host.ts bindTool).
+// ---------------------------------------------------------------------------------------------
+
+export interface ToolDefinition<A, D> {
+  name: string;
+  description: string;
+  input: z.ZodType<A>;
+  /** Roles that see and may call this tool; absent = every role. The tool list is filtered by it. */
+  roles?: readonly ActionRole[];
+  /** Units the call asks for; the host runs ScopeCheck on them before the handler. */
+  units?: (args: A) => readonly string[] | "all";
+  kind: "read" | "write";
+  handler: (
+    deps: D,
+    ctx: { principal: Principal; units: readonly string[]; now: () => Date },
+    args: A,
+  ) => unknown | Promise<unknown>;
+}
+
+/**
+ * Tool-list budgets (integrator, 2026-12-07). The connector's existing list keeps its own 12,000-character
+ * test. Action tools are listed per role: the Action tools one role sees stay within ACTION_TOOL_BUDGET_BYTES,
+ * and no single definition exceeds PER_TOOL_BUDGET_BYTES.
+ */
+export const ACTION_TOOL_BUDGET_BYTES = 8000;
+export const PER_TOOL_BUDGET_BYTES = 1500;

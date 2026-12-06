@@ -20,8 +20,8 @@ import {
 } from "../octa/platform/users.js";
 
 /**
- * Command Center role -> Action MCP role. Roles with no Action MCP counterpart map to "analyst" as a
- * placeholder until the contract has a plain staff role (requested in .factory/decisions.md).
+ * Command Center role -> Action MCP role. Staff roles with no process power map to "unit-staff"
+ * (contract change C3, integrator 2026-12-07).
  * Patient-ID visibility never follows from this: see `seesRealPatientIds`.
  */
 const ROLE_MAP: Record<Role, ActionRole> = {
@@ -36,11 +36,11 @@ const ROLE_MAP: Record<Role, ActionRole> = {
   "clinical-lead": "clinical-lead",
   slm: "slm",
   "slm-head": "slm",
-  "opd-manager": "analyst",
-  finance: "analyst",
-  coordinator: "analyst",
-  "unit-user": "analyst",
-  doctor: "analyst",
+  "opd-manager": "unit-staff",
+  finance: "unit-staff",
+  coordinator: "unit-staff",
+  "unit-user": "unit-staff",
+  doctor: "unit-staff",
 };
 export const toActionRole = (role: Role): ActionRole => ROLE_MAP[role];
 
@@ -88,7 +88,7 @@ export const holdsEveryUnit = (p: Principal): boolean =>
  */
 export const checkScope: ScopeCheck = (principal, requested) => {
   const allowed = [...principal.unitKeys];
-  if (!allowed.length) return { ok: false, reason: "out_of_scope", allowed };
+  if (!allowed.length) return { ok: false, reason: "no_units", allowed };
   if (requested === "all" || !requested.length)
     return { ok: true, unitKeys: allowed };
   const outside = requested.some((k) => !allowed.includes(k));
