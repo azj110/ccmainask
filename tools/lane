@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lane — one Claude Code session per WhatsApp lane, each in its own git worktree.
+# lane — one Claude Code session per lane (WhatsApp wa-*, Action MCP am-*), each in its own git worktree.
 # Works in Git Bash (Windows), macOS and Linux. Run from anywhere inside this repo.
 #   tools/lane new <lane>    create worktree + branch lane/<lane>, install deps, start Claude with /lane-start
 #   tools/lane open <lane>   re-open Claude in an existing lane
@@ -17,7 +17,8 @@ npmc() { if command -v cmd.exe >/dev/null 2>&1; then cmd.exe /c npm "$@"; else n
 case "$cmd" in
   new)
     [ -z "$name" ] && { echo "Usage: tools/lane new <lane>  (see docs/whatsapp/lanes/)"; exit 1; }
-    [ -f "$main/docs/whatsapp/lanes/$name.md" ] || { echo "No brief docs/whatsapp/lanes/$name.md"; ls "$main/docs/whatsapp/lanes"; exit 1; }
+    case "$name" in am-*) prog=action-mcp ;; *) prog=whatsapp ;; esac
+    [ -f "$main/docs/$prog/lanes/$name.md" ] || { echo "No brief docs/$prog/lanes/$name.md"; ls "$main/docs/$prog/lanes"; exit 1; }
     git -C "$main" worktree add -b "lane/$name" "$dir"
     mkdir -p "$dir/.factory"
     printf 'Lane: %s\nState: planning\nLast update: %s\nStories: -\nNeeds from owner: nothing yet\nPreview: not running\n' "$name" "$(date '+%d %b %H:%M')" > "$dir/.factory/status.md"

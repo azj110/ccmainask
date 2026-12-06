@@ -9,7 +9,9 @@ This repo (azj110/ccmain, base branch `feature/ayush-own-uat`) is the design CAR
 - Keep `.factory/status.md` current (format below). Batch questions; interrupt only for plan approval, an owner-only decision, or a blocker.
 - Small decisions: pick the conservative option, write it in `.factory/decisions.md`; owner-level ones also in `docs/whatsapp/open-questions.md`. Keep going.
 - "Base" below means the branch `feature/ayush-own-uat` in `C:/Users/DELL/octa-live`.
-- Current programme: WhatsApp (`docs/whatsapp/PRD.md`, `docs/whatsapp/BUILD_PLAN.md`, lane briefs in `docs/whatsapp/lanes/`).
+- Earlier programme: WhatsApp (`docs/whatsapp/PRD.md`, `docs/whatsapp/BUILD_PLAN.md`, lane briefs in `docs/whatsapp/lanes/`).
+- **Current programme: Action MCP** (lanes `am-*`). Specs `docs/action-mcp/01-plan.md` and `02-prd-*.md`, lane map `docs/action-mcp/BUILD_PLAN.md`, briefs `docs/action-mcp/lanes/`, shared types `apps/api/src/action/contracts.ts` (integrator-owned; lanes request changes in `.factory/decisions.md`). For `am-*` lanes "Base" means `feature/ask-poc` in `C:/Users/DELL/ccmainask`.
+- **Never merge ccmainask into ccmain, or prepare that merge, without the owner's yes in chat.** The demo MCP waits until every phase lane is merged.
 
 ## Hard rules (never break)
 

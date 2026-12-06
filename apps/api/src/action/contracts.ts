@@ -1,0 +1,354 @@
+/**
+ * Action MCP — shared contracts (Wave 0, owned by the integrator).
+ *
+ * Every Action MCP lane builds against these types so lanes can run in parallel.
+ * A lane that needs a change here proposes it in `.factory/decisions.md`; the integrator
+ * changes this file on `feature/ask-poc` and every lane rebases. Lanes never edit it directly.
+ *
+ * Specs: docs/action-mcp/02-prd-*.md. Story numbers (US-x.y) are cited where a shape comes from one.
+ */
+import { z } from "zod";
+
+// ---------------------------------------------------------------------------------------------
+// People, roles and scope (Phase 0: US-0.1 – US-0.3, US-0.9)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Action MCP roles. Mapped onto the existing Command Center roles in `octa/platform/users.ts`
+ * by the am-scope lane; the four marked NEW are added there.
+ */
+export const ACTION_ROLES = [
+  "group-ceo", // cxo
+  "cluster-head", // Regional CEO or Cluster Head
+  "review-owner", // NEW: corporate review owner; also a process admin
+  "unit-head",
+  "marketing", // NEW: Marketing Head or Marketing Manager; approves patient journeys
+  "medical-director", // NEW
+  "clinical-lead", // NEW: reviews clinical template wording once per cohort
+  "slm",
+  "analyst",
+  "prodigy-admin", // admin; also a process admin
+] as const;
+export type ActionRole = (typeof ACTION_ROLES)[number];
+
+export const PROCESS_ADMIN_ROLES: readonly ActionRole[] = [
+  "review-owner",
+  "prodigy-admin",
+];
+
+export type Channel = "whatsapp" | "email" | "website" | "claude";
+export const channelPreferenceSchema = z.enum(["whatsapp", "email", "both"]);
+export type ChannelPreference = z.infer<typeof channelPreferenceSchema>;
+
+/** Who is calling. Resolved once per request by the server; tools never trust a unit from Claude. */
+export interface Principal {
+  userId: string;
+  role: ActionRole;
+  /** Units the caller may read and act in. Empty = sees nothing (fails closed). */
+  unitKeys: readonly string[];
+  /** userId of the person this user reports to; absent → escalations go to the Group CEO (US-0.9). */
+  reportsTo?: string;
+  /** Analysts and admins see real patient IDs; everyone else hashed IDs. */
+  seesRealPatientIds: boolean;
+  channel: ChannelPreference;
+}
+
+/** The one scope check every tool calls before it reads or writes (US-0.1, US-0.2). */
+export type ScopeCheck = (
+  principal: Principal,
+  requestedUnits: readonly string[] | "all",
+) =>
+  | { ok: true; unitKeys: readonly string[] }
+  | { ok: false; reason: "out_of_scope"; allowed: readonly string[] };
+
+// ---------------------------------------------------------------------------------------------
+// Data completeness gate (Phase 0: US-0.4 – US-0.6)
+// ---------------------------------------------------------------------------------------------
+
+export const FEEDS = ["opd", "admission", "advice", "crm"] as const;
+export type Feed = (typeof FEEDS)[number];
+
+export interface UnitDayStatus {
+  unitKey: string;
+  /** IST calendar day, YYYY-MM-DD. */
+  day: string;
+  complete: boolean;
+  /** Per feed: rows seen and the expected floor; null when the feed has no baseline yet. */
+  feeds: Record<Feed, { rows: number; floor: number | null; ok: boolean }>;
+  /** Plain-language reason when not complete, e.g. "admission feed has no rows". */
+  reason?: string;
+  checkedAt: string;
+}
+
+/** Jobs call this before acting on a unit and day (US-0.6). Never guesses: unknown → not actionable. */
+export type IsActionable = (
+  unitKey: string,
+  day: string,
+) => Promise<{ actionable: true } | { actionable: false; reason: string }>;
+
+// ---------------------------------------------------------------------------------------------
+// Actions — the ledger (Phase 1)
+// ---------------------------------------------------------------------------------------------
+
+export const ACTION_STATUSES = [
+  "proposed",
+  "accepted",
+  "in_progress",
+  "done_claimed",
+  "awaiting_data", // US-1.13: check date reached but the 90-day window is not mature
+  "landed",
+  "slipped",
+  "closed",
+  "escalated",
+  "rejected",
+] as const;
+export type ActionStatus = (typeof ACTION_STATUSES)[number];
+
+/** Allowed transitions. The ledger refuses anything not listed. */
+export const ACTION_TRANSITIONS: Record<ActionStatus, readonly ActionStatus[]> =
+  {
+    proposed: ["accepted", "rejected"],
+    accepted: ["in_progress", "done_claimed", "escalated"],
+    in_progress: ["done_claimed", "escalated"],
+    done_claimed: [
+      "landed",
+      "slipped",
+      "awaiting_data",
+      "closed",
+      "in_progress",
+    ],
+    awaiting_data: ["landed", "slipped"],
+    landed: ["closed"],
+    slipped: ["in_progress", "escalated"], // reopens once with a new date; second slip escalates (US-1.15)
+    escalated: ["in_progress", "closed"],
+    closed: [],
+    rejected: [],
+  };
+
+export const ACTION_TYPES = [
+  "performance", // counts against the unit cap (default 3 open)
+  "process",
+  "lead", // becomes worklist items in Phase 2
+  "clinical",
+  "marketing",
+  "review", // e.g. SLM backlog review (US-2.12)
+] as const;
+export type ActionType = (typeof ACTION_TYPES)[number];
+
+/** How "done" is proven. "data" = server checks the metric; "raiser" = raiser confirms from evidence. */
+export const VERIFICATION_KINDS = ["data", "raiser"] as const;
+export type VerificationKind = (typeof VERIFICATION_KINDS)[number];
+
+export const targetSchema = z.object({
+  kind: z.enum([
+    "unit",
+    "specialty",
+    "doctor",
+    "slm",
+    "lead_list",
+    "department",
+  ]),
+  /** Stable key, e.g. a specialty code or SLM name as it appears in cc_ai. Never a patient identifier. */
+  key: z.string().min(1).max(200),
+  label: z.string().min(1).max(200),
+});
+export type ActionTarget = z.infer<typeof targetSchema>;
+
+export const metricRefSchema = z.object({
+  /** A measure from the catalogue (am-detection owns the list), e.g. "op_to_ip_pct". */
+  measure: z.string().min(1).max(80),
+  baseline: z.number().nullable(),
+  target: z.number().nullable(),
+  /** Value measured at verification; null until then. */
+  measured: z.number().nullable().default(null),
+});
+export type MetricRef = z.infer<typeof metricRefSchema>;
+
+export const actionSchema = z.object({
+  actionId: z.string().min(1),
+  type: z.enum(ACTION_TYPES),
+  title: z.string().trim().min(3).max(200),
+  /** What "done" looks like, in the raiser's words. */
+  expectedResult: z.string().trim().min(3).max(1000),
+  parentId: z.string().nullable(),
+  raisedBy: z.string(), // userId, or "system:detection"
+  ownerId: z.string(),
+  unitKey: z.string(),
+  target: targetSchema,
+  metric: metricRefSchema.nullable(), // required when verification = data
+  verification: z.enum(VERIFICATION_KINDS),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  checkDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+  status: z.enum(ACTION_STATUSES),
+  /** Number of times this action has slipped; second slip escalates. */
+  slips: z.number().int().min(0),
+  /** For proposals: the numbers behind it (US-1.5). Aggregates only. */
+  evidence: z.array(z.object({ label: z.string(), value: z.string() })).max(20),
+  /** Detection rule and settings version that produced it, for proposals. */
+  source: z
+    .object({ rule: z.string(), settingsVersion: z.number().int() })
+    .nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  version: z.number().int().min(1), // optimistic concurrency, as store.ts
+});
+export type Action = z.infer<typeof actionSchema>;
+
+export const ACTION_EVENT_KINDS = [
+  "created",
+  "accepted",
+  "edited", // keeps previous values in `before` (US-1.8)
+  "rejected", // requires reason
+  "child_added",
+  "comment",
+  "evidence",
+  "status",
+  "done_claimed",
+  "verified",
+  "confirmed_by_raiser",
+  "rejected_by_raiser",
+  "reminder_sent",
+  "escalated",
+  "closed",
+] as const;
+export type ActionEventKind = (typeof ACTION_EVENT_KINDS)[number];
+
+/** One entry in an action's thread. Append-only. Every channel writes here (one thread per action). */
+export interface ActionEvent {
+  actionId: string;
+  seq: number;
+  kind: ActionEventKind;
+  actor: string; // userId or "system:<job>"
+  channel: Channel | "system";
+  at: string;
+  text?: string;
+  reason?: string;
+  before?: Partial<Action>;
+  after?: Partial<Action>;
+  /** userIds mentioned; each is notified on their own channel. */
+  mentions?: string[];
+  /** Stored file evidence: object key only, never inline content. */
+  attachmentKey?: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Two-step writes: preview → confirm (every write and send, every phase)
+// ---------------------------------------------------------------------------------------------
+
+export interface Preview<T> {
+  /** Short-lived token (10 minutes) bound to the principal, the operation and a hash of `proposed`. */
+  token: string;
+  expiresAt: string;
+  operation: string;
+  current: T | null;
+  proposed: T;
+  /** Plain-language warnings, e.g. a near-duplicate open action (Flow 1.1). */
+  warnings: string[];
+}
+
+export interface ConfirmRequest {
+  token: string;
+  /** Client-chosen key; a retry with the same key never repeats the write (US-4.4). */
+  idempotencyKey: string;
+}
+
+export type WriteResult<T> =
+  | { ok: true; result: T; auditId: string }
+  | {
+      ok: false;
+      reason:
+        | "token_expired"
+        | "token_mismatch"
+        | "out_of_scope"
+        | "invalid_transition"
+        | "not_actionable_day"
+        | "conflict"
+        | "refused";
+      message: string;
+    };
+
+// ---------------------------------------------------------------------------------------------
+// Versioned process settings (Phase 1: US-1.17 – US-1.19)
+// ---------------------------------------------------------------------------------------------
+
+export interface SettingDefinition {
+  key: string; // e.g. "unit.open_performance_cap"
+  level: "group" | "unit";
+  description: string;
+  /** Allowed range or set; values outside are refused (Flow 1.5). */
+  allowed:
+    | { kind: "int"; min: number; max: number }
+    | { kind: "enum"; values: readonly string[] }
+    | { kind: "hours"; min: number; max: number };
+  bestPractice: number | string;
+}
+
+export interface SettingVersion {
+  key: string;
+  unitKey: string | null; // null = group level
+  value: number | string;
+  version: number;
+  changedBy: string;
+  changedAt: string;
+  startsOn: string; // YYYY-MM-DD
+  note?: string;
+}
+
+export interface SimulationReport {
+  key: string;
+  days: 30;
+  /** Differences the change would have made over the replay window. */
+  deltas: { proposals: number; escalations: number; reminders: number };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tool-call record (Phase 0: US-0.10). Phase 4 moves it to locked storage.
+// ---------------------------------------------------------------------------------------------
+
+export interface ToolCallRecord {
+  at: string;
+  userId: string;
+  role: ActionRole;
+  tool: string;
+  /** Units the call was limited to after the scope check. */
+  scope: readonly string[];
+  outcome: "ok" | "refused" | "error";
+  reason?: string;
+  ms: number;
+  // Never: arguments with patient content, results, names, phone numbers.
+}
+
+// ---------------------------------------------------------------------------------------------
+// Notifications (every phase) — one interface, many channels
+// ---------------------------------------------------------------------------------------------
+
+export const NOTICE_KINDS = [
+  "action_new",
+  "action_reminder",
+  "verify_request",
+  "escalation",
+  "digest",
+  "worklist",
+  "approval_waiting",
+  "alarm",
+] as const;
+export type NoticeKind = (typeof NOTICE_KINDS)[number];
+
+export interface Notice {
+  kind: NoticeKind;
+  toUserId: string;
+  /** Deep link into the workspace website, e.g. /octa/actions/<id>. */
+  link: string;
+  /** Aggregates and action text only. Never patient name, phone or UHID (staff messages). */
+  summary: string;
+  actionId?: string;
+}
+
+/** The ledger emits notices through this; the messaging lanes implement email and WhatsApp. */
+export type Notify = (notice: Notice) => Promise<{
+  delivered: Channel[];
+  failed: { channel: Channel; reason: string }[];
+}>;
