@@ -1,0 +1,183 @@
+# ccmainask release pipeline (Action MCP, US-0.7). Runbook: docs/action-mcp/RELEASE.md.
+#
+#   every change (PR to feature/ask-poc, push to a lane branch) -> release gates
+#   merge to feature/ask-poc                                   -> gates -> build -> UAT (aster-own-uat-ask) -> smoke test
+#   tag ask-vX.Y.Z on feature/ask-poc                          -> gates -> build -> manual approval -> production (aster-ask-prod) -> smoke test
+#
+# AWS access is only through GitHub OIDC roles the owner creates (no keys in the repo or in secrets).
+# Deploys are `cdk synth` + `aws cloudformation deploy`: no CDK bootstrap is needed.
+# This pipeline never touches aster-own-uat-ayush (scripts/deployment/ask-deploy.mjs refuses it).
+name: ask-release
+
+on:
+  pull_request:
+    branches: ["feature/ask-poc"]
+  push:
+    branches: ["feature/ask-poc", "lane/**"]
+    tags: ["ask-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ask-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "24.14.0"
+  NPM_VERSION: "11.9.0"
+
+jobs:
+  gates:
+    name: Release gates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm install -g npm@${{ env.NPM_VERSION }}
+      - run: npm ci --no-audit --no-fund
+      - name: Run the gates (one plain-language line each on the run page)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: node scripts/deployment/ask-gates.mjs --base "$BASE"
+
+  build:
+    name: Build the release ZIP
+    needs: gates
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/feature/ask-poc' || startsWith(github.ref, 'refs/tags/ask-v'))
+    runs-on: ubuntu-24.04
+    outputs:
+      zip: ${{ steps.manifest.outputs.zip }}
+      zip_sha256: ${{ steps.manifest.outputs.zip_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm install -g npm@${{ env.NPM_VERSION }}
+      - name: Build (twice and compare for a production tag)
+        env:
+          VERIFY: ${{ startsWith(github.ref, 'refs/tags/ask-v') && '--verify' || '' }}
+        run: |
+          cp .github/workflows/build-artifact.sh "$RUNNER_TEMP/build-artifact.sh"
+          bash "$RUNNER_TEMP/build-artifact.sh" --sha "$GITHUB_SHA" --repo "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/out" $VERIFY
+      - id: manifest
+        run: |
+          echo "zip=$(jq -r .zip "$RUNNER_TEMP/out/build-manifest.json")" >> "$GITHUB_OUTPUT"
+          echo "zip_sha256=$(jq -r .zipSha256 "$RUNNER_TEMP/out/build-manifest.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ask-release-${{ github.sha }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 30
+
+  uat:
+    name: Deploy to UAT
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ask-poc'
+    runs-on: ubuntu-24.04
+    environment: ask-uat
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ASK_AWS_ACCOUNT: ${{ vars.ASK_AWS_ACCOUNT }}
+      ASK_REDSHIFT_CLUSTER: ${{ vars.ASK_REDSHIFT_CLUSTER }}
+      ASK_REDSHIFT_DATABASE: ${{ vars.ASK_REDSHIFT_DATABASE }}
+      ASK_ALERT_EMAIL: ${{ vars.ASK_ALERT_EMAIL }}
+      ASK_UAT_ARTIFACT_BUCKET: ${{ vars.ASK_UAT_ARTIFACT_BUCKET }}
+      ASK_UAT_ADMISSION_VERSION: ${{ vars.ASK_UAT_ADMISSION_VERSION }}
+      ASK_UAT_CFN_ROLE_ARN: ${{ vars.ASK_UAT_CFN_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm install -g npm@${{ env.NPM_VERSION }}
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: ask-release-${{ github.sha }}
+          path: ${{ runner.temp }}/out
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.ASK_UAT_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - id: deploy
+        name: Deploy aster-own-uat-ask
+        env:
+          ZIP: ${{ runner.temp }}/out/${{ needs.build.outputs.zip }}
+          ZIP_SHA256: ${{ needs.build.outputs.zip_sha256 }}
+        run: node scripts/deployment/ask-deploy.mjs --stage uat --zip "$ZIP" --zip-sha256 "$ZIP_SHA256" --sha "$GITHUB_SHA" --execute
+      - name: Smoke test UAT
+        env:
+          SITE: ${{ steps.deploy.outputs.site_url }}
+          RELEASE: ${{ needs.build.outputs.zip_sha256 }}
+        run: node scripts/deployment/ask-smoke.mjs --site "$SITE" --release "$RELEASE"
+
+  prod:
+    name: Deploy to production (manual approval)
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ask-v')
+    runs-on: ubuntu-24.04
+    # The ask-prod environment has a required reviewer (Ayush): the job waits for the approval.
+    environment: ask-prod
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ASK_AWS_ACCOUNT: ${{ vars.ASK_AWS_ACCOUNT }}
+      ASK_REDSHIFT_CLUSTER: ${{ vars.ASK_REDSHIFT_CLUSTER }}
+      ASK_REDSHIFT_DATABASE: ${{ vars.ASK_REDSHIFT_DATABASE }}
+      ASK_ALERT_EMAIL: ${{ vars.ASK_ALERT_EMAIL }}
+      ASK_PROD_ARTIFACT_BUCKET: ${{ vars.ASK_PROD_ARTIFACT_BUCKET }}
+      ASK_PROD_ADMISSION_VERSION: ${{ vars.ASK_PROD_ADMISSION_VERSION }}
+      ASK_PROD_CFN_ROLE_ARN: ${{ vars.ASK_PROD_CFN_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Release tag check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^ask-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "- Release tag: failed. $TAG is not ask-vX.Y.Z." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/feature/ask-poc; then
+            echo "- Release tag: failed. $TAG is not on feature/ask-poc, so it never went through UAT." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+          echo "- Release tag: passed. $TAG is on feature/ask-poc." | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm install -g npm@${{ env.NPM_VERSION }}
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: ask-release-${{ github.sha }}
+          path: ${{ runner.temp }}/out
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.ASK_PROD_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - id: deploy
+        name: Deploy aster-ask-prod
+        env:
+          ZIP: ${{ runner.temp }}/out/${{ needs.build.outputs.zip }}
+          ZIP_SHA256: ${{ needs.build.outputs.zip_sha256 }}
+        run: node scripts/deployment/ask-deploy.mjs --stage prod --zip "$ZIP" --zip-sha256 "$ZIP_SHA256" --sha "$GITHUB_SHA" --execute
+      - name: Smoke test production
+        env:
+          SITE: ${{ steps.deploy.outputs.site_url }}
+          RELEASE: ${{ needs.build.outputs.zip_sha256 }}
+        run: node scripts/deployment/ask-smoke.mjs --site "$SITE" --release "$RELEASE"

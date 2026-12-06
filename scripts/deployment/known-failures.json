@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "note": "Failures that already exist on feature/ask-poc (7 Dec 2026), recorded so the ccmainask gates block only new ones. See docs/whatsapp/baseline.md. Remove an entry when it is fixed; never add one to get a change through.",
+  "lint": [
+    "apps/api/src/octa/data/drill.ts | @typescript-eslint/no-unused-vars | 'LEAD_LIFE_DAYS' is defined but never used.",
+    "apps/api/src/octa/data/drill.ts | @typescript-eslint/no-unused-vars | 'opvisitOf' is assigned a value but never used.",
+    "apps/api/src/octa/data/list-summary.ts | @typescript-eslint/no-unused-vars | '_sortBy' is assigned a value but never used.",
+    "apps/api/src/octa/data/list-summary.ts | @typescript-eslint/no-unused-vars | '_sortDir' is assigned a value but never used.",
+    "apps/api/src/octa/data/sections.ts | prefer-const | 'y' is never reassigned. Use 'const' instead.",
+    "apps/api/src/octa/data/sections.ts | @typescript-eslint/no-unused-vars | 'v' is assigned a value but never used.",
+    "apps/api/src/octa/platform/datasets.ts | @typescript-eslint/no-unused-vars | 'percent' is assigned a value but never used.",
+    "apps/api/test/octa-accounts-ui.test.ts | @typescript-eslint/no-this-alias | Unexpected aliasing of 'this' to local variable.",
+    "apps/api/test/octa-contracts.test.ts | @typescript-eslint/no-unused-vars | '_sql' is defined but never used.",
+    "apps/api/test/octa-contracts.test.ts | @typescript-eslint/no-unused-vars | '_params' is defined but never used.",
+    "apps/api/test/octa-qa-old-design-final.test.ts | @typescript-eslint/no-unused-vars | '_sql' is defined but never used.",
+    "apps/api/test/octa-qa-old-design-final.test.ts | @typescript-eslint/no-unused-vars | '_values' is defined but never used."
+  ],
+  "tests": [
+    "apps/api/test/octa-figure-cache.test.ts > the key a new load of the data is read, and stored apart from the old",
+    "packages/runtime/test/nonclinical-runtime.test.ts > nonclinical runtime boundary preflight rejects missing ALB ingress and accepts a complete ALB contract offline",
+    "scripts/octa-mock/lint-config.test.ts > OCTA lint runtime boundaries accepts classic browser APIs and traced exports, not unknown names or Node APIs",
+    "scripts/octa-mock/vendor-boundary.test.ts > excludes only the pinned vendor from lint and format, never owned or future public scripts",
+    "scripts/product-truth/interaction-ledger.test.ts > interaction ledger generation derives deterministic rows from the exact attached v20 source",
+    "scripts/product-truth/interaction-ledger.test.ts > interaction ledger generation uses stable evidence-derived ids instead of positional numbering",
+    "scripts/product-truth/m5-execution-partitions.test.ts > m5 execution partitions covers the exact authoritative 204 interaction IDs with no omissions",
+    "scripts/product-truth/m5-execution-partitions.test.ts > m5 execution partitions rejects duplicate interaction IDs even when the global count still matches",
+    "scripts/product-truth/m5-execution-partitions.test.ts > m5 execution partitions rejects foreign interaction IDs outside the authoritative ledger set"
+  ],
+  "testsNote": "Seen failing on 7 Dec 2026 with no lane change involved: a missing local file (C:/Users/shubh/... v20 HTML), 5 s timeouts of programmatic ESLint on Windows, and two timing-sensitive tests. Some pass on a quiet machine; listing them only stops them blocking."
+}

@@ -56,7 +56,18 @@ export type OwnUatInputs = {
     redshiftDatabase: string;
     /** Optional: who gets the parity / stale-refresh alarm (SNS email, confirmed by the recipient). */
     alertEmail?: string;
+    /**
+     * Optional Redshift users this copy signs in as through IAM. Default: the UAT users
+     * (cc_ai_reader, cc_ai_reader_m, cc_ai_refresher). Production passes its own.
+     */
+    dbUsers?: ConnectorDbUsers;
   };
+};
+
+export type ConnectorDbUsers = {
+  reader: string;
+  readerMasked: string;
+  refresher: string;
 };
 
 const REGION = "ap-south-1";
@@ -79,7 +90,11 @@ export function validateOwnUatInputs(i: OwnUatInputs): void {
     i.admissionVersion < 1 ||
     (i.connector !== undefined &&
       (!/^[a-z][a-z0-9-]{0,62}$/.test(i.connector.redshiftClusterId) ||
-        !/^[a-z_][a-z0-9_$]{0,126}$/.test(i.connector.redshiftDatabase)))
+        !/^[a-z_][a-z0-9_$]{0,126}$/.test(i.connector.redshiftDatabase) ||
+        (i.connector.dbUsers !== undefined &&
+          !Object.values(i.connector.dbUsers).every((u) =>
+            /^[a-z_][a-z0-9_]{0,62}$/.test(u),
+          ))))
   )
     throw Error("Own UAT inputs invalid");
 }
@@ -102,6 +117,16 @@ export function ownUatNames(suffix: string) {
 }
 
 export class OwnUatStack extends Stack {
+  /** Exposed so a wrapping stack (production) can add backups and alarms. */
+  readonly tables: Record<"auth" | "governance" | "config", ddb.Table>;
+  readonly apiFunction: lambda.Function;
+  readonly warmFunction: lambda.Function;
+  readonly restApiName: string;
+  readonly apiLogs: logs.LogGroup;
+  readonly warmLogs: logs.LogGroup;
+  /** The connector's alarm topic (connector mode only). */
+  readonly alerts?: sns.Topic;
+
   constructor(
     scope: Construct,
     id: string,
@@ -140,6 +165,13 @@ export class OwnUatStack extends Stack {
     const auth = table("AuthTable", names.tables.auth, true);
     const governance = table("GovernanceTable", names.tables.governance, true);
     const config = table("ConfigTable", names.tables.config, true);
+    this.tables = { auth, governance, config };
+    this.restApiName = names.restApi;
+    const dbUsers: ConnectorDbUsers = i.connector?.dbUsers ?? {
+      reader: CC_AI_READER,
+      readerMasked: `${CC_AI_READER}_m`,
+      refresher: CC_AI_REFRESHER,
+    };
     const figureCache = table("FigureCacheTable", names.figureCache, false);
 
     // ---- API Gateway REST, stage "uat" (the app checks both).
@@ -283,8 +315,8 @@ export class OwnUatStack extends Stack {
         new iam.PolicyStatement({
           actions: ["redshift:GetClusterCredentials"],
           resources: [
-            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_READER}`,
-            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_READER}_m`,
+            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${dbUsers.reader}`,
+            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${dbUsers.readerMasked}`,
             `${cluster}:dbname:${i.connector.redshiftClusterId}/${i.connector.redshiftDatabase}`,
           ],
         }),
@@ -326,8 +358,8 @@ export class OwnUatStack extends Stack {
           ? {
               CC_AI_CLUSTER_ID: i.connector.redshiftClusterId,
               CC_AI_DATABASE: i.connector.redshiftDatabase,
-              CC_AI_DB_USER: CC_AI_READER,
-              CC_AI_DB_USER_MASKED: `${CC_AI_READER}_m`,
+              CC_AI_DB_USER: dbUsers.reader,
+              CC_AI_DB_USER_MASKED: dbUsers.readerMasked,
               CONNECTOR_PUBLIC_URL: `https://${distribution.distributionDomainName}/uat`,
             }
           : {}),
@@ -337,16 +369,18 @@ export class OwnUatStack extends Stack {
         REST_API_ID: restApi.restApiId,
         ADMISSION_PARAMETER_VERSION: String(i.admissionVersion),
       },
-      logGroup: new logs.LogGroup(this, "ApiLogs", {
+      logGroup: (this.apiLogs = new logs.LogGroup(this, "ApiLogs", {
         retention: logs.RetentionDays.ONE_MONTH,
         removalPolicy: RemovalPolicy.DESTROY,
-      }),
+      })),
     });
+    this.apiFunction = apiFn;
     const warmRole = role("WarmRole");
     const warmLogs = new logs.LogGroup(this, "WarmLogs", {
       retention: logs.RetentionDays.ONE_MONTH,
       removalPolicy: RemovalPolicy.DESTROY,
     });
+    this.warmLogs = warmLogs;
     if (i.connector) {
       // The daily D-1 rebuild: start CALL cc_ai.refresh_daily() as cc_ai_refresher (it may run that only).
       const cluster = `arn:aws:redshift:${REGION}:${account}`;
@@ -354,8 +388,8 @@ export class OwnUatStack extends Stack {
         new iam.PolicyStatement({
           actions: ["redshift:GetClusterCredentials"],
           resources: [
-            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_REFRESHER}`,
-            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${CC_AI_READER}`,
+            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${dbUsers.refresher}`,
+            `${cluster}:dbuser:${i.connector.redshiftClusterId}/${dbUsers.reader}`,
             `${cluster}:dbname:${i.connector.redshiftClusterId}/${i.connector.redshiftDatabase}`,
           ],
         }),
@@ -394,7 +428,18 @@ export class OwnUatStack extends Stack {
       role: warmRole,
       environment: baseEnv,
       logGroup: warmLogs,
+      // Production only: the refresh signs in as its own user (the app's default is cc_ai_refresher).
+      ...(i.connector?.dbUsers
+        ? {
+            environment: {
+              ...baseEnv,
+              CC_AI_REFRESH_USER: dbUsers.refresher,
+              CC_AI_DB_USER: dbUsers.reader,
+            },
+          }
+        : {}),
     });
+    this.warmFunction = warmFn;
 
     // ---- API: root and {proxy+}, ANY, Lambda proxy; stage "uat", throttled.
     const integration = new api.LambdaIntegration(apiFn, { proxy: true });
@@ -478,6 +523,7 @@ export class OwnUatStack extends Stack {
       const alerts = new sns.Topic(this, "ConnectorAlerts", {
         displayName: `Command Center connector (${i.suffix})`,
       });
+      this.alerts = alerts;
       if (i.connector.alertEmail)
         alerts.addSubscription(
           new subs.EmailSubscription(i.connector.alertEmail),
