@@ -513,6 +513,20 @@ export class OwnUatStack extends Stack {
           }),
         ],
       });
+      // Action MCP feed check (am-feedgate, US-0.4/0.11) at 10:00 IST, after the 09:45 refresh. Parity at
+      // 10:30 runs it again, so a refresh that finishes late is still checked the same morning.
+      new events.Rule(this, "CcAiFeedCheck", {
+        schedule: events.Schedule.cron({ minute: "30", hour: "4" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "cc-ai-feed-check",
+            }),
+            retryAttempts: 0,
+          }),
+        ],
+      });
       const mismatch = new logs.MetricFilter(this, "CcAiParityMismatch", {
         logGroup: warmLogs,
         filterPattern: logs.FilterPattern.literal('"cc_ai_parity_mismatch"'),

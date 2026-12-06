@@ -211,6 +211,18 @@ describe("own UAT stack", () => {
         }),
       ]),
     });
+    // Action MCP feed check at 10:00 IST, after the refresh (am-feedgate US-0.4, US-0.11).
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(30 4 * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({
+            octaScheduled: true,
+            job: "cc-ai-feed-check",
+          }),
+        }),
+      ]),
+    });
     t.resourceCountIs("AWS::CloudWatch::Alarm", 1);
     t.resourceCountIs("AWS::SNS::Topic", 1);
     // The D-1 tables are rebuilt daily at 09:45 IST.
