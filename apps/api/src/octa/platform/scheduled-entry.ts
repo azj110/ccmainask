@@ -151,6 +151,20 @@ export function createScheduledEntry(
           return { job, ...run };
         }
         // --- end am-review ---
+        // --- am-detection --- Action MCP jobs after the 10:00 IST feed check (US-1.5-1.7, 1.9, 1.12, 1.13, 1.16).
+        if (
+          job === "action-detect" ||
+          job === "action-escalate" ||
+          job === "action-verify"
+        ) {
+          const { runActionJob } = await import("../../action/jobs/run.js");
+          const name = job.slice("action-".length) as
+            | "detect"
+            | "escalate"
+            | "verify";
+          return runActionJob(name, env);
+        }
+        // --- end am-detection ---
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {

@@ -32,6 +32,8 @@ const DIGEST_BY_DEFAULT: readonly NoticeKind[] = [
 ];
 
 export const REVIEW_KEYS = {
+  /** Master switch for every Action MCP email (integrator 2026-12-07): off until the owner starts the pilot. */
+  emailMaster: "notify.email_enabled",
   digestEnabled: "digest.enabled",
   digestHour: "digest.send_hour", // am-ledger's definition
   digestDueWithinDays: "digest.due_within_days",
@@ -46,6 +48,14 @@ export const REVIEW_KEYS = {
 } as const;
 
 export const REVIEW_SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
+  {
+    key: REVIEW_KEYS.emailMaster,
+    level: "group",
+    description:
+      "Master switch for every Action MCP email (notices, digest, review pack). Off: nothing is sent or claimed, so turning it on later loses nothing. Off by default until the pilot starts.",
+    allowed: { kind: "enum", values: ["on", "off"] },
+    bestPractice: "off",
+  },
   {
     key: REVIEW_KEYS.digestEnabled,
     level: "group",

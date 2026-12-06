@@ -19,12 +19,44 @@ import { FEEDS } from "./contracts.js";
 import { UNIT_BY_KEY } from "../octa/units.js";
 import { MailUnavailableError, type Mail } from "../octa/platform/smtp.js";
 import { deps, escapeHtml, type Item } from "../octa/platform/store.js";
+// --- am-detection ---
+import { SettingsService } from "./settings/service.js";
+import { checkScope } from "./scope.js";
+import { feedGateSettingsFrom } from "./detection/settings-reader.js";
+// --- end am-detection ---
 
 export const FEED_GATE_SETTING_PK = "OCTA#SETTING#feedGate";
 export const ALARM_PK = "OCTA#ALARM#FEEDGATE";
 
-/** Reads the feedGate setting; a missing or invalid item gives the defaults (and logs why, without values). */
+// --- am-detection --- the feed gate's settings live on SettingsService (one versioned settings system);
+// the older single item is still read for any value that has no stored version yet.
+/** The feed gate settings: versioned settings first, then the older item, then the defaults. */
 export async function readFeedGateSettings(): Promise<FeedGateSettings> {
+  const legacy = await readLegacyFeedGateSettings();
+  try {
+    const service = new SettingsService({
+      db: deps.db,
+      table: deps.tables.config,
+      scopeCheck: checkScope,
+      notify: async () => ({ delivered: [], failed: [] }),
+      processAdmins: async () => [],
+      now: deps.now,
+    });
+    return await feedGateSettingsFrom(service, legacy);
+  } catch {
+    console.log(
+      JSON.stringify({
+        event: "action_feed_settings_unreadable",
+        using: "legacy",
+      }),
+    );
+    return legacy;
+  }
+}
+// --- end am-detection ---
+
+/** Reads the older feedGate item; a missing or invalid item gives the defaults (and logs why, without values). */
+async function readLegacyFeedGateSettings(): Promise<FeedGateSettings> {
   try {
     const item = await deps.db.get(
       deps.tables.config,

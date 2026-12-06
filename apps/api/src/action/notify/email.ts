@@ -51,6 +51,8 @@ export type MailDeps = {
   table: string;
   sendMail: (mail: Mail) => Promise<void>;
   now?: () => Date;
+  /** Read for the master switch `notify.email_enabled` before every send. */
+  settings: SettingsReader;
 };
 
 export type EmailNotifyDeps = MailDeps & {
@@ -124,6 +126,8 @@ export const FOOTER =
 // ---------------------------------------------------------------------------------------------
 
 export type SendOutcome =
+  /** The master switch is off: nothing claimed, nothing sent; it goes out once the switch is on. */
+  | "held"
   | "sent"
   | "failed"
   | "uncertain"
@@ -142,6 +146,16 @@ export async function sendOnce(
   audit: { actor: string; action: string; detail: Record<string, unknown> },
 ): Promise<SendOutcome> {
   const now = (d.now ?? (() => new Date()))();
+  // Integrator 2026-12-07: one master switch, off by default, checked before any claim.
+  if (
+    (await settingValue(d.settings, REVIEW_KEYS.emailMaster, istDay(now))) !==
+    "on"
+  ) {
+    console.log(
+      JSON.stringify({ event: "action_mail_held", action: audit.action }),
+    );
+    return "held";
+  }
   const claim: Item = {
     ...key,
     status: "claimed",
@@ -357,9 +371,11 @@ export function createEmailNotify(deps: EmailNotifyDeps): Notify {
           "email",
           outcome === "failed"
             ? "transport_unavailable"
-            : outcome === "in_progress"
-              ? "in_progress"
-              : "delivery_uncertain",
+            : outcome === "held"
+              ? "email_switched_off"
+              : outcome === "in_progress"
+                ? "in_progress"
+                : "delivery_uncertain",
         ),
       );
     return out;

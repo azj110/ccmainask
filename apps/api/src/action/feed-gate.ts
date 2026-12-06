@@ -42,6 +42,9 @@ export const feedGateSettingsSchema = z.object({
   ),
   /** Plain addresses only. Empty by default: the alarm job logs the gap instead of sending. */
   alarmRecipients: z.array(z.string().email().max(254)).max(20),
+  // --- am-detection --- fewest rows a feed needs (setting feed.min_rows); absent = 1, a feed with no rows
+  minRows: z.number().int().min(1).optional(),
+  // --- end am-detection ---
 });
 export type FeedGateSettings = z.infer<typeof feedGateSettingsSchema>;
 
@@ -121,9 +124,16 @@ export function judgeUnitDay(
       row?.baselineAvg == null
         ? null
         : round1((row.baselineAvg * settings.floorPct[f]) / 100);
-    const ok = seen > 0 && (floor === null || seen >= floor);
+    // --- am-detection --- minimum rows from the feed.min_rows setting
+    const minRows = settings.minRows ?? 1;
+    const ok = seen >= minRows && (floor === null || seen >= floor);
     feeds[f] = { rows: seen, floor, ok };
     if (seen === 0) problems.push(`${FEED_LABEL[f]} feed has no rows`);
+    else if (seen < minRows)
+      problems.push(
+        `${FEED_LABEL[f]} feed below its minimum (${seen} rows, minimum ${minRows})`,
+      );
+    // --- end am-detection ---
     else if (!ok)
       problems.push(
         `${FEED_LABEL[f]} feed below its floor (${seen} rows, floor ${floor})`,

@@ -51,3 +51,18 @@ describe("query_data on feed_status is limited to the caller's units", () => {
     );
   });
 });
+
+describe("settings from every lane form one valid set (integrator)", () => {
+  it("GIVEN every lane's setting definitions THEN no key is defined twice and every default is allowed", async () => {
+    const { SETTING_DEFINITIONS, checkAllowed } = await import(
+      "../../src/action/settings/definitions.js"
+    );
+    const keys = SETTING_DEFINITIONS.map((d) => d.key);
+    expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
+    expect(
+      SETTING_DEFINITIONS.filter(
+        (d) => checkAllowed(d, d.bestPractice) !== null,
+      ).map((d) => d.key),
+    ).toEqual([]);
+  });
+});

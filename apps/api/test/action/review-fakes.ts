@@ -14,6 +14,19 @@ import { memoryDb } from "../../src/action/ledger/memory-db.js";
 import { Ledger } from "../../src/action/ledger/service.js";
 import type { Directory, RaiseInput } from "../../src/action/ledger/types.js";
 import { SettingsService } from "../../src/action/settings/service.js";
+
+/**
+ * The review tests exercise delivery, so the master email switch (`notify.email_enabled`, off by default
+ * in production) reads "on" here unless a test sets it. review-mail-master.test.ts covers the default.
+ */
+export class PilotOnSettings extends SettingsService {
+  override async get(key: string, unitKey: string | null, day?: string) {
+    const r = await super.get(key, unitKey, day);
+    return key === "notify.email_enabled" && r?.source === "best_practice"
+      ? { ...r, value: "on" }
+      : r;
+  }
+}
 import type { StaffPerson } from "../../src/action/review/digest.js";
 import { createEmailNotify } from "../../src/action/notify/email.js";
 import type { InsightsRead } from "../../src/action/review/pack.js";
@@ -98,7 +111,7 @@ export function setup(nowIso: string) {
     now,
     newId: () => `act-${String(++n).padStart(3, "0")}`,
   });
-  const settings = new SettingsService({
+  const settings = new PilotOnSettings({
     db,
     table: TABLE,
     scopeCheck,
