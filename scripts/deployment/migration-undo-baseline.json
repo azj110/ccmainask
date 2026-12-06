@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "note": "Migrations that existed on feature/ask-poc when the undo rule began (7 Dec 2026, lane am-pipeline). Each is pinned by sha256 of its LF text: change one and it needs an undo script like any new migration. Never add a new file here.",
+  "notMigrations": {
+    "data/cc_ai/clinical/": "SQL fragments that data/cc_ai/build-sql.ts builds into 03-daily.sql; they are not run on their own"
+  },
+  "files": {
+    "data/cc_ai/03-daily.sql": "9454ad94cebf2d3dcbc0222323223c1071e01eb227033b7d912a2a8a25db8e21",
+    "data/ttd/01-create.sql": "be1915012b3c7926156ac7ca23518769b134bca7e71d33825f20b57515a4ee82",
+    "data/ttd/02-refresh.sql": "159ff3396f7e7e5c04ecb9a5539b36c6f6cbd011140f8009e23ce22a266dde13",
+    "data/ttd/03-rules.sql": "68a69e59c9554fbfc3c1ddb474cd17eef9631ccf191b405ef93d67467cc7a86d",
+    "data/ttd/04-access.sql": "c3856f3c0f9b5b338980df4b726721a181da4f9f70b3f3f4b262dffabc83f8a7"
+  }
+}
