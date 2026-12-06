@@ -17,6 +17,7 @@
     "lint": "eslint .",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "test:action-mcp": "tsc -p tests/action-mcp/tsconfig.json && vitest run --config tests/action-mcp/vitest.config.ts && tsx tests/action-mcp/evaluator/cli.ts",
     "test:infra": "npm --workspace infra/cdk run test",
     "synth:infra:nonprod": "npm --workspace infra/cdk run synth -- -c stage=nonprod",
     "synth:infra:prod": "npm --workspace infra/cdk run synth -- -c stage=prod",
