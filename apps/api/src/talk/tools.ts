@@ -301,3 +301,168 @@ export async function callTool(
       throw new ToolInputError(`Unknown tool ${name}`);
   }
 }
+
+// --- am-feedgate ---
+// Feed completeness (US-0.4, US-0.5): the data_status tool and the one warning line on answers that cover an
+// incomplete unit-day. Scope goes through the contracts' ScopeCheck; a stub until am-scope merges.
+import {
+  CHECKED_DAYS,
+  DEFAULT_FLOOR_PCT,
+  UNCHECKED_WARNING,
+  addDays,
+  argsRange,
+  argsUnits,
+  feedWarningLine,
+  istDay,
+  stubPrincipal,
+  stubScopeCheck,
+  type FeedGate,
+} from "../action/feed-gate.js";
+import { UNIT_BY_KEY } from "../octa/units.js";
+
+/**
+ * Kept to a name and one line: the tool list rides on every request and the non-admin list was already within
+ * 152 characters of the 12,000 budget (talk-connector test). Arguments (units, from, to) are checked in code.
+ */
+export const DATA_STATUS_TOOL = {
+  name: "data_status",
+  description:
+    "Is each unit's data complete per day (last 14 days)? Args: units[], from, to.",
+  inputSchema: { type: "object" },
+} as const;
+export const FEEDGATE_TOOL_NAMES = new Set(["data_status"]);
+
+export type FeedgateContext = {
+  readFn: Read;
+  userId: string;
+  /** null when cc_ai is not configured on this server. */
+  gate: FeedGate | null;
+  now?: () => Date;
+};
+
+/** The caller's units from the dashboard's own scope read, through the ScopeCheck contract. */
+async function scopedUnits(
+  ctx: FeedgateContext,
+  requested: readonly string[] | "all",
+) {
+  const scope = await units(ctx.readFn);
+  const principal = stubPrincipal(
+    ctx.userId,
+    scope.units.map((u) => String(u.unit)),
+  );
+  return stubScopeCheck(principal, requested);
+}
+
+const THRESHOLD = `A unit-day is incomplete when any feed has no rows, or a feed is under its floor: ${DEFAULT_FLOOR_PCT}% (a setting) of its average for that weekday over the 4 weeks before.`;
+
+export async function callDataStatus(
+  rawArgs: unknown,
+  ctx: FeedgateContext,
+): Promise<unknown> {
+  const args = obj(rawArgs);
+  const now = (ctx.now ?? (() => new Date()))();
+  const yesterday = addDays(istDay(now), -1);
+  const from =
+    typeof args.from === "string" ? args.from : addDays(yesterday, -6);
+  const to = typeof args.to === "string" ? args.to : yesterday;
+  if (!DATE.test(from) || !DATE.test(to) || from > to)
+    throw new ToolInputError(
+      "from and to must be YYYY-MM-DD, from on or before to",
+    );
+  const asked = Array.isArray(args.units)
+    ? args.units.filter((u): u is string => typeof u === "string")
+    : [];
+  const scope = await scopedUnits(ctx, asked.length ? asked : "all");
+  if (!scope.ok)
+    throw new ToolInputError(
+      `Not in your units. You may see: ${scope.allowed.join(", ") || "none"}.`,
+    );
+  if (!ctx.gate)
+    return {
+      status: null,
+      reason: "data status is not available on this server",
+    };
+  const read = await ctx.gate.read();
+  if (!read.ok) return { status: null, reason: read.reason };
+  const e = read.evaluation;
+  const firstChecked = addDays(e.today, -CHECKED_DAYS);
+  const rows = e.statuses.filter(
+    (s) => scope.unitKeys.includes(s.unitKey) && s.day >= from && s.day <= to,
+  );
+  const incomplete = rows.filter((s) => !s.complete);
+  return {
+    checked: { from, to },
+    refresh: { ranToday: e.refreshRanToday, refreshedAt: e.refreshedAt },
+    threshold: THRESHOLD,
+    units: scope.unitKeys.map((u) => UNIT_BY_KEY.get(u)?.label ?? u),
+    completeUnitDays: rows.length - incomplete.length,
+    incomplete: incomplete.map((s) => ({
+      unit: UNIT_BY_KEY.get(s.unitKey)?.label ?? s.unitKey,
+      day: s.day,
+      reason: s.reason ?? null,
+      feeds: s.feeds,
+    })),
+    ...(from < firstChecked
+      ? {
+          notChecked: `Days before ${firstChecked} are not checked: treat them as unknown, not complete.`,
+        }
+      : {}),
+  };
+}
+
+const DATED_BY_DEFAULT = new Set(["get_kpis", "compare_units"]);
+const DATE_ARGS = [
+  "from",
+  "to",
+  "from_month",
+  "to_month",
+  "base_from",
+  "base_to",
+  "compare_from",
+  "compare_to",
+];
+
+/** US-0.5: adds one warning line to a tool answer whose dates cover an incomplete unit-day. */
+export async function withFeedWarning(
+  name: string,
+  rawArgs: unknown,
+  out: unknown,
+  ctx: FeedgateContext,
+): Promise<unknown> {
+  if (!ctx.gate || FEEDGATE_TOOL_NAMES.has(name)) return out;
+  const args = obj(rawArgs);
+  if (!DATE_ARGS.some((k) => k in args) && !DATED_BY_DEFAULT.has(name))
+    return out;
+  const now = (ctx.now ?? (() => new Date()))();
+  const range = argsRange(args, now);
+  if (!range) return out;
+  const today = istDay(now);
+  // Only the checked window can carry a known gap; older days are not re-read for every answer.
+  if (range.to < addDays(today, -CHECKED_DAYS) || range.from >= today)
+    return out;
+  const all = [...UNIT_BY_KEY.keys()];
+  const found = await ctx.gate.incomplete(all, range.from, range.to);
+  let line: string | null;
+  if (!found.ok) line = UNCHECKED_WARNING;
+  else if (!found.statuses.length) return out;
+  else {
+    const named = argsUnits(args);
+    let mine: readonly string[];
+    try {
+      const scope = await scopedUnits(ctx, "all");
+      mine = scope.ok ? scope.unitKeys : [];
+    } catch {
+      mine = [];
+    }
+    const keep = named ? named.filter((u) => mine.includes(u)) : mine;
+    line = feedWarningLine(
+      found.statuses.filter((s) => keep.includes(s.unitKey)),
+    );
+  }
+  if (!line) return out;
+  if (typeof out === "string") return `${line}\n${out}`;
+  if (out && typeof out === "object" && !Array.isArray(out))
+    return { dataWarning: line, ...(out as Json) };
+  return { dataWarning: line, result: out };
+}
+// --- end am-feedgate ---

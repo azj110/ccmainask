@@ -109,8 +109,37 @@ export function createScheduledEntry(
         if (job === "cc-ai-parity") {
           const { runParity } = await import("../../talk/parity.js");
           const r = await runParity(env);
-          return { job, checked: r.checked, gaps: r.gaps, stale: r.stale };
+          // --- am-feedgate --- US-0.11: parity gaps, a stale refresh or an incomplete feed alarm at once.
+          const { runFeedCheck } = await import("../../action/feed-check.js");
+          const alarm = await runFeedCheck(env, {
+            parity: {
+              gaps: r.gaps,
+              stale: r.stale,
+              from: r.from,
+              to: r.to,
+              differences: r.differences,
+            },
+          });
+          // --- end am-feedgate ---
+          return {
+            job,
+            checked: r.checked,
+            gaps: r.gaps,
+            stale: r.stale,
+            alarm: alarm.outcome,
+          };
         }
+        // --- am-feedgate --- the feed check on its own, minutes after the morning refresh (US-0.4, US-0.11).
+        if (job === "cc-ai-feed-check") {
+          const { runFeedCheck } = await import("../../action/feed-check.js");
+          const alarm = await runFeedCheck(env);
+          return {
+            job,
+            alarm: alarm.outcome,
+            problems: alarm.problems.map((p) => p.kind),
+          };
+        }
+        // --- end am-feedgate ---
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {
