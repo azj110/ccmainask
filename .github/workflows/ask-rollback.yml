@@ -1,0 +1,140 @@
+# ccmainask production rollback (Action MCP, US-0.8). Runbook: docs/action-mcp/RELEASE.md.
+#
+# Started by hand from the Actions tab. It works out the previous release tag (or uses the one given),
+# refuses if a migration that came in since then has no undo script, rebuilds that tag, waits for the
+# ask-prod approval, redeploys it and runs the smoke test. The undo SQL is NOT run here: the run page
+# lists the scripts, newest first, for the owner to run after a Redshift snapshot.
+name: ask-rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      to_tag:
+        description: Release tag to go back to (ask-vX.Y.Z). Empty = the one before the newest tag.
+        required: false
+        default: ""
+      reason:
+        description: Why (shown on the run page)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ask-release-production
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "24.14.0"
+  NPM_VERSION: "11.9.0"
+
+jobs:
+  plan:
+    name: Rollback plan
+    runs-on: ubuntu-24.04
+    outputs:
+      to_tag: ${{ steps.plan.outputs.to_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - id: plan
+        env:
+          TO_TAG: ${{ inputs.to_tag }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          printf -- '- Rollback requested: %s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+          FROM="$(git tag --list 'ask-v*' --sort=-v:refname | head -n 1)"
+          [ -n "$FROM" ] || { echo "- Rollback plan: refused. There is no release tag yet." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+          if [ -n "$TO_TAG" ]; then
+            node scripts/deployment/ask-rollback-plan.mjs --from "$FROM" --to "$TO_TAG"
+          else
+            node scripts/deployment/ask-rollback-plan.mjs --from "$FROM"
+          fi
+
+  build:
+    name: Rebuild the previous release
+    needs: plan
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+      zip: ${{ steps.manifest.outputs.zip }}
+      zip_sha256: ${{ steps.manifest.outputs.zip_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.to_tag }}
+          fetch-depth: 0
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm install -g npm@${{ env.NPM_VERSION }}
+      - env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          cp .github/workflows/build-artifact.sh "$RUNNER_TEMP/build-artifact.sh"
+          bash "$RUNNER_TEMP/build-artifact.sh" --sha "$SHA" --repo "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/out"
+      - id: manifest
+        run: |
+          echo "zip=$(jq -r .zip "$RUNNER_TEMP/out/build-manifest.json")" >> "$GITHUB_OUTPUT"
+          echo "zip_sha256=$(jq -r .zipSha256 "$RUNNER_TEMP/out/build-manifest.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ask-rollback-${{ steps.sha.outputs.sha }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 30
+
+  deploy:
+    name: Redeploy to production (manual approval)
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    environment: ask-prod
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ASK_AWS_ACCOUNT: ${{ vars.ASK_AWS_ACCOUNT }}
+      ASK_REDSHIFT_CLUSTER: ${{ vars.ASK_REDSHIFT_CLUSTER }}
+      ASK_REDSHIFT_DATABASE: ${{ vars.ASK_REDSHIFT_DATABASE }}
+      ASK_ALERT_EMAIL: ${{ vars.ASK_ALERT_EMAIL }}
+      ASK_PROD_ARTIFACT_BUCKET: ${{ vars.ASK_PROD_ARTIFACT_BUCKET }}
+      ASK_PROD_ADMISSION_VERSION: ${{ vars.ASK_PROD_ADMISSION_VERSION }}
+      ASK_PROD_CFN_ROLE_ARN: ${{ vars.ASK_PROD_CFN_ROLE_ARN }}
+    steps:
+      # The previous release's own code and stack definition: a faithful redeploy of that tag.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.to_tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm install -g npm@${{ env.NPM_VERSION }}
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: ask-rollback-${{ needs.build.outputs.sha }}
+          path: ${{ runner.temp }}/out
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.ASK_PROD_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - id: deploy
+        env:
+          ZIP: ${{ runner.temp }}/out/${{ needs.build.outputs.zip }}
+          ZIP_SHA256: ${{ needs.build.outputs.zip_sha256 }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: node scripts/deployment/ask-deploy.mjs --stage prod --zip "$ZIP" --zip-sha256 "$ZIP_SHA256" --sha "$SHA" --execute
+      - name: Smoke test production
+        env:
+          SITE: ${{ steps.deploy.outputs.site_url }}
+          RELEASE: ${{ needs.build.outputs.zip_sha256 }}
+        run: node scripts/deployment/ask-smoke.mjs --site "$SITE" --release "$RELEASE"
+      - name: Next step for the owner
+        run: |
+          echo "- Next: run the undo scripts listed in the Rollback plan job, newest first, after a Redshift snapshot (docs/action-mcp/RELEASE.md)." >> "$GITHUB_STEP_SUMMARY"
