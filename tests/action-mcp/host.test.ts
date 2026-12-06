@@ -4,16 +4,18 @@ import {
   ACTION_TOOL_BUDGET_BYTES,
   PER_TOOL_BUDGET_BYTES,
   ToolHost,
+  bindTool,
   referenceScopeCheck,
 } from "./host.js";
 import { PRINCIPALS } from "./principals.js";
 import { registerReferenceTools } from "./reference-tools.js";
+import { newEvalHost } from "./evaluator/host-setup.js";
 
 const host = () => registerReferenceTools(new ToolHost());
 
 describe("in-process tool host", () => {
-  it("lists tools with JSON schemas inside the size budget", () => {
-    const h = host();
+  it("lists tools with JSON schemas inside the size budget (real tools included)", () => {
+    const h = newEvalHost();
     const list = h.listTools();
     expect(list.map((t) => t.name)).toContain("data_status");
     expect(h.toolListBytes()).toBeLessThan(ACTION_TOOL_BUDGET_BYTES);
@@ -121,5 +123,46 @@ describe("in-process tool host", () => {
         handler: () => null,
       }),
     ).toThrow(/already registered/);
+  });
+});
+
+describe("bindTool", () => {
+  it("binds a real tool's dependencies to the host and keeps scope in front of it", async () => {
+    const seen: string[][] = [];
+    const real = {
+      name: "real_tool",
+      kind: "read" as const,
+      description: "a real tool",
+      input: z.object({ unit: z.string().optional() }).strict(),
+      roles: ["unit-head"] as const,
+      handler: (
+        deps: { count: (units: readonly string[]) => number },
+        ctx: { units: readonly string[] },
+      ) => {
+        seen.push([...ctx.units]);
+        return { rows: deps.count(ctx.units) };
+      },
+    };
+    const h = new ToolHost().register(
+      bindTool(real, (ctx) => ({
+        count: (units) =>
+          ctx.data.opd_visit.filter((v) => units.includes(v.unit_key)).length,
+      })),
+    );
+    const out = await h.callTool(PRINCIPALS.unitHeadNorth, "real_tool");
+    expect(out.ok && (out.result as { rows: number }).rows).toBeGreaterThan(
+      1000,
+    );
+    expect(seen).toEqual([["syn-north"]]);
+    expect(
+      (
+        await h.callTool(PRINCIPALS.unitHeadNorth, "real_tool", {
+          unit: "syn-south",
+        })
+      ).ok,
+    ).toBe(false);
+    expect((await h.callTool(PRINCIPALS.clusterHead, "real_tool")).ok).toBe(
+      false,
+    );
   });
 });

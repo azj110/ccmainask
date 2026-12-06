@@ -70,6 +70,32 @@ export interface HostTool<A = Record<string, unknown>> {
   handler: (ctx: ToolContext, args: A) => unknown | Promise<unknown>;
 }
 
+/**
+ * A real tool as a lane writes it in `apps/api/src/action/**`: the host's shape, but the handler takes its
+ * real dependencies (reader, store, clock) first, so it never imports test code.
+ */
+export interface ToolDefinition<A, D> {
+  name: string;
+  description: string;
+  input: z.ZodType<A>;
+  roles?: readonly ActionRole[];
+  units?: (args: A) => readonly string[] | "all";
+  kind: "read" | "write";
+  handler: (
+    deps: D,
+    ctx: { principal: Principal; units: readonly string[]; now: () => Date },
+    args: A,
+  ) => unknown | Promise<unknown>;
+}
+
+/** Binds a real tool's dependencies to the host's synthetic data (or shared state) for a test. */
+export function bindTool<A, D>(
+  def: ToolDefinition<A, D>,
+  deps: (ctx: ToolContext) => D,
+): HostTool<A> {
+  return { ...def, handler: (ctx, args) => def.handler(deps(ctx), ctx, args) };
+}
+
 /** Reference scope check (am-scope owns the real one; inject it with `scopeCheck`). Fails closed. */
 export const referenceScopeCheck: ScopeCheck = (principal, requested) => {
   const allowed = principal.unitKeys;

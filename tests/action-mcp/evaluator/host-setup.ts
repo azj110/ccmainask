@@ -7,6 +7,7 @@ import { registerReferenceTools } from "../reference-tools.js";
 
 export function newEvalHost(): ToolHost {
   const host = new ToolHost();
-  // --- real tools from merged lanes go here, e.g. registerLedgerTools(host); ---
+  // --- real tools from merged lanes go here, one line each, e.g. ---
+  // host.register(bindTool(raiseActionTool, (ctx) => ledgerDepsFor(ctx)));
   return registerReferenceTools(host);
 }
