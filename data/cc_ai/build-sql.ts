@@ -42,6 +42,9 @@ import { captureKeysProcedureSql } from "../../apps/api/src/octa/data/capture-ke
 import { reportedSql } from "../../apps/api/src/octa/data/specialty.js";
 import { withoutDialysis } from "../../apps/api/src/octa/data/no-dialysis.js";
 import { reportedRules } from "../../apps/api/src/octa/data/reported-rules.js";
+// --- am-feedgate ---
+import { FEED_STATUS_TABLE, feedStatusBlock } from "./feed-status-sql.js";
+// --- end am-feedgate ---
 
 /**
  * Compliance's capture keys exactly as Command Center builds them (capture-keys.ts, owner decision
@@ -249,6 +252,8 @@ const TABLES = [
   "procedure_billed",
   "lead_procedure",
   "patient_journey",
+  // --- am-feedgate --- feed completeness (feed_status.sql), built last from the _next tables.
+  FEED_STATUS_TABLE,
 ];
 /**
  * Clinical and follow-up tables, each tested against Redshift on 4 Dec 2026 (PTCA at Hitech, Nov 2026:
@@ -431,7 +436,9 @@ ${CLINICAL}
   UNION ALL SELECT 'billing', MAX("invoice date")::date FROM care.master
   UNION ALL SELECT 'emr', MAX(encounterdate)::date FROM care.emr
   UNION ALL SELECT 'vision', MAX("date")::date FROM care.vision
-  UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';`;
+  UNION ALL SELECT 'octa', MAX(d1_date)::date FROM octa.load_log WHERE status='ok';
+
+${/* --- am-feedgate --- */ feedStatusBlock()}`;
 // ---- Masked copy for non-analysts (owner, 4 Dec 2026): schema cc_ai_m holds the same objects with
 // every UHID replaced by a salted hash; line-level billing is left out. The salt is in cc_ai_secret,
 // which no reader can see. Built after each daily swap, so masked readers are on the same D-1 data.
@@ -453,6 +460,8 @@ const MASKED = [
   // No clinical text or billing lines: these two may go to the masked copy.
   "lead_procedure",
   "patient_journey",
+  // --- am-feedgate --- counts per unit, day and feed only: no UHID.
+  FEED_STATUS_TABLE,
 ];
 const masked = `
   -- One pass over the catalogue (Redshift allows one open cursor), then one statement set per object.
