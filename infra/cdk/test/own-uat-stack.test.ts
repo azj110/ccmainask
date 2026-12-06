@@ -223,6 +223,21 @@ describe("own UAT stack", () => {
         }),
       ]),
     });
+    // --- am-detection --- the three Action MCP jobs after the feed check (10:15, 10:20, 10:25 IST).
+    for (const [cron, job] of [
+      ["cron(45 4 * * ? *)", "action-detect"],
+      ["cron(50 4 * * ? *)", "action-verify"],
+      ["cron(55 4 * * ? *)", "action-escalate"],
+    ])
+      t.hasResourceProperties("AWS::Events::Rule", {
+        ScheduleExpression: cron,
+        Targets: Match.arrayWith([
+          Match.objectLike({
+            Input: JSON.stringify({ octaScheduled: true, job }),
+          }),
+        ]),
+      });
+    // --- end am-detection ---
     t.resourceCountIs("AWS::CloudWatch::Alarm", 1);
     t.resourceCountIs("AWS::SNS::Topic", 1);
     // The D-1 tables are rebuilt daily at 09:45 IST.

@@ -527,6 +527,26 @@ export class OwnUatStack extends Stack {
           }),
         ],
       });
+      // --- am-detection --- Action MCP jobs (US-1.5-1.7, 1.9, 1.12, 1.13, 1.16), after the 10:00 IST feed
+      // check: detection 10:15, verification 10:20, escalation 10:25 IST. Escalation acts on working days only.
+      for (const [logical, minute, job] of [
+        ["ActionDetect", "45", "action-detect"],
+        ["ActionVerify", "50", "action-verify"],
+        ["ActionEscalate", "55", "action-escalate"],
+      ] as const)
+        new events.Rule(this, logical, {
+          schedule: events.Schedule.cron({ minute, hour: "4" }),
+          targets: [
+            new targets.LambdaFunction(warmFn, {
+              event: events.RuleTargetInput.fromObject({
+                octaScheduled: true,
+                job,
+              }),
+              retryAttempts: 0,
+            }),
+          ],
+        });
+      // --- end am-detection ---
       const mismatch = new logs.MetricFilter(this, "CcAiParityMismatch", {
         logGroup: warmLogs,
         filterPattern: logs.FilterPattern.literal('"cc_ai_parity_mismatch"'),

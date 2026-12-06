@@ -7,6 +7,9 @@
  */
 import type { SettingDefinition } from "../contracts.js";
 import { isDay } from "./calendar.js";
+// --- am-detection --- feed gate thresholds as settings (brief item 4)
+import { FEED_GATE_SETTING_DEFINITIONS } from "../feed-gate.js";
+// --- end am-detection ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed: SettingDefinition["allowed"] | { kind: "days" };
@@ -97,6 +100,110 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
     allowed: { kind: "days" },
     bestPractice: "",
   },
+  // --- am-detection --- every detection, feed-gate and job number is a setting (owner decision 2026-12-07)
+  ...FEED_GATE_SETTING_DEFINITIONS,
+  {
+    key: "feed.min_rows",
+    level: "group",
+    description:
+      "Fewest rows a feed needs on a unit-day; fewer is incomplete (PRD Phase 0: a feed with no rows).",
+    allowed: { kind: "int", min: 1, max: 100000 },
+    bestPractice: 1,
+  },
+  {
+    key: "feed.alarm_recipients",
+    level: "group",
+    description:
+      "Who gets the data alarm (comma separated e-mail addresses). Empty: the alarm is logged, not sent.",
+    allowed: { kind: "emails", max: 20 },
+    bestPractice: "",
+  },
+  ...(
+    [
+      [
+        "admission_gap",
+        "Insights Admission tab: surgical advised-to-IP below target",
+      ],
+      [
+        "advice_gap",
+        "Insights Advice tab: advise % below the organisation's average",
+      ],
+      ["compliance_gap", "Insights Compliance tab: compliance below target"],
+    ] as const
+  ).map(
+    ([rule, what]): LedgerSettingDefinition => ({
+      key: `detection.rule.${rule}`,
+      level: "group",
+      description: `Detection rule switch (${what}).`,
+      allowed: { kind: "enum", values: ["on", "off"] },
+      bestPractice: "on",
+    }),
+  ),
+  {
+    key: "detection.window_days",
+    level: "group",
+    description:
+      "Days of data, ending on the data day, each detection rule reads (Insights' 90 days of figures).",
+    allowed: { kind: "int", min: 14, max: 180 },
+    bestPractice: 90,
+  },
+  {
+    key: "detection.min_base",
+    level: "group",
+    description:
+      "Smallest base (visits, captures or advised leads) a specialty needs before a rule may single it out (analyst rule: small base under ~30).",
+    allowed: { kind: "int", min: 1, max: 1000 },
+    bestPractice: 30,
+  },
+  {
+    key: "detection.top_per_rule",
+    level: "group",
+    description:
+      "Most specialties one rule raises per unit and day (Insights shows the top 3).",
+    allowed: { kind: "int", min: 1, max: 3 },
+    bestPractice: 3,
+  },
+  {
+    key: "detection.target.compliance_pct",
+    level: "group",
+    description:
+      "Compliance % the compliance-gap rule aims at (Command Center benchmark 95%).",
+    allowed: { kind: "int", min: 50, max: 100 },
+    bestPractice: 95,
+  },
+  {
+    key: "detection.target.advised_to_ip_pct",
+    level: "group",
+    description:
+      "Advised-to-IP % the admission-gap rule aims at (Command Center benchmark 80%).",
+    allowed: { kind: "int", min: 10, max: 100 },
+    bestPractice: 80,
+  },
+  {
+    key: "detection.due_days",
+    level: "group",
+    description:
+      "Days from a proposal to its due and check date (proposed default: outputs are tracked monthly).",
+    allowed: { kind: "int", min: 7, max: 120 },
+    bestPractice: 30,
+  },
+  {
+    key: "detection.reject_quiet_days",
+    level: "group",
+    description:
+      "Days a rejected proposal's finding is not raised again (proposed default; 0 raises it on the next run).",
+    allowed: { kind: "int", min: 0, max: 180 },
+    bestPractice: 30,
+  },
+  {
+    key: "jobs.catchup_days",
+    level: "group",
+    description:
+      "Days back the escalation and verification jobs look for a missed day (the feed gate checks 14).",
+    allowed: { kind: "int", min: 1, max: 60 },
+    bestPractice: 14,
+  },
+  // --- end am-detection ---
 ];
 
 export const definitionFor = (key: string) =>
@@ -120,6 +227,21 @@ export function checkAllowed(
       ? null
       : `${def.key} must be one of ${a.values.join(", ")}`;
   }
+  // --- am-detection --- the contract's `emails` kind (alarm recipients)
+  if (a.kind === "emails") {
+    if (typeof value !== "string")
+      return `${def.key} must be e-mail addresses, comma separated`;
+    const list = value
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (list.length > a.max)
+      return `${def.key} takes at most ${a.max} addresses`;
+    return list.every((x) => /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(x))
+      ? null
+      : `${def.key} must be e-mail addresses, comma separated`;
+  }
+  // --- end am-detection ---
   if (typeof value !== "string") return `${def.key} must be a list of days`;
   const parts = value.split(",").map((s) => s.trim());
   if (value.trim() === "") return null;
