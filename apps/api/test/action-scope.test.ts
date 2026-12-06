@@ -3,7 +3,9 @@ import {
   checkScope,
   escalationTarget,
   resolvePrincipal,
+  scopePolicyFrom,
   toActionRole,
+  withCombinedUnits,
 } from "../src/action/scope.js";
 import { ACTION_ROLES, type Principal } from "../src/action/contracts.js";
 import {
@@ -169,7 +171,7 @@ describe("principal and scope check (US-0.1, US-0.3)", () => {
           ? ALL
           : role === "cluster-head"
             ? HYD
-            : ["banjara"];
+            : ["banjara", "copc"]; // Banjara reads COPC too (owner 2026-12-07, setting default)
       expect([...p.unitKeys].sort(), role).toEqual([...want].sort());
       expect(p.channel).toBe("email");
       expect(p.seesRealPatientIds).toBe(false);
@@ -187,13 +189,41 @@ describe("principal and scope check (US-0.1, US-0.3)", () => {
     expect(notAdmin.unitKeys).toEqual([]);
   });
 
-  it("COPC never widens a Banjara-only scope", async () => {
+  it("GIVEN the default setting WHEN a Banjara user is resolved THEN they read COPC too (owner 2026-12-07)", async () => {
     const p = await resolvePrincipal(
       { userId: "uh", ...userFor("unit-head") },
       { sessionAdmin: false, analyst: false },
     );
+    expect([...p.unitKeys].sort()).toEqual(["banjara", "copc"]);
+    expect(checkScope(p, ["copc"]).ok).toBe(true);
+    expect(checkScope(p, ["hitech"]).ok).toBe(false);
+  });
+
+  it("GIVEN the setting is 'separate' WHEN a Banjara user is resolved THEN COPC is not added", async () => {
+    const policy = await scopePolicyFrom(async (key) =>
+      key === "scope.combined_access.banjara-hills"
+        ? { value: "separate" }
+        : null,
+    );
+    const p = await resolvePrincipal(
+      { userId: "uh", ...userFor("unit-head") },
+      { sessionAdmin: false, analyst: false },
+      policy,
+    );
     expect(p.unitKeys).toEqual(["banjara"]);
     expect(checkScope(p, ["copc"]).ok).toBe(false);
+  });
+
+  it("GIVEN Vizag is 'together' WHEN a Ramnagar user is resolved THEN Health City is added, and nothing else", async () => {
+    const policy = await scopePolicyFrom(async (key) =>
+      key.endsWith("vizag") ? { value: "together" } : null,
+    );
+    expect([...withCombinedUnits(["vizag-ramnagar"], policy)].sort()).toEqual([
+      "vizag-healthcity",
+      "vizag-ramnagar",
+    ]);
+    expect(withCombinedUnits(["hitech"], policy)).toEqual(["hitech"]);
+    expect(withCombinedUnits([], policy)).toEqual([]);
   });
 
   const unitHead: Principal = {

@@ -7,12 +7,34 @@
  */
 import type { SettingDefinition } from "../contracts.js";
 import { isDay } from "./calendar.js";
+import { UNIT_GROUPS } from "../../octa/units.js";
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed: SettingDefinition["allowed"] | { kind: "days" };
 };
 
+/**
+ * Combined units (Banjara Hills = Banjara IP + COPC, Vizag = Health City + Ramnagar): whether a user who
+ * holds one member also reads the others. Owner 2026-12-07: Banjara users see COPC; everything is a
+ * setting. Vizag keeps today's rule (separate) until the owner says otherwise.
+ */
+export const COMBINED_ACCESS_DEFAULTS: Record<string, "together" | "separate"> =
+  { "banjara-hills": "together" };
+export const combinedAccessKey = (groupKey: string) =>
+  `scope.combined_access.${groupKey}`;
+
 export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
+  // --- integrator: scope policy (owner 2026-12-07) ---
+  ...UNIT_GROUPS.map(
+    (g): LedgerSettingDefinition => ({
+      key: combinedAccessKey(g.key),
+      level: "group",
+      description: `${g.label}: a user who holds one of ${g.members.map((m) => m.label).join(" or ")} also reads the other ("together"), or only their own ("separate").`,
+      allowed: { kind: "enum", values: ["together", "separate"] },
+      bestPractice: COMBINED_ACCESS_DEFAULTS[g.key] ?? "separate",
+    }),
+  ),
+  // --- end integrator: scope policy ---
   {
     key: "unit.open_performance_cap",
     level: "unit",

@@ -265,11 +265,11 @@ describe("US-0.1 / US-0.3 every fixed tool x every role", () => {
       ScopeRefused,
     );
     const mine = scopeToolCall("get_kpis", {}, p);
-    expect(mine.scope).toEqual(["banjara"]);
+    expect(mine.scope).toEqual(["banjara", "copc"]);
     await callTool("get_kpis", mine.args, read);
     expect(paths.at(-1)).not.toContain("unit=");
     const cmp = scopeToolCall("compare_units", { kpi: "opip" }, p);
-    expect(cmp.scope).toEqual(["banjara"]);
+    expect(cmp.scope).toEqual(["banjara", "copc"]);
     await callTool("compare_units", cmp.args, read);
     expect(
       paths

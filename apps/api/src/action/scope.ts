@@ -11,7 +11,16 @@ import type {
   Principal,
   ScopeCheck,
 } from "./contracts.js";
-import { canonicalCluster, UNIT_BY_KEY, UNITS } from "../octa/units.js";
+import {
+  canonicalCluster,
+  UNIT_BY_KEY,
+  UNIT_GROUPS,
+  UNITS,
+} from "../octa/units.js";
+import {
+  COMBINED_ACCESS_DEFAULTS,
+  combinedAccessKey,
+} from "./settings/definitions.js";
 import {
   getOctaUser,
   userUnits,
@@ -54,9 +63,12 @@ export type UserWithId = OctaUser & { userId: string };
 export async function resolvePrincipal(
   user: UserWithId,
   opts: { sessionAdmin: boolean; analyst: boolean },
+  policy: ScopePolicy = DEFAULT_SCOPE_POLICY,
 ): Promise<Principal> {
   const blocked = user.role === "admin" && !opts.sessionAdmin;
-  const unitKeys = blocked ? [] : await userUnits(user);
+  const unitKeys = blocked
+    ? []
+    : withCombinedUnits(await userUnits(user), policy);
   return {
     userId: user.userId,
     role: toActionRole(user.role),
@@ -73,9 +85,50 @@ export async function resolvePrincipal(
 export async function loadPrincipal(
   userId: string,
   opts: { sessionAdmin: boolean; analyst: boolean },
+  policy?: ScopePolicy,
 ): Promise<Principal | null> {
   const user = await getOctaUser(userId);
-  return user ? resolvePrincipal({ ...user, userId }, opts) : null;
+  return user ? resolvePrincipal({ ...user, userId }, opts, policy) : null;
+}
+
+/**
+ * Which combined units are read together (setting `scope.combined_access.<group>`, owner 2026-12-07).
+ * Until the settings store is wired into the connector (am-ledger-tools), the defaults apply.
+ */
+export type ScopePolicy = { sharedGroups: readonly string[] };
+export const DEFAULT_SCOPE_POLICY: ScopePolicy = {
+  sharedGroups: UNIT_GROUPS.filter(
+    (g) => COMBINED_ACCESS_DEFAULTS[g.key] === "together",
+  ).map((g) => g.key),
+};
+
+/** Reads the policy from settings (e.g. `SettingsService.get`); a missing value falls back to its default. */
+export async function scopePolicyFrom(
+  get: (key: string) => Promise<{ value: number | string } | null>,
+): Promise<ScopePolicy> {
+  const shared: string[] = [];
+  for (const g of UNIT_GROUPS) {
+    const v =
+      (await get(combinedAccessKey(g.key)))?.value ??
+      COMBINED_ACCESS_DEFAULTS[g.key] ??
+      "separate";
+    if (v === "together") shared.push(g.key);
+  }
+  return { sharedGroups: shared };
+}
+
+/** A user holding one member of a shared group also reads the other members. Never adds anything else. */
+export function withCombinedUnits(
+  unitKeys: readonly string[],
+  policy: ScopePolicy,
+): string[] {
+  const out = new Set(unitKeys);
+  for (const g of UNIT_GROUPS) {
+    if (!policy.sharedGroups.includes(g.key)) continue;
+    if (g.members.some((m) => out.has(m.key)))
+      g.members.forEach((m) => out.add(m.key));
+  }
+  return [...out];
 }
 
 /** True when the principal holds every unit: no row filter is needed. */
