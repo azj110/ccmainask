@@ -28,6 +28,16 @@ import {
 import { gateFor } from "../action/feed-gate.js";
 import { readFeedGateSettings } from "../action/feed-alarm.js";
 // --- end am-feedgate ---
+// --- am-scope ---
+import type { Principal } from "../action/contracts.js";
+import { loadPrincipal } from "../action/scope.js";
+import {
+  recordToolCall,
+  startRecord,
+  type StoredToolCallRecord,
+} from "../action/tool-record.js";
+import { classifyToolError, scopeToolCall } from "./scope-guard.js";
+// --- end am-scope ---
 
 /**
  * Talk to Command Center: an MCP connector (Streamable HTTP, stateless JSON) with its own small
@@ -66,6 +76,15 @@ export type TalkOptions = {
     /** Everyone else: cc_ai_reader_m on schema cc_ai_m (hashed UHIDs). */
     masked: { run: Runner; resume: Resumer };
   } | null;
+  // --- am-scope ---
+  /** Who is calling, from their Command Center record (tests swap it). Default: action/scope.ts. */
+  loadPrincipal?: (
+    userId: string,
+    opts: { sessionAdmin: boolean; analyst: boolean },
+  ) => Promise<Principal | null>;
+  /** Where each tool call's record goes (tests swap it). Default: the platform config table. */
+  recordToolCall?: (record: StoredToolCallRecord) => Promise<void>;
+  // --- end am-scope ---
 };
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -385,6 +404,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
         displayName?: string;
         analyst: boolean;
         admin: boolean;
+        principal: Principal | null; // am-scope
       } | null = null;
       const identify = async () => {
         if (who) return who;
@@ -400,12 +420,18 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
           }
         )?.principal;
         if (!p) throw new Error("session unavailable");
+        const admin = !!p.scope?.admin;
+        const analyst = admin || (await options.askStore.isAnalyst(p.userId));
         who = {
           userId: p.userId,
           displayName: p.displayName,
-          admin: !!p.scope?.admin,
-          analyst:
-            !!p.scope?.admin || (await options.askStore.isAnalyst(p.userId)),
+          admin,
+          analyst,
+          // am-scope: role and units from the user record, once per request; never from Claude.
+          principal: await (options.loadPrincipal ?? loadPrincipal)(p.userId, {
+            sessionAdmin: admin,
+            analyst,
+          }),
         };
         return who;
       };
@@ -465,22 +491,39 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
             break;
           }
           case "tools/call": {
+            let record: ReturnType<typeof startRecord> | null = null; // am-scope
             try {
               const name = String(params.name ?? "");
+              // --- am-scope --- scope check and one tool-call record per call (US-0.1, US-0.10).
+              const caller = await identify();
+              record = startRecord(
+                {
+                  userId: caller.userId,
+                  role: caller.principal?.role ?? "none",
+                  tool: name,
+                },
+                options.recordToolCall ?? recordToolCall,
+              );
+              const scoped = scopeToolCall(
+                name,
+                params.arguments,
+                caller.principal,
+              );
+              record.setScope(scoped.scope);
+              const args = scoped.args;
+              // --- end am-scope ---
               // --- am-feedgate --- data_status, and one feed gate (masked copy: counts only) for every call
               const feedRun = options.ccAi?.masked?.run;
               const feedCtx = async () => ({
                 readFn: readAs,
-                userId: (await identify()).userId,
+                userId: caller.userId, // integrator: one identify per call
                 gate: feedRun
                   ? gateFor(feedRun, "cc_ai_m", readFeedGateSettings)
                   : null,
               });
               if (FEEDGATE_TOOL_NAMES.has(name)) {
-                const status = await callDataStatus(
-                  params.arguments,
-                  await feedCtx(),
-                );
+                const status = await callDataStatus(args, await feedCtx());
+                await record.ok(); // am-scope
                 reply({
                   content: [{ type: "text", text: JSON.stringify(status) }],
                 });
@@ -490,7 +533,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
               const out = DATA_TOOL_NAMES.has(name)
                 ? await (async () => {
                     const me = await identify();
-                    const result = await callDataTool(name, params.arguments, {
+                    const result = await callDataTool(name, args, {
                       userId: me.userId,
                       displayName: me.displayName,
                       memory: options.memory,
@@ -503,6 +546,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                         : options.ccAi?.masked
                       )?.resume,
                       schema: me.analyst ? "cc_ai" : "cc_ai_m",
+                      principal: me.principal, // am-scope
                     });
                     console.log(
                       JSON.stringify({
@@ -525,15 +569,11 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                 : ANALYST_TOOL_NAMES.has(name)
                   ? await (async () => {
                       const me = await identify();
-                      const result = await callAnalystTool(
-                        name,
-                        params.arguments,
-                        {
-                          ...me,
-                          store: options.askStore,
-                          analysis: options.analysis,
-                        },
-                      );
+                      const result = await callAnalystTool(name, args, {
+                        ...me,
+                        store: options.askStore,
+                        analysis: options.analysis,
+                      });
                       if (name !== "get_rules")
                         console.log(
                           JSON.stringify({
@@ -552,17 +592,13 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                         );
                       return result;
                     })()
-                  : await callTool(name, params.arguments, readAs);
+                  : await callTool(name, args, readAs);
               // --- am-feedgate --- US-0.5: one warning line when the dates cover an incomplete unit-day
               const shown = feedRun
-                ? await withFeedWarning(
-                    name,
-                    params.arguments,
-                    out,
-                    await feedCtx(),
-                  )
+                ? await withFeedWarning(name, args, out, await feedCtx())
                 : out;
               // --- end am-feedgate ---
+              await record.ok(); // am-scope: no record, no answer (fails closed)
               reply({
                 content: [
                   {
@@ -573,6 +609,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                 ],
               });
             } catch (e) {
+              await record?.fail(e, classifyToolError); // am-scope
               if (e instanceof SessionExpired) return void unauthorized(res);
               reply({
                 isError: true,

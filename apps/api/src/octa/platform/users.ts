@@ -22,6 +22,11 @@ export const ROLES = [
   "coordinator",
   "unit-user",
   "doctor",
+  // Action MCP (am-scope, 7 Dec 2026). Added at the end so every stored role keeps its meaning.
+  "review-owner",
+  "marketing",
+  "medical-director",
+  "clinical-lead",
 ] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -40,8 +45,7 @@ export const userIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
  * between digits; anything else is not a phone number.
  */
 export const normalizePhone = (value: string): string | null =>
-  /^(?:\+91|91|0)?([6-9]\d{9})$/.exec(value.replace(/[\s-]/g, ""))?.[1] ??
-  null;
+  /^(?:\+91|91|0)?([6-9]\d{9})$/.exec(value.replace(/[\s-]/g, ""))?.[1] ?? null;
 const phoneSchema = z.preprocess(
   (v) => (typeof v === "string" ? (normalizePhone(v) ?? v) : v),
   z.string().regex(/^[6-9]\d{9}$/),
@@ -81,6 +85,14 @@ export const OctaUserSchema = z
       .max(9)
       .optional(),
     disabled: z.boolean().optional(),
+    /**
+     * Action MCP reporting line (US-0.9): the userId this user reports to. Optional, so every record
+     * saved before it stays valid; absent = escalations go to the cluster head, else the Group CEO
+     * (action/scope.ts escalationTarget). Migration: none needed.
+     */
+    reportsTo: userIdSchema.optional(),
+    /** How this user wants Action MCP notices. Optional; absent = email. */
+    channel: z.enum(["whatsapp", "email", "both"]).optional(),
   })
   .strict()
   .superRefine((u, c) => {
@@ -98,6 +110,14 @@ export type OctaUser = z.infer<typeof OctaUserSchema>;
 
 export const USERS_PK = "OCTA#USERS";
 export const userSk = (userId: string) => `USER#${userId}`;
+
+/** One user's Command Center record, or null when missing or no longer valid (callers fail closed). */
+export async function getOctaUser(userId: string): Promise<OctaUser | null> {
+  if (!userIdSchema.safeParse(userId).success) return null;
+  const item = await deps.db.get(deps.tables.config, USERS_PK, userSk(userId));
+  const parsed = OctaUserSchema.safeParse(item?.user);
+  return parsed.success ? parsed.data : null;
+}
 
 export async function listUsers(): Promise<
   (OctaUser & { userId: string; version: number })[]

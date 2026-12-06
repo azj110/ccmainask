@@ -19,6 +19,12 @@ import {
 import { TOPICS, TOPIC_KEYS } from "./rulebook.js";
 import { ToolInputError } from "./tools.js";
 import { COMPLIANCE_CUTOVER } from "../octa/data/capture-keys.js";
+// --- am-scope ---
+import type { Principal } from "../action/contracts.js";
+import { holdsEveryUnit } from "../action/scope.js";
+import { NO_UNITS, ScopeRefused } from "./scope-guard.js";
+import { SqlScopeRefused, scopeCcAiSql } from "./scope-sql.js";
+// --- end am-scope ---
 
 /**
  * The connector's context, memory and data tools (owner decisions 3 Dec 2026): Command Center's
@@ -318,7 +324,31 @@ export type DataContext = {
    * UHIDs and no line-level billing (owner, 4 Dec 2026).
    */
   schema?: "cc_ai" | "cc_ai_m";
+  // --- am-scope ---
+  /**
+   * The caller (US-0.1, US-0.2). Every SQL this runs is limited to the principal's units in the
+   * query itself; null (no Command Center record) or no units reads nothing. Undefined only for
+   * trusted internal callers and the unit tests; the connector always passes one.
+   */
+  principal?: Principal | null;
+  // --- end am-scope ---
 };
+
+// --- am-scope ---
+/** Limits SQL to the caller's units, or refuses (fails closed). */
+function scopeFor(ctx: DataContext, sql: string): string {
+  if (ctx.principal === undefined) return sql;
+  const p = ctx.principal;
+  if (!p?.unitKeys.length) throw new ScopeRefused("no_units", NO_UNITS);
+  try {
+    return scopeCcAiSql(sql, holdsEveryUnit(p) ? "all" : p.unitKeys);
+  } catch (e) {
+    if (e instanceof SqlScopeRefused)
+      throw new ScopeRefused("sql_refused", e.message);
+    throw e;
+  }
+}
+// --- end am-scope ---
 
 /** Points SQL written for cc_ai at the user's schema. */
 export function forSchema(sql: string, schema: string | undefined): string {
@@ -615,8 +645,9 @@ export async function callDataTool(
       throw new ToolInputError(
         "Clinical notes, prescription reads, procedures and SLM comments are available to analysts only (owner, 4 Dec 2026). Ask an admin for Analyst access.",
       );
+    const scoped = scopeFor(ctx, sql); // am-scope
     try {
-      return present(await ctx.run(forSchema(sql, ctx.schema)), fmt);
+      return present(await ctx.run(forSchema(scoped, ctx.schema)), fmt);
     } catch (e) {
       if (e instanceof StillRunning)
         return `Still running. Call get_result with ticket "${e.id}|${fmt}" in about 10 seconds.`;
@@ -762,6 +793,8 @@ ${await aboutYou(ctx)}`;
       const [id, ...fmt] = String(args.ticket ?? "").split("|");
       if (!ctx.resume || !id)
         throw new ToolInputError("No query to collect for that ticket.");
+      if (ctx.principal !== undefined && !ctx.principal?.unitKeys.length)
+        throw new ScopeRefused("no_units", NO_UNITS); // am-scope
       try {
         return present(await ctx.resume(id), fmt.join("|") || "csv:200");
       } catch (e) {
