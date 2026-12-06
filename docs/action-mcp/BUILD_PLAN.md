@@ -27,8 +27,8 @@ Specs: [02-prd-overview.md](02-prd-overview.md) and the five phase PRDs. Shared 
 | 1 | [am-workspace](lanes/am-workspace.md) | 1–3 | US-1.22, Flow 1.1–1.6 screens, design system | contracts | `apps/web/public/octa/ws-*.js`, `ws.css`, one block in `runtime.js` |
 | 1 | [am-factory](lanes/am-factory.md) | 0 | US-0.13 | contracts | `tests/action-mcp/**`, `scripts/action-mcp/**`, `.claude/skills/am-*` |
 | 2 | am-ledger-tools | 1 | MCP tools and REST routes for the ledger; preview/confirm tokens; US-1.21 payor split | scope, ledger | `action/tools/**`, `action/routes.ts` |
-| 2 | am-detection | 1 | US-1.5–1.7, 1.9, 1.12, 1.13, 1.16 | feedgate, ledger | `action/detection/**`, `action/jobs/**` |
-| 2 | am-review | 1 | US-1.20, 1.23, email digest; the email `Notify` | ledger | `action/review/**`, `action/notify/email.ts` |
+| 2 | [am-detection](lanes/am-detection.md) | 1 | US-1.5–1.7, 1.9, 1.12, 1.13, 1.16 | feedgate, ledger | `action/detection/**`, `action/jobs/**` |
+| 2 | [am-review](lanes/am-review.md) | 1 | US-1.20, 1.23, email digest; the email `Notify` | ledger | `action/review/**`, `action/notify/email.ts` |
 | 3 | am-worklist | 2 | US-2.4–2.6, 2.9–2.13, 2.19 | detection, feedgate | `action/worklist/**` |
 | 3 | am-staff-wa | 2 | US-2.1–2.3, 2.7, 2.8, 2.14–2.18, 2.20 | ledger-tools, the WhatsApp module | `action/notify/whatsapp.ts`, `whatsapp/` reply parsing |
 | 4 | am-optout-audience | 3 | US-3.1, 3.2, 3.11, 3.17, 3.26 | scope | `action/journeys/audience*`, `optout*` |
