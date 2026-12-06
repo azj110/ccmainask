@@ -2737,12 +2737,22 @@
         card(grid, "OP consults", count(m.D1), why("D1", m.D1), m.D1);
         card(grid, "Advised", percent(m.D3), why("D3", m.D3), m.D3);
         card(grid, opLabel("IP"), percent(m.D2), why("D2", m.D2), m.D2);
+        // Services wait for their release (owner decision 2026-12-05, octa-app.js SERVICES_RELEASED):
+        // their cards stay, reading "Available in the next release".
+        const released = window.OCTA_SERVICES_RELEASED !== false;
+        const later = "Available in the next release";
         // PET hides where the hospital does not offer it (PRD Doctor page).
-        if (m.D9)
-          card(grid, opLabel("PET"), percent(m.D9), why("D9", m.D9), m.D9);
-        card(grid, opLabel("CT"), percent(m.D10), why("D10", m.D10), m.D10);
-        card(grid, opLabel("MRI"), percent(m.D11), why("D11", m.D11), m.D11);
-        card(grid, opLabel("Pharmacy"), percent(m.D8), why("D8", m.D8), m.D8);
+        const services = [
+          ...(m.D9 ? [["PET", "D9"]] : []),
+          ["CT", "D10"],
+          ["MRI", "D11"],
+          ["Pharmacy", "D8"],
+        ];
+        for (const [label, id] of services) {
+          if (released)
+            card(grid, opLabel(label), percent(m[id]), why(id, m[id]), m[id]);
+          else card(grid, opLabel(label), later, "", m[id]);
+        }
         const lostCard = card(
           grid,
           "Lost leads",
@@ -3266,18 +3276,16 @@
       timeZone: "Asia/Kolkata",
     });
     const url = URL.createObjectURL(await r.blob());
-    const a = element("a", null, document.body, {
-      href: url,
-      download:
-        "octa-" +
-        kind +
-        "-" +
-        (body.unitKey ?? "all-units") +
-        "-" +
-        (asOnToday ? "as-on-" + today : body.from + "-" + body.to) +
-        "." +
-        format,
-    });
+    const name =
+      "octa-" +
+      kind +
+      "-" +
+      (body.unitKey ?? "all-units") +
+      "-" +
+      (asOnToday ? "as-on-" + today : body.from + "-" + body.to) +
+      "." +
+      format;
+    const a = element("a", null, document.body, { href: url, download: name });
     show(
       status === "partial"
         ? "Downloaded. Some details are not available in this file."
@@ -3287,8 +3295,46 @@
       a.click();
     } finally {
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
+    savedFile(url, name, status === "partial");
+  }
+  // Many browsers refuse a save that a script starts once the file has come back, since the user's
+  // click was seconds earlier. The ready box's link is the user's own click, so the file always saves.
+  function savedFile(url, name, partial) {
+    document.getElementById("octa-saved")?.close?.();
+    const d = element("dialog", null, document.body, {
+      id: "octa-saved",
+      className: "modal octa-modal octa-confirm",
+    });
+    element(
+      "h3",
+      "Your file is ready",
+      element("div", null, element("div", null, d, { className: "m-hd" })),
+    );
+    element("p", name, d);
+    element(
+      "p",
+      "If it isn't in your downloads, press Save file." +
+        (partial ? " Some details are not available in this file." : ""),
+      d,
+    );
+    const actions = element("div", null, d, { className: "m-actions" });
+    element("a", "Save file", actions, {
+      href: url,
+      download: name,
+      className: "btn-primary",
+      onclick: () => setTimeout(() => d.close(), 300),
+    });
+    element("button", "Close", actions, {
+      type: "button",
+      className: "btn-secondary",
+      onclick: () => d.close(),
+    });
+    d.addEventListener("close", () => {
+      d.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    d.showModal?.();
   }
   // Draft from the server, the user edits, each recipient is one request (README composer contract).
   async function composeAction(action, options = {}) {
@@ -4712,6 +4758,7 @@
     sectionLoaded: (view) => sections.get(payload)?.get(view) != null,
     // Combined units this user holds whole, for the Unit filter's sub-filter (octa-app.js).
     unitGroups: () => me?.unitGroups || [],
+    filterNotes: () => me?.filterNotes || {},
     canAccessSettings: () => !!me?.profile.admin && permitted("settings"),
     permitted: (view) => !!permitted(view),
     refetch,

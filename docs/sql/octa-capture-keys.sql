@@ -1,7 +1,7 @@
 -- OCTA compliance: the capture keys, stored.
 --
--- Why: compliance % = billed OPD visits with a capture on the same location, UHID, date, doctor and
--- department ÷ OPD billed (owner decision 2026-12-01). Building those keys inside every statement
+-- Why: compliance % = billed OPD visits with a capture on the same location, UHID, date and doctor
+-- ÷ OPD billed (owner decision 2026-12-01; department dropped 2026-12-05). Building those keys inside every statement
 -- added about 1.5 s to each over the leads summary, and far more whenever the app reads the live
 -- view, which timed the warm-up out. This builds them once.
 --
@@ -30,7 +30,7 @@ BEGIN
   DROP TABLE IF EXISTS care.octa_capture_keys_next;
   CREATE TABLE care.octa_capture_keys_next DISTKEY (uhid) SORTKEY (d, loc) AS
   SELECT q.loc, q.du, q.uhid, q.d, q.k, GETDATE() AS refreshed_at
-  FROM (SELECT DISTINCT ck.loc,hd.du,ck.uhid,ck.d,hd.k FROM (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,LOWER(REGEXP_REPLACE(TRIM(x.doctor),' +',' ')) doc,LOWER(TRIM(x.department)) dep FROM care.captured_leads_summary x WHERE x.rank_in_concat=1 AND COALESCE(LOWER(TRIM(x."captured by")),'') NOT IN ('purnika','sachin') AND x.cons_date::date >= DATEADD(month,-15,DATE_TRUNC('month',CURRENT_DATE))) ck JOIN (SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept,MAX(LOWER(TRIM(octa_dep))) odep FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2) hd ON LOWER(REGEXP_REPLACE(TRIM(hd.octa),' +',' '))=ck.doc AND hd.odep=ck.dep) q;
+  FROM (SELECT DISTINCT ck.loc,hd.du,ck.uhid,ck.d,hd.k FROM (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,LOWER(REGEXP_REPLACE(TRIM(x.doctor),' +',' ')) doc FROM care.captured_leads_summary x WHERE x.rank_in_concat=1 AND COALESCE(LOWER(TRIM(x."captured by")),'') NOT IN ('purnika','sachin') AND x.cons_date::date >= DATEADD(month,-15,DATE_TRUNC('month',CURRENT_DATE))) ck JOIN (SELECT LOWER(TRIM(unit)) du,LOWER(REGEXP_REPLACE(TRIM(op_doc),' +',' ')) k,MAX(octa_doc) octa,MAX(bi_doc) dept,MAX(LOWER(TRIM(octa_dep))) odep FROM care.doc WHERE op_doc IS NOT NULL GROUP BY 1,2) hd ON LOWER(REGEXP_REPLACE(TRIM(hd.octa),' +',' '))=ck.doc) q;
   DROP TABLE IF EXISTS care.octa_capture_keys;
   ALTER TABLE care.octa_capture_keys_next RENAME TO octa_capture_keys;
   GRANT SELECT ON care.octa_capture_keys TO <app user>;

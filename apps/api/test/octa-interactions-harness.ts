@@ -79,6 +79,8 @@ export function bootApp(
     console,
     CustomEvent: class {},
     OCTA_PAYLOAD: payload,
+    // These tests check the services too; the first client release hides them (octa-app.js).
+    OCTA_FORCE_SERVICES: true,
     Chart: class {
       static defaults = { font: {} };
       constructor(_ctx: unknown, cfg: Record<string, unknown>) {

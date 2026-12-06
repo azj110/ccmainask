@@ -838,8 +838,8 @@ const MONTH_OF = (column: string) =>
 const MAPPED_LEAD_JOIN = mappedLeadJoin("LOWER(TRIM(l.doc_unit))", "l.doctor");
 /**
  * KPI sheet K05/K07 by month, the same rule as the Recon lists (drill.ts capturedNotBilled,
- * billedNotCaptured): a capture and an OPD bill match on UHID + date + doctor + department within the
- * unit, the bill's doctor and department read in OCTA's spelling through care.doc (op_doc -> octa_doc,
+ * billedNotCaptured): a capture and an OPD bill match on UHID + date + doctor within the unit (the
+ * department dropped 2026-12-05, see capture-keys.ts), the bill's doctor and department read in OCTA's spelling through care.doc (op_doc -> octa_doc,
  * octa_dep). Captured, not billed counts the Captured card's doctors (MAPPED_DOCTORS), as its list
  * does; billed, not captured counts each distinct visit row, as its list does. base is the month's
  * captures or visits, so a month with none reads as no figure rather than a zero. The captured side
@@ -864,20 +864,20 @@ function reconTrendSql(
   const billPayor =
     filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`;
   // A bill keyed in OCTA's spelling; a doctor care.doc doesn't map keeps a NULL key and never matches.
-  const bills = `SELECT LOWER(s.loc) loc,TRIM(o.registrationno::varchar) uhid,o.date::date d,${docKeyOf("dm.octa")} doc,dm.odep dep,o.patientname,o.doctorname,o.companyname,o.comptype FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=LOWER(TRIM(s.doc_unit)) AND dm.k=${docKeyOf("o.doctorname")} WHERE o.date BETWEEN ${since} AND ${t}::date${billPayor}`;
+  const bills = `SELECT LOWER(s.loc) loc,TRIM(o.registrationno::varchar) uhid,o.date::date d,${docKeyOf("dm.octa")} doc,o.patientname,o.doctorname,o.companyname,o.comptype FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) LEFT JOIN (${HIS_DOCTOR}) dm ON dm.du=LOWER(TRIM(s.doc_unit)) AND dm.k=${docKeyOf("o.doctorname")} WHERE o.date BETWEEN ${since} AND ${t}::date${billPayor}`;
   if (side === "capNotBilled")
     return {
       values,
       sql: `${ctes},
- b AS (SELECT DISTINCT loc,uhid,d,doc,dep FROM (${bills}) x)
- SELECT ${MONTH_OF("l.cons_date::date")} ym,COUNT(*) base,SUM(CASE WHEN b.uhid IS NULL THEN 1 ELSE 0 END) n,COUNT(l.uhid) captured,SUM(CASE WHEN ${emrCapture("l.")} AND l.uhid IS NOT NULL THEN 1 ELSE 0 END) emr FROM leads l ${MAPPED_LEAD_JOIN} LEFT JOIN b ON b.loc=LOWER(TRIM(l.location)) AND b.uhid=TRIM(l.uhid::varchar) AND b.d=l.cons_date::date AND b.doc=${docKeyOf("l.doctor")} AND b.dep=LOWER(TRIM(l.department)) WHERE ${MAPPED_LEAD} AND l.cons_date::date BETWEEN ${since} AND ${t}::date GROUP BY 1 ORDER BY 1`,
+ b AS (SELECT DISTINCT loc,uhid,d,doc FROM (${bills}) x)
+ SELECT ${MONTH_OF("l.cons_date::date")} ym,COUNT(*) base,SUM(CASE WHEN b.uhid IS NULL THEN 1 ELSE 0 END) n,COUNT(l.uhid) captured,SUM(CASE WHEN ${emrCapture("l.")} AND l.uhid IS NOT NULL THEN 1 ELSE 0 END) emr FROM leads l ${MAPPED_LEAD_JOIN} LEFT JOIN b ON b.loc=LOWER(TRIM(l.location)) AND b.uhid=TRIM(l.uhid::varchar) AND b.d=l.cons_date::date AND b.doc=${docKeyOf("l.doctor")} WHERE ${MAPPED_LEAD} AND l.cons_date::date BETWEEN ${since} AND ${t}::date GROUP BY 1 ORDER BY 1`,
     };
   return {
     values,
     sql: `${ctes},
- v AS (SELECT DISTINCT loc,d,uhid,patientname,doctorname,companyname,comptype,doc,dep FROM (${bills}) x),
- cap AS (SELECT DISTINCT LOWER(TRIM(location)) loc,TRIM(uhid::varchar) uhid,cons_date::date d,${docKeyOf("doctor")} doc,LOWER(TRIM(department)) dep FROM leads WHERE cons_date::date BETWEEN ${since} AND ${t}::date)
- SELECT ${MONTH_OF("v.d")} ym,COUNT(*) base,SUM(CASE WHEN cap.uhid IS NULL THEN 1 ELSE 0 END) n FROM v LEFT JOIN cap ON cap.loc=v.loc AND cap.uhid=v.uhid AND cap.d=v.d AND cap.doc=v.doc AND cap.dep=v.dep GROUP BY 1 ORDER BY 1`,
+ v AS (SELECT DISTINCT loc,d,uhid,patientname,doctorname,companyname,comptype,doc FROM (${bills}) x),
+ cap AS (SELECT DISTINCT LOWER(TRIM(location)) loc,TRIM(uhid::varchar) uhid,cons_date::date d,${docKeyOf("doctor")} doc FROM leads WHERE cons_date::date BETWEEN ${since} AND ${t}::date)
+ SELECT ${MONTH_OF("v.d")} ym,COUNT(*) base,SUM(CASE WHEN cap.uhid IS NULL THEN 1 ELSE 0 END) n FROM v LEFT JOIN cap ON cap.loc=v.loc AND cap.uhid=v.uhid AND cap.d=v.d AND cap.doc=v.doc GROUP BY 1 ORDER BY 1`,
   };
 }
 
@@ -895,7 +895,7 @@ function slmSql(filter: DataFilter, inputs?: SavedInputs) {
  l AS (SELECT l.*,CASE WHEN cons_date::date BETWEEN ${f}::date AND ${t}::date THEN 1 ELSE 0 END in_window,CASE WHEN ${OPEN} AND ${PIPELINE_LEAD} THEN 1 ELSE 0 END is_open,CASE WHEN ${PIPELINE_LEAD} THEN 1 ELSE 0 END pipeline_lead FROM leads l ${PIPELINE_DOCTOR_JOIN}),
  price_doc AS (SELECT LOWER(TRIM(unit)) doc_unit,LOWER(octa_doc) k,MAX(LOWER(TRIM(bi_doc))) dept FROM care.doc GROUP BY 1,2),
  ${arpdCte(DATABASE_ARPD, inputs, filter.unitKeys, bind)}
- SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND pipeline_lead=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND ${withinLife("cons_date::date")} THEN 1 ELSE 0 END) pipeline_window,SUM(CASE WHEN in_window=1 AND pipeline_lead=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND ${withinLife("cons_date::date")} THEN ar.price END)/1e5 pipeline_window_value FROM l ${LEAD_JOIN} LEFT JOIN price_doc pd ON pd.doc_unit=LOWER(TRIM(l.doc_unit)) AND pd.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=pd.dept WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
+ SELECT ${name} slm,${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN in_window=1 AND ${MAPPED_LEAD} THEN uhid END) captured,COALESCE(SUM(CASE WHEN in_window=1 THEN admission ELSE 0 END),0) advised,COALESCE(SUM(CASE WHEN in_window=1 AND admission=1 THEN "admission converted" ELSE 0 END),0) won,SUM(CASE WHEN in_window=1 AND ${lostLead()} THEN 1 ELSE 0 END) lost,SUM(is_open) pipeline,SUM(CASE WHEN in_window=1 AND pipeline_lead=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND ${withinLife("cons_date::date")} THEN 1 ELSE 0 END) pipeline_window,COALESCE(SUM(CASE WHEN in_window=1 AND pipeline_lead=1 AND admission=1 AND "admission converted"=0 AND "admission lost"=0 AND ${withinLife("cons_date::date")} THEN ar.price END)/1e5,0) pipeline_window_value FROM l ${LEAD_JOIN} LEFT JOIN price_doc pd ON pd.doc_unit=LOWER(TRIM(l.doc_unit)) AND pd.k=LOWER(l.doctor) LEFT JOIN ar ON ar.arpd_unit=LOWER(TRIM(l.arpd_unit)) AND ar.dept=pd.dept WHERE in_window=1 OR is_open=1 GROUP BY 1,2,3 ORDER BY 1,2,3`,
   };
 }
 
@@ -1360,7 +1360,7 @@ export function overviewRatesSql(
  }
  b AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND LOWER(TRIM(${DEPARTMENT})) NOT IN (${out}) THEN o.registrationno END) admitting FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN live v ON v.fam=s.fam JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date>=v.d AND o.date::date BETWEEN ${lo}::date AND ${hi}::date${payor === "All" ? "" : ` AND ${payorIs(payor, VISIT_PAYOR)}`} GROUP BY 1,2),
  hscope AS (${hscope}),
- ${headlineCtes(`SELECT h.unit_key,h.doc_unit,w.p period_id,x.registrationno,x.admissiondate,x.facility,x.admission_from,x.doctorname,x.speciality FROM care.admission_report x JOIN hscope h ON LOWER(TRIM(x.facility))=h.adm JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t${payor === "All" ? "" : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))"} WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`}`, "hscope")},
+ ${headlineCtes(`SELECT h.unit_key,h.doc_unit,w.p period_id,x.registrationno,x.admissiondate,x.facility,x.admission_from,x.doctorname,x.speciality,x.ernumber FROM care.admission_report x JOIN hscope h ON LOWER(TRIM(x.facility))=h.adm JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t${payor === "All" ? "" : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))"} WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`}`, "hscope")},
  a AS (SELECT x.unit_key fam,x.period_id p,COUNT(*) his,COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN x.registrationno END) admitting_er FROM headline_admissions x JOIN live v ON v.fam=x.unit_key WHERE x.admissiondate::date>=v.d GROUP BY 1,2),
  c AS (SELECT s.fam,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2),
  u AS (SELECT fam,p,billed,admitting,NULL::bigint his,NULL::bigint no_er,NULL::bigint admitting_er,NULL::bigint captured,NULL::bigint advised,NULL::bigint admitted FROM b

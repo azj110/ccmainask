@@ -606,7 +606,7 @@ describe("authorization stays per request, after the cache", () => {
     ["slm-head", { role: "slm-head", unitKeys: ["hitech"] }],
     ["slm", { role: "slm", unitKeys: ["hitech"] }],
     ["banjara-only", { role: "unit-head", unitKeys: ["banjara"] }],
-    ["cluster-head", { role: "cluster-head", clusterKey: "odisha" }],
+    ["cluster-head", { role: "cluster-head", clusterKey: "hyderabad" }],
     ["doctor", { role: "doctor", unitKeys: ["hitech"], doctorName: "Dr One" }],
   ])("%s cannot read a warm unit outside its scope", async (_n, user) => {
     as(user);

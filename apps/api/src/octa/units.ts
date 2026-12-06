@@ -2,7 +2,8 @@
 // Identifiers verified against Redshift 2026-11-01 (docs/product_truth/metric_spec.md §4).
 // Clusters: owner decision 2026-11-01 (docs/decisions/2026-11-01-owner-decisions.md).
 
-export type ClusterKey = "hyderabad" | "andhra-pradesh" | "odisha" | "central";
+// Two clusters (owner, 2026-12-05): Hyderabad, and every unit outside it.
+export type ClusterKey = "hyderabad" | "outside-hyderabad";
 
 export type UnitDef = {
   key: string;
@@ -35,10 +36,29 @@ export type UnitDef = {
 
 export const CLUSTERS: { key: ClusterKey; label: string }[] = [
   { key: "hyderabad", label: "Hyderabad" },
-  { key: "andhra-pradesh", label: "Andhra Pradesh" },
-  { key: "odisha", label: "Odisha" },
-  { key: "central", label: "Central" },
+  { key: "outside-hyderabad", label: "Outside Hyderabad" },
 ];
+/**
+ * The four clusters before 2026-12-05. A Settings cluster assignment or a Cluster Head saved with one
+ * of these is read as Outside Hyderabad, so nothing stored earlier stops validating.
+ */
+const LEGACY_CLUSTERS: Record<string, ClusterKey> = {
+  "andhra-pradesh": "outside-hyderabad",
+  odisha: "outside-hyderabad",
+  central: "outside-hyderabad",
+};
+/** Each outside unit's cluster before 2026-12-05: Settings saved at that level still reach it. */
+export const LEGACY_UNIT_CLUSTER: Record<string, string> = {
+  "vizag-ramnagar": "andhra-pradesh",
+  "vizag-healthcity": "andhra-pradesh",
+  bhubaneswar: "odisha",
+  raipur: "central",
+  indore: "central",
+};
+export const canonicalCluster = <T>(key: T): T | ClusterKey =>
+  typeof key === "string" && key in LEGACY_CLUSTERS
+    ? LEGACY_CLUSTERS[key]!
+    : key;
 
 export const UNITS: UnitDef[] = [
   {
@@ -130,7 +150,7 @@ export const UNITS: UnitDef[] = [
     key: "vizag-ramnagar",
     goLive: "2026-08-24",
     label: "Vizag Ramnagar",
-    cluster: "andhra-pradesh",
+    cluster: "outside-hyderabad",
     opvisit: "VISAKHA1",
     admission: "CARE Hospital Ramnagar-Vizag",
     captured: "vizag_ramnagar",
@@ -144,7 +164,7 @@ export const UNITS: UnitDef[] = [
     key: "vizag-healthcity",
     goLive: "2026-08-24",
     label: "Vizag Health City",
-    cluster: "andhra-pradesh",
+    cluster: "outside-hyderabad",
     opvisit: "VizagHC",
     admission: "CARE Hospital Healthcity-Vizag",
     captured: "vizag_healthcity",
@@ -158,7 +178,7 @@ export const UNITS: UnitDef[] = [
     key: "bhubaneswar",
     goLive: "2026-08-29",
     label: "Bhubaneswar",
-    cluster: "odisha",
+    cluster: "outside-hyderabad",
     opvisit: "BBSR2",
     admission: "CARE Hospital Bhubaneswar",
     captured: "care hospital bhubaneswar",
@@ -172,7 +192,7 @@ export const UNITS: UnitDef[] = [
     key: "raipur",
     goLive: "2026-08-21",
     label: "Raipur",
-    cluster: "central",
+    cluster: "outside-hyderabad",
     opvisit: "RAIPUR",
     admission: "Ramkrishna CARE Hospital-Raipur",
     captured: "ramkrishna care hospital-raipur",
@@ -187,7 +207,7 @@ export const UNITS: UnitDef[] = [
     key: "indore",
     goLive: "2026-08-17",
     label: "Indore",
-    cluster: "central",
+    cluster: "outside-hyderabad",
     opvisit: "CARECHL",
     admission: "CARE CHL Hospital-Indore",
     captured: "care chl hospital-indore",

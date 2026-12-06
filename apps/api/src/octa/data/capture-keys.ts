@@ -1,7 +1,9 @@
 /**
  * Compliance's capture keys (owner decision 2026-12-01, Ritesh Mittal): a billed visit counts as captured
- * when an OCTA capture exists on the recon key, location + UHID + date + doctor + department, the bill's
- * doctor read in OCTA's spelling through care.doc (op_doc -> octa_doc, octa_dep).
+ * when an OCTA capture exists on the recon key, location + UHID + date + doctor, the bill's doctor read in
+ * OCTA's spelling through care.doc (op_doc -> octa_doc). The doctor carries the department, so the
+ * department is not compared (owner request 2026-12-05): care.doc's octa_dep kept old short names
+ * ("ctvs", "gynaecology") while captures carry the full ones, and no capture matched there.
  *
  * Each statement can build the keys itself (inline: about 1.5 s over twelve months on the leads summary,
  * far more on the live view), or read them from care.octa_capture_keys, rebuilt by the warm-up through
@@ -37,7 +39,7 @@ export const CAPTURE_KEYS_MARK = INLINE_OPEN;
 
 /** The keys as one select over a leads source: capture keys mapped to the HIS doctor that would bill them. */
 const capHisFrom = (source: string, where: string) =>
-  `SELECT DISTINCT ck.loc,hd.du,ck.uhid,ck.d,hd.k FROM (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,${matchDoctor("x.doctor")} doc,LOWER(TRIM(x.department)) dep FROM ${source} x WHERE ${capturedImport("x.")}${where}) ck JOIN (${HIS_DOCTOR}) hd ON ${matchDoctor("hd.octa")}=ck.doc AND hd.odep=ck.dep`;
+  `SELECT DISTINCT ck.loc,hd.du,ck.uhid,ck.d,hd.k FROM (SELECT DISTINCT LOWER(TRIM(x.location)) loc,TRIM(x.uhid::varchar) uhid,x.cons_date::date d,${matchDoctor("x.doctor")} doc FROM ${source} x WHERE ${capturedImport("x.")}${where}) ck JOIN (${HIS_DOCTOR}) hd ON ${matchDoctor("hd.octa")}=ck.doc`;
 
 /**
  * The cap_his CTE for captures at the locations in locs (an SQL list or subquery, lower-cased) between
@@ -87,8 +89,8 @@ export const CAPTURE_KEYS_REFRESH_SQL = "CALL care.refresh_octa_capture_keys()";
 export const captureKeysProcedureSql =
   () => `-- OCTA compliance: the capture keys, stored.
 --
--- Why: compliance % = billed OPD visits with a capture on the same location, UHID, date, doctor and
--- department ÷ OPD billed (owner decision 2026-12-01). Building those keys inside every statement
+-- Why: compliance % = billed OPD visits with a capture on the same location, UHID, date and doctor
+-- ÷ OPD billed (owner decision 2026-12-01; department dropped 2026-12-05). Building those keys inside every statement
 -- added about 1.5 s to each over the leads summary, and far more whenever the app reads the live
 -- view, which timed the warm-up out. This builds them once.
 --

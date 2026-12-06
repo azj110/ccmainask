@@ -4,7 +4,7 @@ import { headlineCtes, BILL_PAYOR } from "../src/octa/data/cohort.js";
 import { SHEET_NON_ADMITTING } from "../src/octa/data/overview.js";
 
 // Actual emitted predicates; only Redshift date/cast syntax is adapted.
-it("attributes ER by UHID + mapped department + admission advised, inclusive calendar days", () => {
+it("attributes ER (an ER number) by UHID + the doctors' department + admission advised, inclusive calendar days", () => {
   const db = new DatabaseSync(":memory:");
   db.function("regexp_replace", (value, pattern, replacement) =>
     value === null
@@ -26,8 +26,8 @@ it("attributes ER by UHID + mapped department + admission advised, inclusive cal
     CREATE TABLE care.doc(unit,octa_doc,op_doc,octa_dep,op_dep,bi_doc);
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",uhid,doctor,department,cons_date,admission);
     CREATE TABLE o(registrationno,doctorname);
-    CREATE TABLE admissions(registrationno,doctorname,speciality,admission_from,admissiondate,facility);
-    INSERT INTO care.doc VALUES ('HITECH','A','OP A','Cardio','CARDIO','Cardiology'),('HITECH','B','OP B','Neuro','NEURO','Neurology');
+    CREATE TABLE admissions(registrationno,doctorname,speciality,admission_from,admissiondate,facility,ernumber);
+    INSERT INTO care.doc VALUES ('HITECH','A','OP A','Cardio','CARDIO','Cardiology'),('HITECH','B','OP B','Neuro','NEURO','Neurology'),('HITECH','C','OP C','Cardio','CARDIO','Cardiology');
     INSERT INTO o VALUES ('op','OP A');`);
   const ids = new Map<string, number>();
   const idFor = (id: string) => {
@@ -38,32 +38,38 @@ it("attributes ER by UHID + mapped department + admission advised, inclusive cal
     "INSERT INTO care.opd_captured_ultimate VALUES ('hitech',1,'normal',?,?,?,?,?)",
   );
   const admit = db.prepare(
-    "INSERT INTO admissions VALUES (?,'OP A','CARDIO',?,'2026-03-01','Hitech facility')",
+    "INSERT INTO admissions VALUES (?,'OP A','CARDIO',?,'2026-03-01','Hitech facility',?)",
   );
   // Owner decision 2026-12-02: same UHID and department, admission advised, within 45 days; any doctor.
+  // As Power BI reads it: ER is an admission with an ER number, the department each doctor's bi_doc.
   for (const [id, doctor, specialty, date, advised] of [
     ["day45", "A", "Cardio", "2026-01-15 00:00:00", 1],
     ["day46", "A", "Cardio", "2026-01-14", 1],
     ["today", "A", "Cardio", "2026-03-01 23:59:59", 1],
     ["future", "A", "Cardio", "2026-03-02", 1],
-    ["doctor", "B", "Cardio", "2026-02-01", 1],
-    ["specialty", "A", "Neuro", "2026-02-01", 1],
+    ["doctor", "C", "Cardio", "2026-02-01", 1],
+    ["specialty", "B", "Cardio", "2026-02-01", 1],
     ["not-advised", "A", "Cardio", "2026-02-01", 0],
     ["unknown", "Missing", "Cardio", "2026-02-01", 1],
   ] as const) {
     lead.run(String(idFor(id)), doctor, specialty, date, advised);
-    admit.run(idFor(id), "eMeRgEnCy transfer");
+    admit.run(idFor(id), "eMeRgEnCy transfer", "ER" + idFor(id));
   }
-  admit.run(idFor("ordinary"), "OP");
-  admit.run(idFor("dialysis"), "DIALYSIS");
-  admit.run(idFor("opp"), "OPP");
-  admit.run(idFor("no-capture"), "EMERGENCY");
+  admit.run(idFor("ordinary"), "OP", null);
+  admit.run(idFor("dialysis"), "DIALYSIS", null);
+  admit.run(idFor("opp"), "OPP", null);
+  admit.run(idFor("no-capture"), "EMERGENCY", " 77 ");
+  // An ER number makes any admission ER, and an Emergency one without it is not ER.
+  admit.run(idFor("daycare-er"), "DAY CARE", "78");
+  lead.run(String(idFor("daycare-er-advised")), "A", "Cardio", "2026-02-20", 1);
+  admit.run(idFor("daycare-er-advised"), "DAY CARE", "79");
+  admit.run(idFor("emergency-no-er"), "EMERGENCY", "  ");
   // Cross-unit matches and filtered imports cannot turn ER into OP-IP.
   lead.run(String(idFor("wrong-unit")), "A", "Cardio", "2026-02-01", 1);
   db.prepare(
     "UPDATE care.opd_captured_ultimate SET location='other' WHERE uhid=?",
   ).run(String(idFor("wrong-unit")));
-  admit.run(idFor("wrong-unit"), "EMERGENCY");
+  admit.run(idFor("wrong-unit"), "EMERGENCY", "80");
   let sql = `WITH scope AS (SELECT 'hitech' unit_key,'hitech' loc,'hitech facility' adm,'hitech' doc_unit), ${headlineCtes("SELECT 'hitech' unit_key,'hitech' doc_unit,0 period_id,a.* FROM admissions a")} SELECT registrationno,er_only,attribution_unknown,eligible FROM headline_admissions ORDER BY registrationno`;
   sql = sql
     .replace(/(MIN|MAX)\(admissiondate\)::date/g, "date($1(admissiondate))")
@@ -79,8 +85,15 @@ it("attributes ER by UHID + mapped department + admission advised, inclusive cal
   const byId = Object.fromEntries(
     rows.map((r) => [[...ids].find(([, n]) => n === r.registrationno)![0], r]),
   );
-  // A different doctor in the same department, and a doctor care.doc lacks, both count.
-  for (const id of ["day45", "today", "ordinary", "doctor", "unknown"])
+  // A different doctor in the same department counts; a doctor care.doc lacks has no department.
+  for (const id of [
+    "day45",
+    "today",
+    "ordinary",
+    "doctor",
+    "daycare-er-advised",
+    "emergency-no-er",
+  ])
     expect(byId[id], id).toMatchObject({
       er_only: 0,
       attribution_unknown: 0,
@@ -91,7 +104,9 @@ it("attributes ER by UHID + mapped department + admission advised, inclusive cal
     "future",
     "specialty",
     "not-advised",
+    "unknown",
     "no-capture",
+    "daycare-er",
     "wrong-unit",
   ])
     expect(byId[id], id).toMatchObject({
@@ -111,22 +126,9 @@ it("attributes ER by UHID + mapped department + admission advised, inclusive cal
       .all()
       .find((r) => r.registrationno === idFor("day45"))!.eligible,
   ).toBe(1);
-  // PBI doc.op_dep replaces this specific HIS spelling before dept_ lookup.
+  // The advised lead's doctor has two departments in care.doc: attribution unknown.
   db.exec(
-    "UPDATE care.doc SET op_dep='EMERGENCY MEDICINE' WHERE octa_dep='Cardio'; UPDATE admissions SET speciality='EMERGENCY AND ACUTE CARE'",
-  );
-  expect(
-    db
-      .prepare(sql)
-      .all()
-      .find((r) => r.registrationno === idFor("day45"))!.eligible,
-  ).toBe(1);
-  db.exec(
-    "UPDATE care.doc SET op_dep='CARDIO' WHERE octa_dep='Cardio'; UPDATE admissions SET speciality='CARDIO'",
-  );
-  // A department that maps two ways on the advised lead: attribution unknown.
-  db.exec(
-    "INSERT INTO care.doc VALUES ('HITECH','C','OP C','Cardio','OTHER','Cardiology')",
+    "INSERT INTO care.doc VALUES ('HITECH','A','OP A2','Cardio','CARDIO','Neurology')",
   );
   expect(
     db
@@ -134,7 +136,7 @@ it("attributes ER by UHID + mapped department + admission advised, inclusive cal
       .all()
       .find((r) => r.registrationno === idFor("day45"))!.attribution_unknown,
   ).toBe(1);
-  db.exec("DELETE FROM care.doc WHERE op_dep='OTHER'");
+  db.exec("DELETE FROM care.doc WHERE op_doc='OP A2'");
   // Numeric PBI UHID type permits leading zero text in the physical view.
   db.prepare("UPDATE care.opd_captured_ultimate SET uhid=? WHERE uhid=?").run(
     "000" + idFor("day45"),
@@ -153,7 +155,8 @@ it("attributes ER by UHID + mapped department + admission advised, inclusive cal
     idFor("today"),
     idFor("ordinary"),
     idFor("doctor"),
-    idFor("unknown"),
+    idFor("daycare-er-advised"),
+    idFor("emergency-no-er"),
   ].sort((a, b) => a - b);
   for (const [specialty, admitting] of [
     ...SHEET_NON_ADMITTING.map((s) => [s.toUpperCase(), false] as const),
@@ -164,7 +167,7 @@ it("attributes ER by UHID + mapped department + admission advised, inclusive cal
     ["Radiation Oncology", true],
     ["Emergency And Acute Care", true],
   ] as const) {
-    db.prepare("UPDATE care.doc SET bi_doc=? WHERE octa_doc='A'").run(
+    db.prepare("UPDATE care.doc SET bi_doc=? WHERE octa_doc IN ('A','C')").run(
       specialty,
     );
     const eligible = db

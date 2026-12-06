@@ -162,12 +162,15 @@ describe("overview windows and statements", () => {
     const q = overviewRatesSql(filter, overviewTrendWindows(filter));
     const used = [...q.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
     expect(new Set(used).size).toBe(q.values.length);
-    // Not the CARE sheet's ER number: the 45-day lookback on the same UHID and department, advised.
-    expect(q.sql).not.toContain("ernumber");
+    // ER is an admission with an ER number (as Power BI reads it); the 45-day lookback on the same
+    // UHID and department, advised, decides which of them are OP conversions.
+    expect(q.sql).toContain("x.ernumber FROM care.admission_report x");
     expect(q.sql).toContain("JOIN hscope s ON LOWER(TRIM(e.location))=s.loc");
     expect(q.sql).toContain("e.admission=1");
     expect(q.sql).toContain("a.a_date-45 AND a.a_date");
-    expect(q.sql).toContain("COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er");
+    expect(q.sql).toContain(
+      "COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er",
+    );
     expect(q.sql).toContain(") admitting_er FROM headline_admissions");
     expect(q.sql).toContain("NOT IN ('OPP','DIALYSIS')");
     expect(q.sql).toContain("<>'DIALYSIS'");
@@ -494,6 +497,8 @@ function page(role: string, names: string[], setup = "") {
       },
     },
     OCTA_PAYLOAD: p,
+    // These tests check the services too; the first client release hides them (octa-app.js).
+    OCTA_FORCE_SERVICES: true,
     Chart: class {
       static defaults = { font: {} };
       destroy() {}
@@ -568,20 +573,26 @@ describe("Command Center tables", () => {
     expect(heads).toHaveLength(16);
   });
 
-  it("colours at or above the benchmark, and an approved target replaces it", () => {
+  it("colours green at or above target, amber up to 10% below, red further below; an approved target replaces the benchmark (owner, 2026-12-05)", () => {
     const p = page("unit-head", ["Hitech City"]);
     const mom = (h: string) =>
       h.slice(h.indexOf("ov-mom"), h.indexOf("</table>", h.indexOf("ov-mom")));
     const html = mom(p.html("command"));
     expect(html).toContain("Benchmark 95.00% and above");
     expect(html).toMatch(/ov-now ov-ok">99\.50%/);
-    expect(html).toMatch(/ov-lm">94\.90%/);
+    // 94.90% is under 95% but at least 90% of it: amber.
+    expect(html).toMatch(/ov-lm ov-amber">94\.90%/);
     p.run(
       "P.config.effective={hitech:{'command-center':{targets:{COMPLIANCE_TARGET:{value:1,approval:'approved'}}}}}",
     );
     const set = mom(p.html("command"));
     expect(set).toContain("Target 100.00% and above");
-    expect(set).toMatch(/ov-now">99\.50%/);
+    expect(set).toMatch(/ov-now ov-amber">99\.50%/);
+    p.run(
+      "P.config.effective={hitech:{'command-center':{targets:{COMPLIANCE_TARGET:{value:1.2,approval:'approved'}}}}}",
+    );
+    // 99.50% of a 120% target is under 108% (90% of it): red.
+    expect(mom(p.html("command"))).toMatch(/ov-now ov-red">99\.50%/);
   });
 
   it("shows without ER by the Conversion page's rule, and says when that read failed", () => {
@@ -596,7 +607,7 @@ describe("Command Center tables", () => {
     const html = tab(p.html("command"));
     expect(last(html)).toContain("45 days before");
     expect(html).toContain("OP to IP % without non-admitting specialties");
-    expect(last(html)).toMatch(/ov-now">5\.80%/);
+    expect(last(html)).toMatch(/ov-now ov-red">5\.80%/);
     expect(last(html)).toMatch(/ov-ok">8\.20%/);
     p.run(
       "for (const k of ['advice','conversion','opipEr','opipNoEr']) delete P.overview.rates[k];P.meta.unavailable={overviewRates:{status:'source_unavailable',reason:'Not available'}}",
@@ -729,6 +740,48 @@ describe("hero cards (review 2026-11-25)", () => {
     expect(
       JSON.parse(p.run("JSON.stringify(kpiTrend([70,71,72,80]).points)")),
     ).toEqual([71, 72, 80]);
+  });
+  it("draw quarters for QoQ and twelve months for YoY (owner request 2026-12-05)", () => {
+    const p = page("unit-head", ["Hitech City"], CARD);
+    const labels = JSON.parse(p.run("JSON.stringify(P.meta.monthLabels)"));
+    expect(labels).toHaveLength(13);
+    p.run("gstate.period='YoY'");
+    const yoy = JSON.parse(
+      p.run("JSON.stringify(kpiTrend([1,2,3,4,5,6,7,8,9,10,11,12,80]))"),
+    );
+    expect(yoy.points).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    p.run("gstate.period='QoQ'");
+    // A quarter's rate is its summed counts, never the average of its months' rates.
+    const q = JSON.parse(
+      p.run(
+        "JSON.stringify(kpiTrend([], {n:[1,1,1,1,1,1,1,1,1,9,1,1,5], d:[2,2,2,2,2,2,2,2,2,10,2,10,10]}))",
+      ),
+    );
+    // Nov 25 .. Nov 26 with Nov 26 running: Q4 26 so far is October alone.
+    expect(q.labels).toEqual(["Q2 26", "Q3 26", "Q4 (Oct)"]);
+    expect(q.points[0]).toBe(50);
+    // Jul-Sept: 11 of 14, not the mean of 50%, 90% and 50%.
+    expect(q.points[1]).toBeCloseTo(78.571, 2);
+    expect(q.points[2]).toBe(10);
+    // Data that begins mid-quarter draws the months it has, and says which.
+    const late = JSON.parse(
+      p.run(
+        "JSON.stringify(kpiTrend([], {n:[null,null,null,null,null,null,null,null,null,1,3,1,1], d:[null,null,null,null,null,null,null,null,null,2,4,2,2]}))",
+      ),
+    );
+    expect(late.labels).toEqual(["Q3 (Aug–Sept)", "Q4 (Oct)"]);
+    // Aug-Sept: 4 of 6; Oct: 1 of 2.
+    expect(late.points[0]).toBeCloseTo(66.667, 2);
+    expect(late.points[1]).toBe(50);
+    // Counts: the sum of a quarter's months.
+    const c = JSON.parse(
+      p.run("JSON.stringify(kpiTrend([], {n:[1,1,1,1,1,1,1,1,1,1,1,1,1]}).points)"),
+    );
+    expect(c).toEqual([3, 3, 1]);
+    p.run("gstate.period='MoM'");
+    expect(
+      JSON.parse(p.run("JSON.stringify(kpiTrend([1,2,3,4,5,6,7,8,9,70,71,72,80]).points)")),
+    ).toEqual([70, 71, 72]);
   });
   it("name capture's two sources and the advice card in words", () => {
     const p = page("unit-head", ["Hitech City"], CARD);

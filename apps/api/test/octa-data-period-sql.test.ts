@@ -47,7 +47,7 @@ function fixture() {
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab);
     CREATE VIEW care.octa_list_leads AS SELECT *,NULL usg,NULL opp,NULL "opp converted",NULL servicename FROM care.opd_captured_ultimate;
     CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname);
-    CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality);
+    CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality,ernumber GENERATED ALWAYS AS (CASE WHEN UPPER(admission_from) LIKE '%EMERGENCY%' THEN 'ER-'||registrationno END) VIRTUAL);
     CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name");`);
   const insert = (table: string, rows: unknown[][]) => {
     for (const row of rows)

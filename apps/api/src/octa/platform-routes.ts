@@ -31,7 +31,14 @@ import { randomBytes } from "node:crypto";
 import express from "express";
 import { z } from "zod";
 import type { OctaContext, OctaPrincipal } from "./context.js";
-import { CLUSTERS, UNITS, UNIT_BY_KEY, UNIT_GROUPS } from "./units.js";
+import {
+  CLUSTERS,
+  UNITS,
+  UNIT_BY_KEY,
+  UNIT_GROUPS,
+  canonicalCluster,
+} from "./units.js";
+import { FILTER_NOTES } from "./data/filter-notes.js";
 import { SLM_OWN_PAGES } from "./data/projection.js";
 import { SPECIALTIES } from "./data/specialty.js";
 import {
@@ -313,10 +320,13 @@ const settingValue: Record<string, z.ZodType> = {
   ),
   clusters: z.partialRecord(
     z.enum(ALL as [string, ...string[]]),
-    z.enum([...CLUSTERS.map((c) => c.key as string), NO_CLUSTER] as unknown as [
-      string,
-      ...string[],
-    ]),
+    z.preprocess(
+      canonicalCluster,
+      z.enum([
+        ...CLUSTERS.map((c) => c.key as string),
+        NO_CLUSTER,
+      ] as unknown as [string, ...string[]]),
+    ),
   ),
 };
 const putSettingSchema = z
@@ -651,10 +661,11 @@ export async function resolveEffectiveConfiguration(
   return normalizeConfiguration(records, {
     page: input.page,
     unitKey: input.unitKey,
-    clusterKey:
+    clusterKey: canonicalCluster(
       (records.clusters?.value as Record<string, string> | undefined)?.[
         input.unitKey
       ] ?? UNIT_BY_KEY.get(input.unitKey)!.cluster,
+    ),
   });
 }
 export class ConfigurationForbiddenError extends Error {}
@@ -768,6 +779,8 @@ export function mountOctaPlatform(
         clusters: CLUSTERS.filter((c) =>
           units.some((u) => u.cluster === c.key),
         ),
+        // The line under the filters for a Payor or Specialty choice (owner, 2026-12-05).
+        filterNotes: FILTER_NOTES,
       });
     }),
   );

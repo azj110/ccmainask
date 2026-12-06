@@ -76,7 +76,7 @@ export function metricFixture(today?: string) {
     CREATE VIEW care.octa_list_leads AS SELECT * FROM care.opd_captured_ultimate;
     CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname,comptype,companyname);
     CREATE TABLE care.octa_census_payor(r,t,refreshed_at);
-    CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality,companyname);
+    CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality,companyname,ernumber GENERATED ALWAYS AS (CASE WHEN UPPER(admission_from) LIKE '%EMERGENCY%' THEN 'ER-'||registrationno END) VIRTUAL);
     CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name","company name","company type");`);
   const insert = (table: string, rows: SqlRow[]) => {
     const width = db

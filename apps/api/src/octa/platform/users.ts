@@ -6,7 +6,7 @@ import {
   NONCLINICAL_SCOPE,
 } from "@aster/runtime";
 import { z } from "zod";
-import { CLUSTERS, UNITS } from "../units.js";
+import { CLUSTERS, UNITS, canonicalCluster } from "../units.js";
 import { deps, type Item, type Put } from "./store.js";
 
 export const ROLES = [
@@ -26,7 +26,11 @@ export const ROLES = [
 export type Role = (typeof ROLES)[number];
 
 const unitKey = z.enum(UNITS.map((u) => u.key) as [string, ...string[]]);
-const clusterKey = z.enum(CLUSTERS.map((c) => c.key) as [string, ...string[]]);
+// A key saved before the two clusters (2026-12-05) reads as its new cluster (units.ts canonicalCluster).
+const clusterKey = z.preprocess(
+  canonicalCluster,
+  z.enum(CLUSTERS.map((c) => c.key) as [string, ...string[]]),
+);
 /** Settings value for a unit an admin placed outside every cluster (spec D.11). */
 export const NO_CLUSTER = "none";
 export const userIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
@@ -232,7 +236,7 @@ export async function userUnits(user: OctaUser): Promise<string[]> {
     return UNITS.map((u) => u.key);
   if (user.role === "cluster-head")
     return Object.entries(await clusterAssignments())
-      .filter(([, cluster]) => cluster === user.clusterKey)
+      .filter(([, cluster]) => cluster === canonicalCluster(user.clusterKey))
       .map(([key]) => key);
   return user.unitKeys ?? [];
 }

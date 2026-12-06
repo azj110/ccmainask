@@ -44,7 +44,7 @@ function fixture() {
     CREATE TABLE care.opd_captured_ultimate(location,rank_in_concat,"captured by",doctor,admissiontype,cons_date,uhid,admission,"admission converted","admission lost",lead_lost_reason,admission_rev,assigned,department,petct,ctscan,mri,pharmacy,lab);
     CREATE VIEW care.octa_list_leads AS SELECT *,NULL usg,NULL opp,NULL "opp converted",NULL servicename FROM care.opd_captured_ultimate;
     CREATE TABLE care.opvisit(unitname,date,registrationno,doctorname);
-    CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality);
+    CREATE TABLE care.admission_report(facility,admissiondate,admission_from,registrationno,doctorname,speciality,ernumber GENERATED ALWAYS AS (CASE WHEN UPPER(admission_from) LIKE '%EMERGENCY%' THEN 'ER-'||registrationno END) VIRTUAL);
     CREATE TABLE care.master("facility name","invoice date","advising doctor","registration no","sub department name","department name");`);
   const insert = (table: string, rows: Row[]) => {
     for (const row of rows)
@@ -296,11 +296,11 @@ it("counts a conflicting mapping and notes it instead of blocking the headline",
   expect(visit.metrics.G1.status).toBe("available");
   expect(visit.metrics.G1.note).toContain("conflicting care.doc mappings");
   expect(visit.facts.headlineConflicts).toBeGreaterThan(0);
-  // A conflict on a captured row keeps that ER admission out of the numerator.
+  // A conflict on a captured row (its doctor in two departments) keeps that ER admission out.
   const linked = headlineFixture();
   linked.insert("doc", [
     ["HITECH", "OP X", "Not In Doc", "Cardiology", "Dr X", "Raw X", "CARDIO"],
-    ["HITECH", "OP Y", "Not In Doc", "Cardiology", "Dr Y", "Raw Y", "CARDIO"],
+    ["HITECH", "OP Y", "Not In Doc", "Neurology", "Dr Y", "Raw Y", "NEURO"],
   ]);
   const held = (await createMetricsLoader(linked.source)(filter)).units[0];
   expect(held.metrics.G1.status).toBe("available");

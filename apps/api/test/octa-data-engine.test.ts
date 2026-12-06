@@ -280,7 +280,7 @@ describe("OCTA metric engine", () => {
       status: "available",
       value: [
         { cluster: "hyderabad", rank: 1, conversionPct: 75 },
-        { cluster: "central", rank: 2, conversionPct: 50 },
+        { cluster: "outside-hyderabad", rank: 2, conversionPct: 50 },
       ],
     });
     expect(result.units[0].metrics.C10).toMatchObject({
