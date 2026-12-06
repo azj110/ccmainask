@@ -4,7 +4,7 @@
 
 ## Build
 
-- `data/cc_ai/feed_status.sql` (+ `feed_status_undo.sql`): a daily table built inside `cc_ai.refresh_daily()`, holding one row per unit, day and feed with the row count and its floor. Proposed rule: a unit-day is incomplete when any of its four feeds has no rows, or its volume is under half its average for that weekday over the last 4 weeks. The threshold is a setting. **Don't apply the SQL.** Ship it as files, and prove it with the existing SQL test harness or fixtures. Read the Redshift procedure gotchas in the memory notes cited in `CLAUDE.md` (one open cursor, `month` is reserved, variable names can't match table aliases).
+- `data/cc_ai/feed_status.sql` (+ `feed_status.undo.sql`): a daily table built inside `cc_ai.refresh_daily()`, holding one row per unit, day and feed with the row count and its floor. Proposed rule: a unit-day is incomplete when any of its four feeds has no rows, or its volume is under half its average for that weekday over the last 4 weeks. The threshold is a setting. **Don't apply the SQL.** Ship it as files, and prove it with the existing SQL test harness or fixtures. Read the Redshift procedure gotchas in the memory notes cited in `CLAUDE.md` (one open cursor, `month` is reserved, variable names can't match table aliases).
 - `action/feed-gate.ts`: `IsActionable` and `UnitDayStatus` from the contracts. An unknown or not-yet-checked day is **not actionable**.
 - A connector tool, `data_status` (one marked block in `talk/tools.ts`), that everyone can read and that is scoped.
 - A warning line on any tool answer whose date range covers an incomplete unit-day (US-0.5). Put this in one shared helper that tools call, and wire it into the existing tools within that block.

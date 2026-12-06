@@ -478,11 +478,26 @@ export function leadDetailSql(args: Args): { title: string; sql: string }[] {
     throw new ToolInputError("Give the patient's UHID.");
   const w = `unit_key=${lit(unit)} AND uhid=${lit(uhid)}`;
   return [
-    { title: "Leads and follow-up", sql: `SELECT consult_date, department_label, doctor_label, slm, lead_outcome, lead_disposition, ticket_id, calls_total, last_call_at, last_call_disposition, next_followup_at, followup_reason, reschedules, followup_completed, followup_overdue_days, comments_count FROM cc_ai.lead_followup WHERE ${w} ORDER BY consult_date DESC LIMIT 20` },
-    { title: "Comments", sql: `SELECT consult_date, note_at, author, source, note_text FROM cc_ai.lead_notes WHERE ${w} ORDER BY consult_date DESC, note_at DESC LIMIT 30` },
-    { title: "Prescription reads", sql: `SELECT consult_date, doctor, department, admission_type, service_name, remarks, ct, mri, petct, usg, lab FROM cc_ai.prescription_read WHERE ${w} ORDER BY consult_date DESC LIMIT 15` },
-    { title: "Procedures billed", sql: `SELECT first_invoice_date, encounter_no, opip, procedure_family, vessels, rendering_doctor, payor_group, procedure_net FROM cc_ai.procedure_billed WHERE ${w} ORDER BY first_invoice_date DESC LIMIT 20` },
-    { title: "EMR notes", sql: `SELECT encounter_date, doctor, department, provisional_diagnosis, diagnosis, plan_of_care, surgery_name, follow_up_date FROM cc_ai.emr_note WHERE ${w} ORDER BY encounter_date DESC LIMIT 10` },
+    {
+      title: "Leads and follow-up",
+      sql: `SELECT consult_date, department_label, doctor_label, slm, lead_outcome, lead_disposition, ticket_id, calls_total, last_call_at, last_call_disposition, next_followup_at, followup_reason, reschedules, followup_completed, followup_overdue_days, comments_count FROM cc_ai.lead_followup WHERE ${w} ORDER BY consult_date DESC LIMIT 20`,
+    },
+    {
+      title: "Comments",
+      sql: `SELECT consult_date, note_at, author, source, note_text FROM cc_ai.lead_notes WHERE ${w} ORDER BY consult_date DESC, note_at DESC LIMIT 30`,
+    },
+    {
+      title: "Prescription reads",
+      sql: `SELECT consult_date, doctor, department, admission_type, service_name, remarks, ct, mri, petct, usg, lab FROM cc_ai.prescription_read WHERE ${w} ORDER BY consult_date DESC LIMIT 15`,
+    },
+    {
+      title: "Procedures billed",
+      sql: `SELECT first_invoice_date, encounter_no, opip, procedure_family, vessels, rendering_doctor, payor_group, procedure_net FROM cc_ai.procedure_billed WHERE ${w} ORDER BY first_invoice_date DESC LIMIT 20`,
+    },
+    {
+      title: "EMR notes",
+      sql: `SELECT encounter_date, doctor, department, provisional_diagnosis, diagnosis, plan_of_care, surgery_name, follow_up_date FROM cc_ai.emr_note WHERE ${w} ORDER BY encounter_date DESC LIMIT 10`,
+    },
   ];
 }
 
@@ -764,7 +779,10 @@ ${await aboutYou(ctx)}`;
     case "specialty_compare":
       return answer(specialtySql(args), "csv:60");
     case "slm_performance":
-      return answer(args.followup === true ? followupSql(args) : slmSql(args), "csv:300");
+      return answer(
+        args.followup === true ? followupSql(args) : slmSql(args),
+        "csv:300",
+      );
     case "doctor_trend":
       return answer(doctorTrendSql(args), "csv:200");
     case "update_profile": {
@@ -781,7 +799,9 @@ ${await aboutYou(ctx)}`;
     }
     case "lead_detail": {
       if (ctx.schema === "cc_ai_m")
-        throw new ToolInputError("Patient-level follow-up, comments and clinical notes are available to analysts only (owner, 4 Dec 2026).");
+        throw new ToolInputError(
+          "Patient-level follow-up, comments and clinical notes are available to analysts only (owner, 4 Dec 2026).",
+        );
       const out: string[] = [];
       for (const part of leadDetailSql(args))
         out.push(`## ${part.title}\n${await answer(part.sql, "csv:30")}`);

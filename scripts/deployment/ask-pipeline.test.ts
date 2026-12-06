@@ -636,8 +636,12 @@ describe("release workflows", () => {
     expect(release).toMatch(/branches: \["feature\/ask-poc", "lane\/\*\*"\]/);
     expect(release).toMatch(/tags: \["ask-v\*"\]/);
     expect(release).toMatch(
-      /uat:[\s\S]*if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/feature\/ask-poc'/,
+      /uat:[\s\S]*if: vars\.ASK_DEPLOY_ENABLED == 'true' && github\.event_name == 'push' && github\.ref == 'refs\/heads\/feature\/ask-poc'/,
     );
+    // Integrator: both deploy jobs stay off until the owner sets ASK_DEPLOY_ENABLED=true.
+    expect(
+      release.match(/if: vars\.ASK_DEPLOY_ENABLED == 'true' && /g)?.length,
+    ).toBe(2);
     expect(release).toMatch(
       /prod:[\s\S]*startsWith\(github\.ref, 'refs\/tags\/ask-v'\)[\s\S]*environment: ask-prod/,
     );

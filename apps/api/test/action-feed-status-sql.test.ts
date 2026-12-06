@@ -121,7 +121,7 @@ describe("feed_status SQL (US-0.4), generated, never applied", () => {
   }, 120_000); // spawns the generator; slow when the whole suite runs in parallel
 
   it("ships an undo that drops only the feed tables, after the procedure is restored", () => {
-    const undo = read("feed_status_undo.sql");
+    const undo = read("feed_status.undo.sql");
     const statements = undo
       .replace(/--.*$/gm, "")
       .split(";")

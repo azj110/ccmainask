@@ -70,16 +70,17 @@ Nothing below can be done from the repo. Lane am-pipeline did none of it.
    - Add a tag protection rule for `ask-v*` so only admins can create release tags.
 6. **GitHub repository variables.** None of these is secret: there are no keys, and passwords never go in the repo.
 
-   | Variable                                                  | Example                                                        |
-   | --------------------------------------------------------- | -------------------------------------------------------------- |
-   | `ASK_AWS_ACCOUNT`                                         | the 12-digit account                                           |
-   | `ASK_REDSHIFT_CLUSTER`, `ASK_REDSHIFT_DATABASE`           | the cluster and database the connector reads                   |
-   | `ASK_ALERT_EMAIL`                                         | who gets production alarms (they confirm the SNS email once)   |
-   | `ASK_UAT_DEPLOY_ROLE_ARN`, `ASK_PROD_DEPLOY_ROLE_ARN`     | the roles from step 3                                          |
-   | `ASK_UAT_CFN_ROLE_ARN`, `ASK_PROD_CFN_ROLE_ARN`           | the roles from step 4 (optional)                               |
-   | `ASK_UAT_ARTIFACT_BUCKET`                                 | the bucket the `ask` UAT already uses                          |
-   | `ASK_PROD_ARTIFACT_BUCKET`                                | a new, private, versioned bucket for production ZIPs           |
-   | `ASK_UAT_ADMISSION_VERSION`, `ASK_PROD_ADMISSION_VERSION` | the SSM parameter version of each copy's site password digests |
+   | Variable                                                  | Example                                                                                              |
+   | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+   | `ASK_DEPLOY_ENABLED`                                      | `true` turns deploys on. Unset: gates and the release build still run, nothing deploys. Set it last. |
+   | `ASK_AWS_ACCOUNT`                                         | the 12-digit account                                                                                 |
+   | `ASK_REDSHIFT_CLUSTER`, `ASK_REDSHIFT_DATABASE`           | the cluster and database the connector reads                                                         |
+   | `ASK_ALERT_EMAIL`                                         | who gets production alarms (they confirm the SNS email once)                                         |
+   | `ASK_UAT_DEPLOY_ROLE_ARN`, `ASK_PROD_DEPLOY_ROLE_ARN`     | the roles from step 3                                                                                |
+   | `ASK_UAT_CFN_ROLE_ARN`, `ASK_PROD_CFN_ROLE_ARN`           | the roles from step 4 (optional)                                                                     |
+   | `ASK_UAT_ARTIFACT_BUCKET`                                 | the bucket the `ask` UAT already uses                                                                |
+   | `ASK_PROD_ARTIFACT_BUCKET`                                | a new, private, versioned bucket for production ZIPs                                                 |
+   | `ASK_UAT_ADMISSION_VERSION`, `ASK_PROD_ADMISSION_VERSION` | the SSM parameter version of each copy's site password digests                                       |
 
 7. **Production's own secrets**, put the same way as for UAT, never in the repo:
    - The SecureStrings under `/aster/stage1/nonclinical/rest-askprod/auth/` (site password digests, session secret, connector secrets).

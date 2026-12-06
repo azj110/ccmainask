@@ -387,7 +387,16 @@ const build = `  -- OPD visits: compliance's capture flag (capture-keys.ts), the
     TRIM(e.registrationno::varchar) AS uhid, e.gender AS sex,
     CASE WHEN e.dateofbirth IS NOT NULL THEN DATEDIFF(year, e.dateofbirth, e.encounterdate) END AS age_years,
     UPPER(REGEXP_REPLACE(TRIM(e.doctorname),' +',' ')) AS doctor, UPPER(TRIM(e.department)) AS department,
-    ${["chiefcomplaints AS chief_complaints", "history", "pasthistory AS past_history", "examination", "provisionaldiagnosis AS provisional_diagnosis", "diagnosis", "planofcare AS plan_of_care", "medicationadvice AS medication_advice"]
+    ${[
+      "chiefcomplaints AS chief_complaints",
+      "history",
+      "pasthistory AS past_history",
+      "examination",
+      "provisionaldiagnosis AS provisional_diagnosis",
+      "diagnosis",
+      "planofcare AS plan_of_care",
+      "medicationadvice AS medication_advice",
+    ]
       .map((c) => {
         const [src, as] = c.split(" AS ");
         return `REGEXP_REPLACE(e.${src},'([+]?91[- ]?)?[6-9][0-9]{9}','[phone]') AS ${as ?? src}`;
