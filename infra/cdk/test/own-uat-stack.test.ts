@@ -223,6 +223,17 @@ describe("own UAT stack", () => {
         }),
       ]),
     });
+    // --- am-review --- digest and review pack, woken hourly on the IST hour (settings pick the time).
+    for (const job of ["digest", "review-pack"])
+      t.hasResourceProperties("AWS::Events::Rule", {
+        ScheduleExpression: "cron(30 * * * ? *)",
+        Targets: Match.arrayWith([
+          Match.objectLike({
+            Input: JSON.stringify({ octaScheduled: true, job }),
+          }),
+        ]),
+      });
+    // --- end am-review ---
     t.resourceCountIs("AWS::CloudWatch::Alarm", 1);
     t.resourceCountIs("AWS::SNS::Topic", 1);
     // The D-1 tables are rebuilt daily at 09:45 IST.

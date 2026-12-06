@@ -817,3 +817,15 @@ describe("No patient identifiers in notices", () => {
     }
   });
 });
+
+describe("Notice kinds (integrator, am-review C-R2)", () => {
+  it("GIVEN an action is accepted and claimed WHEN notices go out THEN updates are action_update, never action_reminder", async () => {
+    const s = setup();
+    const a = await accepted(s);
+    ok(await s.ledger.claimDone(P("u-uh-ban"), a.actionId));
+    const kinds = s.sent.map((n) => n.kind);
+    expect(kinds).toContain("action_new");
+    expect(kinds).toContain("action_update");
+    expect(kinds).not.toContain("action_reminder");
+  });
+});

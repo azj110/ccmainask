@@ -527,6 +527,26 @@ export class OwnUatStack extends Stack {
           }),
         ],
       });
+      // --- am-review --- the daily digest and the weekly review pack (US-1.20, US-1.23). Hourly on the IST
+      // hour (UTC :30); each job reads its own day, hour and switches from the versioned settings and claims
+      // once per day or week, so the extra wake-ups send nothing.
+      for (const [logical, job] of [
+        ["ActionDigest", "digest"],
+        ["ActionReviewPack", "review-pack"],
+      ] as const)
+        new events.Rule(this, logical, {
+          schedule: events.Schedule.cron({ minute: "30" }),
+          targets: [
+            new targets.LambdaFunction(warmFn, {
+              event: events.RuleTargetInput.fromObject({
+                octaScheduled: true,
+                job,
+              }),
+              retryAttempts: 0,
+            }),
+          ],
+        });
+      // --- end am-review ---
       const mismatch = new logs.MetricFilter(this, "CcAiParityMismatch", {
         logGroup: warmLogs,
         filterPattern: logs.FilterPattern.literal('"cc_ai_parity_mismatch"'),

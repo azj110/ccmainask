@@ -514,7 +514,7 @@ export class Ledger {
       userActor(p, channel),
       a,
       [{ kind: "accepted", to: "accepted" }],
-      (x) => [this.notice("action_reminder", x.raisedBy, x, "Accepted")],
+      (x) => [this.notice("action_update", x.raisedBy, x, "Accepted")],
     );
   }
 
@@ -543,7 +543,7 @@ export class Ledger {
       userActor(p, channel),
       a,
       [{ kind: "rejected", to: "rejected", fields: { reason: r.data } }],
-      (x) => [this.notice("action_reminder", x.raisedBy, x, "Rejected")],
+      (x) => [this.notice("action_update", x.raisedBy, x, "Rejected")],
     );
   }
 
@@ -618,12 +618,12 @@ export class Ledger {
       [{ kind: "edited", patch: after, fields: { before, after } }],
       (x) => [
         this.notice(
-          x.ownerId !== a.ownerId ? "action_new" : "action_reminder",
+          x.ownerId !== a.ownerId ? "action_new" : "action_update",
           x.ownerId,
           x,
           x.ownerId !== a.ownerId ? "New action for you" : "Edited",
         ),
-        this.notice("action_reminder", x.raisedBy, x, "Edited"),
+        this.notice("action_update", x.raisedBy, x, "Edited"),
       ],
     );
   }
@@ -647,7 +647,7 @@ export class Ledger {
       userActor(p, channel),
       a,
       [{ kind: "status", to: "in_progress", fields: { text: "In progress" } }],
-      (x) => [this.notice("action_reminder", x.raisedBy, x, "In progress")],
+      (x) => [this.notice("action_update", x.raisedBy, x, "In progress")],
     );
   }
 
@@ -682,7 +682,7 @@ export class Ledger {
       ],
       (x) =>
         [x.ownerId, x.raisedBy, ...mentions].map((u) =>
-          this.notice("action_reminder", u, x, "New note"),
+          this.notice("action_update", u, x, "New note"),
         ),
     );
   }
@@ -728,7 +728,7 @@ export class Ledger {
           },
         },
       ],
-      (x) => [this.notice("action_reminder", x.raisedBy, x, "New evidence")],
+      (x) => [this.notice("action_update", x.raisedBy, x, "New evidence")],
     );
   }
 
@@ -782,7 +782,7 @@ export class Ledger {
       (x) => [
         x.verification === "raiser"
           ? this.notice("verify_request", x.raisedBy, x, "Please confirm done")
-          : this.notice("action_reminder", x.raisedBy, x, "Claimed done"),
+          : this.notice("action_update", x.raisedBy, x, "Claimed done"),
       ],
     );
   }
@@ -829,7 +829,7 @@ export class Ledger {
       a,
       [{ kind: "confirmed_by_raiser" }, { kind: "closed", to: "closed" }],
       (x) => [
-        this.notice("action_reminder", x.ownerId, x, "Confirmed and closed"),
+        this.notice("action_update", x.ownerId, x, "Confirmed and closed"),
       ],
     );
   }
@@ -861,9 +861,7 @@ export class Ledger {
           fields: { reason: r.data },
         },
       ],
-      (x) => [
-        this.notice("action_reminder", x.ownerId, x, "Claim not accepted"),
-      ],
+      (x) => [this.notice("action_update", x.ownerId, x, "Claim not accepted")],
     );
   }
 
@@ -953,14 +951,9 @@ export class Ledger {
             ),
           ]
         : []),
+      this.notice("action_update", x.ownerId, x, `Verified: ${outcome.status}`),
       this.notice(
-        "action_reminder",
-        x.ownerId,
-        x,
-        `Verified: ${outcome.status}`,
-      ),
-      this.notice(
-        "action_reminder",
+        "action_update",
         x.raisedBy,
         x,
         `Verified: ${outcome.status}`,
@@ -1027,8 +1020,8 @@ export class Ledger {
         },
       ],
       (x) => [
-        this.notice("action_reminder", x.ownerId, x, "Reopened"),
-        this.notice("action_reminder", x.raisedBy, x, "Reopened"),
+        this.notice("action_update", x.ownerId, x, "Reopened"),
+        this.notice("action_update", x.raisedBy, x, "Reopened"),
       ],
     );
   }
@@ -1071,8 +1064,8 @@ export class Ledger {
     if ("ok" in esc) return esc;
     return this.change(actor, a, [esc.step], (x) => [
       this.notice("escalation", esc.to, x, "Escalated to you"),
-      this.notice("action_reminder", x.ownerId, x, "Escalated"),
-      this.notice("action_reminder", x.raisedBy, x, "Escalated"),
+      this.notice("action_update", x.ownerId, x, "Escalated"),
+      this.notice("action_update", x.raisedBy, x, "Escalated"),
     ]);
   }
 
@@ -1129,7 +1122,7 @@ export class Ledger {
           },
         },
       ],
-      (x) => [this.notice("action_reminder", x.ownerId, x, "Back to work")],
+      (x) => [this.notice("action_update", x.ownerId, x, "Back to work")],
     );
   }
 
@@ -1173,8 +1166,8 @@ export class Ledger {
         },
       ],
       (x) => [
-        this.notice("action_reminder", x.ownerId, x, "Closed"),
-        this.notice("action_reminder", x.raisedBy, x, "Closed"),
+        this.notice("action_update", x.ownerId, x, "Closed"),
+        this.notice("action_update", x.raisedBy, x, "Closed"),
       ],
     );
   }

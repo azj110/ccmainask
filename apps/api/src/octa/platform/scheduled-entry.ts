@@ -140,6 +140,17 @@ export function createScheduledEntry(
           };
         }
         // --- end am-feedgate ---
+        // --- am-review --- the daily digest and the weekly review pack (US-1.20, US-1.23). Woken hourly;
+        // each job reads its day, hour and switches from the versioned settings and claims once per day or week.
+        if (job === "digest" || job === "review-pack") {
+          const review = await import("../../action/review/runtime.js");
+          const run =
+            job === "digest"
+              ? await review.runDigestJob(env)
+              : await review.runReviewPackJob(env);
+          return { job, ...run };
+        }
+        // --- end am-review ---
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {
