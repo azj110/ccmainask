@@ -45,6 +45,9 @@ import {
 } from "./tools/writes.js";
 import { settingNumber } from "./tools/settings-read.js";
 import { TOOL_KEYS } from "./tools/settings-defs.js";
+// --- am-worklist --- my worklist and the unit worklist (Phase 2 Goal 10)
+import { myWorklist, unitWorklist } from "./worklist/read.js";
+// --- end am-worklist ---
 
 export type ActionRoutesOptions = {
   /** Any throw becomes 503 (ctx.guarded). */
@@ -209,6 +212,21 @@ export function mountActionRoutes(
     return payorSplit(d, p, asked, args);
   });
 
+  // --- am-worklist --- GET /worklist?day= (own list), GET /worklist/unit?unit=&day= (Unit Head and above)
+  const worklistDay = z.string().max(10).optional();
+  get("/worklist", async (d, p, req, res) => {
+    const q = parse(z.object({ day: worklistDay }).strict(), req.query, res);
+    return q && myWorklist(d, p, q.day);
+  });
+  get("/worklist/unit", async (d, p, req, res) => {
+    const q = parse(
+      z.object({ unit: z.string().min(1).max(64), day: worklistDay }).strict(),
+      req.query,
+      res,
+    );
+    return q && unitWorklist(d, p, q.unit, q.day);
+  });
+  // --- end am-worklist ---
   // ---------------------------------------------------------------- writes on actions
   post("/actions/:id/transition", async (d, p, req, res) => {
     const b = parse(

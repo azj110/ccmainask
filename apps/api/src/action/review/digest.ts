@@ -43,6 +43,13 @@ import {
 } from "./settings-defs.js";
 import { escapeHtml, type Item } from "../../octa/platform/store.js";
 import type { Mail } from "../../octa/platform/smtp.js";
+// --- am-worklist --- US-2.19: yesterday's worklist completion by SLM and the 48-hour untouched leads
+import {
+  worklistDigestHtml,
+  worklistDigestSection,
+  type WorklistDigestSection,
+} from "../worklist/digest-section.js";
+// --- end am-worklist ---
 
 /** A person as the digest and the review pack need them. */
 export type StaffPerson = {
@@ -76,6 +83,9 @@ export type DigestContent = {
   confirm: DigestItem[];
   updates: { summary: string; link: string }[];
   dataLines: string[];
+  // --- am-worklist ---
+  worklist?: WorklistDigestSection | null;
+  // --- end am-worklist ---
 };
 
 export type DigestRun = {
@@ -149,8 +159,14 @@ export async function digestContent(
         );
     }
   }
+  // --- am-worklist ---
+  const worklist = await worklistDigestSection(deps, person, day);
+  // --- end am-worklist ---
   return {
     content: {
+      // --- am-worklist ---
+      ...(worklist ? { worklist } : {}),
+      // --- end am-worklist ---
       proposals: [...proposals.values()].sort(byDue),
       due: due.sort(byDue),
       confirm: confirm.sort(byDue),
@@ -165,6 +181,9 @@ export async function digestContent(
 }
 
 export const isEmpty = (c: DigestContent) =>
+  // --- am-worklist ---
+  !c.worklist &&
+  // --- end am-worklist ---
   !c.proposals.length &&
   !c.due.length &&
   !c.confirm.length &&
@@ -219,6 +238,11 @@ export function digestMail(
         "Confirm or reject the claim.",
       ) +
       updates +
+      // --- am-worklist ---
+      (content.worklist
+        ? worklistDigestHtml(content.worklist, unitLabel)
+        : "") +
+      // --- end am-worklist ---
       `<p>${linkHtml(appUrl, "/octa/actions", "Open your actions")}</p>${FOOTER}`,
     fromName: MAIL_FROM_NAME,
   };

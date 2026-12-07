@@ -249,6 +249,16 @@ describe("own UAT stack", () => {
         ]),
       });
     // --- end am-detection ---
+    // --- am-worklist --- the worklist job, hourly on the IST half hour (09:30 is the default worklist time).
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(0 * * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({ octaScheduled: true, job: "worklist" }),
+        }),
+      ]),
+    });
+    // --- end am-worklist ---
     t.resourceCountIs("AWS::CloudWatch::Alarm", 1);
     t.resourceCountIs("AWS::SNS::Topic", 1);
     // The D-1 tables are rebuilt daily at 09:45 IST.

@@ -17,9 +17,21 @@ import { FEED_GATE_SETTING_DEFINITIONS } from "../feed-gate.js";
 // --- am-ledger-tools --- the front doors' settings (tokens, workspace switch, lists, quiet hours)
 import { TOOL_SETTING_DEFINITIONS } from "../tools/settings-defs.js";
 // --- end am-ledger-tools ---
+// --- am-worklist --- the worklist's settings; reply words are a list of words (contract request: kind "words")
+import {
+  WORKLIST_SETTING_DEFINITIONS,
+  checkWords,
+  type WordsAllowed,
+} from "../worklist/settings-defs.js";
+// --- end am-worklist ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
-  allowed: SettingDefinition["allowed"] | { kind: "days" };
+  allowed:
+    | SettingDefinition["allowed"]
+    | { kind: "days" }
+    // --- am-worklist ---
+    | WordsAllowed;
+  // --- end am-worklist ---
 };
 
 /**
@@ -238,6 +250,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-ledger-tools ---
   ...TOOL_SETTING_DEFINITIONS,
   // --- end am-ledger-tools ---
+  // --- am-worklist --- every worklist number, time, list and switch (PRD Phase 2 §Settings)
+  ...WORKLIST_SETTING_DEFINITIONS,
+  // --- end am-worklist ---
 ];
 
 export const definitionFor = (key: string) =>
@@ -276,6 +291,9 @@ export function checkAllowed(
       : `${def.key} must be e-mail addresses, comma separated`;
   }
   // --- end am-detection ---
+  // --- am-worklist ---
+  if (a.kind === "words") return checkWords(def.key, a.max, value);
+  // --- end am-worklist ---
   if (typeof value !== "string") return `${def.key} must be a list of days`;
   const parts = value.split(",").map((s) => s.trim());
   if (value.trim() === "") return null;
