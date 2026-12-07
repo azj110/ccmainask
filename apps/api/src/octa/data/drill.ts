@@ -1391,6 +1391,17 @@ export function createListSummaryLoader(
 }
 
 /**
+ * A patient list's read budget, rows and tiles alike. 12 s, the page figures' budget, was too short for
+ * a list on a busy cluster: when Power BI refreshes run, connecting and the list's few statements take
+ * longer, every list read was cancelled at 12 s and every list said "not available" (owner report
+ * 2026-12-07). 20 s still answers inside the API's own 25 s limit, with room to audit and recheck.
+ */
+export const LIST_READ_MS = 20_000;
+export const listRedshift = <T>(
+  run: Parameters<typeof withRedshift<T>>[0],
+): Promise<T> => withRedshift(run, undefined, { budgetMs: LIST_READ_MS });
+
+/**
  * A list's reads share one connection and read the hourly summary once it carries their columns, so a
  * list reads the same copy as its card. Patient rows reach the source and the caller, and nothing between:
  * this path never touches the figure cache. A list with no source opens no connection at all.
@@ -1404,9 +1415,9 @@ async function fromListSource<R extends SourceRows | DrillResult>(
   const work = exportWork.getStore();
   try {
     return await withRequestWork(
-      work?.deadline ?? Date.now() + 12000,
+      work?.deadline ?? Date.now() + LIST_READ_MS,
       () =>
-        withRedshift(async (query) => {
+        listRedshift(async (query) => {
           const list = withLeadSource(query, { needsListColumns: true });
           // The same keys as the Doctor page's figures, so its lists hold what its tiles count.
           const named = filter.doctor
@@ -1616,8 +1627,8 @@ export const loadDrill = (
 export async function drillSource(sql: string, params: unknown[]) {
   const work = exportWork.getStore();
   return withRequestWork(
-    work?.deadline ?? Date.now() + 12000,
-    () => withRedshift((query) => query(sql, params)),
+    work?.deadline ?? Date.now() + LIST_READ_MS,
+    () => listRedshift((query) => query(sql, params)),
     work?.signal,
   );
 }
