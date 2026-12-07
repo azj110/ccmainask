@@ -214,7 +214,7 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
   );
   {
     const f = await import("../files.js");
-    const bucket = (process.env.ACTION_FILES_BUCKET ?? "").trim();
+    const bucket = (process.env.EVIDENCE_FILES_BUCKET ?? "").trim();
     deps.files = bucket ? f.s3FileStore(bucket) : f.dbFileStore(db, table);
   }
   // --- end am-actions-ux ---

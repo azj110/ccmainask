@@ -437,6 +437,24 @@ describe("own UAT stack", () => {
   });
   // --- end am-audit-rules ---
 
+  // Seen 7 Dec 2026: an env name with ACTION in it stopped the API at start (every request 403). The runtime
+  // refuses names matching this pattern (packages/runtime/src/nonclinical-runtime.ts, `forbidden`).
+  it("gives the API no environment name the nonclinical runtime refuses", () => {
+    const forbidden =
+      /(?:REDSHIFT|SQS|CLINICAL|SOURCE|ACTION|EXPORT|PET|PATIENT|REPORT|OPP|CONVERSION)|^AUTH_SESSION_SECRET$|^AWS_ENDPOINT_URL(?:_|$)/;
+    for (const t of [
+      synth(),
+      synth({ ...base, connector: { redshiftClusterId: "arete1", redshiftDatabase: "dev" } }),
+    ]) {
+      const fns = Object.values(t.findResources("AWS::Lambda::Function")).filter((f) =>
+        String(f.Properties.FunctionName ?? "").includes("nonclinical-rest-api"),
+      );
+      expect(fns.length).toBe(1);
+      const names = Object.keys(fns[0]!.Properties.Environment?.Variables ?? {});
+      expect(names.filter((n) => forbidden.test(n))).toEqual([]);
+    }
+  });
+
   // --- am-actions-ux --- evidence files: private bucket, the API adds and reads under actions/ only
   it("action evidence files: private bucket, put and get only, named to the API", () => {
     const t = synth({
@@ -455,11 +473,11 @@ describe("own UAT stack", () => {
       RestrictPublicBuckets: true,
     });
     const json = JSON.stringify(t.toJSON());
-    expect(json).toContain("ACTION_FILES_BUCKET");
+    expect(json).toContain("EVIDENCE_FILES_BUCKET");
     expect(json).not.toMatch(/"s3:DeleteObject"/);
     void id;
     expect(JSON.stringify(synth().toJSON())).not.toContain(
-      "ACTION_FILES_BUCKET",
+      "EVIDENCE_FILES_BUCKET",
     );
   });
   // --- end am-actions-ux ---

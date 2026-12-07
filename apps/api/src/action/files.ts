@@ -1,6 +1,6 @@
 /**
  * Evidence files on an action (lane am-actions-ux, PRD US-1.10). An owner uploads a small PDF, PNG or
- * JPEG; the bytes go to the stack's evidence bucket (ACTION_FILES_BUCKET) and the thread keeps only the
+ * JPEG; the bytes go to the stack's evidence bucket (EVIDENCE_FILES_BUCKET) and the thread keeps only the
  * object key (contracts ActionEvent.attachmentKey), written by the ledger's own evidence step after the
  * upload. Without a bucket (local, tests) a small file is kept in the config table instead.
  *

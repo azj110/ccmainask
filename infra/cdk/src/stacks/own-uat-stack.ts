@@ -530,7 +530,7 @@ export class OwnUatStack extends Stack {
           resources: [files.arnForObjects("actions/*")],
         }),
       );
-      apiFn.addEnvironment("ACTION_FILES_BUCKET", files.bucketName);
+      apiFn.addEnvironment("EVIDENCE_FILES_BUCKET", files.bucketName);
     }
     // --- end am-actions-ux ---
 
