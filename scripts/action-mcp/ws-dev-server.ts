@@ -129,7 +129,7 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
           const x = people.find((q) => q.userId === userId);
           return x
             ? {
-                channel: x.channel,
+                channel: x.channel ?? "email",
                 hasPhone: x.role !== "slm",
                 version: profileVersions.get(userId) ?? 1,
               }

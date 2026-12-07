@@ -1965,3 +1965,78 @@ body.ws-on #page-title:focus:not(:focus-visible) {
   }
 }
 /* --- end am-journey-ui --- */
+/* --- am-actions-ux --- action page edit form, files, board bulk bar, raise draft, stop dialog */
+.ws-edit .ws-form-foot {
+  margin-top: 12px;
+}
+.ws-files .ws-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.ws-file-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ws-file-list .ws-hint {
+  flex-basis: 100%;
+  margin: 0 0 0 22px;
+}
+.ws-file-link {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ws-board-bulk {
+  margin: 0 0 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ws-board-bulk:empty {
+  display: none;
+}
+.ws-bulk-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.ws-bulk-list .ws-bad {
+  color: var(--slate);
+}
+.ws-check-label,
+.ws-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  align-self: end;
+  min-height: 36px;
+}
+.ws-day-raise {
+  display: flex;
+  justify-content: flex-end;
+  margin: -6px 0 12px;
+}
+.ws-draft-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ws-draft-note:empty {
+  display: none;
+}
+@media (max-width: 600px) {
+  .ws-day-raise {
+    justify-content: stretch;
+  }
+  .ws-day-raise .ws-btn,
+  .ws-board-bulk .ws-btn {
+    flex: 1 1 auto;
+  }
+}
+/* --- end am-actions-ux --- */

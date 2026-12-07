@@ -12,6 +12,9 @@
   if (!ws || !ui || !api) return;
   const { h } = ui;
   const KEYS = ["unit", "owner", "type", "status", "due", "q", "mine"];
+  // --- am-actions-ux --- whose, deleted (process admins), sort; all in the address and saved views
+  KEYS.push("who", "deleted", "sort");
+  // --- end am-actions-ux ---
 
   async function render(ctx) {
     const filter = {};
@@ -26,6 +29,13 @@
     const resultsHost = h("div", { class: "ws-board-results" });
     const rollHost = h("div", { class: "ws-rollups" });
     const countEl = h("p", { class: "ws-results-count", role: "status" });
+    // am-actions-ux: bulk reassign / extend due over the actions this person may edit.
+    const chosen = new Set();
+    const bulkHost = h("div", {
+      class: "ws-bulk ws-board-bulk",
+      role: "group",
+      aria: { label: "Selected actions" },
+    });
 
     function syncAddress() {
       const q = new URLSearchParams();
@@ -54,11 +64,28 @@
         (Object.keys(filter).length
           ? " match these filters"
           : " in your units");
+      for (const id of [...chosen])
+        if (!list.some((a) => a.actionId === id)) chosen.delete(id);
+      drawBulk();
       const opts = {
         names: data.names,
         units: ctx.units,
         today: data.today,
         expanded,
+        selectFor: (a) =>
+          a.allowed?.includes("edit")
+            ? {
+                checked: chosen.has(a.actionId),
+                onChange: (on) => {
+                  if (on) chosen.add(a.actionId);
+                  else chosen.delete(a.actionId);
+                  resultsHost
+                    .querySelector('[data-ws-row="' + a.actionId + '"]')
+                    ?.classList.toggle("is-selected", on);
+                  drawBulk();
+                },
+              }
+            : null,
         onToggle: (id) => {
           if (expanded.has(id)) expanded.delete(id);
           else expanded.add(id);
@@ -186,6 +213,164 @@
         ),
       );
     }
+    // ---- bulk (am-actions-ux): each action previewed on its own, one summary, confirm all ----------
+    function drawBulk() {
+      if (!chosen.size) return void bulkHost.replaceChildren();
+      bulkHost.replaceChildren(
+        h("span", { class: "ws-sub" }, chosen.size + " selected"),
+        ui.button("Reassign…", () => bulk("owner"), { small: true }),
+        ui.button("Extend due…", () => bulk("due"), { small: true }),
+        ui.button(
+          "Clear selection",
+          () => {
+            chosen.clear();
+            drawResults();
+          },
+          { small: true },
+        ),
+      );
+    }
+    async function bulk(kind) {
+      const list = data.actions.filter((a) => chosen.has(a.actionId));
+      const control =
+        kind === "owner"
+          ? ui.select(
+              [["", "Pick a person"], ...people.map((p) => [p.userId, p.name])],
+              "",
+            )
+          : h("input", { type: "date", class: "ws-input", min: data.today });
+      const f = ui.field(
+        kind === "owner" ? "New owner" : "New due date",
+        control,
+        kind === "owner"
+          ? "Each new owner is told the action is theirs now."
+          : "Owners are told the new date.",
+      );
+      let previews = null;
+      await new Promise((resolve) =>
+        ui.openDialog({
+          title:
+            (kind === "owner" ? "Reassign " : "Extend the due date of ") +
+            list.length +
+            " action" +
+            (list.length === 1 ? "" : "s"),
+          describe:
+            "You see what changes for each one before anything is saved.",
+          body: f,
+          actions: [
+            { label: "Cancel", run: () => true },
+            {
+              label: "Preview",
+              primary: true,
+              run: async () => {
+                if (!control.value) {
+                  f.setError(
+                    kind === "owner" ? "Pick a person." : "Pick a date.",
+                  );
+                  return false;
+                }
+                previews = [];
+                for (const a of list)
+                  previews.push({
+                    a,
+                    r: await api.previewEdit(
+                      a.actionId,
+                      kind === "owner"
+                        ? { ownerId: control.value }
+                        : { dueDate: control.value },
+                    ),
+                  });
+                return true;
+              },
+            },
+          ],
+          onClose: resolve,
+        }),
+      );
+      if (!previews) return;
+      const ok = previews.filter((x) => x.r.ok);
+      const bad = previews.filter((x) => !x.r.ok);
+      const summary = h(
+        "div",
+        null,
+        h(
+          "ul",
+          { class: "ws-bulk-list" },
+          previews.map(({ a, r }) =>
+            h(
+              "li",
+              { class: r.ok ? null : "ws-bad" },
+              h("b", null, a.actionId + " "),
+              a.title,
+              h(
+                "span",
+                { class: "ws-sub" },
+                r.ok
+                  ? " · " +
+                      (kind === "owner"
+                        ? (data.names[a.ownerId] || a.ownerId) +
+                          " → " +
+                          (data.names[control.value] || control.value)
+                        : ui.fmtDay(a.dueDate) +
+                          " → " +
+                          ui.fmtDay(control.value))
+                  : " · skipped: " +
+                      (Object.values(r.errors || {})[0] || r.message),
+              ),
+            ),
+          ),
+        ),
+      );
+      if (!ok.length) {
+        ui.openDialog({
+          title: "None of these can change",
+          body: summary,
+          actions: [{ label: "Close", primary: true, run: () => true }],
+        });
+        return;
+      }
+      const res = await ui.confirmPreview({
+        title:
+          "Save " +
+          ok.length +
+          " change" +
+          (ok.length === 1 ? "" : "s") +
+          (bad.length ? " (" + bad.length + " skipped)" : "") +
+          "?",
+        preview: {
+          warnings: [
+            ...new Set(ok.flatMap((x) => x.r.preview.warnings || [])),
+          ].slice(0, 5),
+        },
+        body: summary,
+        confirmLabel: "Save all",
+        onConfirm: async () => {
+          let failed = 0;
+          for (const { r } of ok) {
+            const out = await api.confirm({
+              token: r.preview.token,
+              idempotencyKey: "bulk-" + r.preview.token.slice(0, 40),
+            });
+            if (!out?.ok) failed += 1;
+          }
+          return failed
+            ? {
+                ok: false,
+                message:
+                  failed +
+                  " not saved; they changed since the preview. The rest are saved.",
+              }
+            : { ok: true };
+        },
+      });
+      chosen.clear();
+      await load();
+      if (res?.ok)
+        ui.toast(
+          ok.length + " saved. Each thread keeps the old value.",
+          "green",
+        );
+    }
     function setFilters(next) {
       for (const k of KEYS) delete filter[k];
       Object.assign(filter, next);
@@ -276,6 +461,53 @@
         },
         { small: true, disabled: !Object.keys(filter).length },
       );
+      function sortPick() {
+        const s = ui.select(
+          [
+            ["", "Due date"],
+            ["updated", "Last changed"],
+            ["created", "Newest first"],
+            ["status", "Needs attention first"],
+          ],
+          filter.sort || "",
+        );
+        s.addEventListener("change", () => {
+          if (s.value) filter.sort = s.value;
+          else delete filter.sort;
+          syncAddress();
+          void load();
+        });
+        return ui.field("Sort", s);
+      }
+      function deletedToggle() {
+        const box = h("input", {
+          type: "checkbox",
+          checked: filter.deleted ? true : null,
+          onchange: () => {
+            if (box.checked) filter.deleted = "1";
+            else delete filter.deleted;
+            syncAddress();
+            void load();
+          },
+        });
+        return h(
+          "label",
+          {
+            class: "ws-check-label",
+            title: "Only deleted actions; restore from the action page",
+          },
+          box,
+          " Deleted",
+        );
+      }
+      const raise = ctx.me.isLeader
+        ? ui.link(
+            "Raise action",
+            "#ws/raise" +
+              (filter.unit ? "?unit=" + encodeURIComponent(filter.unit) : ""),
+            "ws-btn ws-btn-primary ws-btn-sm",
+          )
+        : null;
       toolbar.replaceChildren(
         h(
           "div",
@@ -295,7 +527,7 @@
               drawResults();
             },
           ),
-          h("div", { class: "ws-views" }, viewSel, saveBtn),
+          h("div", { class: "ws-views" }, viewSel, saveBtn, raise),
         ),
         h(
           "div",
@@ -321,6 +553,15 @@
             ["week", "Next 7 days"],
             ["month", "Next 30 days"],
           ]),
+          // --- am-actions-ux ---
+          pick("Whose", "who", [
+            ["owned", "I own"],
+            ["raised", "I raised"],
+            ["verify", "For me to verify"],
+          ]),
+          sortPick(),
+          ctx.me.isProcessAdmin ? deletedToggle() : null,
+          // --- end am-actions-ux ---
           Object.keys(filter).length
             ? ui.button("Clear filters", () => setFilters({}), { small: true })
             : null,
@@ -331,7 +572,7 @@
       units: Object.entries(ctx.units).map(([key, label]) => ({ key, label })),
     };
     drawToolbar();
-    ctx.paint(toolbar, rollHost, countEl, resultsHost);
+    ctx.paint(toolbar, rollHost, countEl, bulkHost, resultsHost);
     ws.pages.board.onChanges = (changed) => {
       if (!ctx.live()) return;
       void load().then(() =>
