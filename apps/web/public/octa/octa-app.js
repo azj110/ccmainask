@@ -1199,12 +1199,29 @@ function fmtOppCr(v) {
 function approvedRuleConfig(unitName, scoped) {
   const listed = scoped ?? P.scope.units.filter((u) => u.name === unitName);
   const units = listed.length ? listed : P.scope.units;
-  const read = (u) =>
-    P.config.effective?.[u.unitId]?.["command-center"]?.targets || {};
+  // Every page's projection holds the same saved targets, each showing those that page may read:
+  // a viewer without Command Center still has Compliance's and Conversion's (Command Center's first).
+  const targetsOf = (unitId) => {
+    const pages = P.config.effective?.[unitId] || {};
+    return Object.assign(
+      {},
+      ...Object.keys(pages)
+        .filter((page) => page !== "command-center")
+        .map((page) => pages[page]?.targets || {}),
+      pages["command-center"]?.targets || {},
+    );
+  };
+  // A combined unit (Vizag) is listed under its pair's key; its targets are its members' (unitKeys).
+  const reads = units.flatMap((u) =>
+    (Array.isArray(u.unitKeys) && u.unitKeys.length
+      ? u.unitKeys
+      : [u.unitId]
+    ).map(targetsOf),
+  );
   const cfg = { approvedOnly: true };
-  const keys = new Set(units.flatMap((u) => Object.keys(read(u))));
+  const keys = new Set(reads.flatMap((r) => Object.keys(r)));
   keys.forEach((key) => {
-    const values = units.map((u) => read(u)[key]);
+    const values = reads.map((r) => r[key]);
     if (
       values.every(
         (v) =>

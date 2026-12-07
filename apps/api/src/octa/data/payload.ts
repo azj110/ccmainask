@@ -1397,6 +1397,8 @@ export function buildPayload(
       units: shownUnits.map((u) => ({
         name: u.label,
         unitId: u.key,
+        // The units whose settings this row reads: a combined unit (Vizag) has no settings of its own.
+        unitKeys: u.keys,
         orgId: null,
         spoc: null,
         opsHead: null,
