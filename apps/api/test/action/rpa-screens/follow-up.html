@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fake OCTA: Set follow up</title>
+  </head>
+  <body>
+    <h1>Set follow up</h1>
+    <form method="post" action="/octa/leads/{{leadId}}/follow-up">
+      <label for="date">Follow up date</label>
+      <input id="date" name="date" type="text" />
+      <label for="ref">Reference</label>
+      <input id="ref" name="ref" type="text" />
+      <button type="submit">Save</button>
+    </form>
+  </body>
+</html>

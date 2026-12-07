@@ -279,6 +279,19 @@ describe("own UAT stack", () => {
       ]),
     });
     // --- end integrator ---
+    // --- am-rpa --- the robot smoke test, woken hourly on the IST hour.
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(30 * * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({
+            octaScheduled: true,
+            job: "crm-robot-smoke",
+          }),
+        }),
+      ]),
+    });
+    // --- end am-rpa ---
     t.resourceCountIs("AWS::CloudWatch::Alarm", 1);
     t.resourceCountIs("AWS::SNS::Topic", 1);
     // The D-1 tables are rebuilt daily at 09:45 IST.

@@ -192,6 +192,15 @@ export function createScheduledEntry(
           return { job, report: await runCrmTransfers() };
         }
         // --- end integrator ---
+        // --- am-rpa --- the OCTA robot's nightly smoke test (US-4.17): woken hourly, runs once a day at
+        // crm.robot.smoke_hour (IST); with no test lead or no robot it reports "not configured".
+        if (job === "crm-robot-smoke") {
+          const { runRobotSmokeJob } = await import(
+            "../../action/crm/rpa/runtime.js"
+          );
+          return { job, report: await runRobotSmokeJob() };
+        }
+        // --- end am-rpa ---
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fake OCTA: Create call task</title>
+  </head>
+  <body>
+    <h1>Create call task</h1>
+    <form method="post" action="/octa/leads/{{leadId}}/call-task">
+      <label for="slm">SLM</label>
+      <input id="slm" name="slm" type="text" />
+      <label for="due">Due date</label>
+      <input id="due" name="due" type="text" />
+      <label for="ref">Reference</label>
+      <input id="ref" name="ref" type="text" />
+      <button type="submit">Save</button>
+    </form>
+  </body>
+</html>
