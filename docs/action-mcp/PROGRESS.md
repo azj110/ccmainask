@@ -67,3 +67,11 @@
 - 300fe45: those files added by exact name, plus a test that every script `runtime.js` loads is served (fails without the fix). Gates 11/11. Redeployed: release 05392d49…, smoke passed, all workspace files and ask.js answer 200.
 - Template change vs the previous UAT template: only additions (LockedRecordBucket with Object Lock compliance 365 days, empty until the S3 client is installed; 11 scheduled rules for Action jobs). Tables unchanged.
 - `workspace.enabled` is still off on UAT, so the workspace stays hidden until the owner turns it on. Email and WhatsApp stay off. Live app (aster-rest-runtime) and aster-own-uat-ayush untouched. Branch not pushed.
+
+## 2026-12-07: owner switched on UAT ask: workspace and S3 locked record
+
+- Owner: turn on everything except email, the OCTA robot, CRM changes and the demo MCP; then "please go ahead and do s3 also".
+- 336faa8: `@aws-sdk/client-s3` 3.1119.0 in apps/api (owner approved). `audit/s3-runtime.ts` `productionLockedRecord` writes each entry write-once, compliance-locked until its own date (audit.retention_days, 2555); production deps and the CRM adapter use it when LOCKED_RECORD_BUCKET is set. Found and fixed: the bucket policy denied s3:PutObjectRetention, which S3 checks on every PutObject with a retain-until date, so every write would have failed; Lambdas now hold PutObjectRetention on locked/\* (compliance mode can only lengthen). 03f3723 re-pins the demo test's live template hashes. Gates 11/11.
+- Deployed 03f3723 to aster-own-uat-ask (release b1dfb096…); smoke passed.
+- `workspace.enabled` = on, version 1, by ayush, through SettingsService (no raw table edit).
+- Not switched on: staff WhatsApp (needs DEPLOY.md steps 1–4: Meta business account, number, token in SSM: owner), patient journeys (need OCTA's patient channel). Off by owner's choice: email, robot, CRM routes, demo.
