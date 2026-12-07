@@ -43,6 +43,11 @@ import {
   safeText,
   summaryOf,
 } from "./staff-text.js";
+// --- am-audit-rules ---
+import type { LockedRecord } from "../contracts.js";
+import { lockedSendEntry } from "../audit/hooks.js";
+import { recordSafely } from "../audit/locked-record.js";
+// --- end am-audit-rules ---
 
 /** A person as the messenger needs them (Command Center's user record in production). */
 export type StaffPerson = {
@@ -78,6 +83,9 @@ export interface StaffWaDeps {
   actionFacts?: (
     actionId: string,
   ) => Promise<{ unit: string; due: string } | null>;
+  // --- am-audit-rules --- every settled staff send also goes to the locked record (US-4.19)
+  lockedRecord?: LockedRecord;
+  // --- end am-audit-rules ---
 }
 
 /** The reason every staff template send carries (contract request: a `staff` reason kind). */
@@ -305,6 +313,12 @@ export function staffWhatsApp(d: StaffWaDeps) {
       status: result.status,
       ...(result.reason ? { reason: result.reason } : {}),
     });
+    // --- am-audit-rules --- US-4.19: a held message is not settled, so it is not recorded yet
+    if (result.status !== "held")
+      await recordSafely(d.lockedRecord)(
+        lockedSendEntry(d.now().toISOString(), m, notice.kind, result),
+      );
+    // --- end am-audit-rules ---
     console.log(
       JSON.stringify({
         event: "staff_wa_send",
@@ -423,6 +437,17 @@ export function staffWhatsApp(d: StaffWaDeps) {
       status: r.status,
       reason: r.reason ?? "meta_failed",
     });
+    // --- am-audit-rules --- US-4.19: the email that replaced a failed WhatsApp message
+    if (r.status !== "held")
+      await recordSafely(d.lockedRecord)(
+        lockedSendEntry(
+          d.now().toISOString(),
+          { toUserId: out.userId, ref: out.ref },
+          out.kind,
+          r,
+        ),
+      );
+    // --- end am-audit-rules ---
   }
 
   /**

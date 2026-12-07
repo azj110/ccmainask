@@ -21,6 +21,11 @@ import {
 import type { Db, Item } from "../../octa/platform/store.js";
 import { auditPk } from "../ledger/keys.js";
 import { isDay, istDay } from "./calendar.js";
+// --- am-audit-rules ---
+import type { LockedRecord } from "../contracts.js";
+import { lockedSettingEntry } from "../audit/hooks.js";
+import { recordSafely } from "../audit/locked-record.js";
+// --- end am-audit-rules ---
 import {
   SETTING_DEFINITIONS,
   checkAllowed,
@@ -84,6 +89,9 @@ export type SettingsDeps = {
   processAdmins: () => Promise<string[]>;
   replay?: SimulationReplay;
   now?: () => Date;
+  // --- am-audit-rules --- each stored version also goes to the locked record (US-4.19)
+  lockedRecord?: LockedRecord;
+  // --- end am-audit-rules ---
 };
 
 export type SettingsFailure = {
@@ -386,6 +394,9 @@ export class SettingsService {
         "conflict",
         "Someone changed this setting at the same time. Read it again and retry.",
       );
+    // --- am-audit-rules ---
+    await recordSafely(this.d.lockedRecord)(lockedSettingEntry(version));
+    // --- end am-audit-rules ---
     const where = change.unitKey === null ? "group" : `unit ${change.unitKey}`;
     const notices = await this.notifyAdmins(
       p.userId,
@@ -446,6 +457,9 @@ export class SettingsService {
         "conflict",
         "Someone changed this setting at the same time. Read it again and retry.",
       );
+    // --- am-audit-rules ---
+    await recordSafely(this.d.lockedRecord)(lockedSettingEntry(version));
+    // --- end am-audit-rules ---
     const where = target.unitKey === null ? "group" : `unit ${target.unitKey}`;
     const notices = await this.notifyAdmins(
       p.userId,

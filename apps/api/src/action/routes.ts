@@ -48,6 +48,14 @@ import { TOOL_KEYS } from "./tools/settings-defs.js";
 // --- am-worklist --- my worklist and the unit worklist (Phase 2 Goal 10)
 import { myWorklist, unitWorklist } from "./worklist/read.js";
 // --- end am-worklist ---
+// --- am-audit-rules --- CARE's rules (US-4.20, 4.21), process admins only
+import {
+  listRules,
+  previewRule,
+  ruleDetail,
+  simulateRule,
+} from "./audit/rules-ops.js";
+// --- end am-audit-rules ---
 
 export type ActionRoutesOptions = {
   /** Any throw becomes 503 (ctx.guarded). */
@@ -227,6 +235,55 @@ export function mountActionRoutes(
     return q && unitWorklist(d, p, q.unit, q.day);
   });
   // --- end am-worklist ---
+  // --- am-audit-rules --- GET /rules, GET /rules/:id, POST /rules/simulate, POST /rules/preview (confirm: POST /confirm)
+  get("/rules", (d, p) => listRules(d, p));
+  get("/rules/:id", (d, p, req) => ruleDetail(d, p, param(req, "id")));
+  post("/rules/simulate", async (d, p, req, res) => {
+    const b = parse(
+      z.object({ rule: z.record(z.string(), z.unknown()) }).strict(),
+      req.body,
+      res,
+    );
+    return b && simulateRule(d, p, b.rule);
+  });
+  post("/rules/preview", async (d, p, req, res) => {
+    const id = z
+      .string()
+      .regex(/^[a-z0-9-]{3,40}$/)
+      .optional();
+    const note = z.string().max(300).optional();
+    const b = parse(
+      z.discriminatedUnion("op", [
+        z
+          .object({
+            op: z.literal("define"),
+            ruleId: id,
+            definition: z.record(z.string(), z.unknown()),
+            note,
+          })
+          .strict(),
+        z
+          .object({
+            op: z.literal("apply"),
+            ruleId: z.string().regex(/^[a-z0-9-]{3,40}$/),
+            version: z.number().int().min(1).optional(),
+            note,
+          })
+          .strict(),
+        z
+          .object({
+            op: z.literal("retire"),
+            ruleId: z.string().regex(/^[a-z0-9-]{3,40}$/),
+            note,
+          })
+          .strict(),
+      ]),
+      req.body,
+      res,
+    );
+    return b && previewRule(d, p, JSON.parse(JSON.stringify(b)));
+  });
+  // --- end am-audit-rules ---
   // ---------------------------------------------------------------- writes on actions
   post("/actions/:id/transition", async (d, p, req, res) => {
     const b = parse(

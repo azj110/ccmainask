@@ -15,6 +15,10 @@ import type { Directory, Person } from "../ledger/types.js";
 import type { SettingsService } from "../settings/service.js";
 import type { Db } from "../../octa/platform/store.js";
 import type { Runner } from "../../talk/cc-ai.js";
+// --- am-audit-rules ---
+import type { LockedRecord } from "../contracts.js";
+import type { CountSource } from "../detection/measures.js";
+// --- end am-audit-rules ---
 
 /** A person in the directory: the PersonEntry the pages see, plus the channel notices go to. */
 export type PersonRecord = PersonEntry & { channel: ChannelPreference };
@@ -77,4 +81,8 @@ export interface ToolsDeps {
   targets: TargetCatalogue;
   /** Absent until a baseline read is connected: the raise form then says so. */
   baseline?: BaselineRead;
+  // --- am-audit-rules --- counts for a CARE rule's simulation (absent = "unavailable"), and the locked record
+  ruleCounts?: CountSource;
+  lockedRecord?: LockedRecord;
+  // --- end am-audit-rules ---
 }

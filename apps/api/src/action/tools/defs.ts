@@ -33,6 +33,9 @@ import {
   previewSetting,
   previewTransition,
 } from "./writes.js";
+// --- am-audit-rules ---
+import { careRulesTool } from "../audit/rules-ops.js";
+// --- end am-audit-rules ---
 
 type Def = ToolDefinition<never, ToolsDeps>;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -331,6 +334,9 @@ export const LEDGER_TOOLS: readonly Def[] = [
   payorSplitTool,
   listSettingsTool,
   changeSettingTool,
+  // --- am-audit-rules --- CARE's rules, process admins only (US-4.20, 4.21)
+  careRulesTool as unknown as Def,
+  // --- end am-audit-rules ---
 ];
 export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
 
