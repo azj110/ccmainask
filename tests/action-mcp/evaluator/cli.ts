@@ -21,7 +21,7 @@ const baseline = JSON.parse(
 ) as { passRate: number };
 
 const report = await runEvaluation(
-  newEvalHost(),
+  newEvalHost,
   CASES,
   clientFromEnv(process.env),
 );

@@ -1,23 +1,22 @@
 /**
  * Sample acceptance tests written with the GIVEN/WHEN/THEN helper, straight from PRD lines
- * (02-prd-phase-0.md). They run on the reference stand-ins; the owning lanes replace them with tests
- * against the real tools.
+ * (02-prd-phase-0.md), on the real Action tools (am-eval-port).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { expect } from "vitest";
 import { PLANTED } from "../../scripts/action-mcp/synthetic.js";
 import { feature, story, storyTestName } from "./gwt.js";
-import { ToolHost, type CallOutcome } from "./host.js";
+import type { CallOutcome } from "./host.js";
+import { newLedgerHost } from "./ledger-tools-host.js";
 import { PRINCIPALS } from "./principals.js";
-import { registerReferenceTools } from "./reference-tools.js";
 
-const newHost = () => registerReferenceTools(new ToolHost());
+const newHost = () => newLedgerHost();
 const resultOf = (o: CallOutcome) => {
   if (!o.ok) throw new Error(`refused: ${o.error.reason}`);
   return o.result as Record<string, unknown>;
 };
 
-feature("Phase 0 samples (reference stand-ins)", () => {
+feature("Phase 0 samples (real Action tools)", () => {
   story("US-0.13", "Factory setup")
     .given("a new Claude Code session", () => process.cwd())
     .when("it opens the repo", (root) => ({
@@ -40,33 +39,31 @@ feature("Phase 0 samples (reference stand-ins)", () => {
     });
 
   story("US-0.4", "Feed completeness")
-    .given("the morning refresh has run", newHost)
-    .when("a unit's feed for a day is missing", (host) =>
-      host.callTool(PRINCIPALS.prodigyAdmin, "data_status", {
-        unit: PLANTED.missingFeedDay.unitKey,
-        from: PLANTED.missingFeedDay.day,
-        to: PLANTED.missingFeedDay.day,
-      }),
+    .given("the morning after a unit's admission feed was missing", () =>
+      newLedgerHost({ now: "2026-11-13T04:30:00.000Z" }),
+    )
+    .when("the Prodigy admin opens their day", (host) =>
+      host.callTool(PRINCIPALS.prodigyAdmin, "list_actions", { view: "day" }),
     )
     .then(
-      "data_status marks that unit and day incomplete, with the reason",
+      "the real feed gate marks that unit and day incomplete, with the reason",
       (outcome) => {
         const r = resultOf(outcome);
-        expect(r.incomplete).toEqual([
-          expect.objectContaining({
-            unitKey: PLANTED.missingFeedDay.unitKey,
+        expect(r.incompleteData).toEqual([
+          {
+            unit: PLANTED.missingFeedDay.unitKey,
             day: PLANTED.missingFeedDay.day,
-            complete: false,
             reason: "admission feed has no rows",
-          }),
+          },
         ]);
       },
     );
 
   story("US-0.1", "Unit scope on every tool")
     .given("a Unit Head of one unit", newHost)
-    .when("they ask for another unit's numbers", (host) =>
-      host.callTool(PRINCIPALS.unitHeadNorth, "kpi_summary", {
+    .when("they ask for another unit's actions", (host) =>
+      host.callTool(PRINCIPALS.unitHeadNorth, "list_actions", {
+        view: "unit",
         unit: "syn-south",
       }),
     )

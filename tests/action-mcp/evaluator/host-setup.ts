@@ -1,13 +1,11 @@
 /**
- * The host the evaluator runs against. Lanes add their real tools here as they merge (one line each,
- * inside a marked block); a real tool replaces the reference stand-in of the same name.
+ * The host the evaluator runs against: the ten real Action tools (apps/api/src/action/tools/defs.ts) through
+ * dispatch.ts `callLedgerTool`, on a fresh synthetic ledger per case. Lanes that add Action tools register
+ * them in `newLedgerHost` (ledger-tools-host.ts).
  */
-import { ToolHost } from "../host.js";
-import { registerReferenceTools } from "../reference-tools.js";
+import type { ToolHost } from "../host.js";
+import { newLedgerHost } from "../ledger-tools-host.js";
 
-export function newEvalHost(): ToolHost {
-  const host = new ToolHost();
-  // --- real tools from merged lanes go here, one line each, e.g. ---
-  // host.register(bindTool(raiseActionTool, (ctx) => ledgerDepsFor(ctx)));
-  return registerReferenceTools(host);
+export function newEvalHost(options: { now?: string } = {}): ToolHost {
+  return newLedgerHost(options);
 }
