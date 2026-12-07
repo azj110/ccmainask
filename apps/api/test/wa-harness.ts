@@ -78,7 +78,10 @@ const principal = (userId: string, admin: boolean): OctaPrincipal => ({
 });
 
 /** The Express app as the Lambda builds it, with `x-test-user` standing in for the session. */
-export function waApp(admins: ReadonlySet<string>) {
+export function waApp(
+  admins: ReadonlySet<string>,
+  opts: { guarded?: OctaContext["guarded"] } = {},
+) {
   const a = express();
   const ctx: OctaContext = {
     async session(req, res) {
@@ -89,15 +92,17 @@ export function waApp(admins: ReadonlySet<string>) {
     },
     protectedMutation: (req) =>
       req.headers["x-aster-csrf"] === "governed-mutation",
-    guarded: (h) => async (req, res, next) => {
-      try {
-        await h(req, res, next);
-      } catch (e) {
-        void e;
-        if (!res.headersSent)
-          res.status(503).json({ error: "service_unavailable" });
-      }
-    },
+    guarded:
+      opts.guarded ??
+      ((h) => async (req, res, next) => {
+        try {
+          await h(req, res, next);
+        } catch (e) {
+          void e;
+          if (!res.headersSent)
+            res.status(503).json({ error: "service_unavailable" });
+        }
+      }),
   };
   mountOctaPlatform(a, ctx);
   return a;

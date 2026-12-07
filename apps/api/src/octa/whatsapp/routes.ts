@@ -45,16 +45,23 @@ export function mountWhatsApp(
     ctx.guarded(webhook.receive),
   );
 
-  const gate = (admin: boolean) =>
-    ctx.guarded(async (req, res, next) => {
-      const caller = await who(req, res, {
-        mutation: req.method !== "GET" && req.method !== "HEAD",
-        ...(admin ? { admin: true, page: "settings" } : {}),
-      });
-      if (!caller) return;
+  // The check runs in its own guarded work, and the route is called only after that work has
+  // ended: a guard's end cancels its request work, so a route called from inside it would find
+  // every later await already cancelled ("deadline exceeded", 503) on the deployed Lambda.
+  const gate =
+    (admin: boolean): express.RequestHandler =>
+    async (req, res, next) => {
+      let caller: WaCaller | null = null;
+      await ctx.guarded(async (rq, rs) => {
+        caller = await who(rq, rs, {
+          mutation: rq.method !== "GET" && rq.method !== "HEAD",
+          ...(admin ? { admin: true, page: "settings" } : {}),
+        });
+      })(req, res, () => undefined);
+      if (!caller || res.headersSent) return;
       res.locals.waCaller = caller;
       next();
-    });
+    };
 
   // A signed-in user's own record, on a router of its own, so no admin route is ever under it.
   const me = express.Router();
