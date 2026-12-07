@@ -165,6 +165,15 @@ export function createScheduledEntry(
           return runActionJob(name, env);
         }
         // --- end am-detection ---
+        // --- am-worklist --- the SLM worklist (US-2.4-2.13), woken hourly on the IST half hour; the job reads
+        // its times from the versioned settings and claims each day, so extra wake-ups change nothing.
+        if (job === "worklist") {
+          const { runWorklistJob } = await import(
+            "../../action/worklist/run.js"
+          );
+          return runWorklistJob(env);
+        }
+        // --- end am-worklist ---
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {

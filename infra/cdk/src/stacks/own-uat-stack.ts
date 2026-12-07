@@ -567,6 +567,21 @@ export class OwnUatStack extends Stack {
           ],
         });
       // --- end am-detection ---
+      // --- am-worklist --- the SLM worklist (US-2.4-2.13): hourly on the IST half hour (UTC :00), so the
+      // 09:30 worklist time is met on the hour it names; times are settings, and each day is claimed once.
+      new events.Rule(this, "ActionWorklist", {
+        schedule: events.Schedule.cron({ minute: "0" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "worklist",
+            }),
+            retryAttempts: 0,
+          }),
+        ],
+      });
+      // --- end am-worklist ---
       const mismatch = new logs.MetricFilter(this, "CcAiParityMismatch", {
         logGroup: warmLogs,
         filterPattern: logs.FilterPattern.literal('"cc_ai_parity_mismatch"'),
