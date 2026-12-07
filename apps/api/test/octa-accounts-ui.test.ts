@@ -404,6 +404,10 @@ describe("Settings › Users", () => {
     expect(go.disabled).toBe(true);
     await submit(visible(d, "form")[0]!);
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    // Labels show in capitals, so the ID typed as seen there is accepted (owner report 2026-12-07).
+    typed.value = "UH";
+    typed.oninput!();
+    expect(go.disabled).toBe(false);
     typed.value = "uh";
     typed.oninput!();
     expect(go.disabled).toBe(false);

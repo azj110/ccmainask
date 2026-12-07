@@ -5265,23 +5265,34 @@
       "This removes the account and its sign-in for good. It can't be undone; the change log keeps a record. To stop access but keep the account, use Edit and tick Disabled.",
       form,
     );
-    const typed = element(
-      "input",
-      null,
-      element("label", "Type " + record.userId + " to confirm", form),
-      { type: "text", autocomplete: "off" },
+    // Labels are styled in capitals, which showed "TYPE AYUSH" for the user ID "ayush" and kept the
+    // button locked for anyone typing what they saw. The ID shows as it is, and any case is accepted:
+    // user IDs are lowercase by rule (users.ts userIdSchema).
+    const confirmLabel = element(
+      "label",
+      "Type " + record.userId + " to confirm",
+      form,
     );
+    if (confirmLabel.style) confirmLabel.style.textTransform = "none";
+    const typed = element("input", null, confirmLabel, {
+      type: "text",
+      autocomplete: "off",
+      autocapitalize: "off",
+      spellcheck: false,
+    });
+    const confirmed = () =>
+      typed.value.trim().toLowerCase() === record.userId.toLowerCase();
     const go = element("button", "Delete account", form, {
       type: "submit",
       className: "danger",
       disabled: true,
     });
-    typed.oninput = () => (go.disabled = typed.value.trim() !== record.userId);
+    typed.oninput = () => (go.disabled = !confirmed());
     const message = element("p", "", form);
     message.setAttribute("role", "status");
     form.onsubmit = async (event) => {
       event.preventDefault();
-      if (go.disabled || typed.value.trim() !== record.userId) return;
+      if (go.disabled || !confirmed()) return;
       go.disabled = true;
       message.textContent = "Deleting…";
       try {
