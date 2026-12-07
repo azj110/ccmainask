@@ -671,13 +671,17 @@ describe("Command Center tables", () => {
     const [capture, ...rest] = mom.split('<tr class="ov-first">').slice(1);
     expect(capture).toContain("81.90%");
     expect(capture).toContain("85.70%");
-    expect(rest.join("")).not.toContain("COPC Banjara");
-    expect(rest[0]).toContain("& COPC");
+    // Capture alone is split, both names blue links to Banjara Hills (owner 2026-12-07).
+    expect(capture).toMatch(/drillUnit\('Banjara Hills'\)">Banjara IP</);
+    expect(capture).toMatch(/drillUnit\('Banjara Hills'\)">Banjara COPC</);
+    expect(rest.join("")).not.toContain("COPC");
+    expect(rest[0]).toMatch(/">Banjara Hills<\/button><\/th>/);
     // Banjara Hills' own page still shows COPC beside it.
     const own = tab(
       page("unit-head", ["Banjara Hills", "COPC Banjara"]).html("command"),
     );
-    expect(own).toContain("COPC Banjara");
+    expect(own).toContain("Banjara COPC");
+    expect(own).toContain("Banjara IP");
   });
 
   it("adds each specialty up across hospitals, and divides the totals", () => {

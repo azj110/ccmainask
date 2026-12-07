@@ -13162,9 +13162,21 @@ function ovUnitName(unit, many) {
     ? '<button type="button" class="lnk" onclick="drillUnit(\'' +
         octaText(octaArg(unit.name)) +
         "')\">" +
-        octaText(unit.name) +
+        octaText(unit.label || unit.name) +
         "</button>"
-    : octaText(unit.name);
+    : octaText(unit.label || unit.name);
+}
+/* A capture row's name: Banjara IP and Banjara COPC where both rows show, else the hospital's own. */
+const OV_SPLIT_NAMES = { banjara: "Banjara IP", copc: "Banjara COPC" };
+function ovCaptureName(unit, rows, link) {
+  const parent = OV_PARENT[unit.unitId] || unit.unitId;
+  const split =
+    OV_SPLIT_NAMES[unit.unitId] &&
+    rows.some((r) => r.unitId === parent) &&
+    rows.some((r) => OV_PARENT[r.unitId] === parent);
+  if (!split) return ovUnitName(unit, link);
+  const home = P.scope.units.find((x) => x.unitId === parent) || unit;
+  return ovUnitName({ ...home, label: OV_SPLIT_NAMES[unit.unitId] }, link);
 }
 /* Table 1: each main KPI by hospital, month on month. */
 function homeMomCard(view) {
@@ -13199,11 +13211,12 @@ function homeMomCard(view) {
           const r = m.key.startsWith("svc")
             ? ovServiceRates(u, m, service)
             : ovRates(u, m);
+          // Banjara Hills is one name, COPC in it; capture alone is split, as Banjara IP and
+          // Banjara COPC, both opening Banjara Hills (owner 2026-12-07).
           const name =
-            m.key !== "compliance" &&
-            Object.values(OV_PARENT).includes(u.unitId)
-              ? ovUnitName(u, link) + " & COPC"
-              : ovUnitName(u, link && keys.has(u.unitId));
+            m.key === "compliance"
+              ? ovCaptureName(u, rows, link)
+              : ovUnitName(u, link);
           const cell = (v, cls) =>
             '<td class="num' +
             (cls || "") +
@@ -13301,7 +13314,7 @@ function homeMomCard(view) {
           : "A service's advice and conversion are patients advised it on a captured prescription, and billed for it inside the saved window. ") +
         "The first column is the dates picked at the top; the second the same dates a month before; then each full month. Rates are counted as on today, so a recent month's conversion still rises as advised patients are admitted. A target approved in Settings is used; until one is, the benchmark on the CARE sheet." +
         (hasPair
-          ? " COPC's admissions are counted at Banjara Hills, so COPC has its own row for capture only."
+          ? " Banjara Hills includes COPC, whose admissions are Banjara's: only prescription capture is split, as Banjara IP and Banjara COPC."
           : "") +
         " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. The non-admitting specialties are anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry: their OPD bills and admissions are left out of both rates below OP to IP with ER. Without ER also leaves out an ER admission (one with an ER number, whatever its admission type) unless the same patient was advised admission in OPD by a doctor of the same department in the 45 days before, as on the Conversion page and in Power BI.",
     },
