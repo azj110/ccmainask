@@ -553,7 +553,7 @@ function selectView(v, opts) {
     if (t) svcTab(t, "Admission");
   }
   state.view = v;
-  // CTI/Non-CTI work on Compliance only: leaving it puts Payor back to All and reads again.
+  // Payor is on Pipeline only: leaving it puts Payor back to All and reads again.
   if (syncPayorAvailability() && !octaLoading) refreshForFilters();
   document
     .querySelectorAll(".nav-btn")
@@ -692,7 +692,7 @@ function octaGoCore(v, opts = {}) {
   gstate.casemix = "All";
   if (typeof syncPersonaFilters === "function") syncPersonaFilters();
   if (typeof syncDecNote === "function") syncDecNote(v);
-  // Reports shows Payor, Period and Base, which its exports apply; its Unit and Range are its own.
+  // Reports shows Period and Base, which its exports apply (Payor is All there); its Unit and Range are its own.
   if (gf) {
     const dp = gf.querySelector(".dp-wrap");
     if (dp) dp.style.display = v === "reports" ? "none" : "";
@@ -7150,8 +7150,12 @@ const PAYOR_GROUPS_READY = true;
 /* Owner decision (approved build): Compliance counts captures by their bill's payor, the same basis
    as OPD billed, so CTI and Non-CTI work there. Every other page keeps the lock. */
 const PAYOR_GROUP_VIEWS = ["compliance"];
+/* The Payor filter is on Pipeline only (owner, 2026-12-07): every other page hides it and reads All,
+   saved views and Reports included. Payor Wise Conversion shows All, CTI and Non-CTI side by side. */
+const PAYOR_FILTER_VIEWS = ["pipeline"];
 const payorGroupsOn = (v = state.view) =>
-  PAYOR_GROUPS_READY || PAYOR_GROUP_VIEWS.includes(v);
+  PAYOR_FILTER_VIEWS.includes(v) &&
+  (PAYOR_GROUPS_READY || PAYOR_GROUP_VIEWS.includes(v));
 const PAYOR_GROUPS_WAIT =
   "CTI and Non-CTI are off until payor data and mapping are in place";
 function payorLock(payor) {
@@ -7166,6 +7170,8 @@ function syncPayorAvailability() {
   window.OCTA_PAYOR_GROUPS_READY = on;
   const reset = !on && gstate.payor !== "All";
   if (reset) gstate.payor = "All";
+  const box = document.getElementById("gf-payor");
+  if (box) box.style.display = on ? "" : "none";
   document.querySelectorAll("#seg-payor button").forEach((b) => {
     const label = b.textContent.trim();
     const all = label === "All";
@@ -12541,7 +12547,7 @@ function syncFilterExplain(view) {
   const lines = [];
   // The payor rules sit collapsed under one line (owner 2026-12-07); the other notes show as they are.
   const payorNote =
-    v !== "settings" && gstate.payor && gstate.payor !== "All"
+    payorGroupsOn(v) && gstate.payor && gstate.payor !== "All"
       ? notes[gstate.payor] || ""
       : "";
   if (v !== "settings" && shown("gf-specialty")) {

@@ -91,7 +91,7 @@ it("date preset and comparison override one another; reversed range is disabled 
 it("Back closes a dialog first, then restores every filter and view at each depth", async () => {
   const { node, run } = boot();
   run(
-    "state.view='compliance'; NAV_STACK=[]; gstate.payor='CTI'; selectView('command'); gstate.payor='All'; selectView('conversion'); gstate.casemix='Surgical'; selectView('doctor'); gstate.casemix='All';",
+    "state.view='pipeline'; NAV_STACK=[]; gstate.payor='CTI'; selectView('command'); gstate.payor='All'; selectView('conversion'); gstate.casemix='Surgical'; selectView('doctor'); gstate.casemix='All';",
   );
   expect(run("NAV_STACK.length")).toBe(3);
   node("modal-veil").classList.contains.mockReturnValueOnce(true);
@@ -106,10 +106,28 @@ it("Back closes a dialog first, then restores every filter and view at each dept
   await run("goBack()");
   await run("goBack()");
   expect(run("[state.view,gstate.payor,NAV_STACK.length]")).toEqual([
-    "compliance",
+    "pipeline",
     "CTI",
     0,
   ]);
+});
+
+it("Payor is on Pipeline only: other pages hide it and read All, and leaving Pipeline drops CTI", () => {
+  const { node, run } = boot();
+  run("state.view='pipeline'; gstate.payor='CTI'; syncPayorAvailability();");
+  expect(node("gf-payor").style.display).toBe("");
+  expect(run("gstate.payor")).toBe("CTI");
+  for (const v of ["command", "conversion", "compliance", "reports", "advised", "slm", "insights"]) {
+    run("gstate.payor='CTI'; state.view='pipeline'; syncPayorAvailability(); state.view='" + v + "'");
+    expect(run("syncPayorAvailability()")).toBe(true);
+    expect(run("gstate.payor")).toBe("All");
+    expect(node("gf-payor").style.display).toBe("none");
+    expect(run("payorGroupsOn('" + v + "')")).toBe(false);
+  }
+  expect(run("payorGroupsOn('pipeline')")).toBe(true);
+  // A CTI pick from anywhere but Pipeline is ignored.
+  run("state.view='command'; setSeg('payor','CTI',{parentElement:{querySelectorAll:()=>[]}})");
+  expect(run("gstate.payor")).toBe("All");
 });
 
 it("authenticated top-nav keeps Back history, and denied navigation changes nothing", async () => {
