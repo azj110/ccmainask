@@ -68,10 +68,10 @@ export const WORKLIST_SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] =
       key: WORKLIST_KEYS.sendTime,
       level: "group",
       description:
-        "Time (IST) each SLM's worklist is sent. The hourly job (IST half hour) sends on its first wake at or after it. 10:30: after the 09:45 refresh and the 10:00 feed check (the PRD's 09:30 is before the data).",
+        "Time (IST) each SLM's worklist is sent. The hourly job (IST half hour) sends on its first wake at or after it. 09:30 as in the PRD (owner decision 7 Dec 2026); a unit whose data is not yet checked waits until the data-wait time.",
       allowed: { kind: "enum", values: HALF_HOURS },
-      // am-worklist-ui (owner decision pending): 10:30, not the PRD's 09:30, so the list is built on checked data.
-      bestPractice: "10:30",
+      // Owner decision 7 Dec 2026: 09:30, as in the PRD.
+      bestPractice: "09:30",
     },
     {
       key: WORKLIST_KEYS.dataWaitUntil,

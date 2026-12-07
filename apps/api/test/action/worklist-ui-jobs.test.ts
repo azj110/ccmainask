@@ -42,9 +42,9 @@ feature("am-worklist-ui: the worklist time after the data check", () => {
       reminder: definitionFor(WORKLIST_KEYS.reminderTime)!.bestPractice,
     }))
     .then(
-      "lists go at 10:30, after the 09:45 refresh and the 10:00 feed check; the reminder at 14:00",
+      "lists go at 09:30 (PRD; owner decision 7 Dec 2026); the reminder at 14:00",
       (r) => {
-        expect(r).toEqual({ send: "10:30", reminder: "14:00" });
+        expect(r).toEqual({ send: "09:30", reminder: "14:00" });
       },
     );
 
@@ -52,14 +52,16 @@ feature("am-worklist-ui: the worklist time after the data check", () => {
     .given("built worklists on a complete data day", () =>
       setup(ist(SAT, "08:30")),
     )
-    .when("the 09:30 wake runs (the PRD's time)", async (s) => {
+    .when("the 08:30 wake runs, then the 09:30 wake (the PRD's time)", async (s) => {
       await runWorklist(s.d);
+      const early = s.sent.length;
       s.clock.now = ist(SAT, "09:30");
       await runWorklist(s.d);
-      return s;
+      return { early, s };
     })
-    .then("nothing is sent before 10:30", (s) => {
-      expect(s.sent).toEqual([]);
+    .then("nothing is sent before 09:30, and the lists go at 09:30", ({ early, s }) => {
+      expect(early).toBe(0);
+      expect(s.sent.length).toBeGreaterThan(0);
     });
 });
 

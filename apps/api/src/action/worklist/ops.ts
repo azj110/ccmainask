@@ -254,7 +254,7 @@ export async function previewWorklistSend(
   if ("ok" in sum) return sum;
   const sendTime = String(
     (await d.settings.get(WORKLIST_KEYS.sendTime, unitKey, day).catch(() => null))
-      ?.value ?? "10:30",
+      ?.value ?? "09:30",
   );
   const warnings: string[] = [];
   if (sum.sentAt)

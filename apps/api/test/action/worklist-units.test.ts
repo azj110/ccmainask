@@ -229,8 +229,8 @@ describe("keys and settings", () => {
       expect(definitionFor(def.key)).toBe(def);
       expect(checkAllowed(def, def.bestPractice)).toBeNull();
     }
-    // am-worklist-ui: 10:30, after the 09:45 refresh and the 10:00 feed check (owner decision pending).
-    expect(definitionFor(WORKLIST_KEYS.sendTime)!.bestPractice).toBe("10:30");
+    // Owner decision 7 Dec 2026: 09:30, as in the PRD.
+    expect(definitionFor(WORKLIST_KEYS.sendTime)!.bestPractice).toBe("09:30");
     expect(definitionFor(WORKLIST_KEYS.cap)!.bestPractice).toBe(20);
     expect(definitionFor(WORKLIST_KEYS.backlogThreshold)!.bestPractice).toBe(
       100,
