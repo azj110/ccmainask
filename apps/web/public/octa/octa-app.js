@@ -686,12 +686,10 @@ function octaGoCore(v, opts = {}) {
   }
   const gf = document.getElementById("gfilters");
   if (gf) gf.style.display = v === "settings" ? "none" : "flex";
-  // Case Mix is never applied to pages that do not expose it.
+  // Case Mix is off on every page (owner, 2026-12-07): hidden, and held at All so it never applies.
   const cm = document.getElementById("gf-casemix");
-  if (cm)
-    cm.style.display = ["conversion", "advised", "pipeline", "slm"].includes(v)
-      ? ""
-      : "none";
+  if (cm) cm.style.display = "none";
+  gstate.casemix = "All";
   if (typeof syncPersonaFilters === "function") syncPersonaFilters();
   if (typeof syncDecNote === "function") syncDecNote(v);
   // Reports shows Payor, Period and Base, which its exports apply; its Unit and Range are its own.
@@ -14648,7 +14646,8 @@ async function filterViewPick(i) {
   closeFilterViews();
   gstate.payor = f.payor && payorGroupsOn(v) ? f.payor : "All";
   gstate.specialty = f.specialty || "All";
-  if (f.casemix) gstate.casemix = f.casemix;
+  // A saved view's Case Mix is not applied: the filter is off (owner, 2026-12-07).
+  gstate.casemix = "All";
   BASIS = f.base === "op" ? "op" : "adv";
   syncFilterButtons();
   COMP_DEPTS = [];
