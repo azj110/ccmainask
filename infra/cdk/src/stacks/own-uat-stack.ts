@@ -77,6 +77,9 @@ const CC_AI_READER = "cc_ai_reader";
 const CC_AI_REFRESHER = "cc_ai_refresher";
 /** Shared, read-only: the Redshift login both copies use (the app reads this exact name). */
 const SHARED_REDSHIFT_PARAMETER = "/aster/stage1/nonclinical/rest/redshift";
+// --- am-audit-rules --- the locked record bucket's default retention (the floor of audit.retention_days)
+const LOCKED_RECORD_MIN_DAYS = 365;
+// --- end am-audit-rules ---
 /** Shared, read-only: the SMTP login emails are sent with (the app reads this exact name). */
 const SHARED_SMTP_PARAMETER = "/aster/stage1/nonclinical/rest/smtp";
 
@@ -440,6 +443,50 @@ export class OwnUatStack extends Stack {
         : {}),
     });
     this.warmFunction = warmFn;
+
+    // --- am-audit-rules --- the locked record (US-4.19), connector mode only. Object Lock in compliance mode:
+    // no one, the root user included, can change or delete an entry before its retain-until date. Each entry
+    // carries its own date (setting audit.retention_days); the bucket's default is the floor. The Lambdas
+    // may only add entries and read them: no delete, no retention or lock change, no governance bypass.
+    if (i.connector) {
+      const locked = new s3.Bucket(this, "LockedRecordBucket", {
+        bucketName: `aster-stage1-locked-record-${i.suffix}-${account}`,
+        objectLockEnabled: true,
+        objectLockDefaultRetention: s3.ObjectLockRetention.compliance(
+          Duration.days(LOCKED_RECORD_MIN_DAYS),
+        ),
+        versioned: true,
+        encryption: s3.BucketEncryption.S3_MANAGED,
+        blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+        enforceSSL: true,
+        removalPolicy: RemovalPolicy.RETAIN,
+      });
+      locked.addToResourcePolicy(
+        new iam.PolicyStatement({
+          sid: "DenyLockChanges",
+          effect: iam.Effect.DENY,
+          principals: [new iam.AnyPrincipal()],
+          actions: [
+            "s3:PutBucketObjectLockConfiguration",
+            "s3:PutObjectRetention",
+            "s3:PutObjectLegalHold",
+            "s3:BypassGovernanceRetention",
+            "s3:DeleteObjectVersion",
+          ],
+          resources: [locked.bucketArn, locked.arnForObjects("*")],
+        }),
+      );
+      for (const r of [apiRole, warmRole])
+        r.addToPolicy(
+          new iam.PolicyStatement({
+            actions: ["s3:PutObject", "s3:GetObject"],
+            resources: [locked.arnForObjects("locked/*")],
+          }),
+        );
+      apiFn.addEnvironment("LOCKED_RECORD_BUCKET", locked.bucketName);
+      warmFn.addEnvironment("LOCKED_RECORD_BUCKET", locked.bucketName);
+    }
+    // --- end am-audit-rules ---
 
     // ---- API: root and {proxy+}, ANY, Lambda proxy; stage "uat", throttled.
     const integration = new api.LambdaIntegration(apiFn, { proxy: true });

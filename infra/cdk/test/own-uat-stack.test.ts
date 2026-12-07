@@ -326,6 +326,81 @@ describe("own UAT stack", () => {
     );
   });
 
+  // --- am-audit-rules --- US-4.19: the locked record cannot be edited or deleted before its retention date
+  it("locked record: Object Lock in compliance mode, write-once for the Lambdas, no lock changes", () => {
+    const t = synth({
+      ...base,
+      connector: { redshiftClusterId: "arete1", redshiftDatabase: "dev" },
+    });
+    const buckets = t.findResources("AWS::S3::Bucket", {
+      Properties: { ObjectLockEnabled: true },
+    });
+    expect(Object.keys(buckets)).toHaveLength(1);
+    const [id, bucket] = Object.entries(buckets)[0]!;
+    expect(bucket.DeletionPolicy).toBe("Retain");
+    expect(bucket.Properties).toMatchObject({
+      BucketName: "aster-stage1-locked-record-ayush-417675911859",
+      VersioningConfiguration: { Status: "Enabled" },
+      ObjectLockConfiguration: {
+        ObjectLockEnabled: "Enabled",
+        Rule: { DefaultRetention: { Mode: "COMPLIANCE", Days: 365 } },
+      },
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        BlockPublicPolicy: true,
+        IgnorePublicAcls: true,
+        RestrictPublicBuckets: true,
+      },
+    });
+    // Nobody may loosen the lock or remove a version; plain HTTP is refused.
+    t.hasResourceProperties("AWS::S3::BucketPolicy", {
+      Bucket: { Ref: id },
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Effect: "Deny",
+            Condition: { Bool: { "aws:SecureTransport": "false" } },
+          }),
+          Match.objectLike({
+            Sid: "DenyLockChanges",
+            Effect: "Deny",
+            Action: Match.arrayWith([
+              "s3:PutBucketObjectLockConfiguration",
+              "s3:PutObjectRetention",
+              "s3:BypassGovernanceRetention",
+              "s3:DeleteObjectVersion",
+            ]),
+          }),
+        ]),
+      },
+    });
+    // The Lambdas only add and read entries.
+    const actions = Object.values(t.findResources("AWS::IAM::Policy"))
+      .flatMap(
+        (p) =>
+          p.Properties.PolicyDocument.Statement as {
+            Action: string | string[];
+          }[],
+      )
+      .flatMap((st) => [st.Action].flat())
+      .filter((a) => a.startsWith("s3:"));
+    expect(new Set(actions)).toEqual(new Set(["s3:PutObject", "s3:GetObject"]));
+    const fns = Object.values(t.findResources("AWS::Lambda::Function"));
+    for (const f of fns)
+      expect(f.Properties.Environment.Variables.LOCKED_RECORD_BUCKET).toEqual({
+        Ref: id,
+      });
+    // Not in the plain copy.
+    expect(
+      Object.keys(
+        synth().findResources("AWS::S3::Bucket", {
+          Properties: { ObjectLockEnabled: true },
+        }),
+      ),
+    ).toEqual([]);
+  });
+  // --- end am-audit-rules ---
+
   it("refuses bad inputs", () => {
     expect(() => synth({ ...base, suffix: "" })).toThrow();
     expect(() => synth({ ...base, suffix: "Ayush" })).toThrow();

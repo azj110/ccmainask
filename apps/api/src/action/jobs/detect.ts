@@ -16,6 +16,9 @@ import { RULES } from "../detection/rules/index.js";
 import type { Finding, RuleSettings } from "../detection/rules/types.js";
 import { SettingsSnapshot } from "../detection/settings-reader.js";
 import { addDays, istDay } from "../settings/calendar.js";
+// --- am-audit-rules ---
+import { CareRules } from "../audit/care-rules.js";
+// --- end am-audit-rules ---
 import {
   days,
   gate,
@@ -99,6 +102,17 @@ export async function runDetect(d: JobDeps): Promise<DetectReport> {
   const quietDays = await g.num("detection.reject_quiet_days");
   const rules = [];
   for (const r of RULES) if (await g.on(r.setting)) rules.push(r);
+  // --- am-audit-rules --- CARE's applied rules run too (US-4.20); a retired rule is not read (US-4.21)
+  rules.push(
+    ...(await new CareRules({
+      db: d.db,
+      table: d.table,
+      settings: d.settings,
+      now: d.now,
+      unitKeys: d.unitKeys,
+    }).forDetection()),
+  );
+  // --- end am-audit-rules ---
   const window = { from: addDays(dataDay, 1 - windowDays), to: dataDay };
 
   let rows: CountRow[];

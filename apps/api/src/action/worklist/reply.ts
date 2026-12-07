@@ -37,9 +37,17 @@ const refuse = (
   message: string,
 ): WriteResult<WorklistItem> => ({ ok: false, reason, code, message });
 
+// --- am-audit-rules --- US-4.14: what runs after a reply is saved (the CRM follow-up date for a call-back)
+export type ReplyHooks = {
+  /** A saved call-back reply; a failure is logged and never undoes the reply. */
+  onCallBack?: (item: WorklistItem) => Promise<unknown>;
+};
+// --- end am-audit-rules ---
+
 export function createReplySink(
   store: WorklistStore,
   now: () => Date = () => new Date(),
+  hooks: ReplyHooks = {}, // am-audit-rules
 ): WorklistReplySink {
   return async (r: WorklistReply) => {
     const rec = await store.item(r.itemId);
@@ -97,6 +105,16 @@ export function createReplySink(
         "changed",
         "The list changed while the reply came in; send it again.",
       );
+    // --- am-audit-rules --- the lead's own SLM asked for a call back: set the CRM follow-up date
+    if (saved.item.code === "call_back" && hooks.onCallBack)
+      try {
+        await hooks.onCallBack(saved.item);
+      } catch {
+        console.error(
+          JSON.stringify({ event: "worklist_follow_up_failed", alarm: true }),
+        );
+      }
+    // --- end am-audit-rules ---
     return {
       ok: true,
       result: saved.item,

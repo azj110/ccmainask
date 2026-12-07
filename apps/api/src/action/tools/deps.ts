@@ -18,6 +18,10 @@ import type { Runner } from "../../talk/cc-ai.js";
 // --- am-optout-audience --- the audience's lead read and live-journey lookup
 import type { JourneyAudienceDeps } from "../journeys/audience-tool.js";
 // --- end am-optout-audience ---
+// --- am-audit-rules ---
+import type { LockedRecord } from "../contracts.js";
+import type { CountSource } from "../detection/measures.js";
+// --- end am-audit-rules ---
 
 /** A person in the directory: the PersonEntry the pages see, plus the channel notices go to. */
 export type PersonRecord = PersonEntry & { channel: ChannelPreference };
@@ -83,4 +87,8 @@ export interface ToolsDeps {
   // --- am-optout-audience --- absent until connected: build_audience then says so
   journeys?: JourneyAudienceDeps;
   // --- end am-optout-audience ---
+  // --- am-audit-rules --- counts for a CARE rule's simulation (absent = "unavailable"), and the locked record
+  ruleCounts?: CountSource;
+  lockedRecord?: LockedRecord;
+  // --- end am-audit-rules ---
 }

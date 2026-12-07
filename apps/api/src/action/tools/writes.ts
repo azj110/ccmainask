@@ -27,6 +27,9 @@ import type { ToolsDeps } from "./deps.js";
 import { Viewer, visible, lastActor, isLeader } from "./access.js";
 import { nameOf, today } from "./reads.js";
 import { settingNumber } from "./settings-read.js";
+// --- am-audit-rules ---
+import { confirmRuleOp, isRuleOp } from "../audit/rules-ops.js";
+// --- end am-audit-rules ---
 import {
   issueToken,
   recallIdempotent,
@@ -742,6 +745,9 @@ async function run(
   channel: Channel,
   when: string,
 ): Promise<WriteOut> {
+  // --- am-audit-rules --- a CARE rule token (define, apply, retire) runs the rule's own confirm
+  if (isRuleOp(b.operation)) return confirmRuleOp(d, p, b);
+  // --- end am-audit-rules ---
   const op = b.operation as WriteOp;
   const args = b.args;
   if (b.actionId && op !== "apply_setting" && op !== "rollback_setting") {

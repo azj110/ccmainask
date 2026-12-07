@@ -13,6 +13,7 @@ import {
   type Principal,
   type ScopeCheck,
   type WriteResult,
+  type LockedRecord, // am-audit-rules
 } from "../contracts.js";
 import type { Db } from "../../octa/platform/store.js";
 
@@ -94,6 +95,9 @@ export interface LedgerDeps {
   directory: Directory;
   now?: () => Date;
   newId?: () => string;
+  // --- am-audit-rules --- every committed change also goes to the locked record (US-4.19)
+  lockedRecord?: LockedRecord;
+  // --- end am-audit-rules ---
 }
 
 /** Who acts and through which channel. A system actor is a job such as "system:detection". */

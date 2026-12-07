@@ -24,6 +24,10 @@ import {
 import { istDay } from "../settings/calendar.js";
 import { FINISHED, isOpen } from "./keys.js";
 import { ActionStore, type Change } from "./store.js";
+// --- am-audit-rules ---
+import { lockedLedgerEntries } from "../audit/hooks.js";
+import { recordSafely } from "../audit/locked-record.js";
+// --- end am-audit-rules ---
 import {
   attachmentKeySchema,
   editInputSchema,
@@ -244,6 +248,10 @@ export class Ledger {
         "conflict",
         "The action changed while you were working on it. Read it again and retry.",
       );
+    // --- am-audit-rules --- US-4.19: each committed event in the locked record; a failure never undoes it
+    const lock = recordSafely(this.d.lockedRecord);
+    for (const e of lockedLedgerEntries(changes)) await lock(e);
+    // --- end am-audit-rules ---
     const main = changes[0]!;
     return {
       ok: true,

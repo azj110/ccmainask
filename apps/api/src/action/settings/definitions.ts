@@ -30,6 +30,9 @@ import { STAFF_WA_SETTING_DEFINITIONS } from "../notify/staff-settings.js";
 // --- am-optout-audience --- opt-out words, audience exclusions, the patient share of the limit
 import { JOURNEY_SETTING_DEFINITIONS } from "../journeys/settings-defs.js";
 // --- end am-optout-audience ---
+// --- am-audit-rules --- locked record retention, automatic CRM writes, CARE rules and their catalogue
+import { AUDIT_SETTING_DEFINITIONS } from "../audit/settings-defs.js";
+// --- end am-audit-rules ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed:
@@ -265,6 +268,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-optout-audience ---
   ...JOURNEY_SETTING_DEFINITIONS,
   // --- end am-optout-audience ---
+  // --- am-audit-rules ---
+  ...AUDIT_SETTING_DEFINITIONS,
+  // --- end am-audit-rules ---
 ];
 
 export const definitionFor = (key: string) =>
