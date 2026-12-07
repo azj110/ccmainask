@@ -444,6 +444,132 @@ describe("ws-api journeys over the engine routes", () => {
 });
 // --- end am-journey-ui ---
 
+// --- am-journey-gaps --- monitoring reads, templates and the library, call opt-outs, the clinical review
+describe("ws-api journey gaps over the engine routes", () => {
+  const ref = (n: number) =>
+    createHash("sha256")
+      .update(`optout|SYN${String(n).padStart(6, "0")}`)
+      .digest("hex")
+      .slice(0, 40);
+  const clean = (v: unknown) => expect(findPatientIdentifiers(v)).toEqual([]);
+  beforeEach(async () => {
+    await devPost("/__dev/reset");
+  });
+
+  it("list rows carry counts and rates; non-responders, choices and the weekly review read in full", async () => {
+    const api = load();
+    const list = await api.journeys();
+    expect(list.journeys[0]).toMatchObject({
+      counts: { messaged: expect.any(Number), open: expect.any(Number) },
+      rates: { optOutPct: expect.any(Number) },
+    });
+    const nr = await api.journeyNonResponders("J-0001");
+    clean(nr);
+    expect(nr).toMatchObject({ ok: true, byStep: expect.any(Array) });
+    expect(nr.refs.every((r: string) => /^[a-f0-9]{40}$/.test(r))).toBe(true);
+    const ch = await api.journeyChoices("J-0001");
+    clean(ch);
+    expect(ch.choices).toContainEqual(
+      expect.objectContaining({ button: "yes", patients: expect.any(Number) }),
+    );
+    const wk = await api.journeyWeekly();
+    clean(wk);
+    expect(wk.journeys.map((j: any) => j.journeyId)).toContain("J-0001");
+    const st = await api.journey("J-0001");
+    expect(st.spec).toMatchObject({ start: expect.any(String) });
+    expect(st.allowed).toEqual(expect.arrayContaining(["pause"]));
+  });
+
+  it("templates with status and the journeys using them; the library drafts for a unit", async () => {
+    const t = await load("u-md-ban").journeyTemplates();
+    expect(t).toMatchObject({ ok: true, available: true, prefix: "patient" });
+    expect(t.templates).toHaveLength(8);
+    expect(t.library.map((x: any) => x.playbook)).toContain("F9");
+    const d = await load().draftFromLibrary({
+      id: "untouched-lead",
+      unit: "banjara",
+      unitLabel: "Banjara Hills",
+    });
+    expect(d).toMatchObject({ ok: true, status: "draft" });
+    const t2 = await load().journeyTemplates();
+    const used = t2.templates.find(
+      (x: any) => x.metaName === "patient_advice_followup",
+    );
+    expect(used.usedBy.map((u: any) => u.journeyId)).toContain(d.journeyId);
+    const f9 = await load().draftFromLibrary({
+      id: "appointment-reminder",
+      unit: "banjara",
+      unitLabel: "Banjara Hills",
+    });
+    expect(f9).toMatchObject({ ok: false, code: "not_available" });
+    const mkt = await load("u-mkt").draftFromLibrary({
+      id: "untouched-lead",
+      unit: "banjara",
+      unitLabel: "Banjara Hills",
+    });
+    expect(mkt.ok).toBe(false);
+  });
+
+  it("an opt-out given on a call: status by ref, preview then confirm; an SLM only for their own", async () => {
+    const api = load();
+    expect(await api.optOuts(ref(13))).toMatchObject({ optedOut: true });
+    expect(await api.optOuts(ref(3))).toMatchObject({ optedOut: false });
+    const counts = await api.optOuts();
+    clean(counts);
+    expect(counts.register.optedOut).toBeGreaterThan(0);
+    const p = await api.previewCallOptOut(ref(3));
+    expect(p).toMatchObject({ ok: true, proposed: { source: "call" } });
+    const done = await api.confirm({ token: p.token, idempotencyKey: "oo-1" });
+    expect(done.ok).toBe(true);
+    expect(await api.optOuts(ref(3))).toMatchObject({ optedOut: true });
+    const slm = load("u-slm-is");
+    expect(await slm.previewCallOptOut(ref(4))).toMatchObject({ ok: false });
+  });
+
+  it("a clinical reviewer reviews a new clinical cohort before marketing can approve", async () => {
+    const d = await load().draftJourney({
+      name: "Neuro cohort",
+      unitKeys: ["banjara"],
+      audience: {
+        kind: "cohort",
+        segmentBy: "case_mix",
+        specialties: ["Neuro"],
+      },
+      languages: ["en"],
+      start: "hello",
+      steps: [
+        {
+          id: "hello",
+          kind: "message",
+          text: { en: "Hello from CARE Hospitals. A short note for you." },
+          template: { name: "care_hello", params: [] },
+          next: "done",
+        },
+        { id: "done", kind: "closure", outcome: "completed" },
+      ],
+    });
+    expect(d.ok).toBe(true);
+    const id = d.journeyId;
+    const s = await load("u-md-ban").journey(id);
+    expect(s.clinicalReview).toMatchObject({ required: true, review: null });
+    expect(s.allowed).toEqual(["review"]);
+    expect(await load().previewJourney(id, "review")).toMatchObject({
+      ok: false,
+    });
+    const p = await load("u-md-ban").previewJourney(id, "review");
+    expect(p).toMatchObject({ ok: true, proposed: { specialties: ["Neuro"] } });
+    const done = await load("u-md-ban").confirm({
+      token: p.token,
+      idempotencyKey: "rv-1",
+    });
+    expect(done.ok).toBe(true);
+    expect((await load().journey(id)).clinicalReview.review).toMatchObject({
+      by: "u-md-ban",
+    });
+  });
+});
+// --- end am-journey-gaps ---
+
 describe("workspace scripts", () => {
   const files = readdirSync(dir).filter((f) => /^ws-.*\.js$/.test(f));
 

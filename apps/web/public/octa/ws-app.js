@@ -43,6 +43,9 @@
     ["changes", "Changes"],
     ["rules", "Rules"],
     // --- end am-admin-gaps ---
+    // --- am-journey-gaps --- the patient templates journeys send
+    ["journey-templates", "Patient templates"],
+    // --- end am-journey-gaps ---
     ["settings", "Settings"],
     ["prefs", "My preferences"],
     ["gallery", "Components"],

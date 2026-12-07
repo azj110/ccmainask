@@ -37,6 +37,9 @@ import {
 } from "../../notify/wa-push-settings.js";
 // --- end am-wa-push ---
 import { journeyEngine, type JourneyEngine } from "./engine.js";
+// --- am-journey-gaps ---
+import type { JourneyTemplate } from "./library.js";
+// --- end am-journey-gaps ---
 import { chainPatientInbound } from "./inbound-hook.js";
 import { sqlLeadLookup, worklistHandOff, type LeadLookup } from "./handoff.js";
 import { audiencePort, conversionPort } from "./tools.js";
@@ -91,6 +94,39 @@ export function productionPatientChannel(
   );
 }
 // --- end am-wa-push ---
+
+// --- am-journey-gaps --- the WhatsApp templates store as the journey pages see it (wording and status only)
+/** Every template in the store: the version a send would use (else the latest), its status and quality. */
+export async function storeTemplates(): Promise<JourneyTemplate[]> {
+  const { listTemplates, loadTemplate } = await import(
+    "../../../octa/whatsapp/templates.js"
+  );
+  const out: JourneyTemplate[] = [];
+  for (const t of await listTemplates()) {
+    const cur = await loadTemplate(t.id);
+    if (!cur) continue;
+    const live = cur.doc.retiredAt
+      ? undefined
+      : [...cur.doc.versions]
+          .reverse()
+          .find((v) => v.status === "approved" && !!v.metaId && !!v.decidedBy);
+    const v = live ?? cur.doc.versions[cur.doc.versions.length - 1]!;
+    out.push({
+      metaName: v.metaName,
+      language: v.language,
+      category: v.category,
+      status: t.status,
+      metaStatus: t.metaStatus,
+      quality: t.quality,
+      sendable: !!live,
+      body: v.body,
+      fields: v.fields,
+      buttons: v.buttons.map((b) => ({ type: b.type, text: b.text })),
+    });
+  }
+  return out;
+}
+// --- end am-journey-gaps ---
 
 function lookup(): LeadLookup {
   const c = ccAiConfig(process.env);
@@ -155,6 +191,9 @@ export async function productionEngine(d: ToolsDeps): Promise<JourneyEngine> {
     }),
     notify: await wiring.productionNotify(),
     ...(d.lockedRecord ? { lockedRecord: d.lockedRecord } : {}),
+    // --- am-journey-gaps ---
+    templates: storeTemplates,
+    // --- end am-journey-gaps ---
   });
   return engine;
 }

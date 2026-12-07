@@ -10,6 +10,9 @@
  *   J-0003 Estimate follow-up         banjara  draft that fails validation (unapproved template, wording)
  *   J-0004 Cardiology cohort          hitech   auto-paused on its opt-out rate
  *   J-0005 Weekend OPD reminder       banjara  paused by its owner
+ *
+ * Clinical cohorts (J-0001, J-0002, J-0004, J-0005) are reviewed by u-clinical before approval (lane am-journey-gaps);
+ * u-md-ban (medical director) can review new ones on the pages.
  */
 import type { Principal } from "../../apps/api/src/action/contracts.js";
 import type { AudienceLead } from "../../apps/api/src/action/journeys/audience.js";
@@ -27,6 +30,7 @@ import {
   conversionPort,
 } from "../../apps/api/src/action/journeys/engine/tools.js";
 import { ENGINE_KEYS } from "../../apps/api/src/action/journeys/engine/settings-defs.js";
+import type { JourneyTemplate } from "../../apps/api/src/action/journeys/engine/library.js";
 import { StaffStore } from "../../apps/api/src/action/notify/staff-store.js";
 import type { ToolsDeps } from "../../apps/api/src/action/tools/deps.js";
 
@@ -49,6 +53,80 @@ const person = (
 const UH_BAN = person("u-uh-ban", "unit-head", ["banjara"]);
 const UH_HIT = person("u-uh-hit", "unit-head", ["hitech"]);
 const MKT = person("u-mkt", "marketing", ["banjara", "hitech"]);
+// --- am-journey-gaps --- the clinical lead who reviews clinical cohorts' wording, and the patient templates
+const CLINICAL = person("u-clinical", "clinical-lead", ["banjara", "hitech"]);
+const tpl = (
+  metaName: string,
+  body: string,
+  fields: string[],
+  o: Partial<JourneyTemplate> = {},
+): JourneyTemplate => ({
+  metaName,
+  language: "en",
+  category: "UTILITY",
+  status: "approved",
+  metaStatus: "APPROVED",
+  quality: "GREEN",
+  sendable: true,
+  body,
+  fields,
+  buttons: [],
+  ...o,
+});
+const qr = (...t: string[]) => t.map((text) => ({ type: "quick_reply", text }));
+/** Invented wording for the dev server's templates page; the real wording lives in the WhatsApp store. */
+export const DEV_TEMPLATES: JourneyTemplate[] = [
+  tpl(
+    "patient_advice_followup",
+    "Hello from {{unit}}. Your doctor advised further care. Would you like us to help you plan it?",
+    ["unit"],
+    { buttons: qr("Yes, call me", "Not now") },
+  ),
+  tpl(
+    "patient_callback_offer",
+    "{{unit}} can call you back about your care. When suits you?",
+    ["unit"],
+    { buttons: qr("Morning", "Afternoon", "Evening") },
+  ),
+  tpl(
+    "patient_estimate_ready",
+    "Your estimate from {{unit}} is ready. Would you like a call to go through it?",
+    ["unit"],
+    { buttons: qr("Yes, call me", "Not now"), quality: "YELLOW" },
+  ),
+  tpl(
+    "patient_appointment_reminder",
+    "A reminder of your appointment at {{unit}} on {{date}}.",
+    ["unit", "date"],
+  ),
+  tpl("patient_reminder", "A gentle reminder from {{unit}}.", ["unit"], {
+    buttons: qr("Yes, call me", "Not now"),
+  }),
+  tpl(
+    "patient_final_reminder",
+    "This is our last message from {{unit}} about this.",
+    ["unit"],
+    { buttons: qr("Yes, call me", "No thanks") },
+  ),
+  tpl("patient_feedback_request", "How was your visit to {{unit}}?", ["unit"], {
+    buttons: qr("Good", "Okay", "Poor"),
+    category: "MARKETING",
+  }),
+  tpl(
+    "patient_campaign_invitation",
+    "{{unit}} invites you to a health camp on {{date}}.",
+    ["unit", "date"],
+    {
+      buttons: qr("I will come", "Not this time"),
+      category: "MARKETING",
+      status: "paused",
+      metaStatus: "PAUSED",
+      quality: "RED",
+      sendable: false,
+    },
+  ),
+];
+// --- end am-journey-gaps ---
 
 function lead(n: number, unitKey: string, o: Partial<AudienceLead> = {}) {
   return {
@@ -266,6 +344,9 @@ async function seed(deps: ToolsDeps): Promise<void> {
     sender,
     register,
     templateApproved: async (name) => APPROVED.includes(name),
+    // --- am-journey-gaps ---
+    templates: async () => DEV_TEMPLATES,
+    // --- end am-journey-gaps ---
     audience: audiencePort(ed, (ids) => engine.liveJourneys(ids)),
     conversions: conversionPort(deps),
     handOff: async (h) => ({
@@ -288,7 +369,27 @@ async function seed(deps: ToolsDeps): Promise<void> {
     shift += HOUR;
     await engine.runDue();
   };
+  // --- am-journey-gaps --- clinical cohorts need the clinical lead's wording review before approval
+  const review = async (id: string) => {
+    const r = (await engine.reviewFacts(id)) as {
+      ok: boolean;
+      version: number;
+      wordingHash: string;
+    };
+    if (r.ok)
+      ok(
+        await engine.applyReview(
+          CLINICAL,
+          id,
+          { version: r.version, wordingHash: r.wordingHash },
+          null,
+        ),
+        "review " + id,
+      );
+  };
+  // --- end am-journey-gaps ---
   const approve = async (id: string) => {
+    await review(id);
     const f = (await engine.approvalFacts(id)) as {
       ok: boolean;
       version: number;
@@ -353,6 +454,7 @@ async function seed(deps: ToolsDeps): Promise<void> {
 
   // The win-back draft is tested and waits for marketing's approval.
   await testRun(UH_BAN, j2);
+  await review(j2); // am-journey-gaps
 
   // Today: the daily pass (conversions on complete data days, the stuck check).
   shift = 0;

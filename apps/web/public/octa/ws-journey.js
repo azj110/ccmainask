@@ -31,7 +31,13 @@
     "analyst",
   ];
   const CONVERSATION_ROLES = ["unit-head", "slm", "analyst"];
-  const canSee = (me) => JOURNEY_ROLES.includes(me?.role);
+  // --- am-journey-gaps --- clinical reviewers read journeys to review their wording (Flow 3.6)
+  const REVIEW_ROLES = ["clinical-lead", "medical-director"];
+  const isReviewer = (me) => REVIEW_ROLES.includes(me?.role);
+  /** Who records an opt-out a patient gave on a call (journeys/optout.ts CALL_OPT_OUT_ROLES). */
+  const mayRecordOptOut = (me) => ["slm", "unit-head"].includes(me?.role);
+  // --- end am-journey-gaps ---
+  const canSee = (me) => JOURNEY_ROLES.includes(me?.role) || isReviewer(me);
   const canRead = (me) => CONVERSATION_ROLES.includes(me?.role);
   const isApprover = (me) => me?.role === "marketing";
   const mayAct = (me, j) =>
@@ -106,6 +112,7 @@
     resume: "Resume",
     edit: "Save new version",
     stop: "Stop journey",
+    review: "Confirm the review", // am-journey-gaps
   };
   const DONE = {
     test: "Test run started",
@@ -115,6 +122,7 @@
     resume: "Resumed",
     edit: "New version saved",
     stop: "Stopped",
+    review: "Wording reviewed", // am-journey-gaps
   };
 
   const stateOf = (j) =>
@@ -273,6 +281,8 @@
           plural(num(r.proposed?.audienceSize) ?? 0, "patient") +
           " now, with the holdout share from the settings left unmessaged."
         );
+      case "review": // am-journey-gaps
+        return "Records your clinical review of this wording for this cohort, once. Marketing can then approve it.";
       case "test":
         return "Sends every step to the registered test numbers only, with the waits shortened.";
       case "edit":
@@ -341,6 +351,34 @@
     return saved;
   }
 
+  // --- am-journey-gaps --- the clinical review: what the reviewer confirms, then preview and confirm
+  function reviewOp(ctx, s) {
+    return runOp(ctx, s.journey, "review", {
+      counts: s.counts,
+      body: (r) => {
+        const f = r.proposed || {};
+        return h(
+          "div",
+          null,
+          facts([
+            [
+              "Cohort",
+              unitLabel(ctx, f.units || []) +
+                " · " +
+                (f.specialties || []).join(", "),
+            ],
+          ]),
+          simpleTable(
+            "Wording to review",
+            ["Step and language", "Wording", "Template", "Buttons"],
+            wordingRows(f.messages || []),
+          ),
+        );
+      },
+    });
+  }
+  // --- end am-journey-gaps ---
+
   // ---- journeys list ------------------------------------------------------------------------------------------
   function primaryFor(ctx, j, row) {
     const st = stateOf(j);
@@ -393,10 +431,17 @@
         );
         return;
       }
-      const [s, res] = await Promise.all([
-        api.journey(j.journeyId).catch(() => null),
-        api.journeyResults(j.journeyId).catch(() => null),
-      ]);
+      // am-journey-gaps (C-J1): the list row carries its counts and rates; older servers need two reads
+      const [s, res] =
+        j.counts && j.rates
+          ? [
+              { ok: true, counts: j.counts },
+              { ok: true, rates: j.rates },
+            ]
+          : await Promise.all([
+              api.journey(j.journeyId).catch(() => null),
+              api.journeyResults(j.journeyId).catch(() => null),
+            ]);
       if (!ctx.live()) return;
       if (s?.ok) {
         row.counts = s.counts;
@@ -487,6 +532,167 @@
         "A Unit Head drafts one in Claude; it appears here for its test, marketing's approval and launch.",
     });
   }
+  // --- am-journey-gaps --- start from a ready-made journey (playbook F5-F11), drafted for one unit
+  const AUTHOR_ROLES = [
+    "group-ceo",
+    "cluster-head",
+    "review-owner",
+    "unit-head",
+    "prodigy-admin",
+  ];
+  const mayDraft = (me) => AUTHOR_ROLES.includes(me?.role);
+  async function libraryDialog(ctx) {
+    const t = await api
+      .journeyTemplates()
+      .catch((e) => ({ ok: false, message: e?.message }));
+    if (!ctx.live()) return;
+    const items = t?.library || [];
+    if (!items.length) {
+      ui.toast(
+        t?.message || "The ready-made journeys are not available.",
+        "red",
+      );
+      return;
+    }
+    const units = (ctx.me?.unitKeys || []).filter((k) => k !== "all");
+    const unitKeys = units.length ? units : Object.keys(ctx.units || {});
+    const pick = h(
+      "select",
+      { class: "ws-input" },
+      items.map((x) =>
+        h(
+          "option",
+          { value: x.id, disabled: x.available ? null : true },
+          x.playbook +
+            " · " +
+            x.title +
+            (x.available ? "" : " (not available)"),
+        ),
+      ),
+    );
+    const unit = h(
+      "select",
+      { class: "ws-input" },
+      unitKeys.map((k) => h("option", { value: k }, ctx.units?.[k] || k)),
+    );
+    const label = h("input", { class: "ws-input", maxlength: "60" });
+    const date = h("input", { class: "ws-input", type: "date" });
+    const specs = h("input", {
+      class: "ws-input",
+      maxlength: "300",
+      placeholder: "Cardiology, Ortho",
+    });
+    const about = h("div", { class: "ws-hint", aria: { live: "polite" } });
+    const fPick = ui.field("Ready-made journey", pick);
+    const fUnit = ui.field("Unit", unit);
+    const fLabel = ui.field(
+      "Unit name in the message",
+      label,
+      "Fills {{unit}} in the templates, as patients know the hospital.",
+    );
+    const fDate = ui.field("Date", date, "Fills {{date}} in the templates.");
+    const fSpecs = ui.field(
+      "Specialties",
+      specs,
+      "The cohort, comma separated. A clinical lead reviews the wording once before approval.",
+    );
+    const first = items.find((x) => x.available);
+    if (first) pick.value = first.id;
+    const sync = () => {
+      const x = items.find((i) => i.id === pick.value) || {};
+      label.value = label.dataset.touched
+        ? label.value
+        : ctx.units?.[unit.value] || unit.value;
+      fDate.hidden = !(x.needs || []).includes("date");
+      fSpecs.hidden = !(x.needs || []).includes("specialties");
+      about.replaceChildren(
+        h("p", null, h("b", null, x.when || "")),
+        h("p", null, x.who || ""),
+        ...(x.templates || []).map((tp) =>
+          h(
+            "p",
+            null,
+            chip(
+              tp.name,
+              tp.sendable
+                ? "green"
+                : tp.sendable === false
+                  ? "amber"
+                  : "neutral",
+            ),
+            " ",
+            tp.status == null
+              ? ui.unknown("templates store not read")
+              : tp.sendable
+                ? "approved"
+                : "cannot be sent now (" + tp.status.replace(/_/g, " ") + ")",
+          ),
+        ),
+        ...(x.notes || []).map((n) => h("p", null, n)),
+      );
+    };
+    label.addEventListener("input", () => (label.dataset.touched = "1"));
+    pick.addEventListener("change", sync);
+    unit.addEventListener("change", sync);
+    sync();
+    ui.openDialog({
+      title: "Start from a ready-made journey",
+      describe:
+        "Makes a draft in your unit from the playbook. You then test it, a clinical lead reviews a clinical cohort, and marketing approves it.",
+      wide: true,
+      body: h("div", null, fPick, about, fUnit, fLabel, fDate, fSpecs),
+      actions: [
+        { label: "Cancel", run: () => true },
+        {
+          label: "Make the draft",
+          primary: true,
+          run: async ({ close, message }) => {
+            const x = items.find((i) => i.id === pick.value);
+            const body = {
+              id: pick.value,
+              unit: unit.value,
+              unitLabel: label.value.trim(),
+            };
+            if ((x?.needs || []).includes("date")) {
+              if (!date.value) {
+                fDate.setError("Pick the date.");
+                date.focus();
+                return false;
+              }
+              body.date = date.value;
+            }
+            if ((x?.needs || []).includes("specialties")) {
+              const list = specs.value
+                .split(",")
+                .map((v) => v.trim())
+                .filter(Boolean);
+              if (!list.length) {
+                fSpecs.setError("Name at least one specialty.");
+                specs.focus();
+                return false;
+              }
+              body.specialties = list;
+            }
+            if (body.unitLabel.length < 2) {
+              fLabel.setError("Give the unit's name.");
+              label.focus();
+              return false;
+            }
+            const r = await api.draftFromLibrary(body);
+            if (!r?.ok) {
+              message.textContent = r?.message || "The draft was not made.";
+              return false;
+            }
+            close();
+            ui.toast("Draft made: " + (r.name || r.journeyId), "green");
+            ws.go("journey", r.journeyId);
+            return false;
+          },
+        },
+      ],
+    });
+  }
+  // --- end am-journey-gaps ---
   async function renderList(ctx) {
     const [list, lim, names] = await Promise.all([
       api.journeys(),
@@ -521,8 +727,26 @@
           lim[KEYS.minSends] +
           " sends."
         : null;
+    // --- am-journey-gaps --- the ready-made journeys and the templates page
+    const gapBar = h(
+      "div",
+      { class: "ws-actionbar" },
+      mayDraft(ctx.me)
+        ? ui.button(
+            "Start from a ready-made journey",
+            () => libraryDialog(ctx),
+            {
+              primary: true,
+              data: { wsOp: "library" },
+            },
+          )
+        : null,
+      ui.link("Patient templates", "#ws/journey-templates", "ws-btn"),
+    );
+    // --- end am-journey-gaps ---
     ctx.paint(
       limitsNote ? h("p", { class: "ws-lede" }, limitsNote) : null,
+      gapBar,
       tiles,
       list.journeys.length
         ? ORDER.filter((s) => by[s].length).map((s) =>
@@ -743,6 +967,258 @@
     );
   }
 
+  // --- am-journey-gaps --- the flow as a diagram: boxes in layers from the start step, arrows between them
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs, ...kids) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs || {}))
+      if (v != null) el.setAttribute(k, String(v));
+    for (const k of kids.flat())
+      if (k != null)
+        el.append(typeof k === "string" ? document.createTextNode(k) : k);
+    return el;
+  }
+  const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+  /** Layers by shortest distance from the start; unreached steps go in a last layer. */
+  function layersOf(flow) {
+    const depth = new Map([[flow.start, 0]]);
+    const queue = [flow.start];
+    while (queue.length) {
+      const id = queue.shift();
+      for (const e of flow.edges)
+        if (e.from === id && !depth.has(e.to)) {
+          depth.set(e.to, depth.get(id) + 1);
+          queue.push(e.to);
+        }
+    }
+    const last = Math.max(0, ...depth.values()) + 1;
+    const layers = [];
+    for (const n of flow.nodes) {
+      const d = depth.has(n.id) ? depth.get(n.id) : last;
+      (layers[d] = layers[d] || []).push(n);
+    }
+    return layers.filter(Boolean);
+  }
+  function renderDiagram(flow, info = {}) {
+    const W = 168;
+    const H = 64;
+    const GX = 28;
+    const GY = 56;
+    const layers = layersOf(flow);
+    const cols = Math.max(1, ...layers.map((l) => l.length));
+    const width = cols * W + (cols + 1) * GX;
+    const height = layers.length * H + (layers.length + 1) * GY;
+    const pos = new Map();
+    layers.forEach((layer, r) => {
+      const offset = (width - (layer.length * W + (layer.length - 1) * GX)) / 2;
+      layer.forEach((n, c) =>
+        pos.set(n.id, { x: offset + c * (W + GX), y: GY + r * (H + GY), r }),
+      );
+    });
+    const failing = new Set((info.failures || []).map((f) => f.step));
+    const edges = flow.edges.filter(
+      (e) => e.from !== "reply" && pos.has(e.from) && pos.has(e.to),
+    );
+    const lines = edges.map((e) => {
+      const a = pos.get(e.from);
+      const b = pos.get(e.to);
+      const x1 = a.x + W / 2;
+      const y1 = a.y + H;
+      const x2 = b.x + W / 2;
+      const y2 = b.y;
+      const back = b.r <= a.r;
+      const d = back
+        ? "M" +
+          (a.x + W) +
+          " " +
+          (a.y + H / 2) +
+          " C" +
+          (a.x + W + GX * 1.5) +
+          " " +
+          (a.y + H / 2) +
+          "," +
+          (b.x + W + GX * 1.5) +
+          " " +
+          (b.y + H / 2) +
+          "," +
+          (b.x + W) +
+          " " +
+          (b.y + H / 2)
+        : "M" +
+          x1 +
+          " " +
+          y1 +
+          " C" +
+          x1 +
+          " " +
+          (y1 + GY / 2) +
+          "," +
+          x2 +
+          " " +
+          (y2 - GY / 2) +
+          "," +
+          x2 +
+          " " +
+          y2;
+      const label =
+        e.kind === "button"
+          ? e.label
+          : e.kind === "no_reply"
+            ? "no reply"
+            : e.kind === "intent"
+              ? INTENTS[e.label] || e.label
+              : "";
+      const lx = back ? a.x + W + GX : (x1 + x2) / 2;
+      const ly = back ? (a.y + b.y + H) / 2 : (y1 + y2) / 2;
+      return svg(
+        "g",
+        { class: "ws-dia-edge ws-dia-" + e.kind },
+        svg("path", { d, "marker-end": "url(#ws-dia-arrow)" }),
+        label
+          ? svg(
+              "text",
+              { x: lx, y: ly, "text-anchor": "middle", class: "ws-dia-elabel" },
+              clip(label, 18),
+            )
+          : null,
+      );
+    });
+    const boxes = flow.nodes
+      .filter((n) => pos.has(n.id))
+      .map((n) => {
+        const p = pos.get(n.id);
+        const here = num(info.atStep?.[n.id]) ?? 0;
+        const text =
+          n.kind === "closure"
+            ? "Ends: " + (CLOSURES[n.outcome] || n.outcome)
+            : n.kind === "wait" || n.kind === "choice"
+              ? "Waits " + n.hours + " h"
+              : n.label || "";
+        return svg(
+          "g",
+          {
+            class:
+              "ws-dia-node ws-dia-" +
+              n.kind +
+              (failing.has(n.id) ? " has-fail" : ""),
+            transform: "translate(" + p.x + "," + p.y + ")",
+          },
+          svg(
+            "title",
+            null,
+            (KINDS[n.kind] || n.kind) + " " + n.id + ": " + text,
+          ),
+          svg("rect", { width: W, height: H, rx: 8 }),
+          svg(
+            "text",
+            { x: 10, y: 20, class: "ws-dia-kind" },
+            (KINDS[n.kind] || n.kind) + " · " + clip(n.id, 14),
+          ),
+          svg("text", { x: 10, y: 40, class: "ws-dia-text" }, clip(text, 24)),
+          info.launched && n.kind !== "closure"
+            ? svg(
+                "text",
+                { x: 10, y: 56, class: "ws-dia-count" },
+                plural(here, "patient") + " here",
+              )
+            : n.kind === "message" && n.template
+              ? svg("text", { x: 10, y: 56, class: "ws-dia-count" }, "Template")
+              : null,
+        );
+      });
+    const steps = flow.nodes.length;
+    return h(
+      "div",
+      { class: "ws-dia-wrap" },
+      svg(
+        "svg",
+        {
+          class: "ws-dia",
+          viewBox: "0 0 " + (width + GX * 2) + " " + height,
+          width: width + GX * 2,
+          role: "img",
+          "aria-label":
+            "Diagram of the journey: " +
+            plural(steps, "step") +
+            " in " +
+            plural(layers.length, "row") +
+            ". The list view has the same steps as text.",
+        },
+        svg(
+          "defs",
+          null,
+          svg(
+            "marker",
+            {
+              id: "ws-dia-arrow",
+              viewBox: "0 0 10 10",
+              refX: 9,
+              refY: 5,
+              markerWidth: 7,
+              markerHeight: 7,
+              orient: "auto-start-reverse",
+            },
+            svg("path", { d: "M0 0 L10 5 L0 10 z", class: "ws-dia-head" }),
+          ),
+        ),
+        lines,
+        boxes,
+      ),
+    );
+  }
+  const VIEW_KEY = "octa.ws.journeyFlowView";
+  /** The list (the accessible default) and the diagram, with a toggle remembered on this device. */
+  function flowViews(flow, info = {}) {
+    let view = "list";
+    try {
+      view =
+        window.localStorage.getItem(VIEW_KEY) === "diagram"
+          ? "diagram"
+          : "list";
+    } catch {
+      view = "list";
+    }
+    const list = renderFlow(flow, info);
+    let diagram = null;
+    const holder = h("div", { class: "ws-flow-views" });
+    const seg = h("div", {
+      class: "ws-seg ws-jviews",
+      role: "group",
+      aria: { label: "Show the flow as" },
+    });
+    const show = (v) => {
+      view = v;
+      try {
+        window.localStorage.setItem(VIEW_KEY, v);
+      } catch {
+        /* private mode: the choice lasts this page */
+      }
+      if (v === "diagram" && !diagram) diagram = renderDiagram(flow, info);
+      holder.replaceChildren(v === "diagram" ? diagram : list);
+      seg.replaceChildren(
+        ...[
+          ["list", "List"],
+          ["diagram", "Diagram"],
+        ].map(([k, label]) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: k === v ? "on" : null,
+              aria: { pressed: String(k === v) },
+              data: { wsView: k },
+              onclick: () => show(k),
+            },
+            label,
+          ),
+        ),
+      );
+    };
+    show(view);
+    return h("div", null, seg, holder);
+  }
+  // --- end am-journey-gaps ---
+
   // ---- banners ------------------------------------------------------------------------------------------------
   function autoPauseBanner(j, rates, lim) {
     if (!j.pausedFor?.startsWith("auto_")) return null;
@@ -847,6 +1323,30 @@
       buttons.push(
         ui.link("Results", "#ws/journey/" + id + "/results", "ws-btn"),
       );
+    // --- am-journey-gaps --- the clinical lead's one-time wording review (Flow 3.6)
+    if ((s.allowed || []).includes("review"))
+      buttons.push(
+        ui.button("Review the wording", () => reviewOp(ctx, s), {
+          primary: true,
+          data: { wsOp: "review" },
+        }),
+      );
+    if (isReviewer(ctx.me)) {
+      if (!may && !isApprover(ctx.me))
+        hints.push(
+          h(
+            "p",
+            { class: "ws-hint" },
+            s.clinicalReview?.required
+              ? s.clinicalReview.review
+                ? "This cohort's wording has been reviewed."
+                : "As a clinical reviewer you review the wording once; the owner and marketing do the rest."
+              : "This journey is not a clinical cohort, so it needs no clinical review.",
+          ),
+        );
+      return h("div", { class: "ws-actionbar ws-jcontrols" }, buttons, hints);
+    }
+    // --- end am-journey-gaps ---
     if (!may && !isApprover(ctx.me))
       hints.push(
         h(
@@ -865,10 +1365,12 @@
       rows: "10",
       spellcheck: "false",
     });
+    // am-journey-gaps (C-J4): the current spec, to change here or in Claude
+    if (s.spec) area.value = JSON.stringify(s.spec, null, 2);
     const f = ui.field(
-      "Edited journey (the spec from Claude)",
+      "Edited journey (the spec)",
       area,
-      "Ask Claude for the journey's spec with your change (journey op edit), then paste it here. The page shows which steps change and whether marketing must approve again before anything is saved.",
+      "Change the spec here, or ask Claude for it with your change and paste it. The page shows which steps change and whether marketing must approve again before anything is saved.",
     );
     ui.openDialog({
       title: "Edit: " + j.name,
@@ -878,11 +1380,13 @@
       body: h(
         "div",
         null,
-        h(
-          "p",
-          { class: "ws-hint" },
-          "The current wording is not available on this page yet, so the edit starts in Claude.",
-        ),
+        s.spec
+          ? null
+          : h(
+              "p",
+              { class: "ws-hint" },
+              "The current spec did not come with the journey, so the edit starts in Claude.",
+            ),
         f,
       ),
       actions: [
@@ -1267,7 +1771,8 @@
         launched
           ? "Each step with the patients on it now. Branches show the button tapped or “no reply”."
           : "Each step as drafted. Branches show the button tapped or “no reply”.",
-        renderFlow(s.flow, {
+        flowViews(s.flow, {
+          // am-journey-gaps: list or diagram
           atStep: s.atStep,
           closures: s.closures,
           failures,
@@ -1389,12 +1894,6 @@
       ),
     );
   }
-  const notYet = (what) =>
-    h(
-      "p",
-      { class: "ws-hint ws-jnotyet" },
-      ui.unknown("not available yet: " + what),
-    );
 
   async function prompt(ctx, key, s, res, lim, names) {
     const j = s.journey;
@@ -1451,92 +1950,137 @@
         props,
       ];
     }
+    // --- am-journey-gaps --- non-responders and choices from the engine's full reads (every enrolment)
     if (key === "silent") {
-      const silent = patients.filter((p) => !p.closure && !p.replied);
-      const at = {};
-      for (const p of silent) at[p.step] = (at[p.step] || 0) + 1;
-      const props = Object.entries(at).map(([step, n]) => ({
+      const r = await api.journeyNonResponders(j.journeyId);
+      if (!r?.ok) return [ui.unknown(r?.message || "not available"), []];
+      const props = r.byStep.map((x) => ({
         title:
           "Call the " +
-          plural(n, "non-responder") +
+          plural(x.patients, "non-responder") +
           " waiting at “" +
-          step +
+          x.step +
           "” in “" +
           j.name +
           "”",
-        why: "Messaged, no reply yet, still in the journey.",
+        why:
+          "Messaged, no reply yet, still in the journey" +
+          (x.nextIfSilent ? "; next if silent: " + x.nextIfSilent + "." : "."),
         type: "lead",
       }));
+      const closed = Object.entries(r.closed || {});
       return [
-        Object.keys(at).length
+        tiles([
+          ["Messaged", r.messaged],
+          ["Never replied", r.silent],
+          ["Still in the journey", r.open],
+        ]),
+        r.byStep.length
           ? simpleTable(
               "Non-responders by step",
               ["Step", "Patients", "Next if still silent"],
-              Object.entries(at).map(([step, n]) => {
-                const e = s.flow.edges.find(
-                  (x) => x.from === step && x.kind === "no_reply",
-                );
-                return [step, String(n), e ? e.to : "—"];
-              }),
+              r.byStep.map((x) => [
+                x.step,
+                String(x.patients),
+                x.nextIfSilent
+                  ? x.nextIfSilent +
+                    (x.nextKind
+                      ? " (" + (KINDS[x.nextKind] || x.nextKind) + ")"
+                      : "")
+                  : "—",
+              ]),
             )
           : h("p", { class: "ws-hint" }, "No open patient is without a reply."),
-        notYet(
-          "a full non-responder read; this uses the patients the journey read returns (" +
-            (s.patients || []).length +
-            ")",
-        ),
+        closed.length
+          ? h(
+              "p",
+              { class: "ws-hint" },
+              "Ended without a reply: " +
+                closed
+                  .map(([c, n]) => (CLOSURES[c] || c) + " " + n)
+                  .join(", ") +
+                ".",
+            )
+          : null,
+        r.refs.length && canRead(ctx.me)
+          ? h(
+              "details",
+              { class: "ws-jrefs" },
+              h(
+                "summary",
+                null,
+                "Open the conversations (" +
+                  r.refs.length +
+                  (r.refsCapped ? ", first 200" : "") +
+                  ")",
+              ),
+              h(
+                "ul",
+                { class: "ws-jreflist" },
+                r.refs.map((ref) => h("li", null, patientLink(ctx, ref))),
+              ),
+            )
+          : null,
         props,
       ];
     }
     if (key === "choices") {
-      const count = {};
-      for (const p of patients)
-        if (p.lastChoice) count[p.lastChoice] = (count[p.lastChoice] || 0) + 1;
-      const replied = patients.filter((p) => p.replied).length;
+      const r = await api.journeyChoices(j.journeyId);
+      if (!r?.ok) return [ui.unknown(r?.message || "not available"), []];
       const props = [];
-      for (const e of s.flow.edges.filter((x) => x.kind === "button")) {
-        const to = flowNodes.get(e.to);
-        if (
-          to?.kind === "closure" &&
-          to.outcome === "declined" &&
-          count[e.label]
-        )
+      for (const c of r.choices)
+        if (c.endsAs === "declined")
           props.push({
             title:
               "Follow up the " +
-              plural(count[e.label], "patient") +
+              plural(c.patients, "patient") +
               " who chose “" +
-              e.label +
+              c.button +
               "” in “" +
               j.name +
               "”",
             why: "That choice ends the journey as declined.",
             type: "lead",
           });
-      }
+      const intents = Object.entries(r.intents || {});
       return [
-        Object.keys(count).length
+        tiles([
+          ["Messaged", r.messaged],
+          ["Replied", r.replied],
+          ["Tapped a button", r.tapped],
+        ]),
+        r.choices.length
           ? simpleTable(
-              "Choices",
-              ["Button", "Patients", "Leads to"],
-              Object.entries(count).map(([c, n]) => {
-                const e = s.flow.edges.find(
-                  (x) => x.kind === "button" && x.label === c,
-                );
-                return [
-                  c,
-                  n + " of " + replied + " who replied",
-                  e ? e.to : "—",
-                ];
-              }),
+              "Choices by step",
+              ["Step and button", "Taps", "Leads to"],
+              r.choices.map((c) => [
+                c.step + ": " + c.button,
+                String(c.patients),
+                c.endsAs
+                  ? c.leadsTo +
+                    " (ends " +
+                    (CLOSURES[c.endsAs] || c.endsAs) +
+                    ")"
+                  : c.leadsTo || "—",
+              ]),
             )
           : h("p", { class: "ws-hint" }, "No button taps yet."),
-        notYet(
-          "choice counts per step for every patient (this uses each patient's last choice)",
-        ),
+        intents.length
+          ? h(
+              "p",
+              { class: "ws-hint" },
+              "Free-text replies sorted as: " +
+                intents
+                  .map(([k, n]) => (INTENTS[k] || k) + " " + n)
+                  .join(", ") +
+                ".",
+            )
+          : null,
+        ...(r.notes || []).map((n) => h("p", { class: "ws-hint" }, n)),
         props,
       ];
     }
+    // --- end am-journey-gaps ---
     if (key === "conversion") {
       if (!res?.ok)
         return [ui.unknown(res?.message || "results not available"), []];
@@ -1606,53 +2150,90 @@
         props,
       ];
     }
-    // Weekly review: every journey in scope, from each journey's own reads.
-    const list = await api.journeys();
+    // --- am-journey-gaps --- weekly review: the engine's weekly read, with each journey's holdout result
+    const wk = await api.journeyWeekly();
+    if (!wk?.ok) return [ui.unknown(wk?.message || "not available"), []];
     const rows = [];
     const props = [];
-    for (const x of list.journeys || []) {
-      if (x.status === "draft") continue;
+    const min = minGroup(lim);
+    for (const x of wk.journeys || []) {
       const r = await api.journeyResults(x.journeyId).catch(() => null);
-      const min = minGroup(lim);
       const fair =
         r?.ok &&
         min &&
         r.messaged.patients >= min.n &&
         r.holdout.patients >= min.n;
       rows.push([
-        x.name,
+        h("a", { href: "#ws/journey/" + x.journeyId }, x.name),
         stateChip(stateOf(x)),
-        r?.ok
-          ? String(r.messaged.replied) + " of " + r.messaged.patients
-          : ui.unknown(),
+        String(x.enrolledThisWeek),
+        String(x.repliedThisWeek),
+        String(x.optedOutThisWeek),
+        x.handOffsThisWeek +
+          (x.handOffsOverdue ? " (" + x.handOffsOverdue + " overdue)" : ""),
         r?.ok
           ? fair
             ? signed(r.admittedPctDifference)
             : "Too few to compare"
           : ui.unknown(),
-        r?.ok ? pct(r.rates.optOutPct) : ui.unknown(),
       ]);
-      if (x.pausedFor?.startsWith("auto_"))
+      if (x.needsDecision)
         props.push({
-          title: "Decide on “" + x.name + "”: fix and resume, or stop",
-          why: PAUSED_FOR[x.pausedFor],
-          type: "marketing",
+          title:
+            x.needsDecision === "stuck"
+              ? "Give the stuck patients in “" + x.name + "” an ending"
+              : "Decide on “" + x.name + "”: fix and resume, or stop",
+          why:
+            PAUSED_FOR[x.pausedFor] ||
+            (x.needsDecision === "stuck"
+              ? "The daily check found patients with no next step."
+              : "Paused."),
+          type: x.needsDecision === "stuck" ? "process" : "marketing",
+          journey: x,
+        });
+      if (x.handOffsOverdue)
+        props.push({
+          title:
+            "Clear " +
+            plural(x.handOffsOverdue, "overdue hand-off") +
+            " from “" +
+            x.name +
+            "”",
+          why: "Open past the hand-off limit in the settings.",
+          type: "lead",
           journey: x,
         });
     }
     return [
+      h(
+        "p",
+        { class: "ws-hint" },
+        "Since " +
+          ui.fmtLong(wk.since) +
+          " (" +
+          plural(wk.days, "day") +
+          ", the weekly review setting). " +
+          plural(wk.needDecision, "journey needs", "journeys need") +
+          " a decision.",
+      ),
       rows.length
         ? simpleTable(
             "Journeys this week",
-            ["Journey", "Status", "Replied", "Admitted vs holdout", "Opt-out"],
+            [
+              "Journey",
+              "Status",
+              "Enrolled",
+              "Replied",
+              "Opted out",
+              "Hand-offs",
+              "Admitted vs holdout",
+            ],
             rows,
           )
         : h("p", { class: "ws-hint" }, "No launched journey in your units."),
-      notYet(
-        "a weekly roll-up read; this is built from each journey's own results",
-      ),
       props,
     ];
+    // --- end am-journey-gaps ---
   }
   function monitoring(ctx, s, res, lim, names) {
     const panel = h("div", { class: "ws-jprompt", aria: { live: "polite" } });
@@ -1953,6 +2534,62 @@
   function samplesOf(flow) {
     return flow.nodes.filter((n) => n.kind === "message");
   }
+  // --- am-journey-gaps --- C-J2 exclusions and C-J3 wording in every language
+  const EXCLUDED = {
+    converted: "already converted",
+    opted_out: "opted out",
+    do_not_disturb: "do not disturb",
+    slm_contacted_recently: "called recently",
+    in_live_journey: "in another live journey",
+  };
+  function excludedText(ex) {
+    if (!ex) return ui.unknown("not counted");
+    const parts = Object.entries(ex).filter(([, n]) => n > 0);
+    return parts.length
+      ? parts.map(([k, n]) => (EXCLUDED[k] || k) + " " + n).join(", ")
+      : "None";
+  }
+  const LANGS = {
+    en: "English",
+    te: "Telugu",
+    hi: "Hindi",
+    ur: "Urdu",
+    or: "Odia",
+    ta: "Tamil",
+    mr: "Marathi",
+  };
+  const langName = (l) => LANGS[l] || l;
+  /** Wording rows for every message step and language: from a preview's samples or the spec. */
+  function wordingRows(samples) {
+    const rows = [];
+    for (const x of samples)
+      for (const [l, w] of Object.entries(x.byLanguage || {}))
+        rows.push([
+          x.step + " · " + langName(l),
+          w.text || ui.unknown("missing"),
+          x.template || "Free text",
+          (w.buttons || []).filter(Boolean).join(", ") || "—",
+        ]);
+    return rows;
+  }
+  function samplesFromSpec(spec) {
+    return (spec?.steps || [])
+      .filter((x) => x.kind === "message")
+      .map((x) => ({
+        step: x.id,
+        template: x.template?.name || null,
+        byLanguage: Object.fromEntries(
+          (spec.languages || []).map((l) => [
+            l,
+            {
+              text: x.text?.[l] ?? null,
+              buttons: (x.buttons || []).map((b) => b.label?.[l] ?? null),
+            },
+          ]),
+        ),
+      }));
+  }
+  // --- end am-journey-gaps ---
   function approvalBody(r) {
     const f = r.proposed || {};
     return h(
@@ -1967,12 +2604,7 @@
             ? f.holdoutPct + "% get nothing"
             : ui.unknown(),
         ],
-        [
-          "Excluded",
-          ui.unknown(
-            "not available yet: the approval read does not return the excluded counts",
-          ),
-        ],
+        ["Excluded", excludedText(f.excluded)], // am-journey-gaps
         [
           "Longest path",
           num(f.longestDays) != null
@@ -1995,17 +2627,23 @@
       simpleTable(
         "Sample messages",
         ["Step", "Wording", "Template", "Buttons"],
-        (f.samples || []).map((x) => [
-          x.step,
-          x.text || ui.unknown(),
-          x.template || "Free text",
-          (x.buttons || []).join(", ") || "—",
-        ]),
+        // am-journey-gaps: every language the journey sends in
+        (f.samples || []).some((x) => x.byLanguage)
+          ? wordingRows(f.samples)
+          : (f.samples || []).map((x) => [
+              x.step,
+              x.text || ui.unknown(),
+              x.template || "Free text",
+              (x.buttons || []).join(", ") || "—",
+            ]),
       ),
       h(
         "p",
         { class: "ws-hint" },
-        "Wording in the journey's first language. Samples in its other languages are not available yet.",
+        "Wording in every language the journey sends in" +
+          (f.languages?.length
+            ? ": " + f.languages.map(langName).join(", ") + "."
+            : "."),
       ),
       h("h3", { class: "ws-flow-sub" }, "Schedule"),
       (f.schedule || []).length
@@ -2137,22 +2775,24 @@
         facts([
           ["Owner", nameOf(names, j.owner)],
           ["Audience", ui.unknown("counted in the preview")],
-          ["Excluded", ui.unknown("not available yet")],
+          ["Excluded", ui.unknown("counted in the preview")], // am-journey-gaps
           ["Cost at most", ui.unknown("worked out in the preview")],
         ]),
       ),
       section(
         "Sample messages",
-        "As drafted, in the journey's first language. Other languages: not available yet.",
+        "As drafted, in every language the journey sends in.", // am-journey-gaps
         simpleTable(
           "Sample messages",
           ["Step", "Wording", "Template", "Buttons"],
-          samplesOf(s.flow).map((n) => [
-            n.id,
-            n.label,
-            n.template || "Free text",
-            (n.buttons || []).join(", ") || "—",
-          ]),
+          s.spec
+            ? wordingRows(samplesFromSpec(s.spec))
+            : samplesOf(s.flow).map((n) => [
+                n.id,
+                n.label,
+                n.template || "Free text",
+                (n.buttons || []).join(", ") || "—",
+              ]),
         ),
       ),
       section(
@@ -2246,8 +2886,16 @@
         h(
           "p",
           { class: "ws-ev-head" },
-          h("b", null, out ? "CARE" : "Patient"),
-          " " + (VERB[m.kind] || m.kind) + " ",
+          h(
+            "b",
+            null,
+            m.status === "opt_out_on_call" ? "Staff" : out ? "CARE" : "Patient",
+          ),
+          " " +
+            (m.status === "opt_out_on_call" // am-journey-gaps
+              ? "recorded an opt-out the patient gave on a call"
+              : VERB[m.kind] || m.kind) +
+            " ",
           h(
             "span",
             { class: "ws-sub" },
@@ -2297,6 +2945,77 @@
       ),
     );
   }
+  // --- am-journey-gaps --- an opt-out the patient gave on a call (Flow 3.3): preview, then confirm
+  function optOutSection(ctx, ref) {
+    const state = h("div", { aria: { live: "polite" } }, ui.loading());
+    const out = h("p", { class: "ws-hint", role: "status" });
+    const btn = ui.button("Record an opt-out from a call", () => record(), {
+      data: { wsOp: "call-opt-out" },
+    });
+    btn.disabled = true;
+    async function load() {
+      const r = await api
+        .optOuts(ref)
+        .catch((e) => ({ ok: false, message: e?.message }));
+      if (!ctx.live()) return;
+      if (!r?.ok) {
+        state.replaceChildren(ui.unknown(r?.message || "not available"));
+        return;
+      }
+      state.replaceChildren(
+        r.optedOut
+          ? chip(
+              "Opted out" +
+                (r.since ? " " + ui.fmtTime(r.since, api.today()) : ""),
+              "red",
+            )
+          : chip("Not opted out", "green"),
+      );
+      btn.disabled = !!r.optedOut;
+      out.textContent = r.optedOut
+        ? "Only the patient's own message can opt them back in."
+        : "";
+    }
+    async function record() {
+      const r = await api.previewCallOptOut(ref);
+      if (!ctx.live()) return;
+      if (!r?.ok) {
+        out.textContent = r?.message || "Not recorded.";
+        return;
+      }
+      const key = newKey();
+      const saved = await ui.confirmPreview({
+        title: "Record the opt-out for patient " + shortRef(ref) + "?",
+        preview: r,
+        body: h(
+          "p",
+          { class: "ws-jeffect" },
+          "The patient leaves every journey now" +
+            (num(r.proposed?.closesJourneys)
+              ? " (" +
+                plural(r.proposed.closesJourneys, "open journey") +
+                " closed as opted out)"
+              : "") +
+            " and is never messaged on the patient number again.",
+        ),
+        confirmLabel: "Record opt-out",
+        onConfirm: () => api.confirm({ token: r.token, idempotencyKey: key }),
+      });
+      if (saved?.ok) {
+        ui.toast("Opt-out recorded for patient " + shortRef(ref), "green");
+        ctx.refresh();
+      }
+    }
+    void load();
+    return section(
+      "Opt-out",
+      "When the patient says on a call that they want no more messages, record it here. It is audited under the patient's ref.",
+      state,
+      h("div", { class: "ws-actionbar" }, btn),
+      out,
+    );
+  }
+  // --- end am-journey-gaps ---
   async function renderConversation(ctx) {
     const ref = ctx.id || "";
     const c = await api.conversation(ref);
@@ -2353,6 +3072,7 @@
           "Patients appear by ref only. No name or number is kept on this page.",
         ),
       ),
+      mayRecordOptOut(ctx.me) ? optOutSection(ctx, c.patientRef) : null, // am-journey-gaps
       section(
         "Messages",
         "Both directions, oldest first.",
@@ -2407,6 +3127,8 @@
     stateChip,
     rateCell,
     renderFlow,
+    renderDiagram, // am-journey-gaps
+    flowViews, // am-journey-gaps
     autoPauseBanner,
     resultsTable,
     emptyList,

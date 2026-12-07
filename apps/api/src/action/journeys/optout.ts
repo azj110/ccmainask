@@ -91,6 +91,50 @@ export class OptOutRegister {
     return (patientId) => out.has(patientHash(patientId));
   }
 
+  // --- am-journey-gaps --- reads by ref (the hashed handle pages and answers carry) and counts only
+  /** Whether the patient with this ref is opted out now; null when the register has no row for them. */
+  async stateByRef(
+    ref: string,
+  ): Promise<{
+    optedOut: boolean;
+    since: string | null;
+    source: string | null;
+  } | null> {
+    const row = await this.stateRow(ref);
+    if (!row) return null;
+    return {
+      optedOut: row.state === "opted_out",
+      since: row.at ? String(row.at) : null,
+      source: row.source ? String(row.source) : null,
+    };
+  }
+
+  /** Everyone in the register now, as counts: opted out by source and opted back in. No ID of any kind. */
+  async counts(): Promise<{
+    optedOut: number;
+    optedBackIn: number;
+    bySource: Record<string, number>;
+  }> {
+    let optedOut = 0;
+    let optedBackIn = 0;
+    const bySource: Record<string, number> = {};
+    let cursor: string | undefined;
+    do {
+      const page = await this.db.query(this.table, OPT_OUT_KEYS.state, {
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const i of page.items)
+        if (i.state === "opted_out") {
+          optedOut++;
+          const s = String(i.source ?? "unknown");
+          bySource[s] = (bySource[s] ?? 0) + 1;
+        } else optedBackIn++;
+      cursor = page.cursor;
+    } while (cursor);
+    return { optedOut, optedBackIn, bySource };
+  }
+  // --- end am-journey-gaps ---
+
   /** The patient's changes, oldest first (for the conversation log and audits). */
   async history(patientId: string): Promise<OptOutEvent[]> {
     const r = await this.db.query(

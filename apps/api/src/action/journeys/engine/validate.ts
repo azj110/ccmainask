@@ -43,7 +43,9 @@ export type ValidationCode =
   | "clinical_wording"
   | "medical_advice"
   | "too_long"
-  | "too_many_steps";
+  | "too_many_steps"
+  // --- am-journey-gaps --- a clinical cohort's wording not yet reviewed by a clinical lead (Flow 3.6)
+  | "clinical_review_required";
 
 export interface ValidationFailure {
   code: ValidationCode;

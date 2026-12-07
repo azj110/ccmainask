@@ -4773,6 +4773,9 @@
           "ws-changes.js",
           "ws-rules.js",
           // --- end am-admin-gaps ---
+          // --- am-journey-gaps --- the patient templates page
+          "ws-templates.js",
+          // --- end am-journey-gaps ---
           "ws-gallery.js",
         ])
           await import(base + "/octa/" + name).catch(() => {});

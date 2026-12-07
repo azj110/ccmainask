@@ -256,6 +256,10 @@ const PAGES = [
     hash: "#ws/conversation/" + journeyRef(13),
   },
   // --- end am-journey-ui ---
+  // --- am-journey-gaps --- the templates page and a clinical reviewer's view
+  { name: "journey-templates", as: "u-admin", hash: "#ws/journey-templates" },
+  { name: "journey-reviewer", as: "u-md-ban", hash: "#ws/journey/J-0001" },
+  // --- end am-journey-gaps ---
 ];
 
 (async () => {
@@ -402,6 +406,71 @@ const PAGES = [
         await context.close();
       }
       // --- end am-journey-ui ---
+      // --- am-journey-gaps --- the diagram, the weekly review, the ready-made dialog, the call opt-out
+      {
+        const { page, context, errors } = await open(browser, {
+          width,
+          as: "u-uh-ban",
+          hash: "#ws/journey/J-0001",
+        });
+        await page.locator('[data-ws-view="diagram"]').click();
+        await page.locator("svg.ws-dia .ws-dia-node").first().waitFor();
+        assert.equal(
+          await page
+            .locator('[data-ws-view="diagram"]')
+            .getAttribute("aria-pressed"),
+          "true",
+        );
+        await page.locator(".ws-dia-wrap").scrollIntoViewIfNeeded();
+        await shot(page, "journey-diagram-" + width);
+        shots.push("journey-diagram-" + width);
+        await axe(page, "journey-diagram-" + width);
+        await page.locator('[data-ws-view="list"]').click();
+        await page.locator(".ws-flow").first().waitFor();
+        await page.getByRole("button", { name: "Weekly review" }).click();
+        await page.locator(".ws-jprompt table").first().waitFor();
+        await page.locator(".ws-jprompt").scrollIntoViewIfNeeded();
+        await shot(page, "journey-weekly-" + width);
+        shots.push("journey-weekly-" + width);
+        await page.getByRole("button", { name: "Non-responders" }).click();
+        await page.locator(".ws-jprompt .ws-tiles").first().waitFor();
+        await axe(page, "journey-silent-" + width);
+        allErrors.push(...errors.map((e) => "journey-gaps: " + e));
+        await context.close();
+      }
+      {
+        const { page, context, errors } = await open(browser, {
+          width,
+          as: "u-uh-ban",
+          hash: "#ws/journeys",
+        });
+        await page.locator('[data-ws-op="library"]').click();
+        await page.locator("dialog[open] select").first().waitFor();
+        await shot(page, "journey-library-" + width);
+        shots.push("journey-library-" + width);
+        await axe(page, "journey-library-" + width);
+        await page.keyboard.press("Escape");
+        allErrors.push(...errors.map((e) => "journey-library: " + e));
+        await context.close();
+      }
+      {
+        const { page, context, errors } = await open(browser, {
+          width,
+          as: "u-uh-ban",
+          hash: "#ws/conversation/" + journeyRef(3),
+        });
+        const btn = page.locator('[data-ws-op="call-opt-out"]');
+        await page.getByText("Not opted out").waitFor();
+        await btn.click();
+        await page.locator("dialog[open] .ws-jeffect").waitFor();
+        await shot(page, "conversation-call-opt-out-" + width);
+        shots.push("conversation-call-opt-out-" + width);
+        await axe(page, "conversation-call-opt-out-" + width);
+        await page.keyboard.press("Escape");
+        allErrors.push(...errors.map((e) => "call-opt-out: " + e));
+        await context.close();
+      }
+      // --- end am-journey-gaps ---
     }
 
     // Interactions (desktop).

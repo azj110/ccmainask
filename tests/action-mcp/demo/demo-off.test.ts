@@ -13,10 +13,11 @@ import { HOST, harness, loginPageText } from "./harness.js";
 
 // Re-pinned by lane am-wa-push: the only change is tools/list gaining send_staff_message and
 // send_patient_message (checked by filtering those two out, which gives the 1dcd669 hash again).
-// Re-pinned by lane am-admin-gaps: the only change is data_status's description naming op "run" (Run
-// detection now); with talk/tools.ts at its base text the file gives e4717139… again.
+// Re-pinned at the merge of am-admin-gaps and am-journey-gaps (7 Dec 2026): data_status names op "run";
+// the journey tool gains its monitoring, template, library, opt-out and review ops; shorter journey and
+// build_audience descriptions. No other tools/list change.
 const LIVE_HASH =
-  "1ced37038fa5b3e2a8b7a505de00f1e72ac927f4a266672e225c23242409287a";
+  "21282fb414aa64fdf89dd292af42c9b739f2202cd29e3c7fc6254361c255e93e";
 
 const keys = UNITS.map((u) => u.key);
 const principals: Record<string, Principal> = {
