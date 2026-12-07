@@ -13976,13 +13976,18 @@ function insightsTop() {
       : '<div class="tbl-wrap"><table class="no-sort ins-tbl"><thead><tr><th>#</th><th>Specialty</th><th class="num">Now</th><th class="num">Unit impact</th><th>Revenue opportunity</th><th>Top 2 doctors</th><th>Take action</th></tr></thead><tbody>' +
         t.rows.map((x, i) => insightRow(x, i, t)).join("") +
         "</tbody></table></div>";
+  const picked = insightsPickedUnit();
   return homeCard(
     "Top 3 specialties to focus on",
     t
-      ? "now " +
+      ? (picked ? octaText(picked) + " · " : "") +
+          "now " +
           octaPctText(t.now) +
           (t.target == null
-            ? " · against the organization's average, specialty by specialty"
+            ? // A unit picked is held against every hospital's average, never its own (owner 2026-12-07).
+              picked
+              ? " · against the organization's average over every hospital, specialty by specialty"
+              : " · against the organization's average, specialty by specialty"
             : " · " +
               (t.approved ? "target " : "benchmark ") +
               octaPctText(t.target))
@@ -13991,9 +13996,12 @@ function insightsTop() {
     { cls: "ins-top", how: INS_TEXT[INS_TAB].how },
   );
 }
-/* Insights shows Date alone (owner 2026-12-07). Its figures follow the level the user's Command
-   Center shows, so a Payor or Specialty picked on another page, no longer on screen, is put back to
-   All here rather than narrowing the figures out of sight. Leaving Insights shows the bar as before. */
+/* Insights shows Date and Unit (owner 2026-12-07), with a combined unit's Both / member sub-filter.
+   Its figures follow the level the user's Command Center shows, narrowed to the unit picked, which is
+   only ever one of the user's own (the list and the server both hold to the role's units). A Payor or
+   Specialty picked on another page, no longer on screen, is put back to All here rather than
+   narrowing the figures out of sight; the Unit is kept, as it is shown. Leaving Insights shows the bar
+   as before. */
 function syncInsightsFilters(v, gf) {
   const on = v === "insights";
   gf?.classList?.toggle?.("dates-only", on);
@@ -14015,6 +14023,16 @@ function syncInsightsFilters(v, gf) {
   syncFilterExplain(v);
   refreshForFilters();
   return true;
+}
+/* The unit picked in the Unit filter, with a combined unit's member, in words; "" for All units. */
+function insightsPickedUnit() {
+  const name = renderPayload.selectedUnit;
+  if (!name || ["All", "All units"].includes(name)) return "";
+  const group = (window.OCTA?.unitGroups?.() || []).find(
+    (g) => g.label === name,
+  );
+  const member = group?.members?.find((m) => m.key === gstate.member);
+  return member ? name + " · " + member.label : name;
 }
 function renderInsights() {
   clearPageFilters();
