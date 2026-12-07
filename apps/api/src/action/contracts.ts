@@ -304,7 +304,9 @@ export interface SettingDefinition {
     /** A list of YYYY-MM-DD days, e.g. the holiday calendar (am-ledger). */
     | { kind: "days"; max: number }
     /** A list of e-mail addresses, e.g. alarm recipients (am-feedgate). */
-    | { kind: "emails"; max: number };
+    | { kind: "emails"; max: number }
+    /** A list of words staff type, e.g. the reply words per worklist code (am-worklist C-W1). */
+    | { kind: "words"; max: number };
   bestPractice: number | string;
 }
 

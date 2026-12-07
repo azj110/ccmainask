@@ -18,7 +18,8 @@
       : "k-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 
   // am-ledger-tools: the real definitions add list kinds (days, e-mail addresses), typed as text.
-  const isList = (a) => a.kind === "days" || a.kind === "emails";
+  const isList = (a) =>
+    a.kind === "days" || a.kind === "emails" || a.kind === "words";
   const allowedText = (a) =>
     a.kind === "enum"
       ? "One of " + a.values.join(", ")
@@ -26,7 +27,9 @@
         ? "Days as YYYY-MM-DD, comma separated"
         : a.kind === "emails"
           ? "Up to " + a.max + " e-mail addresses, comma separated"
-          : a.min + " to " + a.max + (a.kind === "hours" ? " hours" : "");
+          : a.kind === "words"
+            ? "Up to " + a.max + " words, comma separated"
+            : a.min + " to " + a.max + (a.kind === "hours" ? " hours" : "");
   const show = (v, def) =>
     v == null ? "—" : String(v) + (def.allowed.kind === "hours" ? " h" : "");
   const signed = (n) => (n > 0 ? "+" + n : String(n));
