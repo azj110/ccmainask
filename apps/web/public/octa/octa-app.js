@@ -633,6 +633,8 @@ function octaGoCore(v, opts = {}) {
   if (octaLoading) return;
   if (!Object.hasOwn(VIEWMETA, v) || typeof RENDER[v] !== "function") return;
   selectView(v, opts);
+  // Insights: Date alone; a hidden narrowing filter goes back to All and the figures are read again.
+  if (syncInsightsFilters(v, document.getElementById("gfilters"))) return;
   const mix = ["conversion", "advised", "pipeline", "slm"].includes(v)
     ? gstate.casemix
     : "All";
@@ -2726,15 +2728,25 @@ function convTone(curr, target, prev, goodDir) {
 const CONV_TREND_ICON =
   '<svg class="fs-trend" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><polyline points="1,12 6,7 9,10 15,3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 /* One funnel card: the number opens its patients, the rest of the card its trend (review 2026-12-02). */
+/* A Conversion hero card (owner 2026-12-07): the same four slots in every card, so each card's
+   footer line sits at the same height and nothing leaves an empty band. Title; the count, with its
+   value in brackets where it has one; the share line; the footer. */
 function convStage(o) {
   return `<div class="fstep conv-stage" role="button" tabindex="0" title="Click for the ${octaText(o.label)} trend" onclick="openConvTrend('${o.trend}')" onkeydown="if(event.key==='Enter'&&event.target===this)openConvTrend('${o.trend}')">
     <div class="fs-lbl">${o.label}${CONV_TREND_ICON}</div>
-    <button type="button" class="fs-val fs-num" title="Open the patients behind this number" onclick="event.stopPropagation();${o.list}">${o.value}</button>
-    <div class="fs-val2">${o.value2 || ""}</div>
-    <div class="fs-pct${o.tone ? " " + o.tone : ""}">${o.pct || ""}</div>
-    <div class="fs-sub">${o.sub || ""}</div>
-    ${o.foot || ""}
+    <div class="fs-valrow"><button type="button" class="fs-val fs-num" title="Open the patients behind this number" onclick="event.stopPropagation();${o.list}">${o.value}</button>${o.value2 ? `<span class="fs-val2">${o.value2}</span>` : ""}</div>
+    <div class="fs-pct${o.tone ? " " + o.tone : ""}">${o.pct || o.sub || ""}</div>
+    ${o.foot || '<div class="fs-foot"></div>'}
   </div>`;
+}
+/* "(₹1,620.20 L)" beside a count; nothing when the value is not known. */
+function convValueInBrackets(lakhs) {
+  return Number.isFinite(lakhs) ? "(" + fmtIN(lakhs, " L", "₹") + ")" : "";
+}
+/* A footer row whose figure goes on the line under its name: "Overall pipeline" / "4,120 (₹8,120.40 L)".
+   Always drawn, so Pipeline and Lost carry the same lines; a figure not read says so. */
+function convOverallRow(label, value) {
+  return `<div class="fs-foot"><div class="fs-fl fs-stack"><span class="ffk">${label}</span><span class="ffv">${value || "Not available"}</span></div></div>`;
 }
 /* The pipeline and lost cards' figures for the dates: the unfiltered page's from its own reads, a
    filtered page's from the server's tiles for those filters. */
@@ -2807,7 +2819,7 @@ function renderConversion() {
   const prev = (s) => (cv.filtered ? null : lastMonthOf(s));
   const variants = cv.filtered ? null : DB.conversion.opipVariants;
   document.getElementById("view-conversion").innerHTML = `
-  <div class="svc-tabs" id="svc-tabs">
+  <div class="svc-tabs" id="svc-tabs" role="group" aria-label="Conversion by service">
     ${[
       "Admission",
       "PET-CT",
@@ -2821,7 +2833,7 @@ function renderConversion() {
     ]
       .map(
         (s) =>
-          `<button class="${s === "Admission" ? "on" : ""}" onclick="svcTab(this,'${s}')">Conversion – ${s}</button>`,
+          `<button class="${s === "Admission" ? "on" : ""}" onclick="svcTab(this,'${s}')">${s}</button>`,
       )
       .join("")}
   </div>
@@ -2900,34 +2912,27 @@ function renderConversion() {
           }),
         })}
         ${convStage({
-          label:
-            "Pipeline" + (convRangeLabel() ? ` (${convRangeLabel()})` : ""),
+          // The pipeline is the chosen dates' own: the title does not repeat them (owner 2026-12-07).
+          label: "Pipeline",
           trend: "pipeline",
           value: fmtIN(per.leads),
           list: "convPeriodList()",
-          value2:
-            fmtIN(per.valueL, " L", "₹") +
-            (per.valueNote ? octaCaveatShort(per.valueNote) : ""),
+          value2: convValueInBrackets(per.valueL),
           pct: ofAdvised(octaPctText(ratioPct(per.leads, k.advised))),
-          foot: fstepFoot({
-            extra: [
-              [
-                "Overall pipeline (since go-live)",
-                `<button type="button" class="lnk" onclick="event.stopPropagation();funnelStage('pipeline','Pipeline, as on today')">${fmtIN(per.today)}</button>${Number.isFinite(per.todayValueL) ? " · " + fmtIN(per.todayValueL, " L", "₹") : ""}`,
-              ],
-            ],
-          }),
+          foot: convOverallRow(
+            "Overall pipeline",
+            Number.isFinite(per.today)
+              ? `<button type="button" class="lnk" onclick="event.stopPropagation();funnelStage('pipeline','Pipeline, as on today')">${fmtIN(per.today)}</button> ${convValueInBrackets(per.todayValueL)}`
+              : "",
+          ),
         })}
         ${convStage({
+          // The same lines as Pipeline, with the lost figures (owner 2026-12-07).
           label: "Lost",
           trend: "lost",
           value: fmtIN(cv.leadLost.vol),
           list: "funnelStage('lost','Lost')",
-          // Every lost lead in a department with no ARPD: no ₹ figure, and the card says why.
-          value2:
-            per.lostValueL == null && cv.leadLost.vol > 0
-              ? '<span class="octa-noarpd">No ARPD</span>'
-              : fmtIN(per.lostValueL, " L", "₹"),
+          value2: convValueInBrackets(per.lostValueL),
           pct: ofAdvised(octaPctText(cv.leadLost.pct)),
           tone: convTone(
             cv.leadLost.pct,
@@ -2935,25 +2940,15 @@ function renderConversion() {
             prev(cv.trend?.lostPct),
             "down",
           ),
-          foot: fstepFoot({
-            curr: cv.leadLost.pct,
-            prev: prev(cv.trend?.lostPct),
-            goodDir: "down",
-            extra: [
-              [
-                "Lost till date",
-                (() => {
-                  const t = convLostToDate();
-                  return t
-                    ? fmtIN(t[0]) +
-                        (Number.isFinite(t[1])
-                          ? " · " + fmtIN(t[1], " L", "₹")
-                          : "")
-                    : "";
-                })(),
-              ],
-            ],
-          }),
+          foot: convOverallRow(
+            "Overall lost",
+            (() => {
+              const t = convLostToDate();
+              return t && Number.isFinite(t[0])
+                ? fmtIN(t[0]) + " " + convValueInBrackets(t[1])
+                : "";
+            })(),
+          ),
         })}
       </div>
       ${
@@ -3087,7 +3082,7 @@ function renderConversion() {
   refreshConvTemplateSel();
   if (CONV_TAB !== "Admission") {
     const t = [...document.querySelectorAll("#svc-tabs button")].find(
-      (b) => b.textContent === "Conversion – " + CONV_TAB,
+      (b) => b.textContent === CONV_TAB,
     );
     if (t) svcTab(t, CONV_TAB);
   }
@@ -6769,36 +6764,12 @@ function statusTipOf(key, curr, target, unit, att) {
     ? "No target configured for this KPI, so it shows no status."
     : statusLabelOf(key) + ": " + curr + unit + " against " + target + unit;
 }
-// A warning that belongs beside the number, in the reader's sight rather than a footer.
-/* A pooled service figure leaves out units with no billing feed, and says which, from the data. */
-function octaExcludesNote(cell) {
-  return cell?.excludes?.length
-    ? ' <span class="note" style="font-weight:400">excludes ' +
-        octaText(cell.excludes.join(", ")) +
-        "</span>"
-    : "";
-}
 function octaCaveat(note) {
   return note
     ? '<span class="octa-caveat" style="display:block;margin-top:3px;font-size:11px;font-weight:400;line-height:1.3;color:#92400e">⚠ ' +
         octaText(note) +
         "</span>"
     : "";
-}
-/* A card's caveat as one short line; the full note shows on hover and to screen readers. */
-function octaCaveatShort(note) {
-  if (!note) return "";
-  const n = /Excludes (\d+) open lead/.exec(note);
-  const short = n ? n[1] + " without ARPD" : "see note";
-  return (
-    '<span class="octa-caveat" tabindex="0" title="' +
-    octaText(note) +
-    '" aria-label="' +
-    octaText(note) +
-    '" style="display:block;margin-top:3px;font-size:11px;font-weight:400;line-height:1.3;color:#92400e;cursor:help">⚠ ' +
-    short +
-    "</span>"
-  );
 }
 function opipNoteOf(unitName) {
   return (
@@ -10145,141 +10116,9 @@ function pctStr(x) {
     ? "Not available"
     : octaFixed(x * 100, 2) + "%";
 }
-function shortfallCell(actual, budget, goodDir) {
-  if (actual == null || budget == null)
-    return '<span class="note">Not available</span>';
-  const gap = actual - budget;
-  const good = goodDir === "down" ? gap <= 0 : gap >= 0;
-  return (
-    '<span class="' +
-    (good ? "delta-good" : "delta-bad") +
-    '">' +
-    (gap >= 0 ? "▲" : "▼") +
-    " " +
-    octaPpText(Math.abs(gap * 100)) +
-    "</span>"
-  );
-}
 /* Opened rows survive a re-render with the new numbers (D-43). */
 const MX_OPEN = {};
 const MX_CLUSTER_OPEN = {};
-/* Budget, YTD and Landing come from one place, config.matrixPlan (see matrixPlan in payload.ts). */
-function planOf(scopeName, key) {
-  return P.config.matrixPlan?.[scopeName]?.[key]?.[BASIS] ?? {};
-}
-const mxRanked = (rows, kpi) => {
-  const dir = kpi.goodDir === "down" ? -1 : 1;
-  const known = rows.filter((r) => Number.isFinite(r.v));
-  return [
-    ...known.sort((a, b) => dir * (a.v - b.v)),
-    ...rows.filter((r) => !Number.isFinite(r.v)),
-  ];
-};
-function mxUnitTable(kpi, unitList) {
-  const ranked = mxRanked(
-    unitList.map((u) => ({ u, v: matrixActual(u, kpi.key) })),
-    kpi,
-  );
-  const known = ranked.filter((r) => Number.isFinite(r.v));
-  const best = known[known.length - 1];
-  return (
-    '<table class="mx-unit-tbl"><thead><tr><th style="text-align:left">Unit</th><th>Budget</th><th>Actual MTD</th><th>Landing</th><th>Shortfall</th><th>Action</th></tr></thead><tbody>' +
-    ranked
-      .map((rk) => {
-        const plan = planOf(rk.u.name, kpi.key);
-        const budget = plan.budgetMtd ?? kpi.budget;
-        const uLanding = plan.landing ?? null;
-        const insight = kpiInsight(kpi, rk.v);
-        return (
-          '<tr class="mx-unit-row" onclick="' +
-          ("drillUnitMetric('" +
-            octaArg(rk.u.name) +
-            "','" +
-            octaArg(kpi.key) +
-            "',event)") +
-          '" title="' +
-          octaText("Open " + rk.u.name + " · " + kpi.label) +
-          '">' +
-          '<td style="text-align:left"><span class="unit-link">' +
-          rk.u.name +
-          "</span>" +
-          (rk === best ? ' <span class="mx-tag-best">best</span>' : "") +
-          "</td><td>" +
-          pctStr(budget) +
-          '</td><td class="mx-metric">' +
-          pctStr(rk.v) +
-          (kpi.key === "opip" ? octaCaveat(opipNoteOf(rk.u.name)) : "") +
-          "</td><td>" +
-          pctStr(uLanding) +
-          "</td><td>" +
-          shortfallCell(uLanding, budget, kpi.goodDir) +
-          "</td><td>" +
-          emailHco(rk.u.name, kpi.label, insight) +
-          "</td></tr>"
-        );
-      })
-      .join("") +
-    "</tbody></table>"
-  );
-}
-/* Group vitals tile: clusters ranked for that metric; opening one ranks its units. */
-function mxClusterTable(kpi, unitList) {
-  const ranked = mxRanked(
-    CLUSTER_DEFS.filter((c) =>
-      unitList.some((u) => c.units.includes(u.name)),
-    ).map((c) => ({
-      c,
-      v: P.scopes[c.name]?.matrix?.[kpi.key]?.[BASIS] ?? null,
-    })),
-    kpi,
-  );
-  return (
-    '<table class="mx-unit-tbl"><thead><tr><th style="text-align:left">Cluster</th><th>Budget</th><th>Actual MTD</th><th>Landing</th><th>Shortfall</th></tr></thead><tbody>' +
-    ranked
-      .map((rk, i) => {
-        const plan = planOf(rk.c.name, kpi.key);
-        const budget = plan.budgetMtd ?? kpi.budget;
-        const id = "mxcu-" + kpi.key + "-" + i;
-        const open = !!MX_CLUSTER_OPEN[kpi.key + "|" + rk.c.name];
-        return (
-          '<tr class="mx-unit-row rank-row" onclick="toggleMxCluster(\'' +
-          octaArg(kpi.key) +
-          "','" +
-          octaArg(rk.c.name) +
-          "'," +
-          i +
-          ',event)"><td style="text-align:left"><span class="mx-caret" id="' +
-          id +
-          '-cx">' +
-          (open ? "▾" : "▸") +
-          '</span> <span class="unit-link">' +
-          rk.c.name +
-          "</span>" +
-          octaExcludesNote(P.scopes[rk.c.name]?.matrix?.[kpi.key]) +
-          "</td><td>" +
-          pctStr(budget) +
-          '</td><td class="mx-metric">' +
-          pctStr(rk.v) +
-          "</td><td>" +
-          pctStr(plan.landing ?? null) +
-          "</td><td>" +
-          shortfallCell(plan.landing ?? null, budget, kpi.goodDir) +
-          '</td></tr><tr class="matrix-drill" id="' +
-          id +
-          '" style="display:' +
-          (open ? "" : "none") +
-          '"><td colspan="5" style="padding:0"><div class="mx-drill-inner">' +
-          mxUnitTable(
-            kpi,
-            unitList.filter((u) => rk.c.units.includes(u.name)),
-          ) +
-          "</div></td></tr>"
-        );
-      })
-      .join("") +
-    "</tbody></table>"
-  );
-}
 function toggleMxCluster(key, name, i, ev) {
   ev?.stopPropagation();
   const id = "mxcu-" + key + "-" + i;
@@ -10290,100 +10129,6 @@ function toggleMxCluster(key, name, i, ev) {
   MX_CLUSTER_OPEN[key + "|" + name] = open;
   const cx = document.getElementById(id + "-cx");
   if (cx) cx.textContent = open ? "▾" : "▸";
-}
-// Build a cluster/group-level KPI matrix with unit drill-down (worst→best on landing gap), + email-to-HCO action
-function buildKpiMatrix(unitList, scopeLabel) {
-  if (!unitList.length) return '<div class="note">No units in scope</div>';
-  const runsPet = P.scope.units.some(
-    (d) =>
-      unitList.some((u) => u.name === d.name) &&
-      (d.services || []).includes("PET-CT"),
-  );
-  let h =
-    '<div class="kpi-matrix-wrap"><table class="matrix-tbl"><thead>' +
-    '<tr><th rowspan="2" style="text-align:left">KPI</th><th colspan="2">Budget</th><th colspan="2">Actuals</th><th rowspan="2">Landing</th><th rowspan="2">Shortfall</th><th rowspan="2">BIC</th><th rowspan="2">Lowest performing</th></tr>' +
-    "<tr><th>MTD</th><th>YTD</th><th>MTD</th><th>YTD</th></tr></thead><tbody>";
-  MATRIX_KPIS.filter((kpi) => kpi.key !== "oppet" || runsPet).forEach((kpi) => {
-    // The server pools eligible numerator/denominator facts for this scope.
-    const actMTD = P.scopes[scopeLabel]?.matrix?.[kpi.key]?.[BASIS] ?? null;
-    const plan = planOf(scopeLabel, kpi.key);
-    const budgetMTD = plan.budgetMtd ?? kpi.budget;
-    const budgetYTD = plan.budgetYtd ?? kpi.budget;
-    const actYTD = plan.actualYtd ?? null;
-    const landing = plan.landing ?? null;
-    const known = mxRanked(
-      unitList.map((u) => ({ u, v: matrixActual(u, kpi.key) })),
-      kpi,
-    ).filter((r) => Number.isFinite(r.v));
-    const worst = known[0]; // largest shortfall vs budget
-    const best = known[known.length - 1]; // best performer on this KPI
-    const mxCell = (r, cls) =>
-      '<td class="' +
-      (r ? cls : "mx-value") +
-      '">' +
-      (r
-        ? r.u.name + ' <span class="sub-pct">(' + pctStr(r.v) + ")</span>"
-        : "Not available") +
-      "</td>";
-    const view = MX_OPEN[kpi.key];
-    h +=
-      '<tr class="matrix-row" onclick="toggleMatrixDrill(\'' +
-      kpi.key +
-      "')\">" +
-      '<td style="text-align:left"><span class="mx-caret" id="cx-' +
-      kpi.key +
-      '">' +
-      (view ? "▾" : "▸") +
-      "</span> " +
-      kpi.label +
-      octaExcludesNote(P.scopes[scopeLabel]?.matrix?.[kpi.key]) +
-      "</td>" +
-      "<td>" +
-      pctStr(budgetMTD) +
-      "</td><td>" +
-      pctStr(budgetYTD) +
-      "</td>" +
-      "<td>" +
-      pctStr(actMTD) +
-      "</td><td>" +
-      pctStr(actYTD) +
-      "</td>" +
-      "<td>" +
-      pctStr(landing) +
-      "</td>" +
-      "<td>" +
-      shortfallCell(actYTD, budgetYTD, kpi.goodDir) +
-      "</td>" +
-      mxCell(best, "mx-best") +
-      mxCell(worst, "mx-worst") +
-      "</tr>";
-    // hidden drill row: units worst→best with email-to-HCO
-    h +=
-      '<tr class="matrix-drill" id="mrow-' +
-      kpi.key +
-      '" style="display:' +
-      (view ? "" : "none") +
-      '"><td colspan="9" style="padding:0">' +
-      '<div class="mx-drill-inner" id="mxu-' +
-      kpi.key +
-      '" style="display:' +
-      (view === "clusters" ? "none" : "") +
-      '">' +
-      mxUnitTable(kpi, unitList) +
-      "</div>" +
-      (scopeLabel === "Group"
-        ? '<div class="mx-drill-inner" id="mxc-' +
-          kpi.key +
-          '" style="display:' +
-          (view === "clusters" ? "" : "none") +
-          '">' +
-          mxClusterTable(kpi, unitList) +
-          "</div>"
-        : "") +
-      "</td></tr>";
-  });
-  h += "</tbody></table></div>";
-  return h;
 }
 function toggleMatrixDrill(key, wanted = "units") {
   const row = document.getElementById("mrow-" + key);
@@ -10398,35 +10143,6 @@ function toggleMatrixDrill(key, wanted = "units") {
   if (units) units.style.display = wanted === "clusters" ? "none" : "";
   if (clusters) clusters.style.display = wanted === "clusters" ? "" : "none";
 }
-function kpiInsight(kpi, actual) {
-  if (kpi.budget == null || actual == null)
-    return "No target configured for this KPI";
-  const gap = actual - kpi.budget;
-  if (gap >= 0) return "At/above budget — hold gains, share playbook.";
-  const sev = gap < -kpi.budget * 0.4 ? "critical" : "below target";
-  const map = {
-    compliance:
-      "Capture " +
-      sev +
-      "; coordinator roster & OPD-desk marking need attention.",
-    advised:
-      "Advisory marking " + sev + "; advice given but under-logged at desk.",
-    opip:
-      "OP→IP " + sev + "; fix capture & advisory upstream, then SLM follow-up.",
-    oppharm:
-      "In-house pharmacy pull " +
-      sev +
-      "; scripts leaking to outside chemists.",
-  };
-  return map[kpi.key] || kpi.label + " " + sev + " — review upstream drivers.";
-}
-/* email-to-HCO using rule-engine insight */
-// falls back to SPOC map
-
-function emailHco(unit, kpiLabel, insight) {
-  return hcoButton("✉ HCO", unit, kpiLabel + ": " + insight);
-}
-
 /* ================= SHARED: LEAGUE MATRIX with SERVICE TABS + STALE DRILL ================= */
 const LEAGUE_SERVICES = [
   "Admission",
@@ -10445,25 +10161,6 @@ function staleLeadsFor(u, service) {
   return (P.units[u.name]?.staleLeads || []).filter(
     (r) => !r.service || r.service === service,
   );
-}
-function buildLeagueMatrix(unitList, scopeLabel) {
-  ACTIVE_LEAGUE_SCOPE = { units: unitList, label: scopeLabel };
-  // service tabs
-  let h =
-    '<div class="league-tabs">' +
-    LEAGUE_SERVICES.map(
-      (s) =>
-        '<button class="' +
-        (s === ACTIVE_LEAGUE_SERVICE ? "on" : "") +
-        '" onclick="setLeagueService(\'' +
-        s +
-        "')\">" +
-        s +
-        "</button>",
-    ).join("") +
-    "</div>";
-  h += '<div id="league-body">' + leagueBody(unitList, scopeLabel) + "</div>";
-  return h;
 }
 function setLeagueService(s) {
   ACTIVE_LEAGUE_SERVICE = s;
@@ -14247,6 +13944,31 @@ function insightsTop() {
     { cls: "ins-top", how: INS_TEXT[INS_TAB].how },
   );
 }
+/* Insights shows Date alone (owner 2026-12-07). Its figures follow the level the user's Command
+   Center shows, so a Payor or Specialty picked on another page, no longer on screen, is put back to
+   All here rather than narrowing the figures out of sight. Leaving Insights shows the bar as before. */
+function syncInsightsFilters(v, gf) {
+  const on = v === "insights";
+  gf?.classList?.toggle?.("dates-only", on);
+  if (!on) return false;
+  const narrowed =
+    gstate.payor !== "All" ||
+    (gstate.specialty || "All") !== "All" ||
+    CONV_SPEC.congo ||
+    CONV_SPEC.adm !== "All";
+  if (!narrowed) return false;
+  gstate.payor = "All";
+  gstate.specialty = "All";
+  CONV_SPEC.congo = false;
+  CONV_SPEC.adm = "All";
+  document
+    .querySelectorAll("#seg-payor button, #seg-specialty button")
+    .forEach((b) => b.classList.toggle("on", b.textContent.trim() === "All"));
+  syncConvSpecialty(v);
+  syncFilterExplain(v);
+  refreshForFilters();
+  return true;
+}
 function renderInsights() {
   clearPageFilters();
   const level = insightsLevel();
@@ -14256,7 +13978,6 @@ function renderInsights() {
       : level === "cluster"
         ? clusterUnits(ACTIVE_CLUSTER)
         : [];
-  const label = level === "group" ? "Group" : ACTIVE_CLUSTER;
   document.getElementById("view-insights").innerHTML =
     // WhatsApp in-app alerts (trg-alerts): a strip for the units on screen, filled by wa-alerts.js.
     (window.OCTA_WA_ALERTS?.strip?.(
@@ -14265,13 +13986,8 @@ function renderInsights() {
     ) ?? "") +
     '<div class="home-tables">' +
     insightsTop() +
-    '<div class="hcard ins-next"><h3>More insights are on the way</h3><div class="hsub">Doctor impact, follow-up effort, and what hospitals doing better do differently.</div></div></div>' +
-    (units.length
-      ? '<div class="sec-title" style="margin-top:22px"><h2>Performance Matrix</h2><div class="rule"></div><span class="note">▸ click any metric row to drill to unit level</span></div>' +
-        buildKpiMatrix(units, label) +
-        '<div class="sec-title" style="margin-top:22px"><h2>Unit wise performance</h2><div class="rule"></div></div>' +
-        buildLeagueMatrix(units, label)
-      : "");
+    // The Performance Matrix and Unit wise performance tables are gone from Insights (owner 2026-12-07).
+    '<div class="hcard ins-next"><h3>More insights are on the way</h3><div class="hsub">Doctor impact, follow-up effort, and what hospitals doing better do differently.</div></div></div>';
   window.OCTA_WA_ALERTS?.afterRender?.("insights");
 }
 /* ===== My views: a page's filters, saved under a name (review 2026-11-25) =====

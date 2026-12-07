@@ -164,11 +164,13 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     expect(html).toContain(
       '<div id="svc-other" style="display:none;margin-top:16px"></div>',
     );
-    // The pipeline card is the dates' pipeline, named by them, with today's total in its footer
-    // (review 2026-12-03).
-    expect(html).toMatch(/Pipeline \([^)]+\)/);
+    // The pipeline card is the dates' pipeline with today's total in its footer (review 2026-12-03);
+    // its title no longer repeats the dates, and Lost reads the same way (owner 2026-12-07).
+    expect(html).toMatch(/class="fs-lbl">Pipeline</);
     expect(html).not.toContain("these dates<");
-    expect(html).toContain("Overall pipeline (since go-live)");
+    expect(html).toContain("Overall pipeline");
+    expect(html).toContain("Overall lost");
+    expect(html).not.toContain("without ARPD");
   });
 
   it("says how many lost patients chose another hospital, from the lost reasons (review 2026-12-03)", () => {

@@ -118,11 +118,6 @@ it("renders server-scoped cards, selected-unit series and basis-specific matrix 
   expect(document.getElementById("view-group").innerHTML).toContain(
     'class="k-val">32.00%',
   );
-  // The matrix stays on Insights, on the basis picked.
-  runInContext("gstate.persona='group'; renderInsights();", context);
-  expect(document.getElementById("view-insights").innerHTML).toContain(
-    "<td>47.00%</td>",
-  );
 });
 
 it("keeps unavailable scope data unavailable and zero distinct, never falling back to another scope", () => {
@@ -144,9 +139,8 @@ it("keeps unavailable scope data unavailable and zero distinct, never falling ba
   );
 });
 
-it("does not use historical points as missing matrix actuals or share another cluster's service eligibility", () => {
+it("does not share another cluster's service eligibility", () => {
   const { p, context, document } = boot();
-  p.scopes.East.matrix.opip.op = null;
   p.scopes.East.cmdKpis.push({
     key: "pet",
     label: "PET scoped",
@@ -156,12 +150,6 @@ it("does not use historical points as missing matrix actuals or share another cl
   p.scope.units[2].services = ["PET-CT"];
   runInContext("BASIS='op'; renderCluster()", context);
   const html = document.getElementById("view-cluster").innerHTML;
-  runInContext("gstate.persona='cluster'; renderInsights()", context);
-  const row = document
-    .getElementById("view-insights")
-    .innerHTML.split('id="cx-opip"')[1]!
-    .split("</tr>")[0]!;
-  expect(row).not.toContain("<td>67.00%</td>");
   expect(html).toContain('class="k-val">67.00%');
   expect(html).not.toContain("PET scoped");
   p.scope.units[0].services = ["PET-CT"];

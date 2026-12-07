@@ -15,7 +15,6 @@ describe("owner-approved minor UI items", () => {
     const { run } = bootApp();
     expect(run("octaPpText(6)")).toBe("6.00%");
     expect(run("octaPpText(null)")).toBe("Not available");
-    expect(run("shortfallCell(0.85, 0.95, 'up')")).toContain("▼ 10.00%");
     const foot = run(
       "fstepFoot({ curr: 40, prev: 46, goodDir: 'up' })",
     ) as string;
@@ -73,7 +72,7 @@ describe("owner-approved minor UI items", () => {
 
   it("opens Conversion on Admission when its tab is pressed again (item 4)", () => {
     const { run, context } = bootApp();
-    const tab = { textContent: "Conversion – Admission" };
+    const tab = { textContent: "Admission" };
     context.document.querySelectorAll = (s: string) =>
       s === "#svc-tabs button" ? [tab] : [];
     const svcTab = vi.fn();
