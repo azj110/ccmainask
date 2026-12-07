@@ -7077,8 +7077,8 @@ dialog.octa-modal form input[readonly] {
 .gfilters #gf-views {
   order: 12;
 }
-/* Insights: Date alone (owner 2026-12-07). */
-.gfilters.dates-only > :not(.dp-wrap),
+/* Insights: Date and Unit, with a combined unit's sub-filter (owner 2026-12-07). */
+.gfilters.dates-only > :not(.dp-wrap):not(#gf-unit):not(#gf-member),
 .gfilters.dates-only::before {
   display: none !important;
 }
