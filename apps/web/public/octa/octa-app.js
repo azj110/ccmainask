@@ -13150,22 +13150,33 @@ const OV_READS = {
 function ovState(key) {
   const u = P.meta.unavailable || {};
   const why = u[OV_READS[key]];
-  if (P.overview && !why && (key !== "specialties" || P.overview.specialties))
+  // The whole read ran out of time: the route answers under "overview" (data-routes.ts), and the
+  // tables are not ready however much of an older answer is held (CTI showed dashes, 2026-12-07).
+  const whole = u.overview || u["section:overview"];
+  if (
+    P.overview &&
+    !why &&
+    !whole &&
+    (key !== "specialties" || P.overview.specialties)
+  )
     return { ready: true };
   if (P.meta.sourceStatus === "source_unavailable")
     return { reason: "The figures could not be read." };
   if (why?.reason && why.reason !== "Not available")
     return { reason: why.reason };
-  if (
-    why ||
-    u["section:overview"] ||
-    window.OCTA?.hasProblem?.("section:overview")
-  )
+  // Being asked again while the server reads it in the background (runtime.js fillUntil): loading.
+  if ((why || whole) && window.OCTA?.filling?.("section:overview"))
+    return { loading: true };
+  if (why || whole || window.OCTA?.hasProblem?.("section:overview"))
     return { reason: "did not load", retry: true };
   return { loading: true };
 }
 function ovRetry() {
-  for (const key of ["section:overview", ...Object.values(OV_READS)])
+  for (const key of [
+    "overview",
+    "section:overview",
+    ...Object.values(OV_READS),
+  ])
     if (P.meta.unavailable) delete P.meta.unavailable[key];
   if (!window.OCTA?.retryProblem?.("section:overview"))
     window.OCTA?.loadSection?.("overview");
@@ -14687,29 +14698,36 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
       P.scope.units.length > 1 ? "All units" : P.scope.homeUnit;
   }
   if (options.refetch) renderPayload.appliedCaseMix = "All";
-  for (const key of [
+  const settingKeys = [
     "octaConvViews",
     "octaExceptions",
     "octaMetricOwners",
     "octaStatusBands",
     "octaDiagCfg",
-  ]) {
-    const fallback = {
-      octaConvViews: P.settings.octaConvViews,
-      octaExceptions: P.settings.exceptions,
-      octaMetricOwners: P.metricOwners,
-      octaStatusBands: P.config.statusBands,
-      octaDiagCfg: P.config.diagCfg,
-    }[key];
-    const canRead =
-      key === "octaConvViews" ||
-      (window.OCTA_PROFILE?.admin === true &&
-        window.OCTA?.canAccessSettings?.());
-    const value =
-      canRead && window.OCTA?.store?.getItem
-        ? await window.OCTA.store.getItem(key)
-        : fallback;
-    if (generation !== octaRenderGeneration) return;
+  ];
+  const settingFallbacks = {
+    octaConvViews: P.settings.octaConvViews,
+    octaExceptions: P.settings.exceptions,
+    octaMetricOwners: P.metricOwners,
+    octaStatusBands: P.config.statusBands,
+    octaDiagCfg: P.config.diagCfg,
+  };
+  // Asked together, not one after another: five round trips before the first draw were about 0.5 s.
+  const settingValues = await Promise.all(
+    settingKeys.map((key) => {
+      const canRead =
+        key === "octaConvViews" ||
+        (window.OCTA_PROFILE?.admin === true &&
+          window.OCTA?.canAccessSettings?.());
+      return canRead && window.OCTA?.store?.getItem
+        ? window.OCTA.store.getItem(key)
+        : settingFallbacks[key];
+    }),
+  );
+  if (generation !== octaRenderGeneration) return;
+  for (const [index, key] of settingKeys.entries()) {
+    const fallback = settingFallbacks[key];
+    const value = settingValues[index];
     octaStoreCache.set(
       key,
       typeof value === "string"

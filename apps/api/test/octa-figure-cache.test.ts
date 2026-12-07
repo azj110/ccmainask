@@ -1305,7 +1305,9 @@ describe("the warmer", () => {
       sql !== DOC_STAMP_SQL;
     const busy = await runWarm();
     expect(busy.stopped).toBe("busy");
-    expect(busy.failed).toBe(3);
+    // Three in a row stop it; reads other readers had already begun finish, and fail too (lane-perf).
+    expect(busy.failed).toBeGreaterThanOrEqual(3);
+    expect(busy.failed).toBeLessThanOrEqual(3 + warmTiming.workers - 1);
     expect(warehouse.statements.length).toBeLessThan(40);
     warehouse.fail = () => false;
     forgetStamp();
