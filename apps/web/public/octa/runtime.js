@@ -1430,6 +1430,10 @@
   };
   const LIST_READ_FAILED =
     "Not available right now because the source couldn't be read. Please try again shortly.";
+  // The server's reason when a list's read failed or ran out of time (drill.ts), not a missing source.
+  const LIST_READ_REASON = "Drill source unavailable";
+  const LIST_BUSY =
+    "This list took too long to load because the data source is busy. Please retry.";
   const COMPOSE_TITLES = {
     sendLeads: "Send leads to the Operations Head",
     alertDepartment: "Alert the department SLM",
@@ -1610,15 +1614,12 @@
       ["Never called", (s) => s.total, true],
       ["Value shown", (s) => money(s.valueL)],
     ],
+    // The server's call statuses (drill.ts CALL_STATUS); v21's names read 0 on every tile.
     calls: [
       ["Total Advised Leads", (s) => s.total],
-      ["Followup Completed", byStatus("Followup Completed")],
-      ["Never Attempted", byStatus("Never Attempted"), true],
-      [
-        "Attempted, Not Completed",
-        byStatus("Attempted But Not Completed"),
-        true,
-      ],
+      ["Followup Completed", byStatus("Follow-up completed")],
+      ["Never Attempted", byStatus("Not attempted"), true],
+      ["Attempted, Not Completed", byStatus("Attempted, not completed"), true],
     ],
     converted: [
       ["Inorganic", byStatus("Inorganic")],
@@ -2360,14 +2361,25 @@
         );
         if (mine !== generation) return;
         if (r.status === "source_unavailable") {
+          // A read that failed or ran out of time is not a mapping gap: say so and offer Retry
+          // (owner report 2026-12-07: on a busy cluster every list read was cut off).
+          const busyRead = r.reason === LIST_READ_REASON;
           element(
             "div",
             r.reason === "No billing source for this unit"
               ? "Not available because this unit has no billing feed."
-              : LIST_WHY[kind] || LIST_READ_FAILED,
+              : busyRead
+                ? LIST_BUSY
+                : LIST_WHY[kind] || LIST_READ_FAILED,
             body,
             { className: "no-access" },
           );
+          if (busyRead)
+            element("button", "Retry", body, {
+              type: "button",
+              className: "mx-action list-retry",
+              onclick: refresh,
+            });
           // Server reasons name source mappings: Admin reads them, nobody else.
           if (me.profile.admin && r.reason)
             element("div", "Source detail: " + r.reason, body, {

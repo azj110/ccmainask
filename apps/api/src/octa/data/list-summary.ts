@@ -1,11 +1,12 @@
 import { withRequestWork } from "@aster/runtime";
 import { exportWork } from "../context.js";
 import { withSplit } from "./split.js";
-import { withRedshift } from "../../redshift-source.js";
 import {
   createListSummaryLoader,
   drillSource,
+  LIST_READ_MS,
   LIST_SOURCES,
+  listRedshift,
   UNVERIFIED,
   type DrillResult,
 } from "./drill.js";
@@ -158,8 +159,8 @@ export async function loadListSummary(
       {
         connect: (read) =>
           withRequestWork(
-            work?.deadline ?? Date.now() + 12000,
-            () => withRedshift(read),
+            work?.deadline ?? Date.now() + LIST_READ_MS,
+            () => listRedshift(read),
             work?.signal,
           ),
       },

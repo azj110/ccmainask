@@ -235,7 +235,8 @@ it.each(["connect", "query"] as const)(
     expect(vi.getTimerCount()).toBe(0);
   },
 );
-it("bounds ordinary credentials, connect and query by one 12000ms budget", async () => {
+// A list's read budget is 20 s (drill.ts LIST_READ_MS; owner report 2026-12-07), was 12 s.
+it("bounds ordinary credentials, connect and query by one 20000ms budget", async () => {
   db.credentials.mockImplementation(
     () =>
       new Promise((resolve) => setTimeout(() => resolve(credentials), 1000)),
@@ -248,15 +249,15 @@ it("bounds ordinary credentials, connect and query by one 12000ms budget", async
   await vi.advanceTimersByTimeAsync(3000);
   expect(db.configs[0]).toMatchObject({
     connectionTimeoutMillis: 8000,
-    query_timeout: 11000,
-    statement_timeout: 11000,
+    query_timeout: 19000,
+    statement_timeout: 19000,
   });
   expect(db.query).toHaveBeenCalledWith({
     text: expect.any(String),
     values: expect.any(Array),
-    query_timeout: 9000,
+    query_timeout: 17000,
   });
-  await vi.advanceTimersByTimeAsync(8999);
+  await vi.advanceTimersByTimeAsync(16999);
   expect(db.end).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect((await promise).status).toBe("unavailable");
