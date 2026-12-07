@@ -89,6 +89,31 @@ export function narrowSql(sql: string, specialty: Specialty): string {
     },
   );
 }
+/**
+ * Billing (care.master, alias m) by the same rule: a row is its advising doctor's, keyed as a visit is
+ * (care.doc op_doc under the unit's doctor master). A join and a test, so a statement can narrow only
+ * the counts it means to and keep its feed rows whole. Null under All.
+ */
+export function masterSpecialty(
+  specialty: Specialty | undefined,
+  alias = "m",
+): { join: string; keep: string } | null {
+  if (!specialty || specialty === "All") return null;
+  const unit = `CASE LOWER(TRIM(${alias}."facility name")) ${UNITS.filter(
+    (u) => u.master,
+  )
+    .map((u) => `WHEN LOWER(${text(u.master!)}) THEN LOWER(${text(u.doc)})`)
+    .join(" ")} END`;
+  const labels = specialty === "CONGO" ? CONGO : SHEET_NON_ADMITTING;
+  const set = doctorSet("op_doc", labels).replace(
+    /^\(SELECT (.*?) FROM care\.doc/,
+    "(SELECT $1 k FROM care.doc",
+  );
+  return {
+    join: `LEFT JOIN ${set} spm ON spm.k=COALESCE(${unit}||'|'||${nameKey(`${alias}."advising doctor"`)},'')`,
+    keep: specialty === "Admitting" ? "spm.k IS NULL" : "spm.k IS NOT NULL",
+  };
+}
 /** Every statement of a read, narrowed. The lead source's own swap runs after it, on the inner name. */
 export const withSpecialty = (
   source: AggregateSource,

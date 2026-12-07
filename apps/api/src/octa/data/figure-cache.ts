@@ -438,12 +438,27 @@ export async function readFigures<T>(
   let thrown: unknown;
   let live: T | undefined;
   let failedRead: boolean;
+  // Handed to the backfill at the first failed statement, not after the last: a read that ran out of
+  // time has little of the request left by then, too little to send it (overview drill, 2026-12-07).
+  let handed: Promise<void> | undefined;
+  const handOver = () =>
+    (handed ??= Promise.resolve()
+      .then(() => options.short?.())
+      .catch(() => {}));
   try {
     live = await options.connect(async (query) => {
       const stamp = await currentStamp(query);
       if (stamp && !stamps.some((s) => s.stamp === stamp))
         await publishStamp(store, stamp, Date.now()).catch(logStoreProblem);
-      const value = await run(readThrough(store, stamp, query, tally));
+      const through = readThrough(store, stamp, query, tally);
+      const value = await run(async (sql, values) => {
+        try {
+          return await through(sql, values);
+        } catch (error) {
+          void handOver();
+          throw error;
+        }
+      });
       await options.after?.(query);
       return value;
     });
@@ -452,7 +467,7 @@ export async function readFigures<T>(
     thrown = error;
     failedRead = true;
   }
-  if (failedRead) await options.short?.().catch(() => {});
+  if (failedRead) await handOver();
   if (!failedRead)
     return {
       value: live as T,

@@ -277,7 +277,16 @@ export function conversionGap(filter: DataFilter): string | null {
   return null;
 }
 
-function scopeCtes(filter: DataFilter, values: unknown[]) {
+/**
+ * visitWindow: the consult dates the statement reads leads in, when every lead it reads is in them. The
+ * payor visits are then read for those dates only. A visit's payor is grouped by patient and date, so
+ * no lead in the dates gets another payor; leads outside them are not read.
+ */
+function scopeCtes(
+  filter: DataFilter,
+  values: unknown[],
+  visitWindow?: { from: string; to: string },
+) {
   const bind = (value: unknown) => {
     values.push(value);
     return `$${values.length}`;
@@ -299,7 +308,7 @@ function scopeCtes(filter: DataFilter, values: unknown[]) {
   const visitPayor =
     payor === "All"
       ? ""
-      : `visit_payor AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY s.fam,TRIM(o.registrationno::varchar),o.date),`;
+      : `visit_payor AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op)${visitWindow ? ` WHERE o.date::date BETWEEN ${bind(visitWindow.from)}::date AND ${bind(visitWindow.to)}::date` : ""} GROUP BY s.fam,TRIM(o.registrationno::varchar),o.date),`;
   const payorJoin =
     payor === "All"
       ? ""
@@ -346,6 +355,19 @@ const MATCH_KEYS = (f: string, t: string) =>
 const MATCH_JOIN = captureMatchJoin("LOWER(TRIM(s.doc_unit))", "LOWER(s.loc)");
 
 /**
+ * HIS admissions by payor (overviewRatesSql's rule): an admission's type is its company name's in the
+ * census (COMPANY_TYPE, read from its stored table when there, lead-source.ts); none under All.
+ */
+const companyCte = (payor: DataFilter["payor"]) =>
+  payor === "All" ? "" : `\n ${COMPANY_TYPE},`;
+const companyJoin = (payor: DataFilter["payor"]) =>
+  payor === "All"
+    ? ""
+    : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))";
+const companyWhere = (payor: DataFilter["payor"]) =>
+  payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`;
+
+/**
  * The department and doctor table: OPD billed (HIS visits), the window's leads, and (owner request
  * 2026-11-19) each row's HIS admissions and converted-lead revenue, so Admitted (HIS), OP to IP and
  * Revenue fill per department, as their cards do. HIS admissions follow KPI sheet K19 (dialysis
@@ -355,7 +377,7 @@ const MATCH_JOIN = captureMatchJoin("LOWER(TRIM(s.doc_unit))", "LOWER(s.loc)");
  */
 function matrixSql(filter: DataFilter, from: string, to: string) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, { from, to });
   const f = bind(from),
     t = bind(to);
   const hospitals = filter.unitKeys
@@ -371,10 +393,10 @@ function matrixSql(filter: DataFilter, from: string, to: string) {
  ${MATCH_KEYS(f, t)},
  b AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${matchedVisit()} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${f}::date AND ${t}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2),
  c AS (SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COUNT(CASE WHEN ${MAPPED_LEAD} AND ${capturedBeforeCutover("l.cons_date")} THEN l.uhid END) pre_matched,SUM(CASE WHEN ${emrCapture("l.")} AND ${MAPPED_LEAD} THEN 1 ELSE 0 END) emr,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted,SUM(CASE WHEN ${lostLead("l.")} THEN 1 ELSE 0 END) lost,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 THEN l.admission_rev::float END)/1e5 revenue_l,SUM(CASE WHEN l.admission=1 AND l."admission converted"=1 AND l.admission_rev IS NOT NULL THEN 1 ELSE 0 END) revenue_known FROM leads l ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${f}::date AND ${t}::date GROUP BY 1,2),
- hospital AS (${hospitals}),
+ hospital AS (${hospitals}),${companyCte(filter.payor)}
  a AS (${
    admissions
-     ? `SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${f}::date AND ${t}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' GROUP BY 1,2`
+     ? `SELECT ${DEPARTMENT} department,${DOCTOR} doctor,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' '))${companyJoin(filter.payor)} WHERE x.admissiondate::date BETWEEN ${f}::date AND ${t}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${companyWhere(filter.payor)} GROUP BY 1,2`
      : "SELECT NULL::varchar department,NULL::varchar doctor,0 his_adm WHERE 1=0"
  }),
  u AS (SELECT department,doctor,billed,"matched",0 captured,0 emr,0 advised,0 admitted,0 lost,NULL::float revenue_l,0 revenue_known,0 his_adm FROM b
@@ -475,7 +497,7 @@ export function specialtyPeerRate(
  */
 export function leadSourceSql(filter: DataFilter) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, filter);
   const f = bind(filter.from),
     t = bind(filter.to);
   return {
@@ -506,7 +528,10 @@ const daysBefore = (date: string, days: number) => {
  */
 function deptEconSql(filter: DataFilter, inputs?: SavedInputs) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, {
+    from: daysBefore(filter.to, OPPORTUNITY_DAYS - 1),
+    to: filter.to,
+  });
   const f = bind(daysBefore(filter.to, OPPORTUNITY_DAYS - 1)),
     t = bind(filter.to);
   return {
@@ -801,7 +826,7 @@ function caseMixSql(filter: DataFilter) {
 
 function coordinatorSql(filter: DataFilter) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, filter);
   const f = bind(filter.from),
     t = bind(filter.to);
   return {
@@ -1057,7 +1082,7 @@ const SERVICE_FLAGS = [
 ] as const;
 function serviceSql(filter: DataFilter) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, filter);
   const f = bind(filter.from),
     t = bind(filter.to);
   return {
@@ -1067,7 +1092,7 @@ function serviceSql(filter: DataFilter) {
 }
 function procedureSql(filter: DataFilter) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, filter);
   const f = bind(filter.from),
     t = bind(filter.to);
   return {
@@ -1168,7 +1193,7 @@ function conversionServicesSql(filter: DataFilter, inputs?: SavedInputs) {
  */
 function oppProcedureSql(filter: DataFilter) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, filter);
   const f = bind(filter.from),
     t = bind(filter.to);
   return {
@@ -1236,7 +1261,13 @@ export function overviewSql(
   windows: { key: string; from: string; to: string }[],
 ) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, {
+    from: windows.map((w) => w.from).sort()[0]!,
+    to: windows
+      .map((w) => w.to)
+      .sort()
+      .at(-1)!,
+  });
   const hospitals = filter.unitKeys
     .map((key) => {
       const unit = UNIT_BY_KEY.get(key)!;
@@ -1269,12 +1300,12 @@ export function overviewSql(
     sql: `${ctes},
  win AS (${win}),
  hospital AS (${hospitals}),
- ${MATCH_KEYS(lo, hi)},
+ ${MATCH_KEYS(lo, hi)},${companyCte(filter.payor)}
  b AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${matchedVisit()} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2,3),
  c AS (SELECT s.fam,${DEPARTMENT} department,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COUNT(CASE WHEN ${MAPPED_LEAD} AND ${capturedBeforeCutover("l.cons_date")} THEN l.uhid END) pre_matched,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on} GROUP BY 1,2,3),
  a AS (${
    admissions
-     ? `SELECT h.fam,${DEPARTMENT} department,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on} GROUP BY 1,2,3`
+     ? `SELECT h.fam,${DEPARTMENT} department,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' '))${companyJoin(filter.payor)} WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on}${companyWhere(filter.payor)} GROUP BY 1,2,3`
      : "SELECT NULL::varchar fam,NULL::varchar department,NULL::varchar p,0 his_adm WHERE 1=0"
  }),
  u AS (SELECT fam,department,p,billed,"matched",0 captured,0 advised,0 admitted,0 his_adm FROM b
@@ -1294,7 +1325,13 @@ export function ownCaptureSql(
   windows: { key: string; from: string; to: string }[],
 ) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes({ ...filter, payorBasis: "bill" }, values);
+  const { bind, ctes } = scopeCtes({ ...filter, payorBasis: "bill" }, values, {
+    from: windows.map((w) => w.from).sort()[0]!,
+    to: windows
+      .map((w) => w.to)
+      .sort()
+      .at(-1)!,
+  });
   const own = unitKeys
     .map((key) => {
       const unit = UNIT_BY_KEY.get(key)!;
@@ -1342,7 +1379,13 @@ export function overviewRatesSql(
   windows: { key: string; from: string; to: string }[],
 ) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, {
+    from: windows.map((w) => w.from).sort()[0]!,
+    to: windows
+      .map((w) => w.to)
+      .sort()
+      .at(-1)!,
+  });
   const hospitals = filter.unitKeys
     .map((key) => {
       const unit = UNIT_BY_KEY.get(key)!;
@@ -1450,7 +1493,13 @@ export function overviewDrillRatesSql(
   level: OverviewDrillLevel,
 ) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, {
+    from: windows.map((w) => w.from).sort()[0]!,
+    to: windows
+      .map((w) => w.to)
+      .sort()
+      .at(-1)!,
+  });
   const { key, narrow } = drillLevel(bind, level);
   const hospitals = filter.unitKeys
     .map((unitKey) => {
@@ -1506,7 +1555,13 @@ export function overviewDrillCaptureSql(
   level: OverviewDrillLevel,
 ) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes({ ...filter, payorBasis: "bill" }, values);
+  const { bind, ctes } = scopeCtes({ ...filter, payorBasis: "bill" }, values, {
+    from: windows.map((w) => w.from).sort()[0]!,
+    to: windows
+      .map((w) => w.to)
+      .sort()
+      .at(-1)!,
+  });
   const { key, narrow } = drillLevel(bind, level);
   const own = unitKeys
     .map((unitKey) => {
@@ -1538,7 +1593,13 @@ export function overviewDoctorSql(
   labels: readonly string[],
 ) {
   const values: unknown[] = [];
-  const { bind, ctes } = scopeCtes(filter, values);
+  const { bind, ctes } = scopeCtes(filter, values, {
+    from: windows.map((w) => w.from).sort()[0]!,
+    to: windows
+      .map((w) => w.to)
+      .sort()
+      .at(-1)!,
+  });
   const hospitals = filter.unitKeys
     .map((unitKey) => {
       const unit = UNIT_BY_KEY.get(unitKey)!;
@@ -1556,12 +1617,12 @@ export function overviewDoctorSql(
     sql: `${ctes},
  win AS (${win}),
  hospital AS (${hospitals}),
- ${MATCH_KEYS(lo, hi)},
+ ${MATCH_KEYS(lo, hi)},${companyCte(filter.payor)}
  b AS (SELECT s.fam,${DEPARTMENT} department,${DOCTOR} doctor,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${matchedVisit()} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2,3,4),
  c AS (SELECT s.fam,${DEPARTMENT} department,${DOCTOR} doctor,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COUNT(CASE WHEN ${MAPPED_LEAD} AND ${capturedBeforeCutover("l.cons_date")} THEN l.uhid END) pre_matched,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on} GROUP BY 1,2,3,4),
  a AS (${
    admissions
-     ? `SELECT h.fam,${DEPARTMENT} department,${DOCTOR} doctor,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on} GROUP BY 1,2,3,4`
+     ? `SELECT h.fam,${DEPARTMENT} department,${DOCTOR} doctor,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' '))${companyJoin(filter.payor)} WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on}${companyWhere(filter.payor)} GROUP BY 1,2,3,4`
      : "SELECT NULL::varchar fam,NULL::varchar department,NULL::varchar doctor,NULL::varchar p,0 his_adm WHERE 1=0"
  }),
  u AS (SELECT fam,department,doctor,p,billed,"matched",0 captured,0 advised,0 admitted,0 his_adm FROM b
@@ -1587,6 +1648,7 @@ export function adviceAverageSql(filter: DataFilter) {
       base: "advised",
     },
     values,
+    filter,
   );
   const f = bind(filter.from),
     t = bind(filter.to);
@@ -1998,7 +2060,12 @@ export async function overviewDrillPatch(
   filter: DataFilter,
   drill: OverviewDrill,
   maskOpdVolume: boolean,
-): Promise<{ patch?: Record<string, unknown>; reason?: string }> {
+): Promise<{
+  patch?: Record<string, unknown>;
+  reason?: string;
+  /** The first part's rows only: the rest ran out of time and is asked again (backfill, page). */
+  partial?: boolean;
+}> {
   const own = drill.table === "kpi" && drill.part === "capture";
   const unitKeys = overviewDrillUnits(filter.unitKeys, drill.hospital, own);
   if (!unitKeys.length)
@@ -2016,10 +2083,16 @@ export async function overviewDrillPatch(
       { key: "cur", from: filter.from, to: filter.to },
     ];
     const rows: Row[] = [];
-    // One statement per window, as the table's own reads, so a date's statement is shared.
-    for (const w of windows) {
+    // One statement per window, as the table's own reads, so a date's statement is shared. The
+    // picked dates first: if the comparison runs out of time, their rows still show.
+    let partial = false;
+    for (const w of [...windows].reverse()) {
       const got = await read(overviewDoctorSql(scoped, [w], line.labels));
-      if (!got) return { reason: FAILED };
+      if (!got) {
+        if (!rows.length) return { reason: FAILED };
+        partial = true;
+        break;
+      }
       rows.push(...got);
     }
     // The same cells and the same COPC mask as the specialty row (sections overview).
@@ -2032,8 +2105,10 @@ export async function overviewDrillPatch(
       maskOpdVolume ? null : (num(r, "matched") ?? 0),
     ];
     return {
+      ...(partial ? { partial } : {}),
       patch: {
         ...head,
+        ...(partial ? { partial } : {}),
         line: line.key,
         windows,
         rows: poolRows(rows, ["fam", "doctor", "department", "p"], pool).map(
@@ -2059,13 +2134,20 @@ export async function overviewDrillPatch(
     const gap = conversionGap(filter);
     if (gap) return { reason: gap };
   }
+  // The picked dates and last month's first, the 12 months second (overviewTrendWindows' parts): if
+  // the months run out of time, the first part's rows still show and the rest is asked again.
+  let partial = false;
   for (const part of parts) {
     const got = await read(
       own
         ? overviewDrillCaptureSql(scoped, unitKeys, part, level)
         : overviewDrillRatesSql(scoped, part, level),
     );
-    if (!got) return { reason: FAILED };
+    if (!got) {
+      if (!rows.length) return { reason: FAILED };
+      partial = true;
+      break;
+    }
     rows.push(...got);
   }
   // Counts added (Vizag's two hospitals, then each window), then divided: never a mean of rates.
@@ -2093,8 +2175,10 @@ export async function overviewDrillPatch(
   }
   // Rates only, as the table: no OPD volume leaves. Biggest OPD first, the unmapped row last.
   return {
+    ...(partial ? { partial } : {}),
     patch: {
       ...head,
+      ...(partial ? { partial } : {}),
       part: own ? "capture" : "rates",
       ...(level.department === undefined ? {} : { department: level.department }),
       rows: [...out.values()]
@@ -2208,6 +2292,8 @@ export function createSectionLoader(source: AggregateSource) {
       );
       if (drilled.reason) unavailable.overviewDrill = drilled.reason;
       else available.push("overviewDrill");
+      // Rows for the first part only: the page shows them and asks again for the rest.
+      if (drilled.partial) unavailable.overviewDrillTrend = FAILED;
       return finish(drilled.patch ? { overviewDrill: drilled.patch } : {});
     }
     if (section === "overview") {

@@ -37,6 +37,10 @@ import {
   CENSUS_PAYOR_EXISTS_SQL,
   CENSUS_PAYOR_PROCEDURE_SQL,
   CENSUS_PAYOR_REFRESH_SQL,
+  COMPANY_TYPE_EXISTS_SQL,
+  COMPANY_TYPE_PROCEDURE_SQL,
+  COMPANY_TYPE_UPTO_SQL,
+  companyTypeRefreshSql,
   CONSULT_FEE_EXISTS_SQL,
   CONSULT_FEE_PROCEDURE_SQL,
   CONSULT_FEE_REFRESH_SQL,
@@ -51,6 +55,7 @@ import {
   CAPTURE_KEYS_STAMP_SQL,
 } from "./capture-keys.js";
 import { SLM_OWN_PAGES } from "./projection.js";
+import { d1Day } from "./d1.js";
 import { canonicalUnits, savedInputs } from "./saved-inputs.js";
 import { listUsers, userUnits } from "../platform/users.js";
 import { sectionRead, SECTION_PAGES, type SectionPage } from "./sections.js";
@@ -132,8 +137,9 @@ function tasksFor(
   sections: readonly SectionPage[] = WARM_SECTIONS,
   payor: DataFilter["payor"] = "All",
   split = false,
+  specialty?: DataFilter["specialty"],
 ): WarmTask[] {
-  const tag = `${unitKeys.length > 2 ? "all" : unitKeys.join("+")} ${window.from}${payor === "All" ? "" : " " + payor}${split ? " split" : ""}`;
+  const tag = `${unitKeys.length > 2 ? "all" : unitKeys.join("+")} ${window.from}${payor === "All" ? "" : " " + payor}${split ? " split" : ""}${specialty ? " " + specialty : ""}`;
   const filter = (base: "op" | "advised"): DataFilter => ({
     ...window,
     unitKeys,
@@ -141,6 +147,7 @@ function tasksFor(
     payor,
     casemix: "All",
     base,
+    ...(specialty ? { specialty } : {}),
   });
   const tasks: WarmTask[] = [];
   for (const base of ALL_BASES) {
@@ -317,6 +324,19 @@ export function warmPlan(
         )
       : []),
     ...later,
+    // After every All read of both months: each hospital's CTI and Non-CTI, and Specialty CONGO for
+    // every hospital and each one, this month. Cold, these reads ran past the page's time limit
+    // (filter audit 2026-12-07). A run that stops at its limit leaves them to the next run.
+    ...lists
+      .slice(1)
+      .flatMap((list) =>
+        (["CTI", "Non-CTI"] as const).flatMap((payor) =>
+          tasksFor(list, current, WARM_SECTIONS, payor),
+        ),
+      ),
+    ...lists.flatMap((list) =>
+      tasksFor(list, current, WARM_SECTIONS, "All", false, "CONGO"),
+    ),
     banjaraOnly(last),
   ];
 }
@@ -466,6 +486,7 @@ export async function refreshListLeads(
     if (outcome !== "absent") {
       await refreshConsultFee(outcome === "refreshed");
       await refreshCensusPayor(outcome === "refreshed");
+      await refreshCompanyType(outcome === "refreshed");
     }
     return outcome;
   } catch (error) {
@@ -486,7 +507,13 @@ export async function refreshListLeads(
  */
 async function refreshStored(
   name: string,
-  sql: { procedure: string; exists: string; refresh: string },
+  sql: {
+    procedure: string;
+    exists: string;
+    refresh: string;
+    /** A table built up to a day: also rebuilt when its upto (this read) is not that day. */
+    upto?: { sql: string; day: string };
+  },
   listsRebuilt: boolean,
 ): Promise<"refreshed" | "fresh" | "absent" | "failed"> {
   const started = Date.now();
@@ -494,7 +521,14 @@ async function refreshStored(
     const outcome = await warmSource.connect(
       async (query) => {
         if (!(await query(sql.procedure, []))[0]) return "absent";
-        if (!listsRebuilt && (await query(sql.exists, []))[0]) return "fresh";
+        if (
+          !listsRebuilt &&
+          (await query(sql.exists, []))[0] &&
+          (!sql.upto ||
+            String((await query(sql.upto.sql, []))[0]?.upto ?? "") ===
+              sql.upto.day)
+        )
+          return "fresh";
         await query(sql.refresh, []);
         return "refreshed";
       },
@@ -593,6 +627,24 @@ export const refreshCensusPayor = (listsRebuilt: boolean) =>
     },
     listsRebuilt,
   );
+
+/**
+ * The admissions' company payor types (docs/sql/octa-company-type.sql), built up to the D-1 day every
+ * statement's billing stops at (d1.ts), so statements may read it in place of COMPANY_TYPE.
+ */
+export const refreshCompanyType = (listsRebuilt: boolean) => {
+  const day = d1Day();
+  return refreshStored(
+    "company_type",
+    {
+      procedure: COMPANY_TYPE_PROCEDURE_SQL,
+      exists: COMPANY_TYPE_EXISTS_SQL,
+      refresh: companyTypeRefreshSql(day),
+      upto: { sql: COMPANY_TYPE_UPTO_SQL, day },
+    },
+    listsRebuilt,
+  );
+};
 
 async function logFeedAges(now: Date) {
   try {

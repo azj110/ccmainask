@@ -753,7 +753,9 @@
       // and only then say they didn't load.
       const alive = () => id === generation && sections.get(payload) === loaded;
       if (!url) raise();
-      else
+      else {
+        // While this runs the page says its tables are still loading, not that they are missing.
+        filling.set("section:" + view, alive);
         void trackBusy(
           fillUntil({
             alive,
@@ -770,10 +772,17 @@
               if (activeView() === view)
                 await window.OCTA_RENDER(payload, { view }).catch(fail);
             },
-          }).then((left) => {
-            if (left && alive()) raise();
+          }).then(async (left) => {
+            if (filling.get("section:" + view) === alive)
+              filling.delete("section:" + view);
+            if (left && alive()) {
+              raise();
+              if (activeView() === view)
+                await window.OCTA_RENDER(payload, { view }).catch(fail);
+            }
           }),
         );
+      }
     }
     if (activeView() === view)
       await window.OCTA_RENDER(payload, { view }).catch(fail);
@@ -1008,11 +1017,20 @@
     pendingLate.delete(p);
     return loadLate(p, filters, p.meta.late || []);
   }
+  // Reads being asked again after running out of time (fillUntil), each with whether it is still for the
+  // page on screen: a page says "still loading" for these, and "not available" only once they stop.
+  const filling = new Map();
+  const CORE_STILL_LOADING = "Still loading figures for this selection…";
+  const CORE_NOT_AVAILABLE =
+    "Not available. Figures below are not confirmed zero counts.";
+  const isFilling = (key) => !!filling.get(key)?.();
   // The headline figures that ran out of time: asked again, and the page redrawn on the fuller answer.
   async function fillCore(p, filters) {
     let current = p;
     const q = filterQuery(filters);
     q.set("detail", "core");
+    const mine = () => payload === current;
+    filling.set("core", mine);
     await fillUntil({
       alive: () => payload === current,
       current: p,
@@ -1029,6 +1047,13 @@
         await window.OCTA_RENDER(fresh, { view: activeView() }).catch(fail);
       },
     });
+    if (filling.get("core") === mine) filling.delete("core");
+    // Given up with figures still missing: drawn again, now saying they are not available.
+    if (mine() && Number(current.meta?.incomplete)) {
+      if (current.meta.sourceStatus === "source_unavailable")
+        show(CORE_NOT_AVAILABLE);
+      await window.OCTA_RENDER(current, { view: activeView() }).catch(fail);
+    }
   }
   async function refetch(filters = {}) {
     const id = ++generation;
@@ -1054,9 +1079,11 @@
       pendingLate.set(p, filters);
       if (p.meta.incomplete) void trackBusy(fillCore(p, filters));
       show(
-        p.meta.sourceStatus === "source_unavailable"
-          ? "Not available. Figures below are not confirmed zero counts."
-          : "",
+        p.meta.sourceStatus !== "source_unavailable"
+          ? ""
+          : p.meta.incomplete
+            ? CORE_STILL_LOADING
+            : CORE_NOT_AVAILABLE,
       );
       return p;
     } catch (e) {
@@ -4784,6 +4811,8 @@
     // A page filter on Conversion or SLM recounts from another page's table.
     loadSection: (view) => loadOtherSection(view),
     hasProblem: (key) => problems.has(key),
+    // Whether a read that ran out of time ("core", or "section:<view>") is still being asked again.
+    filling: (key) => isFilling(key),
     // The notice's own Retry, from the place on the page that failed.
     retryProblem: (key) => {
       const p = problems.get(key);
