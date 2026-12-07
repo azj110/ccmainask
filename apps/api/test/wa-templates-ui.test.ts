@@ -222,7 +222,7 @@ describe("W2.4 the approval panel", () => {
     await tick();
     await run("OCTA_WA_TEMPLATES.open('t_00000000000000aa')");
     expect(panel()).not.toContain("Approve and send to Meta");
-    expect(panel()).toContain("you made this version");
+    expect(panel()).toContain("Waiting for an admin");
     expect(panel()).toContain("Daily &lt;alert&gt;");
   });
   it("lets another admin approve or reject with a comment", async () => {

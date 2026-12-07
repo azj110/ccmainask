@@ -1,5 +1,5 @@
 // Phase 1 end to end (docs/whatsapp/lanes/wa-phase1-prove.md): all three lanes together, real
-// hooks, fake Meta. Maker drafts → another admin approves → Meta approves by webhook → a user opts
+// hooks, fake Meta. Maker drafts and approves → Meta approves by webhook → a user opts
 // in → admin test-sends to self → statuses arrive by webhook → the delivery log shows the trail;
 // STOP opts out and the next send is refused.
 import request from "supertest";
@@ -69,15 +69,10 @@ describe("WhatsApp phase 1, end to end", () => {
       .send({ expectedVersion: created.body.version })
       .expect(200);
 
-    // 2. The maker cannot approve their own; another admin does, and it goes to Meta.
-    const own = await request(app)
-      .post(`${W}/templates/${id}/approve`)
-      .set(as("maker"))
-      .send({ expectedVersion: submitted.body.version });
-    expect(own.status).toBeGreaterThanOrEqual(400);
+    // 2. The maker approves their own (one admin is enough, owner decision 7 Dec 2026); it goes to Meta.
     await request(app)
       .post(`${W}/templates/${id}/approve`)
-      .set(as("checker"))
+      .set(as("maker"))
       .send({ expectedVersion: submitted.body.version })
       .expect(200);
     expect(meta.calls.filter((c) => c.op === "createTemplate")).toHaveLength(1);

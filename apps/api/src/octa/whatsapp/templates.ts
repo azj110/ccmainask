@@ -680,7 +680,7 @@ export async function submitTemplate(
 }
 
 /**
- * Maker-checker (W2.4): a different admin approves or rejects. Approval sends it to Meta (W2.5).
+ * Approval (W2.4): any admin, the maker included (owner decision 7 Dec 2026), approves or rejects. Approval sends it to Meta (W2.5).
  * The claim (status with_meta) is written before Meta is called, so two approvers can't both
  * submit; if Meta refuses or can't be reached, the version goes back to awaiting_admin with the
  * reason code, and an admin who is not the maker can approve again to retry.
@@ -703,12 +703,7 @@ export async function decideTemplate(
       "not_awaiting",
       "It is not waiting for an admin's approval.",
     );
-  if (last.madeBy === userId)
-    return fail(
-      403,
-      "maker_cannot_decide",
-      "Another admin must approve or reject it: you made it.",
-    );
+  // Owner decision 7 Dec 2026: one admin is enough; the maker may approve their own template.
   const text = comment?.trim() ?? "";
   if (text.length > LIMITS.comment)
     return fail(400, "invalid", "Some fields need fixing.", {
@@ -868,9 +863,8 @@ function applyStatus(
   if (v.status === "retired" || doc.retiredAt) return [];
   const ours = OUR_STATUS[status];
   if (!ours) return [];
-  // Approved needs an admin's approval by someone other than the maker first.
-  if (ours === "approved" && (!v.decidedBy || v.decidedBy === v.madeBy))
-    return [];
+  // Approved needs an admin's approval first (the maker's own counts, owner decision 7 Dec 2026).
+  if (ours === "approved" && !v.decidedBy) return [];
   v.status = ours;
   if (ours !== "approved") return [];
   const extra: Omit<TrailEntry, "at" | "by">[] = [];
@@ -1070,8 +1064,7 @@ export async function sendable(id: string): Promise<TemplateVersion | null> {
       (v) =>
         v.status === "approved" &&
         !!v.metaId &&
-        !!v.decidedBy &&
-        v.decidedBy !== v.madeBy,
+        !!v.decidedBy,
     );
   return live ? strip(live) : null;
 }
@@ -1144,8 +1137,7 @@ export function permissions(doc: TemplateDoc, userId: string) {
       ((EDITABLE.includes(last.status) && last.madeBy === userId) ||
         AFTER_META.includes(last.status)),
     canSubmit: live && last.status === "draft" && last.madeBy === userId,
-    canDecide:
-      live && last.status === "awaiting_admin" && last.madeBy !== userId,
+    canDecide: live && last.status === "awaiting_admin",
     isMaker: last.madeBy === userId,
     canNewVersion: live && AFTER_META.includes(last.status),
     canRefresh: doc.versions.some((v) => v.metaId && v.status !== "retired"),

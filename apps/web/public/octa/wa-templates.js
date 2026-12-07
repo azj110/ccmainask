@@ -565,7 +565,7 @@
           err("comment") +
           '<button type="button" class="btn" onclick="OCTA_WA_TEMPLATES.decide(\'approve\')">Approve and send to Meta</button> ' +
           '<button type="button" class="btn ghost" onclick="OCTA_WA_TEMPLATES.decide(\'reject\')">Reject</button></div>'
-        : '<p class="note" id="wa-tpl-approval">Waiting for another admin: you made this version, so you can\'t approve it.' +
+        : '<p class="note" id="wa-tpl-approval">Waiting for an admin\'s approval.' +
           (last.submitError
             ? " Meta did not take it last time (" + esc(last.submitError) + ")."
             : "") +

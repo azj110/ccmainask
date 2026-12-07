@@ -254,8 +254,8 @@ describe("W2.1 drafts within Meta's limits", () => {
   });
 });
 
-describe("W2.4 maker-checker between two admins", () => {
-  it("locks the maker out of editing and approving once submitted; another admin decides", async () => {
+describe("W2.4 admin approval (one admin is enough)", () => {
+  it("locks the maker out of editing once submitted; an admin decides", async () => {
     const c = await create().expect(201);
     const id = c.body.template.id;
     // Only the maker sends their draft for approval.
@@ -266,7 +266,8 @@ describe("W2.4 maker-checker between two admins", () => {
       expectedVersion: 1,
     }).expect(200);
     expect(s.body.template.versions[0].status).toBe("awaiting_admin");
-    expect(s.body.you).toMatchObject({ canDecide: false, canEdit: false });
+    // Owner decision 7 Dec 2026: the maker may decide their own template too.
+    expect(s.body.you).toMatchObject({ canDecide: true, canEdit: false });
     expect((await get("boss2", id)).body.you).toMatchObject({
       canDecide: true,
     });
@@ -280,14 +281,6 @@ describe("W2.4 maker-checker between two admins", () => {
       })
       .expect(409);
     expect(edit.body.error).toBe("locked");
-    const self = await post("boss", `${T}/${id}/approve`, {
-      expectedVersion: 2,
-    }).expect(403);
-    expect(self.body.error).toBe("maker_cannot_decide");
-    await post("boss", `${T}/${id}/reject`, {
-      expectedVersion: 2,
-      comment: "mine",
-    }).expect(403);
 
     const noWhy = await post("boss2", `${T}/${id}/reject`, {
       expectedVersion: 2,
@@ -527,11 +520,8 @@ describe("W2.6 versions and retirement", () => {
     const s = await post("boss3", `${T}/${id}/submit`, {
       expectedVersion: e.body.version,
     }).expect(200);
-    // boss made v1 but boss3 made v2, so boss may approve v2; boss3 may not.
+    // boss3 made v2 and may approve it (one admin is enough, owner decision 7 Dec 2026).
     await post("boss3", `${T}/${id}/approve`, {
-      expectedVersion: s.body.version,
-    }).expect(403);
-    await post("boss", `${T}/${id}/approve`, {
       expectedVersion: s.body.version,
     }).expect(200);
     expect(
