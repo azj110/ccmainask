@@ -58,3 +58,12 @@
 - Contract requests C-J1..C-J8 (list rates, excluded counts, all-language samples, spec in status, `journeys.results_min_group`, journeyId on actions, non-responder/choice/weekly reads, allowed ops) deferred to a follow-up; screens show "not available yet".
 - Owner questions: results minimum group borrows `auto_pause_min_sends`; conversation log hides patients' free text; edit by pasted JSON until C-J4; `lead_list` target as the journey link.
 - Every phase lane is merged. Brief `am-demo-mcp.md`: build and prove on synthetic data only; no DDL, masking run or deploy.
+
+## 2026-12-07: am-demo-mcp merged; deployed to UAT `aster-own-uat-ask` (owner approved, UAT only)
+
+- 44a95ca merge lane/am-demo-mcp (650520d). 194d654: robot browser stories get 30 s (timed out at 5 s under load). Gates 11/11.
+- Owner: "deploy what ever is built in only The Talk-to-data / Ask UAT app (aster-own-uat-ask) you cannot touch the live app".
+- First deploy 194d654 (release c77820c4…): smoke passed, but `/octa/ws-*.js`, `ws.css` and `ask.js` answered 404: the static route's allow-list in `nonclinical-rest.ts` never named them (local checks used a file server).
+- 300fe45: those files added by exact name, plus a test that every script `runtime.js` loads is served (fails without the fix). Gates 11/11. Redeployed: release 05392d49…, smoke passed, all workspace files and ask.js answer 200.
+- Template change vs the previous UAT template: only additions (LockedRecordBucket with Object Lock compliance 365 days, empty until the S3 client is installed; 11 scheduled rules for Action jobs). Tables unchanged.
+- `workspace.enabled` is still off on UAT, so the workspace stays hidden until the owner turns it on. Email and WhatsApp stay off. Live app (aster-rest-runtime) and aster-own-uat-ayush untouched. Branch not pushed.
