@@ -33,6 +33,9 @@ import {
   previewSetting,
   previewTransition,
 } from "./writes.js";
+// --- am-optout-audience --- US-3.1, 3.2: patient audiences, counts only
+import { buildAudienceTool } from "../journeys/audience-tool.js";
+// --- end am-optout-audience ---
 
 type Def = ToolDefinition<never, ToolsDeps>;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -331,6 +334,9 @@ export const LEDGER_TOOLS: readonly Def[] = [
   payorSplitTool,
   listSettingsTool,
   changeSettingTool,
+  // --- am-optout-audience ---
+  buildAudienceTool,
+  // --- end am-optout-audience ---
 ];
 export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
 
