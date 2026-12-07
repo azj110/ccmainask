@@ -1,5 +1,9 @@
 import { checkRequest } from "@aster/runtime";
-import { withRedshift } from "../../redshift-source.js";
+import {
+  clientPool,
+  withRedshift,
+  type ClientPool,
+} from "../../redshift-source.js";
 import { UNITS, UNIT_GROUPS } from "../units.js";
 import {
   logDocConflicts,
@@ -24,6 +28,7 @@ import {
   readHotLists,
   type HotList,
   readThrough,
+  statementKey,
   type Tally,
 } from "./figure-cache.js";
 import { lateRequests } from "./late.js";
@@ -88,7 +93,14 @@ const BUSY_AFTER_FAILED_TASKS = 3;
  * moment. Worth a short wait, not a lost hour.
  */
 const STAMP_ATTEMPTS = 3;
-export const warmTiming = { stampRetryMs: 15_000 };
+/**
+ * Tasks read at once in a run, each on its own connection (lane-perf 2026-12-07). One at a time a run
+ * reached 100 to 160 of its 1,100+ tasks in 15 minutes; the cluster's queue wait was near zero all day,
+ * so the time is each statement's own run, and three readers get through about three times as much.
+ * The busy rule still stops the run after failures in a row.
+ */
+export const WARM_WORKERS = 3;
+export const warmTiming = { stampRetryMs: 15_000, workers: WARM_WORKERS };
 /** How often a run checks the refresh has not landed under it. */
 const STAMP_CHECK_EVERY_TASKS = 10;
 
@@ -242,12 +254,67 @@ function slmTasksFor(
  * Current month first, whole, as that is what people open: about 11 of the 15 minutes, measured quiet.
  * The last completed month follows, starting a third of the way further round the list each hour, so
  * runs that stop at their time limit still reach every unit in turn, about once in three hours.
+ *
+ * Within that, what a page shows first goes first (lane-perf 2026-12-07): see firstLook. The same
+ * tasks, only in another order.
  */
 export function warmPlan(
   now: Date,
   userUnits: string[][] = [],
   slms: SlmHolder[] = [],
   hotLists: HotList[] = [],
+): WarmTask[] {
+  const plan = warmPlanByScope(now, userUnits, slms, hotLists);
+  const from = `${istToday(now).slice(0, 8)}01`;
+  const rank = (task: WarmTask) => firstLook(task, from);
+  // A stable sort: within a rank, the order above stands.
+  return plan
+    .map((task, at) => ({ task, at, rank: rank(task) }))
+    .sort((a, b) => a.rank - b.rank || a.at - b.at)
+    .map((entry) => entry.task);
+}
+
+/** The page each role opens on (platform-routes.ts navigation): Command Center, Compliance, SLM. */
+const LANDING_SECTIONS: readonly SectionPage[] = [
+  "overview",
+  "compliance",
+  "slm",
+];
+/**
+ * 0: a landing page's own reads, this month, as it opens on its default filters (the Advised base, all
+ * payors): the hero cards (core) and the landing section, for every unit list in the plan. 1: the later
+ * parts that same page asks for next (services and trends), and the all-hospitals landing page with
+ * CTI or Non-CTI picked. 2: everything else. A run that stops at its
+ * time limit, or a busy hour, then still leaves every hospital's first screen read.
+ */
+export function firstLook(task: WarmTask, currentFrom: string): 0 | 1 | 2 {
+  const f = task.filter;
+  if (
+    task.list ||
+    f.from !== currentFrom ||
+    f.specialty ||
+    f.split ||
+    f.base !== "advised"
+  )
+    return 2;
+  // The SLM page is a landing page only for an SLM's own reads; for a unit it is a tab.
+  const landing = task.section
+    ? LANDING_SECTIONS.includes(task.section) &&
+      (task.section !== "slm" || !!f.slmScope)
+    : task.metrics?.part === "core";
+  // CTI and Non-CTI on the group's landing page (coordinator, 2026-12-07: Command Center stayed blank
+  // with CTI, its company-type statements too slow to read inside a request). Each hospital's stay later.
+  if (f.payor !== "All") return landing && f.unitKeys.length > 2 ? 1 : 2;
+  if (landing) return 0;
+  return task.metrics ? 1 : 2;
+}
+
+/** The plan by scope and month, before landing pages are put first (warmPlan). */
+export function warmPlanByScope(
+  now: Date,
+  userUnits: string[][],
+  slms: SlmHolder[],
+  hotLists: HotList[],
 ): WarmTask[] {
   const today = istToday(now);
   const lists = selections();
@@ -395,17 +462,32 @@ export type WarmResult = {
  * One connection kept between tasks: a run connects once instead of once per task (about 0.7 s each
  * on the live cluster, 458 tasks). A task that fails drops it and the next task connects afresh.
  */
+/** The extra readers' kept connections (warmTiming.workers), as the shared pool keeps the first's. */
+const readerPools: (ClientPool | undefined)[] = [];
+/** Undefined where the source is a stand-in without one (tests): that reader shares the module's. */
+const readerPool = (): ClientPool | undefined => {
+  try {
+    return clientPool();
+  } catch {
+    return undefined;
+  }
+};
 /** Source access for a run, so tests can drive it without a connection. */
 export const warmSource = {
   connect: <R>(
     work: (query: AggregateSource) => Promise<R>,
-    options?: { budgetMs: number; statementMs: number },
+    options?: {
+      budgetMs: number;
+      statementMs: number;
+      /** A reader's own kept connection (runWarm's readers); the module's shared one otherwise. */
+      pool?: ClientPool;
+    },
   ): Promise<R> =>
     withRedshift(work, metricsCredentials, {
       reserveMs: 1000,
       budgetMs: options?.budgetMs ?? 30_000,
       statementMs: options?.statementMs ?? 30_000,
-      pool: true,
+      pool: options?.pool ?? true,
     }),
 };
 
@@ -752,20 +834,35 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   );
   result.tasks = plan.length;
   let failedInARow = 0;
-  let index = 0;
-  for (; index < plan.length; index++) {
-    if (timeLeft() < STOP_BEFORE_END_MS) {
-      result.stopped = "time";
-      break;
-    }
-    // Reads under a stamp must be that stamp's data. An unchanged stamp simply finds its reads done.
-    if (index && index % STAMP_CHECK_EVERY_TASKS === 0) {
-      const latest = await readStamp();
-      if (latest && latest !== stamp) {
-        result.stopped = "data_moved";
-        break;
-      }
-    }
+  // The plan is handed out in order to whichever reader is free (warmTiming.workers).
+  let next = 0;
+  let begun = 0;
+  let stopped: WarmResult["stopped"] | null = null;
+  const runStamp = stamp;
+  // A statement two readers need at the same moment (the bases share most) is read once: the second
+  // waits for the first's rows instead of sending the cluster the same statement again.
+  const pending = new Map<string, Promise<Record<string, unknown>[]>>();
+  const joined =
+    (through: AggregateSource, tally: Tally): AggregateSource =>
+    (sql, values) => {
+      const key = statementKey(runStamp, sql, values);
+      const already = pending.get(key);
+      if (already)
+        return already.then(
+          (rows) => {
+            tally.hits++;
+            return structuredClone(rows);
+          },
+          (error) => {
+            tally.failures++;
+            throw error;
+          },
+        );
+      const read = through(sql, values).finally(() => pending.delete(key));
+      pending.set(key, read);
+      return read;
+    };
+  const runTask = async (index: number, pool: ClientPool | undefined) => {
     const task = plan[index]!;
     const inputs = await savedInputs(task.filter.unitKeys);
     const run: (query: AggregateSource) => Promise<unknown> = task.list
@@ -785,9 +882,9 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
             task.metrics!.part,
             inputs,
           );
-    if (await readFromStamp(store, stamp, FRESH_MS, run)) {
+    if (await readFromStamp(store, runStamp, FRESH_MS, run)) {
       result.alreadyWarm++;
-      continue;
+      return;
     }
     const tally: Tally = newTally();
     let failure: string | null = null;
@@ -805,11 +902,15 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
               throw error;
             }
           };
-          await run(readThrough(store, stamp, noted, tally));
+          await run(joined(readThrough(store, runStamp, noted, tally), tally));
           // A data-quality log line once a run, not once per unit.
           if (index === 0) await logDocConflicts(query, task.filter);
         },
-        { budgetMs: TASK_BUDGET_MS, statementMs: STATEMENT_MS },
+        {
+          budgetMs: TASK_BUDGET_MS,
+          statementMs: STATEMENT_MS,
+          ...(pool ? { pool } : {}),
+        },
       );
     } catch (error) {
       tally.failures++;
@@ -835,17 +936,38 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
     if (tally.failures) {
       result.failed++;
       failedInARow++;
-      if (failedInARow >= BUSY_AFTER_FAILED_TASKS) {
-        result.stopped = "busy";
-        index++;
-        break;
-      }
+      if (failedInARow >= BUSY_AFTER_FAILED_TASKS) stopped ??= "busy";
     } else {
       result.warmed++;
       failedInARow = 0;
     }
-  }
-  result.notReached = plan.length - index;
+  };
+  const reader = async (pool: ClientPool | undefined) => {
+    while (!stopped && next < plan.length) {
+      if (timeLeft() < STOP_BEFORE_END_MS) {
+        stopped ??= "time";
+        return;
+      }
+      const index = next++;
+      // Reads under a stamp must be that stamp's data. An unchanged stamp simply finds its reads done.
+      if (index && index % STAMP_CHECK_EVERY_TASKS === 0) {
+        const latest = await readStamp();
+        if (latest && latest !== runStamp) stopped ??= "data_moved";
+        if (stopped) return;
+      }
+      begun++;
+      await runTask(index, pool);
+    }
+  };
+  const readers = Math.max(1, Math.min(warmTiming.workers, plan.length));
+  // The first reader keeps the module's shared connection; each other its own, kept between runs.
+  await Promise.all(
+    Array.from({ length: readers }, (_, i) =>
+      reader(i ? (readerPools[i - 1] ??= readerPool()) : undefined),
+    ),
+  );
+  if (stopped) result.stopped = stopped;
+  result.notReached = plan.length - begun;
   // WhatsApp phase 2 (lane trg-engine, PRD T2.2): a run that warmed this stamp's figures records
   // "data refreshed" once per new stamp, so triggers that wait for fresh data check it once. A run
   // that stopped busy or because new data landed under it leaves that to the next run.

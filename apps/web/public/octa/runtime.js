@@ -643,6 +643,10 @@
   }
   function applySection(target, result) {
     target.meta.unavailable = target.meta.unavailable || {};
+    // A read that ran out of time whole comes back under the page's own key (data-routes.ts); an
+    // answer with any table in it, from a later ask, replaces that, or the page stayed blank.
+    if (result.section && (result.available || []).length)
+      delete target.meta.unavailable[result.section];
     for (const key of result.available || [])
       delete target.meta.unavailable[key];
     for (const [key, reason] of Object.entries(result.unavailable || {}))
@@ -659,6 +663,12 @@
   function loadViewSection(view) {
     return trackBusy(loadViewSectionNow(view));
   }
+  // The page on screen draws this section's tables: its own, or the Command Center levels' Overview
+  // tables, so a background fill of those redraws the level showing them (CTI stayed blank, 2026-12-07).
+  const HOME_VIEWS = ["command", "group", "cluster"];
+  const showsSection = (view) =>
+    activeView() === view ||
+    (view === "overview" && HOME_VIEWS.includes(activeView()));
   const failedParts = (r) =>
     Object.values(r?.unavailable || {}).filter((v) => v === "Not available")
       .length;
@@ -769,16 +779,20 @@
             apply: async (again) => {
               loaded.set(view, again);
               applySection(payload, again);
-              if (activeView() === view)
-                await window.OCTA_RENDER(payload, { view }).catch(fail);
+              if (showsSection(view))
+                await window
+                  .OCTA_RENDER(payload, { view: activeView() })
+                  .catch(fail);
             },
           }).then(async (left) => {
             if (filling.get("section:" + view) === alive)
               filling.delete("section:" + view);
             if (left && alive()) {
               raise();
-              if (activeView() === view)
-                await window.OCTA_RENDER(payload, { view }).catch(fail);
+              if (showsSection(view))
+                await window
+                  .OCTA_RENDER(payload, { view: activeView() })
+                  .catch(fail);
             }
           }),
         );
@@ -4870,6 +4884,22 @@
         throw new Error("No CarePro access assigned");
       window.OCTA_PRINCIPAL = session.principal;
       window.OCTA_PROFILE = me.profile;
+      // Downloaded while the figures are read, so the files below run from memory, in the same order,
+      // instead of one round trip each after the figures arrive (lane-perf, about 0.7 s a load).
+      for (const name of [
+        "octa-app.js",
+        "wa-admin.js",
+        "wa-connection.js",
+        "wa-templates.js",
+        "wa-recipients.js",
+        "wa-triggers.js",
+        "wa-alerts.js",
+      ])
+        element("link", null, document.head, {
+          rel: "preload",
+          as: "script",
+          href: base + "/octa/" + name,
+        });
       payload = await refetch();
       window.OCTA_PAYLOAD = payload;
       await new Promise((resolve, reject) => {
