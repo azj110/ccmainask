@@ -207,7 +207,8 @@ type Def = ToolDefinition<never, ToolsDeps>;
 export const buildAudienceTool = {
   name: "build_audience",
   description:
-    "Patient audience for a journey: a cohort or a trigger (untouched_lead, win_back, estimate_follow_up). Counts by unit, specialty and segment, with each exclusion counted. Counts only.",
+    // Tightened by am-worklist-ui (tool budget): the triggers are in the schema's enum.
+    "Patient audience for a journey (cohort or trigger): counts only, by unit, specialty and segment, each exclusion counted.",
   input: audienceDefinitionSchema,
   roles: AUDIENCE_ROLES,
   units: (a: AudienceDefinition) => a.units ?? "all",

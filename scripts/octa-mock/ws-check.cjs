@@ -256,6 +256,13 @@ const PAGES = [
     hash: "#ws/conversation/" + journeyRef(13),
   },
   // --- end am-journey-ui ---
+  // --- am-worklist-ui --- worklist pages on the dev server's seeded worklists (CRM ids only)
+  { name: "worklist-slm", as: "u-slm-dr", hash: "#ws/worklist" },
+  { name: "worklist-slm-silent", as: "u-slm-ap", hash: "#ws/worklist" },
+  { name: "worklist-slm-empty", as: "u-slm-is", hash: "#ws/worklist" },
+  { name: "worklist-unit", as: "u-uh-ban", hash: "#ws/worklist-unit" },
+  { name: "worklist-unit-unsent", as: "u-uh-mal", hash: "#ws/worklist-unit" },
+  // --- end am-worklist-ui ---
 ];
 
 (async () => {
@@ -402,6 +409,36 @@ const PAGES = [
         await context.close();
       }
       // --- end am-journey-ui ---
+      // --- am-worklist-ui --- the send-again preview and the lost dialog
+      {
+        const { page, context, errors } = await open(browser, {
+          width,
+          as: "u-uh-ban",
+          hash: "#ws/worklist-unit",
+        });
+        await page.getByRole("button", { name: "Send again to Arjun Pillai" }).click();
+        await page.locator("dialog[open]").waitFor();
+        await shot(page, "worklist-send-preview-" + width);
+        shots.push("worklist-send-preview-" + width);
+        await axe(page, "worklist-send-preview-" + width);
+        allErrors.push(...errors.map((e) => "worklist-send: " + e));
+        await context.close();
+      }
+      {
+        const { page, context, errors } = await open(browser, {
+          width,
+          as: "u-slm-dr",
+          hash: "#ws/worklist",
+        });
+        await page.getByRole("button", { name: /^Lost, CRM / }).first().click();
+        await page.locator("dialog[open]").waitFor();
+        await shot(page, "worklist-lost-dialog-" + width);
+        shots.push("worklist-lost-dialog-" + width);
+        await axe(page, "worklist-lost-dialog-" + width);
+        allErrors.push(...errors.map((e) => "worklist-lost: " + e));
+        await context.close();
+      }
+      // --- end am-worklist-ui ---
     }
 
     // Interactions (desktop).

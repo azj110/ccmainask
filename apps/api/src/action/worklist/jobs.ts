@@ -12,6 +12,11 @@
  *     carry    (US-2.13) instead, when the data day is not complete (checked and short, or still unknown at
  *              `worklist.data_wait_until`): no new ranking; the last list's unfinished items again, with a notice.
  *  4. send     (US-2.5) at `worklist.send_time`: the worklist template with the count, once per SLM and day.
+ *  5. remind   (Flow 2.1, am-worklist-ui) at `worklist.reminder_time`: once, to an SLM whose sent list is not
+ *              opened or answered yet.
+ *  0. silent   (Flow 2.1, am-worklist-ui) on the first wake of a working day: an SLM whose last
+ *              `worklist.silent_days` sent lists were neither opened nor answered is flagged for the Unit Head
+ *              (digest and unit worklist), once per SLM and day.
  *
  * Each step is idempotent on its own (items are written ifNew, changed by version, claims ifNew), and a day's
  * build and send are claimed, so re-running the job on the same day changes nothing. Logs carry unit keys,
@@ -39,9 +44,13 @@ import {
   notVerifiedMessage,
   worklistMessage,
 } from "./messages.js";
+// --- am-worklist-ui ---
+import { reminderMessage } from "./messages.js";
+import { listEngagement, silentListDays } from "./engagement.js";
+// --- end am-worklist-ui ---
 import { rankLeads, type RankSettings } from "./rank.js";
 import { istMs, lastTouch, type LeadRow, type LeadSource } from "./source.js";
-import type { ItemRecord, WorklistStore } from "./store.js";
+import type { ItemRecord, ListSummary, WorklistStore } from "./store.js";
 import {
   WORKLIST_KEYS,
   WORKLIST_SETTING_DEFINITIONS,
@@ -86,6 +95,10 @@ export type UnitReport = {
   carried: number;
   sent: number;
   backlogReviews: number;
+  // --- am-worklist-ui ---
+  reminded: number;
+  silent: number;
+  // --- end am-worklist-ui ---
   /** Why nothing new was ranked, when it was not. */
   waiting?: string;
 };
@@ -114,6 +127,12 @@ export interface WorklistSettings {
   backlogDueDays: number;
   escalationHours: number;
   lookbackDays: number;
+  // --- am-worklist-ui ---
+  reminder: boolean;
+  reminderTime: string;
+  silentFlag: boolean;
+  silentDays: number;
+  // --- end am-worklist-ui ---
   version: number;
 }
 
@@ -160,6 +179,12 @@ export async function readWorklistSettings(
     backlogDueDays: await n(WORKLIST_KEYS.backlogDueDays),
     escalationHours: await n(WORKLIST_KEYS.escalationHours),
     lookbackDays: await n(LOOKBACK_SETTING, 14),
+    // --- am-worklist-ui ---
+    reminder: (await raw(WORKLIST_KEYS.reminder)) === "on",
+    reminderTime: String(await raw(WORKLIST_KEYS.reminderTime)),
+    silentFlag: (await raw(WORKLIST_KEYS.silentFlag)) === "on",
+    silentDays: await n(WORKLIST_KEYS.silentDays),
+    // --- end am-worklist-ui ---
     version: 0,
   };
   return { ...s, version };
@@ -537,11 +562,46 @@ async function carry(
 // ---------------------------------------------------------------- 4. send (US-2.5)
 
 /** Outcomes after which the list counts as sent; "held" and "failed" leave the items queued (carried next day). */
-const DELIVERED: readonly StaffSendStatus[] = [
+export const DELIVERED: readonly StaffSendStatus[] = [
   "sent",
   "queued_quiet_hours",
   "fell_back_email",
 ];
+
+/**
+ * Sends one built list's template now and marks its queued items sent (US-2.5). Used by the job and by a
+ * Unit Head's "send now" (am-worklist-ui), so both mark items and episodes the same way. The caller claims
+ * ("send", day, slmId) first, so a list is never sent twice.
+ */
+export async function deliverList(
+  d: Pick<WorklistDeps, "store" | "messenger">,
+  unitKey: string,
+  sum: ListSummary,
+  at: Date,
+): Promise<StaffSendStatus> {
+  const out = await d.messenger(
+    worklistMessage(sum.slmId, sum.day, sum.count, sum.notice),
+  );
+  const sentAt = at.toISOString();
+  const delivered = DELIVERED.includes(out.status);
+  if (delivered)
+    for (const rec of await d.store.items(sum.slmId, sum.day)) {
+      if (rec.item.status !== "queued" || rec.item.unitKey !== unitKey) continue;
+      await d.store.saveItem(rec, {
+        ...rec,
+        item: { ...rec.item, status: "sent", sentAt },
+      });
+      const ep = await d.store.episode(unitKey, rec.item.crmLeadId);
+      if (ep && !ep.firstSentAt && ep.slmId === sum.slmId)
+        await d.store.putEpisode({ ...ep, firstSentAt: sentAt });
+    }
+  await d.store.updateSummary({
+    ...sum,
+    sentAt: delivered ? sentAt : null,
+    sendStatus: out.status,
+  });
+  return out.status;
+}
 
 async function send(
   d: WorklistDeps,
@@ -559,37 +619,73 @@ async function send(
     // Claimed before sending, so a crash or a second wake never sends twice.
     if (!(await d.store.claim("send", today, sum.slmId, at.toISOString())))
       continue;
-    const out = await d.messenger(
-      worklistMessage(sum.slmId, today, sum.count, sum.notice),
-    );
-    const sentAt = at.toISOString();
-    const delivered = DELIVERED.includes(out.status);
-    if (delivered)
-      for (const rec of await d.store.items(sum.slmId, today)) {
-        if (rec.item.status !== "queued") continue;
-        await d.store.saveItem(rec, {
-          ...rec,
-          item: { ...rec.item, status: "sent", sentAt },
-        });
-        const ep = await d.store.episode(unitKey, rec.item.crmLeadId);
-        if (ep && !ep.firstSentAt && ep.slmId === sum.slmId)
-          await d.store.putEpisode({ ...ep, firstSentAt: sentAt });
-      }
-    await d.store.updateSummary({
-      ...sum,
-      sentAt: delivered ? sentAt : null,
-      sendStatus: out.status,
-    });
-    if (delivered) r.sent += 1;
+    const status = await deliverList(d, unitKey, sum, at);
+    if (DELIVERED.includes(status)) r.sent += 1;
     log(d, {
       step: "send",
       unit: unitKey,
       day: today,
-      status: out.status,
+      status,
       count: sum.count,
     });
   }
 }
+
+// --- am-worklist-ui ------------------------------------------------ 0. silent (Flow 2.1) and 5. remind
+
+/** Flags each SLM whose last sent lists went unopened and unanswered, once per SLM and day. */
+async function flagSilent(
+  d: WorklistDeps,
+  unitKey: string,
+  today: string,
+  s: WorklistSettings,
+  r: UnitReport,
+) {
+  for (const slm of await slmsOf(d, unitKey)) {
+    const days = await silentListDays(
+      d.store,
+      slm.userId,
+      unitKey,
+      today,
+      s.silentDays,
+      s.lookbackDays,
+    );
+    if (!days) continue;
+    if (
+      await d.store.flagSilent({
+        unitKey,
+        slmId: slm.userId,
+        slmName: slm.slmName,
+        day: today,
+        listDays: days,
+      })
+    )
+      r.silent += 1;
+  }
+  if (r.silent) log(d, { step: "silent", unit: unitKey, day: today, count: r.silent });
+}
+
+/** Once a day, the SLMs whose list went out but is not opened or answered get the reminder. */
+async function remind(
+  d: WorklistDeps,
+  unitKey: string,
+  today: string,
+  at: Date,
+  r: UnitReport,
+) {
+  for (const sum of await d.store.summaries(unitKey, today)) {
+    if (!sum.sentAt || !sum.count) continue;
+    if ((await listEngagement(d.store, sum.slmId, unitKey, today)).engaged)
+      continue;
+    if (!(await d.store.claim("remind", today, sum.slmId, at.toISOString())))
+      continue;
+    const out = await d.messenger(reminderMessage(sum.slmId, today, sum.count));
+    if (["sent", "queued_quiet_hours", "fell_back_email"].includes(out.status))
+      r.reminded += 1;
+    log(d, { step: "remind", unit: unitKey, day: today, status: out.status });
+  }
+}
+// --- end am-worklist-ui ---
 
 // ---------------------------------------------------------------- the hourly wake
 
@@ -611,9 +707,23 @@ export async function runWorklist(d: WorklistDeps): Promise<WorklistReport> {
       carried: 0,
       sent: 0,
       backlogReviews: 0,
+      reminded: 0,
+      silent: 0,
     };
     report.units[unitKey] = r;
     if (!s.enabled) continue;
+    // --- am-worklist-ui --- the silent flag needs no CRM data: it reads the worklist's own records
+    if (
+      s.silentFlag &&
+      (!s.workingDaysOnly || isWorkingDay(today, s.holidays)) &&
+      !(await d.store.claimed("silent", today, unitKey))
+    ) {
+      await flagSilent(d, unitKey, today, s, r);
+      await d.store.claim("silent", today, unitKey, at.toISOString(), {
+        silent: r.silent,
+      });
+    }
+    // --- end am-worklist-ui ---
     let gate: Awaited<ReturnType<IsActionable>>;
     try {
       gate = await d.isActionable(unitKey, dataDay);
@@ -667,6 +777,10 @@ export async function runWorklist(d: WorklistDeps): Promise<WorklistReport> {
       });
     }
     if (workDay && time >= s.sendTime) await send(d, unitKey, today, at, r);
+    // --- am-worklist-ui ---
+    if (workDay && s.reminder && time >= s.reminderTime && time >= s.sendTime)
+      await remind(d, unitKey, today, at, r);
+    // --- end am-worklist-ui ---
   }
   log(d, { step: "run", today, units: Object.keys(report.units).length });
   return report;

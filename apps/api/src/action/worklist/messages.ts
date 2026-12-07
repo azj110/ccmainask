@@ -86,3 +86,39 @@ export function notVerifiedMessage(i: WorklistItem): StaffMessage {
     ref: { kind: "worklist", id: i.id },
   };
 }
+
+// --- am-worklist-ui --- the 14:00 not-opened reminder (Flow 2.1) and a list sent again from the unit page or Claude
+export const REMINDER_NOTICE =
+  "Reminder: today's list is not opened yet. Tap Show list, or open My worklist in Command Center.";
+export const RESENT_NOTICE = "Your list for today, sent again.";
+
+/** The daily template again with the reminder line; its own ref, so it is a new message (sent once a day). */
+export function reminderMessage(
+  slmId: string,
+  day: string,
+  count: number,
+): StaffMessage {
+  const m = worklistMessage(slmId, day, count, REMINDER_NOTICE);
+  return { ...m, ref: { kind: "worklist", id: `${listRef(slmId, day)}~remind` } };
+}
+
+/** A list sent again on request; `n` numbers the sends of the day so each is its own message. */
+export function resendMessage(
+  slmId: string,
+  day: string,
+  count: number,
+  notice: string | null,
+  n: number,
+): StaffMessage {
+  const m = worklistMessage(
+    slmId,
+    day,
+    count,
+    notice ? `${RESENT_NOTICE} ${notice}` : RESENT_NOTICE,
+  );
+  return {
+    ...m,
+    ref: { kind: "worklist", id: `${listRef(slmId, day)}~resend${n}` },
+  };
+}
+// --- end am-worklist-ui ---

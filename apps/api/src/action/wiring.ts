@@ -73,6 +73,9 @@ export function wireActionChannels(): Promise<void> {
       worklistSink: worklist.worklistReplySink({
         onCallBack: async (item) => (await automatic()).followUpFromReply(item),
       }),
+      // --- am-worklist-ui --- a WhatsApp "Show list" counts as opening the list
+      listOpened: worklist.worklistListOpened(),
+      // --- end am-worklist-ui ---
     });
     // --- am-journey-engine --- patient replies after staff replies; other sends stop at the patient share
     await (

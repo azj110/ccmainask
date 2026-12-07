@@ -38,6 +38,10 @@ import {
 // --- am-journey-ui --- seeded journeys on the real journey engine (dev only)
 import { seedJourneys } from "./ws-journey-seed.js";
 // --- end am-journey-ui ---
+// --- am-worklist-ui --- seeded worklists, a recording staff messenger and the CRM adapter on a fake OCTA
+import { seedWorklists } from "./ws-worklist-seed.js";
+import type { StaffMessage } from "../../apps/api/src/action/contracts.js";
+// --- end am-worklist-ui ---
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.resolve(
@@ -78,6 +82,7 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
   let started = Date.now();
   const now = () => new Date(Date.parse(DEV_NOW) + (Date.now() - started));
   let deps: ToolsDeps;
+  let worklistSent: StaffMessage[] = []; // am-worklist-ui
 
   async function seed() {
     started = Date.now();
@@ -157,6 +162,9 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
     // --- am-journey-ui --- the journey pages read the real engine on these deps
     await seedJourneys(deps);
     // --- end am-journey-ui ---
+    // --- am-worklist-ui ---
+    worklistSent = (await seedWorklists(deps)).sent;
+    // --- end am-worklist-ui ---
   }
   await seed();
 
@@ -179,6 +187,18 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
     await seed();
     res.json({ ok: true });
   });
+  // --- am-worklist-ui --- what the worklist pages would have sent (template, ref; no text)
+  app.get("/__dev/worklist/sent", (_req, res) => {
+    res.json(
+      worklistSent.map((m) => ({
+        toUserId: m.toUserId,
+        template: m.template ?? null,
+        params: m.params ?? [],
+        ref: m.ref,
+      })),
+    );
+  });
+  // --- end am-worklist-ui ---
   app.post("/__dev/comment", express.json(), async (req, res) => {
     const b = req.body as {
       actionId: string;

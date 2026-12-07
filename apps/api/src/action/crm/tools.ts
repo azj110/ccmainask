@@ -77,7 +77,8 @@ const unit = z.string().min(1).max(64);
 export const crmChangeTool = def({
   name: "crm_change",
   description:
-    "Preview a CRM change on one lead (reassign_lead, set_follow_up, add_note, create_call_task), or op status with changeId. Returns a token for confirm_write.",
+    // Tightened by am-worklist-ui (tool budget): the change types are in the schema's enum.
+    "Preview a CRM change (type) on one lead, or op status (changeId). Token for confirm_write.",
   input: z
     .object({
       op: z.enum(["preview", "status"]).default("preview"),
@@ -118,7 +119,7 @@ export const crmChangeTool = def({
 export const crmTransferTool = def({
   name: "crm_transfer",
   description:
-    "Move a departed SLM's open leads to another SLM of the unit. op preview (counts by doctor and department, token for confirm_write), progress or resume (runId).",
+    "Move a departed SLM's open leads to another SLM of the unit. op preview (counts; token for confirm_write), progress, resume (runId).",
   input: z
     .object({
       op: z.enum(["preview", "progress", "resume"]),

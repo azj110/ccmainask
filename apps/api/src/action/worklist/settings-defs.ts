@@ -35,6 +35,12 @@ export const WORKLIST_KEYS = {
   backlogDueDays: "worklist.backlog_due_days",
   escalationHours: "worklist.escalation_hours",
   replyWords: (code: WorklistReplyCode) => `worklist.reply_words.${code}`,
+  // --- am-worklist-ui --- Flow 2.1 edge cases: the not-opened reminder and the silent-SLM flag
+  reminder: "worklist.reminder",
+  reminderTime: "worklist.reminder_time",
+  silentFlag: "worklist.silent_flag",
+  silentDays: "worklist.silent_days",
+  // --- end am-worklist-ui ---
 } as const;
 
 /** A setting whose value is a comma-separated list of words (reply words). */
@@ -62,9 +68,10 @@ export const WORKLIST_SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] =
       key: WORKLIST_KEYS.sendTime,
       level: "group",
       description:
-        "Time (IST) each SLM's worklist is sent. The hourly job sends on its first wake at or after it.",
+        "Time (IST) each SLM's worklist is sent. The hourly job (IST half hour) sends on its first wake at or after it. 10:30: after the 09:45 refresh and the 10:00 feed check (the PRD's 09:30 is before the data).",
       allowed: { kind: "enum", values: HALF_HOURS },
-      bestPractice: "09:30",
+      // am-worklist-ui (owner decision pending): 10:30, not the PRD's 09:30, so the list is built on checked data.
+      bestPractice: "10:30",
     },
     {
       key: WORKLIST_KEYS.dataWaitUntil,
@@ -159,6 +166,39 @@ export const WORKLIST_SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] =
       allowed: { kind: "int", min: 24, max: 168 },
       bestPractice: 48,
     },
+    // --- am-worklist-ui ---
+    {
+      key: WORKLIST_KEYS.reminder,
+      level: "unit",
+      description:
+        "Remind an SLM once, at the reminder time, when today's list was sent but not opened or answered (Flow 2.1).",
+      allowed: SWITCH,
+      bestPractice: "on",
+    },
+    {
+      key: WORKLIST_KEYS.reminderTime,
+      level: "group",
+      description: "Time (IST) of the one not-opened reminder.",
+      allowed: { kind: "enum", values: HALF_HOURS },
+      bestPractice: "14:00",
+    },
+    {
+      key: WORKLIST_KEYS.silentFlag,
+      level: "unit",
+      description:
+        "Flag to the Unit Head (digest and unit worklist) an SLM who neither opened nor answered their last lists (Flow 2.1).",
+      allowed: SWITCH,
+      bestPractice: "on",
+    },
+    {
+      key: WORKLIST_KEYS.silentDays,
+      level: "group",
+      description:
+        "Sent lists in a row (working days) with no opening and no reply before an SLM is flagged silent.",
+      allowed: { kind: "int", min: 1, max: 10 },
+      bestPractice: 2,
+    },
+    // --- end am-worklist-ui ---
     ...WORKLIST_REPLY_CODES.map(
       (code): LedgerSettingDefinition => ({
         key: WORKLIST_KEYS.replyWords(code),

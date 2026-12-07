@@ -4769,6 +4769,9 @@
           // --- am-journey-ui --- journeys, approval, results and conversations
           "ws-journey.js",
           // --- end am-journey-ui ---
+          // --- am-worklist-ui --- my worklist and the unit worklist
+          "ws-worklist.js",
+          // --- end am-worklist-ui ---
           "ws-gallery.js",
         ])
           await import(base + "/octa/" + name).catch(() => {});

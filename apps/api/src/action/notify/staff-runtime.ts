@@ -149,6 +149,7 @@ let installed = false;
 export function installStaffWhatsApp(worklist: {
   openItems: OpenWorklistItems;
   worklistSink: WorklistReplySink;
+  listOpened?: (userId: string) => Promise<void>; // am-worklist-ui
 }): void {
   if (installed) return;
   installed = true;

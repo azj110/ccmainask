@@ -355,11 +355,12 @@ async function adaptRestInner(
         16 * 1024
     )
       return reply(413, "payload_too_large");
+    // am-worklist-ui: ws-worklist.js added to the workspace scripts served below.
     if (
       (input.httpMethod === "GET" || input.httpMethod === "HEAD") &&
       (input.path === "/" ||
         input.path.startsWith("/assets/") ||
-        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js|wa-(?:admin|connection|templates|recipients|triggers|alerts)\.js|wa\.css|ask\.js|ws-(?:api|ui|app|ops|day|board|action|raise|review|settings|prefs|journey|gallery)\.js|ws\.css)$/.test(
+        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js|wa-(?:admin|connection|templates|recipients|triggers|alerts)\.js|wa\.css|ask\.js|ws-(?:api|ui|app|ops|day|board|action|raise|review|settings|prefs|journey|worklist|gallery)\.js|ws\.css)$/.test(
           input.path,
         ))
     ) {

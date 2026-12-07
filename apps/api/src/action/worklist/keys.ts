@@ -8,6 +8,8 @@
  *  - a lead's open episode:        pk WORKLIST#LEAD#<unitKey>    sk <crmLeadId>             (first listed)
  *  - a 48-hour escalation:         pk WORKLIST#ESC#<unitKey>     sk <crmLeadId>#<firstListedOn>
  *  - once-per-day claims:          pk WORKLIST#CLAIM             sk <step>#<day>#<scope>
+ *  - a list first opened (am-worklist-ui): pk WORKLIST#OPEN#<slmId>  sk <day>
+ *  - an SLM flagged silent (am-worklist-ui): pk WORKLIST#SILENT#<unitKey> sk <day>#<slmId>
  */
 
 export const listPk = (slmId: string) => `WORKLIST#LIST#${slmId}`;
@@ -22,6 +24,12 @@ export const escSk = (crmLeadId: string, firstListedOn: string) =>
 export const CLAIM_PK = "WORKLIST#CLAIM";
 export const claimSk = (step: string, day: string, scope: string) =>
   `${step}#${day}#${scope}`;
+
+// --- am-worklist-ui --- when a list was first opened, and the SLMs flagged silent
+export const openPk = (slmId: string) => `WORKLIST#OPEN#${slmId}`;
+export const silentPk = (unitKey: string) => `WORKLIST#SILENT#${unitKey}`;
+export const silentSk = (day: string, slmId: string) => `${day}#${slmId}`;
+// --- end am-worklist-ui ---
 
 /** `~` is in no user id (octa users' id pattern) and no day, so an item id splits back without guessing. */
 const SEP = "~";

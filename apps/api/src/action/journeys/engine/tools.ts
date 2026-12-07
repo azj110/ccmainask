@@ -593,7 +593,8 @@ type Def = ToolDefinition<never, ToolsDeps>;
 export const journeyTool = {
   name: "journey",
   description:
-    "Patient journeys. op: format (the spec), list, draft (spec), validate, test, approve (marketing; consent), launch, pause, resume, edit (spec), stop, status, results. Writes return a token for confirm_write.",
+    // Tightened by am-worklist-ui (tool budget): the ops are in the schema's enum.
+    "Patient journeys by op: format gives the spec; draft and edit take spec; approve is marketing's, with consent. Writes give a token for confirm_write.",
   input: journeyArgsSchema,
   roles: JOURNEY_ROLES,
   units: (a: JourneyArgs) => {
