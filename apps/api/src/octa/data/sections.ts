@@ -16,7 +16,7 @@ import {
   type InputSource,
   type SavedInputs,
 } from "./saved-inputs.js";
-import { UNIT_BY_KEY, UNITS } from "../units.js";
+import { UNIT_BY_KEY, UNITS, groupOfUnit } from "../units.js";
 import {
   capturedImport,
   COMPANY_TYPE,
@@ -1180,6 +1180,39 @@ function oppProcedureSql(filter: DataFilter) {
   };
 }
 
+/**
+ * A combined unit that is not split by visit (Vizag: Health City and Ramnagar) shows as one row when
+ * both members are in scope, as everywhere else (payload.ts pooledGroups). Its members' counts are
+ * added under the pair's key before any rate is taken; a key outside such a pair is kept.
+ */
+export function pooledUnitKey(unitKeys: string[]) {
+  return (key: string) => {
+    const g = groupOfUnit(key);
+    return g && !g.split && g.members.every((m) => unitKeys.includes(m.key))
+      ? g.key
+      : key;
+  };
+}
+/** Rows summed by key columns; a count no member has stays null. */
+export function poolRows(rows: Row[], keyCols: string[], pool: (k: string) => string): Row[] {
+  const out = new Map<string, Row>();
+  for (const r of rows) {
+    const row: Row = { ...r, [keyCols[0]!]: pool(String(r[keyCols[0]!])) };
+    const id = JSON.stringify(keyCols.map((c) => row[c]));
+    const seen = out.get(id);
+    if (!seen) {
+      out.set(id, row);
+      continue;
+    }
+    for (const [col, v] of Object.entries(row)) {
+      if (keyCols.includes(col) || v == null) continue;
+      const n = Number(v);
+      if (!Number.isFinite(n)) continue;
+      seen[col] = seen[col] == null ? n : Number(seen[col]) + n;
+    }
+  }
+  return [...out.values()];
+}
 export function levelSelections(unitKeys: string[]): string[][] {
   const keys = canonicalUnits(unitKeys);
   const parents = keys.filter((k) => {
@@ -1898,6 +1931,15 @@ export function createSectionLoader(source: AggregateSource) {
         done("rates", "overviewRates");
       }
       done("capture", "overviewCapture");
+      // Vizag's two hospitals are one row here, as on every other list (owner decision 2026-12-03).
+      const pool = pooledUnitKey(filter.unitKeys);
+      rows.rates = poolRows(rows.rates, ["fam", "p"], pool);
+      rows.capture = poolRows(rows.capture, ["unit_key", "p"], pool);
+      rows.specialties = poolRows(
+        rows.specialties,
+        ["fam", "department", "p"],
+        pool,
+      );
       // Half of the comparison is no comparison: the specialty table needs both windows.
       if (!gap && !failed.has("specialties")) {
         // Under the COPC mask no OPD volume shows, as on the level pages: billed and captured.
@@ -1912,10 +1954,18 @@ export function createSectionLoader(source: AggregateSource) {
         ];
         patch.specialties = {
           windows,
-          units: levelSelections(filter.unitKeys).map((keys) => ({
-            key: keys[0],
-            label: UNIT_BY_KEY.get(keys[0]!)!.label,
-          })),
+          units: [
+            ...new Map(
+              levelSelections(filter.unitKeys).map((keys) => {
+                const key = pool(keys[0]!);
+                const label =
+                  key === keys[0]
+                    ? UNIT_BY_KEY.get(key)!.label
+                    : groupOfUnit(keys[0]!)!.label;
+                return [key, { key, label }] as const;
+              }),
+            ).values(),
+          ],
           lines: OVERVIEW_LINES.map(({ key, label, group, by }) => ({
             key,
             label,
