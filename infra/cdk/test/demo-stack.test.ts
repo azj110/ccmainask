@@ -105,7 +105,8 @@ describe("demo MCP stack (am-demo-mcp)", () => {
   });
 
   it("leaves the live UAT and production templates byte-for-byte as before this lane", () => {
-    // sha256 of each template, computed at 1dcd669 before the demo block existed.
+    // sha256 of each template, computed at 1dcd669 before the demo block existed. Integrator, 7 Dec: prod and
+    // the UAT connector re-pinned at 336faa8 for the locked-record s3:PutObjectRetention grant (not demo).
     const prod = Template.fromStack(
       new AskProdStack(
         new App(),
@@ -152,10 +153,10 @@ describe("demo MCP stack (am-demo-mcp)", () => {
       ),
     ).toJSON();
     expect(hash(prod)).toBe(
-      "76ec67859ba0eae693052623c98f0833acd4d38c02bc67bb612ba34fafc1ca1a",
+      "07062e75c54d98778b4ef1247ca1b0c5f92ce580ed9e09f0638d414174b686a0",
     );
     expect(hash(uatConnector)).toBe(
-      "f12c005cdbbe085831c13653fd408aa646f79e81678b0485a1a36dcd69da430f",
+      "ba397fa32d27bb35d8f644000a63624662c6cd22fde1c71343337d0a686359b4",
     );
     expect(hash(uat)).toBe(
       "ce45f13380c8f247d9dace0196b7f81844f080e6c9c004b215fa4a93caefdedd",
