@@ -1903,14 +1903,32 @@ function fillComplianceTables() {
         .map((x) => {
           const open = !!coordExpanded[x.name];
           let out = `<tr class="matrix-row" onclick="toggleCoord('${octaText(octaArg(x.name))}')"><td style="text-align:left"><span class="mx-caret">${open ? "▾" : "▸"}</span> ${octaText(x.name)}</td><td>${fmtIN(x.depts)}</td><td>${fmtIN(x.doctors)}</td><td>${fmtIN(x.captured)}</td><td>${octaPctText(x.volume)}</td></tr>`;
-          if (open)
-            out += [...x.list]
-              .sort((a, b) => (b[4] ?? 0) - (a[4] ?? 0))
+          // Opened: a department → doctor matrix under the coordinator's name, as the Reports tables
+          // are (owner 2026-12-07). Names stay in the first column; the figure columns hold figures.
+          if (open) {
+            const byDept = new Map();
+            x.list.forEach((row) =>
+              byDept.set(row[1], [...(byDept.get(row[1]) || []), row]),
+            );
+            out += [...byDept.entries()]
+              .map(([d, rows]) => ({
+                d,
+                rows: [...rows].sort((a, b) => (b[4] ?? 0) - (a[4] ?? 0)),
+                captured: sumOf(rows, (row) => row[4]),
+              }))
+              .sort((a, b) => (b.captured ?? 0) - (a.captured ?? 0))
               .map(
-                ([, d, doc, , c]) =>
-                  `<tr class="drill-row comp-drill"><td></td><td style="text-align:left">${octaText(d)}</td><td style="text-align:left">${octaText(doc)}</td><td>${octaCell(c)}</td><td>${octaPctText(volume(c))}</td></tr>`,
+                (g) =>
+                  `<tr class="drill-row comp-drill coord-dept"><td style="text-align:left;padding-left:34px">${octaText(g.d)}</td><td></td><td>${fmtIN(new Set(g.rows.map((row) => row[2])).size)}</td><td>${octaCell(g.captured)}</td><td>${octaPctText(volume(g.captured))}</td></tr>` +
+                  g.rows
+                    .map(
+                      ([, , doc, , c]) =>
+                        `<tr class="drill-row comp-drill coord-doc"><td style="text-align:left;padding-left:56px">${octaText(doc)}</td><td></td><td></td><td>${octaCell(c)}</td><td>${octaPctText(volume(c))}</td></tr>`,
+                    )
+                    .join(""),
               )
               .join("");
+          }
           return out;
         })
         .join("") +

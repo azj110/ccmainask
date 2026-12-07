@@ -1723,6 +1723,15 @@ describe("#10 Compliance rows, Top 5 and funnel", () => {
     ui.run("toggleCoord('Asha')");
     rows = String(ui.node("#tbl-comp-coord tbody").innerHTML);
     expect(rows).toContain("Dr C");
+    // Opened, a department → doctor matrix under the name; the names never sit in the figure
+    // columns (owner 2026-12-07).
+    const opened = rows.split("</tr>").filter((r) => /coord-(dept|doc)/.test(r));
+    expect(opened.some((r) => r.includes("coord-dept"))).toBe(true);
+    const doc = opened.find((r) => r.includes("Dr C"))!;
+    expect(doc).toContain("coord-doc");
+    expect(doc).toMatch(/<td style="text-align:left;padding-left:56px">Dr C<\/td><td><\/td><td><\/td>/);
+    for (const r of opened)
+      expect(r.split("<td").slice(2).join("")).not.toMatch(/text-align:left/);
   });
   it("carries no SLM or Doctor tags on its rows, and keeps the alert shaded", () => {
     const ui = bootWith(compliancePayload as never);

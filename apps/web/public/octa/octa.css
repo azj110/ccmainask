@@ -8165,3 +8165,11 @@ button.pf-card:hover {
   font-size: 14px;
   text-align: center;
 }
+/* Coordinator Compliance Report, opened (owner 2026-12-07): department rows, then their doctors. */
+#tbl-comp-coord tr.coord-dept td:first-child {
+  font-weight: 600;
+  color: var(--ink);
+}
+#tbl-comp-coord tr.coord-doc td:first-child {
+  color: var(--slate);
+}
