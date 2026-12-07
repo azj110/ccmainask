@@ -115,6 +115,68 @@ export async function adaptRest(
     assets: Map<string, Asset>;
   },
 ): Promise<RestResponse> {
+  const out = await adaptRestInner(input, invoke, options);
+  logWebhookRefusal(input, out);
+  return out;
+}
+
+/** Shape (names, counts, lengths; never values) of a refused webhook request, to see why Meta's call failed. */
+function logWebhookRefusal(input: unknown, out: RestResponse): void {
+  try {
+    if (
+      out.statusCode < 400 ||
+      !object(input) ||
+      input.path !== WHATSAPP_WEBHOOK
+    )
+      return;
+    const shape = (v: unknown) =>
+      object(v)
+        ? Object.fromEntries(
+            Object.entries(v).map(([k, x]) => [
+              k,
+              Array.isArray(x)
+                ? x.map((e) => (typeof e === "string" ? e.length : typeof e))
+                : typeof x,
+            ]),
+          )
+        : v === null || v === undefined
+          ? null
+          : typeof v;
+    console.log(
+      JSON.stringify({
+        event: "wa_webhook_request_refused",
+        status: out.statusCode,
+        error: out.body,
+        method: input.httpMethod,
+        resource: input.resource,
+        headers: shape(input.multiValueHeaders),
+        singleHeaders: object(input.headers)
+          ? Object.keys(input.headers)
+          : null,
+        query: shape(input.multiValueQueryStringParameters),
+        singleQuery: object(input.queryStringParameters)
+          ? Object.keys(input.queryStringParameters)
+          : null,
+        body:
+          input.body === null || input.body === undefined
+            ? null
+            : typeof input.body,
+      }),
+    );
+  } catch {
+    // diagnostics only
+  }
+}
+
+async function adaptRestInner(
+  input: unknown,
+  invoke: (event: HttpApiV2Event) => Promise<HttpApiV2Response>,
+  options: {
+    apiId: string;
+    digests: readonly [Buffer, Buffer];
+    assets: Map<string, Asset>;
+  },
+): Promise<RestResponse> {
   try {
     if (
       !/^[a-z0-9]{10}$/.test(options.apiId) ||
