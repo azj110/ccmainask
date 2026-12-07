@@ -35,3 +35,11 @@
 
 - d7733b4: briefs `am-journey-engine.md` (US-3.3–3.10, 3.12–3.16, 3.18–3.24; wires patient inbound, real `isApproved`, `handOff`, `reservePatientShare`, step-runner job) and `am-rpa.md` (US-4.6, 4.16, 4.17; robot behind `OctaCrm`, fake screens only, nightly smoke test turns robot fallback off).
 - Both lanes run in parallel from d7733b4. am-journey-ui starts after the engine merges; the demo MCP after that.
+
+## 2026-12-07: am-rpa merged
+
+- 15c3403 merge lane/am-rpa (3f6a13f): robot implements `OctaCrm` on fake screens (localhost only), screen fingerprints, unfamiliar screen stops with screenshot, nightly `crm-robot-smoke` job (hourly rule `ActionCrmRobotSmoke`, runs at `crm.robot.smoke_hour`) switches robot fallback off on failure. `productionRobot()` returns null.
+- 0292f5e integrator: R-1, the robot's stop reason is kept on the attempt and shown in the support ticket.
+- Gates 11/11 on 0292f5e (base 3eb6f59).
+- Open for the owner: OCTA screens and whether a change ref shows on the lead; service login in a secret store and the real address; where Chromium runs and where screenshots live; robot timeout (`crm.api_timeout_seconds` 30 s may be short); data-lead addresses; test lead id and the 02:00 IST smoke hour. R-2 (a `text` setting kind) deferred.
+- ask-gates reports 5 known failures now passing; left in `known-failures.json` until confirmed stable across runs.
