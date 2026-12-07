@@ -58,6 +58,15 @@ const WEBHOOK_QUERY_KEYS = new Set([
   "hub.challenge",
   "hub.verify_token",
 ]);
+/**
+ * Meta's check also repeats each key with an underscore (hub_mode, hub_challenge,
+ * hub_verify_token; seen 7 Dec 2026). They are accepted and dropped: the app reads the dotted ones.
+ */
+const WEBHOOK_QUERY_ECHOES = new Set([
+  "hub_mode",
+  "hub_challenge",
+  "hub_verify_token",
+]);
 
 export type Asset = { bytes: Buffer; mime: string; etag: string };
 export function checkedAssets(manifest: unknown): Map<string, Asset> {
@@ -273,7 +282,8 @@ async function adaptRestInner(
     for (const [key, values] of Object.entries(query ?? {})) {
       if (
         (webhook
-          ? input.httpMethod !== "GET" || !WEBHOOK_QUERY_KEYS.has(key)
+          ? input.httpMethod !== "GET" ||
+            !(WEBHOOK_QUERY_KEYS.has(key) || WEBHOOK_QUERY_ECHOES.has(key))
           : !(
               connector ? /^[a-z][a-z_]{0,31}$/ : /^[A-Za-z][A-Za-z0-9]{0,31}$/
             ).test(key)) ||
@@ -291,6 +301,7 @@ async function adaptRestInner(
           )
         )
           return reply(400, "invalid_request");
+        if (webhook && WEBHOOK_QUERY_ECHOES.has(key)) continue;
         parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
       }
     }

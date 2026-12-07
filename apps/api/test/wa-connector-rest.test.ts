@@ -93,6 +93,33 @@ describe("REST gate: Meta's webhook needs no Basic password", () => {
       auth: null,
     });
   });
+  it("accepts Meta's underscore echoes of the hub keys and drops them (seen 7 Dec 2026)", async () => {
+    const r = await adaptRest(
+      event(WEBHOOK, "GET", {
+        query: {
+          ...hub,
+          hub_mode: ["subscribe"],
+          hub_challenge: ["1158201444"],
+          hub_verify_token: ["token"],
+        },
+      }),
+      invoke,
+      options,
+    );
+    expect(r.statusCode).toBe(200);
+    expect(JSON.parse(r.body)).toMatchObject({
+      url: `${WEBHOOK}?hub.mode=subscribe&hub.challenge=1158201444&hub.verify_token=token`,
+    });
+    const other = await adaptRest(
+      event("/api/octa/payload", "GET", {
+        auth: true,
+        query: { hub_mode: ["subscribe"] },
+      }),
+      invoke,
+      options,
+    );
+    expect(other.statusCode).toBe(400);
+  });
   it("lets Meta's signed POST through with its body, up to the usual 16 KB", async () => {
     const body = JSON.stringify({
       object: "whatsapp_business_account",
