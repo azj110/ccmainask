@@ -36,14 +36,24 @@ import { AUDIT_SETTING_DEFINITIONS } from "../audit/settings-defs.js";
 // --- am-crm-adapter --- CRM routes per change type (default manual), transfer batches and hours, support addresses
 import { CRM_SETTING_DEFINITIONS } from "../crm/settings-defs.js";
 // --- end am-crm-adapter ---
+// --- am-wa-push --- opt-in requirement (default off), Claude's direct patient sends, UAT test patients
+import {
+  WA_PUSH_SETTING_DEFINITIONS,
+  checkPairs,
+  type PairsAllowed,
+} from "../notify/wa-push-settings.js";
+// --- end am-wa-push ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed:
     | SettingDefinition["allowed"]
     | { kind: "days" }
     // --- am-worklist ---
-    | WordsAllowed;
-  // --- end am-worklist ---
+    | WordsAllowed
+    // --- end am-worklist ---
+    // --- am-wa-push ---
+    | PairsAllowed;
+  // --- end am-wa-push ---
 };
 
 /**
@@ -277,6 +287,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-crm-adapter ---
   ...CRM_SETTING_DEFINITIONS,
   // --- end am-crm-adapter ---
+  // --- am-wa-push ---
+  ...WA_PUSH_SETTING_DEFINITIONS,
+  // --- end am-wa-push ---
 ];
 
 export const definitionFor = (key: string) =>
@@ -318,6 +331,9 @@ export function checkAllowed(
   // --- am-worklist ---
   if (a.kind === "words") return checkWords(def.key, a.max, value);
   // --- end am-worklist ---
+  // --- am-wa-push ---
+  if (a.kind === "pairs") return checkPairs(def.key, a.max, value);
+  // --- end am-wa-push ---
   if (typeof value !== "string") return `${def.key} must be a list of days`;
   const parts = value.split(",").map((s) => s.trim());
   if (value.trim() === "") return null;

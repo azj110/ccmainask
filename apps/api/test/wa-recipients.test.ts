@@ -3,11 +3,14 @@ import { readFileSync } from "node:fs";
 import { runInContext } from "node:vm";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { deps } from "../src/octa/platform/store.js";
+import { deps, istDate } from "../src/octa/platform/store.js";
 import { CATALOGUE } from "../src/octa/whatsapp/catalogue.js";
 import { waHooks } from "../src/octa/whatsapp/hooks.js";
 import { WA_KEYS } from "../src/octa/whatsapp/keys.js";
 import "../src/octa/whatsapp/recipient-routes.js";
+import { optInPolicy } from "../src/octa/whatsapp/opt-in-policy.js";
+import { SettingsService } from "../src/action/settings/service.js";
+import { checkScope } from "../src/action/scope.js";
 import type {
   DeliveryRecord,
   SendRequest,
@@ -23,6 +26,7 @@ const saved = {
   db: deps.db,
   send: waHooks.send,
   sendable: waHooks.templates.sendable,
+  requireOptIn: optInPolicy.requireOptIn,
 };
 let mem: ReturnType<typeof freshStore>;
 
@@ -57,7 +61,35 @@ afterEach(() => {
   deps.db = saved.db;
   waHooks.send = saved.send;
   waHooks.templates.sendable = saved.sendable;
+  optInPolicy.requireOptIn = saved.requireOptIn;
 });
+
+/** Stores whatsapp.require_opt_in as a real versioned setting, as an admin would. */
+async function setRequireOptIn(value: "on" | "off") {
+  const s = new SettingsService({
+    db: deps.db,
+    table: deps.tables.config,
+    scopeCheck: checkScope,
+    notify: async () => ({ delivered: [], failed: [] }),
+    processAdmins: async () => [],
+    now: () => deps.now(),
+  });
+  const r = await s.apply(
+    {
+      userId: "boss",
+      role: "prodigy-admin",
+      unitKeys: [],
+      channelPreference: "email",
+    } as never,
+    {
+      key: "whatsapp.require_opt_in",
+      unitKey: null,
+      value,
+      startsOn: istDate(deps.now()),
+    },
+  );
+  expect(JSON.stringify(r)).toContain('"ok":true');
+}
 
 const waSamples: Record<string, string> = Object.fromEntries(
   CATALOGUE.map((f) => [f.key, f.sample]),
@@ -239,6 +271,7 @@ describe("W3.3 My WhatsApp (own record only)", () => {
       active: true,
       consent: { state: "none" },
       version: 0,
+      requireOptIn: false,
     });
   });
   it("lets a user give and withdraw consent in the app, audited, and only for themselves", async () => {
@@ -318,6 +351,14 @@ describe("W3.4 opt-out wins; check() gates sending", () => {
       ok: false,
       reasonCode: "no_number",
     });
+    // Owner 2026-12-07: no opt-in blocker by default.
+    expect(await check("uh")).toEqual({
+      ok: true,
+      phoneE164: "+918000011111",
+      numberTail: "1111",
+    });
+    // With whatsapp.require_opt_in on, the opt-in is needed again.
+    await setRequireOptIn("on");
     expect(await check("uh")).toEqual({ ok: false, reasonCode: "no_consent" });
     await optIn("uh").expect(200);
     expect(await check("uh")).toEqual({
@@ -325,6 +366,57 @@ describe("W3.4 opt-out wins; check() gates sending", () => {
       phoneE164: "+918000011111",
       numberTail: "1111",
     });
+  });
+  it("reads whatsapp.require_opt_in as off by default, then as stored; unreadable counts as on", async () => {
+    expect(await optInPolicy.requireOptIn()).toBe(false);
+    await setRequireOptIn("on");
+    expect(await optInPolicy.requireOptIn()).toBe(true);
+    await setRequireOptIn("off");
+    expect(await optInPolicy.requireOptIn()).toBe(false);
+    const db = deps.db;
+    deps.db = {
+      ...db,
+      query: async () => {
+        throw new Error("down");
+      },
+    } as typeof db;
+    try {
+      expect(await optInPolicy.requireOptIn()).toBe(true);
+    } finally {
+      deps.db = db;
+    }
+  });
+  it("an opted-out user is refused whether or not opt-in is required", async () => {
+    await request(app())
+      .put("/api/octa/whatsapp/recipients/uh/consent")
+      .set(as("boss"))
+      .send(consentBody({ state: "opted_out" }))
+      .expect(200);
+    expect(await waHooks.recipients.check("uh")).toMatchObject({
+      reasonCode: "opted_out",
+    });
+    await setRequireOptIn("on");
+    expect(await waHooks.recipients.check("uh")).toMatchObject({
+      reasonCode: "opted_out",
+    });
+  });
+  it("tells the pages whether opting in is required", async () => {
+    let r = await request(app())
+      .get("/api/octa/whatsapp/recipients")
+      .set(as("boss"))
+      .expect(200);
+    expect(r.body.requireOptIn).toBe(false);
+    r = await request(app())
+      .get("/api/octa/whatsapp/me/consent")
+      .set(as("uh", false))
+      .expect(200);
+    expect(r.body.requireOptIn).toBe(false);
+    await setRequireOptIn("on");
+    r = await request(app())
+      .get("/api/octa/whatsapp/me/consent")
+      .set(as("uh", false))
+      .expect(200);
+    expect(r.body.requireOptIn).toBe(true);
   });
   it("STOP opts the user out, START opts back in, unknown numbers are ignored", async () => {
     await optIn("uh").expect(200);
@@ -378,6 +470,7 @@ describe("W3.4 opt-out wins; check() gates sending", () => {
   });
   it("never lets an older message undo a newer choice, and START only undoes a STOP", async () => {
     // START from someone who never opted in does nothing: consent is given in the app.
+    await setRequireOptIn("on");
     await waHooks.recipients.onKeyword("+918000011111", "START");
     expect(await waHooks.recipients.check("uh")).toMatchObject({
       reasonCode: "no_consent",

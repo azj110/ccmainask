@@ -84,6 +84,8 @@ const button = z.discriminatedUnion("type", [
   z
     .object({ type: z.literal("phone"), text, phone: z.string().max(32) })
     .strict(),
+  // C3: a quick reply returns its text, or the payload the send gives it.
+  z.object({ type: z.literal("quick_reply"), text }).strict(),
 ]);
 const content = {
   language: z.string().max(16),
@@ -91,7 +93,7 @@ const content = {
   header,
   body: text,
   footer: text.optional(),
-  buttons: z.array(button).max(6),
+  buttons: z.array(button).max(10),
 };
 const createBody = z.object({ name: z.string().max(600), ...content }).strict();
 const updateBody = z

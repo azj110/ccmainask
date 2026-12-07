@@ -393,6 +393,58 @@ describe("W2.5 Meta approval", () => {
     ]);
     expect(await waHooks.templates.sendable(body.template.id)).toBeNull();
   });
+  it("C3: sends quick-reply buttons to Meta and keeps them on the sendable version", async () => {
+    const quick = [
+      { type: "quick_reply", text: "Accept" },
+      { type: "quick_reply", text: "Discuss" },
+      { type: "phone", text: "Call desk", phone: "+914012345678" },
+    ];
+    const { body } = await approvedByBoth({
+      name: "staff_new_action",
+      buttons: quick,
+    });
+    const call = meta.calls.find((c) => c.op === "createTemplate")!;
+    expect(
+      (call.input as { components: { type: string }[] }).components.at(-1),
+    ).toEqual({
+      type: "buttons",
+      buttons: [
+        { type: "quick_reply", text: "Accept" },
+        { type: "quick_reply", text: "Discuss" },
+        { type: "phone", text: "Call desk", phone: "+914012345678" },
+      ],
+    });
+    const v = await waHooks.templates.sendable(body.template.id);
+    expect(v?.buttons).toEqual(quick);
+  });
+  it("C3: refuses reply buttons that are split up, repeated or too many", async () => {
+    const split = await create("boss", {
+      buttons: [
+        { type: "quick_reply", text: "Yes" },
+        { type: "phone", text: "Call desk", phone: "+914012345678" },
+        { type: "quick_reply", text: "No" },
+      ],
+    }).expect(400);
+    expect(split.body.fields.buttons).toMatch(/together/);
+    const twice = await create("boss", {
+      buttons: [
+        { type: "quick_reply", text: "Yes" },
+        { type: "quick_reply", text: "yes" },
+      ],
+    }).expect(400);
+    expect(twice.body.fields.buttons).toMatch(/different text/);
+    const many = await create("boss", {
+      buttons: Array.from({ length: 11 }, (_, i) => ({
+        type: "quick_reply",
+        text: `Option ${i}`,
+      })),
+    }).expect(400);
+    expect(many.body.error).toBe("invalid_request");
+    const long = await create("boss", {
+      buttons: [{ type: "quick_reply", text: "x".repeat(26) }],
+    }).expect(400);
+    expect(long.body.fields["buttons.0.text"]).toMatch(/26 characters.*25/);
+  });
   it("keeps it waiting for approval when Meta does not take it, and lets an admin retry", async () => {
     const c = await create().expect(201);
     const id = c.body.template.id;

@@ -139,7 +139,9 @@ const toMetaComponent = (c: MetaComponent): Record<string, unknown> => {
                 url: b.url,
                 ...(b.example ? { example: [b.example] } : {}),
               }
-            : { type: "PHONE_NUMBER", text: b.text, phone_number: b.phone },
+            : b.type === "phone"
+              ? { type: "PHONE_NUMBER", text: b.text, phone_number: b.phone }
+              : { type: "QUICK_REPLY", text: b.text },
         ),
       };
   }
@@ -194,7 +196,7 @@ export function graphConnector(): MetaConnector {
       oauth?: boolean;
     },
   ): Promise<Record<string, unknown>> {
-    const sending = op === "sendTemplate";
+    const sending = op === "sendTemplate" || op === "sendText";
     const connection = await readConnection();
     if (!connection) throw new WaError("not_configured");
     const token = (await waSecrets()).accessToken;
@@ -302,8 +304,15 @@ export function graphConnector(): MetaConnector {
         components.push({
           type: "button",
           sub_type: "url",
-          index: "0",
+          index: String(input.buttonSuffixIndex ?? 0),
           parameters: [{ type: "text", text: input.buttonSuffix }],
+        });
+      for (const q of input.quickReplies ?? [])
+        components.push({
+          type: "button",
+          sub_type: "quick_reply",
+          index: String(q.index),
+          parameters: [{ type: "payload", payload: q.payload }],
         });
       const body = await call(
         "sendTemplate",
@@ -325,6 +334,40 @@ export function graphConnector(): MetaConnector {
       );
       const id = (body.messages as { id?: unknown }[] | undefined)?.[0]?.id;
       // Meta answered OK but without an id: it may have sent.
+      if (typeof id !== "string" || !id) throw new WaError("uncertain");
+      return { messageId: id.slice(0, 256) };
+    },
+    async sendText(input) {
+      const to = input.to.replace(/^\+/, "");
+      const message = input.buttons?.length
+        ? {
+            type: "interactive",
+            interactive: {
+              type: "button",
+              body: { text: input.body },
+              action: {
+                buttons: input.buttons.map((b) => ({
+                  type: "reply",
+                  reply: { id: b.id, title: b.title },
+                })),
+              },
+            },
+          }
+        : { type: "text", text: { body: input.body, preview_url: false } };
+      const body = await call(
+        "sendText",
+        (c) => `${c.phoneNumberId}/messages`,
+        {
+          method: "POST",
+          json: {
+            messaging_product: "whatsapp",
+            recipient_type: "individual",
+            to,
+            ...message,
+          },
+        },
+      );
+      const id = (body.messages as { id?: unknown }[] | undefined)?.[0]?.id;
       if (typeof id !== "string" || !id) throw new WaError("uncertain");
       return { messageId: id.slice(0, 256) };
     },

@@ -4,8 +4,9 @@
  * - Templates go through `waHooks.send` (sendWhatsApp: obeys `whatsappSendingOn()`, consent and the hourly
  *   budget). A staff template is the sendable WhatsApp template whose Meta name is `staff_<template>` (or a
  *   later `_v<n>` version of it).
- * - Free text: the platform has no session-message send yet (contract request in the lane's decisions), so
- *   `sendText` refuses and the messenger uses the template or email instead.
+ * - Free text (C1, lane am-wa-push): `waHooks.sendText` (sendTextWhatsApp: the same switch, recipient and hourly
+ *   budget rules), with the messenger's reply buttons as interactive buttons. Meta refusing a shut window comes
+ *   back as `window_closed`, and the messenger then uses the template or email.
  * - The email fallback is am-review's email Notify with the channel preference set aside; it still obeys
  *   `notify.email_enabled`.
  *
@@ -25,7 +26,11 @@ import { SettingsService } from "../settings/service.js";
 import { productionEmailNotify } from "../review/runtime.js";
 import { productionPrincipal, productionToolsDeps } from "../tools/runtime.js";
 import { combineNotify, createEmailNotify } from "./email.js";
-import { staffWhatsApp, type StaffWhatsApp } from "./whatsapp.js";
+import {
+  STAFF_SEND_REASON,
+  staffWhatsApp,
+  type StaffWhatsApp,
+} from "./whatsapp.js";
 import { handleStaffInbound } from "./staff-replies.js";
 import { deps as platform } from "../../octa/platform/store.js";
 import {
@@ -80,10 +85,16 @@ export function productionStaffWhatsApp(): StaffWhatsApp {
         .sort((a, b) => b.version - a.version)[0];
       return hit ? waHooks.templates.sendable(hit.templateId) : null;
     },
-    sendText: async () => ({
-      status: "refused",
-      reasonCode: "session_text_not_built",
-    }),
+    sendText: (r) =>
+      waHooks.sendText({
+        userId: r.userId,
+        body: r.body,
+        ...(r.buttons?.length
+          ? { buttons: r.buttons.map((b) => ({ id: b.id, title: b.label })) }
+          : {}),
+        reason: STAFF_SEND_REASON,
+        requestKey: r.requestKey,
+      }),
     sendingOn: whatsappSendingOn,
     email: createEmailNotify({
       db,

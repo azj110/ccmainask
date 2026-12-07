@@ -217,6 +217,10 @@ export function staffWhatsApp(d: StaffWaDeps) {
       !(await store.takeBudget("staff", limit, Math.ceil((limit * pct) / 100)))
     )
       return { fallback: "daily_limit" };
+    // C3: the template's quick-reply buttons carry this message's button ids, in order, so a tap names
+    // its action; without them Meta returns the button's text, which parseTap reads as a word.
+    const quick = template.buttons.filter((b) => b.type === "quick_reply");
+    const payloads = (m.buttons ?? []).slice(0, quick.length).map((b) => b.id);
     const out = await d.sendTemplate({
       userId: m.toUserId,
       templateId: template.templateId,
@@ -225,6 +229,7 @@ export function staffWhatsApp(d: StaffWaDeps) {
       ),
       reason: STAFF_SEND_REASON,
       requestKey: key,
+      ...(payloads.length ? { quickReplyPayloads: payloads } : {}),
     });
     if (out.status === "sent") {
       await remember(out.messageId, m);

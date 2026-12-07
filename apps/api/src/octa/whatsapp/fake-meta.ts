@@ -52,6 +52,12 @@ export function fakeMeta(
       sent.push({ messageId, input: structuredClone(input) });
       return { messageId };
     },
+    async sendText(input) {
+      record("sendText", input);
+      const messageId = id("wamid.");
+      sent.push({ messageId, input: structuredClone(input) });
+      return { messageId };
+    },
     async uploadMedia(input) {
       record("uploadMedia", { ...input, bytes: input.bytes.length });
       return { mediaId: id("media.") };
@@ -156,6 +162,55 @@ export function fakeMeta(
           message_template_name: name,
           message_template_language: "en",
           reason: reason ?? "NONE",
+        }),
+      );
+    },
+    /** A signed tap on an interactive reply button (button_reply.id), as Meta sends it. */
+    inboundButtonReply(
+      from: string,
+      buttonId: string,
+      title: string,
+      contextId?: string,
+      sentAt: Date = deps.now(),
+    ) {
+      return sign(
+        envelope("messages", {
+          messaging_product: "whatsapp",
+          messages: [
+            {
+              from: digits(from),
+              id: id("wamid.in."),
+              timestamp: String(Math.floor(sentAt.getTime() / 1000)),
+              type: "interactive",
+              interactive: {
+                type: "button_reply",
+                button_reply: { id: buttonId, title },
+              },
+              ...(contextId ? { context: { id: contextId } } : {}),
+            },
+          ],
+        }),
+      );
+    },
+    /** A signed tap on a template quick-reply button (button.payload and text), as Meta sends it. */
+    inboundTemplateButton(
+      from: string,
+      payload: string,
+      text: string,
+      sentAt: Date = deps.now(),
+    ) {
+      return sign(
+        envelope("messages", {
+          messaging_product: "whatsapp",
+          messages: [
+            {
+              from: digits(from),
+              id: id("wamid.in."),
+              timestamp: String(Math.floor(sentAt.getTime() / 1000)),
+              type: "button",
+              button: { payload, text },
+            },
+          ],
         }),
       );
     },

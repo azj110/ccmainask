@@ -23,6 +23,7 @@ import {
 import { fakeMeta } from "../../apps/api/src/octa/whatsapp/fake-meta.js";
 import type {
   SendOutcome,
+  TemplateButton,
   TemplateVersion,
 } from "../../apps/api/src/octa/whatsapp/types.js";
 import { ledgerFixture } from "./ledger-fixture.js";
@@ -64,6 +65,10 @@ export function staffFixture() {
   const overrides: Record<string, number | string> = {};
   const outcomes = new Map<string, SendOutcome>();
   const texts: { userId: string; body: string; buttons?: unknown }[] = [];
+  // --- am-wa-push --- buttons per staff template (C3) and the payloads each template send carried
+  const templateButtons = new Map<StaffTemplate, TemplateButton[]>();
+  const payloads: { template: string; payloads: string[] | null }[] = [];
+  // --- end am-wa-push ---
   const emails: Notice[] = [];
   const replies: WorklistReply[] = [];
   const items: WorklistItem[] = [];
@@ -102,11 +107,18 @@ export function staffFixture() {
           requestKey: r.requestKey,
         });
         out = { status: "sent", messageId, deliveryId: `d-${++n}` };
+        payloads.push({
+          template: t.metaName,
+          payloads: r.quickReplyPayloads ?? null,
+        });
       }
       outcomes.set(r.requestKey, out);
       return out;
     },
-    templateFor: async (t) => tpl(t),
+    templateFor: async (t) => ({
+      ...tpl(t),
+      buttons: templateButtons.get(t) ?? [],
+    }),
     async sendText(r) {
       if (!state.sendTextOk)
         return { status: "refused", reasonCode: "session_text_not_built" };
@@ -208,6 +220,8 @@ export function staffFixture() {
     consent,
     overrides,
     texts,
+    templateButtons,
+    payloads,
     emails,
     replies,
     items,

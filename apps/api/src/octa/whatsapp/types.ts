@@ -54,7 +54,9 @@ export type TemplateHeader =
   | { type: "image" };
 export type TemplateButton =
   | { type: "url"; text: string; url: string; suffixField?: string }
-  | { type: "phone"; text: string; phone: string };
+  | { type: "phone"; text: string; phone: string }
+  /** A quick reply: a tap comes back as its payload (set per send) or, without one, as its text. */
+  | { type: "quick_reply"; text: string };
 
 /** One version of a template as the builder holds it. Body uses `{{field.key}}` placeholders. */
 export type TemplateVersion = {
@@ -135,7 +137,21 @@ export type SendRequest = {
   reason: SendReason;
   /** One key per intended message: a retry with the same key never sends twice. */
   requestKey: string;
+  /** Payloads for the template's quick-reply buttons, in their order (C3); missing = Meta returns the text. */
+  quickReplyPayloads?: string[];
 };
+/**
+ * Free text inside the recipient's 24-hour reply window (C1), with up to three reply buttons. The body is
+ * written by our own code (staff texts are redacted): it is sent, never logged or stored by the send path.
+ */
+export type TextSendRequest = {
+  userId: string;
+  body: string;
+  buttons?: { id: string; title: string }[];
+  reason: SendReason;
+  requestKey: string;
+};
+
 export type SendOutcome =
   | { status: "sent"; messageId: string; deliveryId: string }
   | {

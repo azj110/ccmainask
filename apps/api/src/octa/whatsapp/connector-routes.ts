@@ -7,12 +7,14 @@ import { waHooks } from "./hooks.js";
 import { versionSk, WA_KEYS } from "./keys.js";
 import { configureConnector, GRAPH_VERSION, META_ID } from "./meta-client.js";
 import { secretsPresent } from "./secrets.js";
-import { sendWhatsApp } from "./send.js";
+import { sendTextWhatsApp, sendWhatsApp } from "./send.js";
 import type { WaTools } from "./tools.js";
 import type { WaConnection } from "./types.js";
 
 // W1.6: the one send path, installed when routes.ts loads this file.
 waHooks.send = sendWhatsApp;
+// C1: free text inside the reply window, under the same rules where they apply.
+waHooks.sendText = sendTextWhatsApp;
 
 const connectionBody = z
   .object({

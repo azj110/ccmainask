@@ -53,6 +53,7 @@
     buttonText: 25,
     urlButtons: 2,
     phoneButtons: 1,
+    buttons: 10,
     comment: 500,
   };
 
@@ -300,7 +301,11 @@
         const at = "buttons." + i + ".";
         return (
           '<div class="wa-tpl-button"><strong>' +
-          (b.type === "url" ? "Link button" : "Phone button") +
+          (b.type === "url"
+            ? "Link button"
+            : b.type === "quick_reply"
+              ? "Reply button"
+              : "Phone button") +
           '</strong> <label>Text <input id="wa-tpl-btn-text-' +
           i +
           '" maxlength="40" value="' +
@@ -330,14 +335,16 @@
               "</label>" +
               err(at + "url") +
               err(at + "suffixField")
-            : '<label>Number <input id="wa-tpl-btn-phone-' +
-              i +
-              '" value="' +
-              esc(b.phone) +
-              '" placeholder="+914012345678" oninput="OCTA_WA_TEMPLATES.setButton(' +
-              i +
-              ",'phone',this.value)\"></label>" +
-              err(at + "phone")) +
+            : b.type === "quick_reply"
+              ? '<span class="note">A tap sends this text back as a reply.</span>'
+              : '<label>Number <input id="wa-tpl-btn-phone-' +
+                i +
+                '" value="' +
+                esc(b.phone) +
+                '" placeholder="+914012345678" oninput="OCTA_WA_TEMPLATES.setButton(' +
+                i +
+                ",'phone',this.value)\"></label>" +
+                err(at + "phone")) +
           ' <button type="button" class="btn ghost" onclick="OCTA_WA_TEMPLATES.removeButton(' +
           i +
           ')">Remove</button></div>'
@@ -422,7 +429,10 @@
         ? '<button type="button" class="btn ghost" onclick="OCTA_WA_TEMPLATES.addButton(\'url\')">+ Link button</button> '
         : "") +
       (phoneCount < L.phoneButtons
-        ? '<button type="button" class="btn ghost" onclick="OCTA_WA_TEMPLATES.addButton(\'phone\')">+ Phone button</button>'
+        ? '<button type="button" class="btn ghost" onclick="OCTA_WA_TEMPLATES.addButton(\'phone\')">+ Phone button</button> '
+        : "") +
+      (d.buttons.length < (L.buttons || 10)
+        ? '<button type="button" class="btn ghost" onclick="OCTA_WA_TEMPLATES.addButton(\'quick_reply\')">+ Add reply button</button>'
         : "") +
       '</div><div class="wa-tpl-actions"><button type="button" class="btn" id="wa-tpl-save" onclick="OCTA_WA_TEMPLATES.save()"' +
       (s.busy ? " disabled" : "") +
@@ -455,8 +465,15 @@
       .map(
         (b) =>
           '<div class="wa-tpl-pbtn">' +
-          (b.type === "url" ? "↗ " : "✆ ") +
-          esc(b.text || (b.type === "url" ? "Link" : "Call")) +
+          (b.type === "url" ? "↗ " : b.type === "quick_reply" ? "↩ " : "✆ ") +
+          esc(
+            b.text ||
+              (b.type === "url"
+                ? "Link"
+                : b.type === "quick_reply"
+                  ? "Reply"
+                  : "Call"),
+          ) +
           "</div>",
       )
       .join("");
@@ -514,7 +531,9 @@
               { type: "url", text: b.text, url: b.url },
               b.suffixField ? { suffixField: b.suffixField } : {},
             )
-          : { type: "phone", text: b.text, phone: b.phone },
+          : b.type === "quick_reply"
+            ? { type: "quick_reply", text: b.text }
+            : { type: "phone", text: b.text, phone: b.phone },
       ),
     };
     if (d.footer.trim()) out.footer = d.footer;
@@ -740,7 +759,9 @@
       s.draft.buttons.push(
         type === "url"
           ? { type: "url", text: "", url: base ? base + "/" : "" }
-          : { type: "phone", text: "", phone: "" },
+          : type === "quick_reply"
+            ? { type: "quick_reply", text: "" }
+            : { type: "phone", text: "", phone: "" },
       );
       paint();
     },

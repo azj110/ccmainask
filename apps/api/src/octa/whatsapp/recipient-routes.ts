@@ -24,6 +24,7 @@ import {
   recordDelivery,
 } from "./delivery-log.js";
 import { waHooks } from "./hooks.js";
+import { optInPolicy } from "./opt-in-policy.js";
 import { SAMPLE_PDF } from "./meta-client.js";
 import type { WaTools } from "./tools.js";
 import type { SendOutcome } from "./types.js";
@@ -154,7 +155,11 @@ export function recipientRoutes(router: express.Router, tools: WaTools): void {
         }),
       );
       recipients.sort((a, b) => a.displayName.localeCompare(b.displayName));
-      res.json({ recipients, me: tools.caller(res).userId });
+      res.json({
+        recipients,
+        me: tools.caller(res).userId,
+        requireOptIn: await optInPolicy.requireOptIn(),
+      });
     }),
   );
 
@@ -225,6 +230,7 @@ export function recipientRoutes(router: express.Router, tools: WaTools): void {
         active: !!found && found.user.disabled !== true,
         consent: publicConsent(consent),
         version: consent.version,
+        requireOptIn: await optInPolicy.requireOptIn(),
       });
     }),
   );

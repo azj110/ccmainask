@@ -19,7 +19,10 @@
 
   // am-ledger-tools: the real definitions add list kinds (days, e-mail addresses), typed as text.
   const isList = (a) =>
-    a.kind === "days" || a.kind === "emails" || a.kind === "words";
+    a.kind === "days" ||
+    a.kind === "emails" ||
+    a.kind === "words" ||
+    a.kind === "pairs";
   const allowedText = (a) =>
     a.kind === "enum"
       ? "One of " + a.values.join(", ")
@@ -29,7 +32,11 @@
           ? "Up to " + a.max + " e-mail addresses, comma separated"
           : a.kind === "words"
             ? "Up to " + a.max + " words, comma separated"
-            : a.min + " to " + a.max + (a.kind === "hours" ? " hours" : "");
+            : a.kind === "pairs"
+              ? "Up to " +
+                a.max +
+                " patientId=userId pairs, comma separated (empty for none)"
+              : a.min + " to " + a.max + (a.kind === "hours" ? " hours" : "");
   const show = (v, def) =>
     v == null ? "—" : String(v) + (def.allowed.kind === "hours" ? " h" : "");
   const signed = (n) => (n > 0 ? "+" + n : String(n));

@@ -14,6 +14,12 @@ export const CARRIED_NOTICE =
 
 export const listRef = (slmId: string, day: string) => `${slmId}~${day}`;
 
+/**
+ * The daily template's reply button (lane am-wa-push, C3): its payload asks for the list, which am-staff-wa
+ * sends back as free text in the window the tap opened. Typing "list" does the same.
+ */
+export const SHOW_LIST = { label: "Show list", idPrefix: "list:" } as const;
+
 /** US-2.5 / US-2.13: the daily template with the count (and the notice when the list is carried). */
 export function worklistMessage(
   slmId: string,
@@ -25,6 +31,12 @@ export function worklistMessage(
     toUserId: slmId,
     template: "daily_worklist",
     params: [String(count), notice ?? ""],
+    buttons: [
+      {
+        id: `${SHOW_LIST.idPrefix}${listRef(slmId, day)}`,
+        label: SHOW_LIST.label,
+      },
+    ],
     ref: { kind: "worklist", id: listRef(slmId, day) },
   };
 }

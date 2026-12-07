@@ -24,6 +24,7 @@ export type MetaComponent =
       buttons: (
         | { type: "url"; text: string; url: string; example?: string }
         | { type: "phone"; text: string; phone: string }
+        | { type: "quick_reply"; text: string }
       )[];
     };
 
@@ -39,6 +40,20 @@ export type MetaConnector = {
     headerFilename?: string;
     /** Suffix for a URL button with a variable. */
     buttonSuffix?: string;
+    /** That URL button's index among all the template's buttons (default 0). */
+    buttonSuffixIndex?: number;
+    /** Payloads for quick-reply buttons: Meta's button index (0-based, all buttons) and the payload a tap returns. */
+    quickReplies?: { index: number; payload: string }[];
+    requestKey: string;
+  }): Promise<{ messageId: string }>;
+  /**
+   * Sends free text inside the person's 24-hour customer-service window, optionally with up to three
+   * reply buttons (an interactive message). Outside the window Meta refuses with code 131047.
+   */
+  sendText(input: {
+    to: string;
+    body: string;
+    buttons?: { id: string; title: string }[];
     requestKey: string;
   }): Promise<{ messageId: string }>;
   uploadMedia(input: {
@@ -86,6 +101,7 @@ const refuse = async (): Promise<never> => {
 };
 export const notConfigured: MetaConnector = {
   sendTemplate: refuse,
+  sendText: refuse,
   uploadMedia: refuse,
   createTemplate: refuse,
   getTemplateStatus: refuse,

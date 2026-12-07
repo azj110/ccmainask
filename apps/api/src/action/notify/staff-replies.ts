@@ -38,6 +38,9 @@ import { STAFF_WA_KEYS, staffNumber, staffSetting } from "./staff-settings.js";
 import type { Ask } from "./staff-store.js";
 import { BUTTONS, safeText, TEXT, type ButtonOp } from "./staff-text.js";
 import type { StaffWhatsApp } from "./whatsapp.js";
+// --- am-wa-push --- the list after a tap on the daily template (or "list"), and typed button words
+import { listText, replyHint, SHOW_LIST } from "../worklist/messages.js";
+// --- end am-wa-push ---
 
 /** One inbound message as the webhook passes it: no number beyond the sender's, which is resolved and dropped. */
 export type StaffInbound = {
@@ -168,6 +171,30 @@ export function parseTap(
   );
   return op ? { op, actionId: null } : null;
 }
+
+// --- am-wa-push ---
+/** A tap on the daily template's "Show list" (payload or text), or a reply that is just "list". */
+export function isListRequest(s: string | undefined): boolean {
+  if (!s) return false;
+  const t = s
+    .trim()
+    .toLowerCase()
+    .replace(/[.!]+$/, "");
+  return (
+    t.startsWith(SHOW_LIST.idPrefix) ||
+    t === SHOW_LIST.label.toLowerCase() ||
+    t === "list" ||
+    t === "my list"
+  );
+}
+
+/** A typed reply that is exactly a button word (Accept, Discuss, Confirm, Reject; any case) acts as a tap. */
+export function typedTap(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const t = text.trim().replace(/[.!]+$/, "");
+  return parseTap(t) && !t.includes(":") ? t : undefined;
+}
+// --- end am-wa-push ---
 
 // ---------------------------------------------------------------- handling
 
@@ -413,9 +440,28 @@ async function route(
     );
   };
 
+  // --- am-wa-push --- 0. the worklist after a tap on the daily template, or "list": free text in the window
+  if (isListRequest(m.button) || (!m.button && isListRequest(m.text))) {
+    const words: Record<string, string> = {};
+    for (const code of WORKLIST_REPLY_CODES)
+      words[code] = String(
+        await staffSetting(d.settings, STAFF_WA_KEYS.replyWords(code), today),
+      );
+    const items = await d.openItems(userId);
+    await keep("list_sent", undefined, String(items.length));
+    // Its own ref per request, so asking again later the same day sends the list again.
+    return say(listText(items, replyHint(words)), {
+      kind: "worklist",
+      id: `${today}~${h.slice(0, 12)}`,
+    });
+  }
+  // A reply that is exactly a button word acts as the tap.
+  const tapped = m.button ?? typedTap(m.text);
+  // --- end am-wa-push ---
+
   // 1. a tap
-  if (m.button) {
-    const t = parseTap(m.button);
+  if (tapped) {
+    const t = parseTap(tapped);
     if (t) {
       const actionId =
         t.actionId ??

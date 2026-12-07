@@ -2,13 +2,14 @@ import { deps, type Item, type Put } from "../platform/store.js";
 import { normalizePhone, USERS_PK, userSk } from "../platform/users.js";
 import type { RecipientCheck } from "./hooks.js";
 import { WA_KEYS } from "./keys.js";
+import { optInPolicy } from "./opt-in-policy.js";
 import type { Consent, ConsentMethod, ConsentState } from "./types.js";
 
 /**
  * WhatsApp consent per user (PRD W3.2–W3.4). One partition per user: `CURRENT` (versioned) and an
  * `H#<at>#<version>` row for every change, so the history is never lost. Opt-out always wins: the
- * send path asks `checkRecipient`, which is ok only for an active user with a valid number who is
- * opted in.
+ * send path asks `checkRecipient`, which is ok only for an active user with a valid number who has
+ * not opted out, and, only while the setting `whatsapp.require_opt_in` is on, who has opted in.
  */
 
 /** What we keep: the shared Consent plus the day it was given (admin) and the record's version. */
@@ -153,7 +154,8 @@ export async function checkRecipient(userId: string): Promise<RecipientCheck> {
   const consent = await readConsent(userId);
   if (consent.state === "opted_out")
     return { ok: false, reasonCode: "opted_out" };
-  if (consent.state !== "opted_in")
+  // Owner 2026-12-07: no opt-in blocker unless the setting asks for one.
+  if (consent.state !== "opted_in" && (await optInPolicy.requireOptIn()))
     return { ok: false, reasonCode: "no_consent" };
   return { ok: true, phoneE164: "+91" + phone, numberTail: phone.slice(-4) };
 }

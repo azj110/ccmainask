@@ -35,6 +35,8 @@ export const LIMITS = {
   buttonText: 25,
   urlButtons: 2,
   phoneButtons: 1,
+  /** Meta: at most ten buttons in all; quick replies grouped together. */
+  buttons: 10,
   name: 500,
   comment: 500,
 } as const;
@@ -205,10 +207,26 @@ export function validateInput(
 
   const urls = input.buttons.filter((b) => b.type === "url").length;
   const phones = input.buttons.filter((b) => b.type === "phone").length;
-  if (urls > LIMITS.urlButtons)
+  const quick = input.buttons
+    .map((b, i) => (b.type === "quick_reply" ? i : -1))
+    .filter((i) => i >= 0);
+  if (input.buttons.length > LIMITS.buttons)
+    errors.buttons = `At most ${LIMITS.buttons} buttons.`;
+  else if (urls > LIMITS.urlButtons)
     errors.buttons = `At most ${LIMITS.urlButtons} link buttons.`;
   else if (phones > LIMITS.phoneButtons)
     errors.buttons = "At most one phone button.";
+  else if (quick.length && quick.at(-1)! - quick[0]! + 1 !== quick.length)
+    errors.buttons =
+      "Keep the reply buttons together: all before, or all after, the link and phone buttons.";
+  else if (
+    new Set(
+      input.buttons
+        .filter((b) => b.type === "quick_reply")
+        .map((b) => b.text.trim().toLowerCase()),
+    ).size !== quick.length
+  )
+    errors.buttons = "Give each reply button a different text.";
   input.buttons.forEach((b, i) => {
     const at = `buttons.${i}.`;
     const text = b.text.trim();
@@ -235,7 +253,7 @@ export function validateInput(
       if (b.suffixField !== undefined && !SUFFIX_FIELDS.includes(b.suffixField))
         errors[at + "suffixField"] =
           "Pick a page value from the list (" + SUFFIX_FIELDS.join(", ") + ").";
-    } else if (!PHONE_RE.test(b.phone.trim()))
+    } else if (b.type === "phone" && !PHONE_RE.test(b.phone.trim()))
       errors[at + "phone"] =
         "Write the number with its country code, for example +914012345678.";
   });
@@ -265,7 +283,9 @@ function clean(input: TemplateInput) {
               url: b.url.trim(),
               ...(b.suffixField ? { suffixField: b.suffixField } : {}),
             }
-          : { type: "phone", text: b.text.trim(), phone: b.phone.trim() },
+          : b.type === "phone"
+            ? { type: "phone", text: b.text.trim(), phone: b.phone.trim() }
+            : { type: "quick_reply", text: b.text.trim() },
     ),
     fields: bodyFields(body),
   };
@@ -300,14 +320,16 @@ export function metaComponents(v: TemplateVersion): MetaComponent[] {
       buttons: v.buttons.map((b) =>
         b.type === "phone"
           ? { type: "phone" as const, text: b.text, phone: b.phone }
-          : b.suffixField
-            ? {
-                type: "url" as const,
-                text: b.text,
-                url: b.url + "{{1}}",
-                example: b.url + sample(b.suffixField),
-              }
-            : { type: "url" as const, text: b.text, url: b.url },
+          : b.type === "quick_reply"
+            ? { type: "quick_reply" as const, text: b.text }
+            : b.suffixField
+              ? {
+                  type: "url" as const,
+                  text: b.text,
+                  url: b.url + "{{1}}",
+                  example: b.url + sample(b.suffixField),
+                }
+              : { type: "url" as const, text: b.text, url: b.url },
       ),
     });
   return out;
@@ -1060,12 +1082,7 @@ export async function sendable(id: string): Promise<TemplateVersion | null> {
   if (!cur || cur.doc.retiredAt) return null;
   const live = [...cur.doc.versions]
     .reverse()
-    .find(
-      (v) =>
-        v.status === "approved" &&
-        !!v.metaId &&
-        !!v.decidedBy,
-    );
+    .find((v) => v.status === "approved" && !!v.metaId && !!v.decidedBy);
   return live ? strip(live) : null;
 }
 

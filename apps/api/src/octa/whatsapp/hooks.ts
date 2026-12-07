@@ -7,6 +7,7 @@ import type {
   SendRequest,
   TemplateOurStatus,
   TemplateVersion,
+  TextSendRequest,
 } from "./types.js";
 
 /**
@@ -84,6 +85,8 @@ export type WaHooks = {
   };
   /** The one send path (W1.6). */
   send(request: SendRequest): Promise<SendOutcome>;
+  /** Free text inside the reply window (C1), with the same switch, key, recipient and budget rules. */
+  sendText(request: TextSendRequest): Promise<SendOutcome>;
 };
 
 export const defaultHooks = (): WaHooks => ({
@@ -105,6 +108,7 @@ export const defaultHooks = (): WaHooks => ({
     countsForDay: async () => ({}),
   },
   send: async () => ({ status: "refused", reasonCode: "not_configured" }),
+  sendText: async () => ({ status: "refused", reasonCode: "not_configured" }),
 });
 
 /** Process-wide, like `wa` in connector.ts. */

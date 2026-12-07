@@ -192,6 +192,30 @@ describe("W2.1, W2.3 builder and live preview", () => {
       buttons: [{ type: "url", text: "Open", url: "https://cc.example.com/" }],
     });
   });
+  it("adds a reply button (C3) that the server receives as a quick reply", async () => {
+    const { run, calls, panel, node } = boot((path, o) =>
+      o?.method === "POST"
+        ? view({ isMaker: true, canSubmit: true }, { status: "draft" })
+        : { templates: [] },
+    );
+    await tick();
+    run("OCTA_WA_TEMPLATES.create()");
+    expect(panel()).toContain("+ Add reply button");
+    run("OCTA_WA_TEMPLATES.set('name', 'staff_new_action')");
+    run("OCTA_WA_TEMPLATES.set('body', 'A new action for you.')");
+    run("OCTA_WA_TEMPLATES.addButton('quick_reply')");
+    run("OCTA_WA_TEMPLATES.setButton(0, 'text', 'Accept')");
+    run("OCTA_WA_TEMPLATES.addButton('quick_reply')");
+    run("OCTA_WA_TEMPLATES.setButton(1, 'text', 'Discuss')");
+    expect(panel()).toContain("Reply button");
+    expect(node("wa-tpl-preview").innerHTML).toContain("↩ Accept");
+    await run("OCTA_WA_TEMPLATES.save()");
+    const sent = calls.find((c) => c.method === "POST")!;
+    expect((sent.body as { buttons: unknown }).buttons).toEqual([
+      { type: "quick_reply", text: "Accept" },
+      { type: "quick_reply", text: "Discuss" },
+    ]);
+  });
   it("shows the server's errors next to each field", async () => {
     const refused = Object.assign(new Error("bad"), {
       status: 400,

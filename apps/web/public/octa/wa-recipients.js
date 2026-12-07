@@ -60,8 +60,11 @@
     in_app: "in the app",
     whatsapp: "WhatsApp reply",
   };
-  const consentText = (c) => {
-    const state = STATE[c?.state] || "No consent";
+  const consentText = (c, needed = requireOptIn) => {
+    const state =
+      !needed && (!c || c.state === "none")
+        ? "Not opted out"
+        : STATE[c?.state] || "No consent";
     if (!c || c.state === "none") return esc(state);
     return (
       esc(state) +
@@ -77,6 +80,8 @@
   let rcPanel = null;
   let rows = [];
   let me = "";
+  // Owner 2026-12-07: opting in is required only while the setting whatsapp.require_opt_in is on.
+  let requireOptIn = false;
   let picked = null;
 
   function renderRecipients(panel) {
@@ -94,6 +99,7 @@
       const r = await call("/recipients");
       rows = Array.isArray(r?.recipients) ? r.recipients : [];
       me = String(r?.me || "");
+      requireOptIn = r?.requireOptIn === true;
     } catch (e) {
       rcPanel.innerHTML =
         '<p class="note" role="alert">' + esc(problem(e)) + "</p>";
@@ -142,10 +148,13 @@
       ? "Your number " +
         esc(own.number || "is not set") +
         " · " +
-        esc(STATE[own.consent?.state] || "No consent") +
-        (own.consent?.state === "opted_in"
-          ? ""
-          : " · you must be opted in before a test can reach you")
+        (own.consent?.state === "opted_out"
+          ? "Opted out · a test cannot reach you until you opt back in"
+          : own.consent?.state === "opted_in"
+            ? "Opted in"
+            : requireOptIn
+              ? "No consent · you must be opted in before a test can reach you"
+              : "Not opted out · opting in is not required")
       : "";
     rcPanel.innerHTML =
       '<div class="wa-rc">' +
@@ -513,15 +522,19 @@
       return;
     }
     const state = mine?.consent?.state || "none";
+    const needed = mine?.requireOptIn === true;
     body.innerHTML =
       '<p class="note">Command Center can send you WhatsApp updates with totals and rates for your units: never patient details. You can stop at any time here, or by replying STOP on WhatsApp.</p>' +
       "<p>Your number: <b>" +
       esc(mine?.number || "not set") +
       "</b></p>" +
       "<p>Status: <b>" +
-      consentText(mine?.consent) +
+      consentText(mine?.consent, needed) +
       "</b></p>" +
-      (state === "opted_in"
+      (needed
+        ? ""
+        : '<p class="note">You do not need to opt in: you get WhatsApp updates unless you stop them.</p>') +
+      (state === "opted_in" || (!needed && state === "none")
         ? '<button type="button" class="btn" onclick="OCTA_WA_RECIPIENTS.setMine(\'opted_out\')">Stop WhatsApp messages</button>'
         : mine?.numberValid && mine?.active
           ? '<button type="button" class="btn" onclick="OCTA_WA_RECIPIENTS.setMine(\'opted_in\')">Yes, send me WhatsApp updates</button>'
