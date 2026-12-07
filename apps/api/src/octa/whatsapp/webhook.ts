@@ -31,14 +31,32 @@ const verify: express.RequestHandler = async (req, res) => {
   const q = req.query as Record<string, unknown>;
   const token = q["hub.verify_token"];
   const challenge = q["hub.challenge"];
-  if (
-    q["hub.mode"] !== "subscribe" ||
-    typeof token !== "string" ||
-    typeof challenge !== "string" ||
-    !CHALLENGE.test(challenge) ||
-    !sameSecret(token, expected)
-  )
+  const why =
+    q["hub.mode"] !== "subscribe"
+      ? "mode"
+      : typeof token !== "string"
+        ? "token_missing"
+        : typeof challenge !== "string"
+          ? "challenge_missing"
+          : !CHALLENGE.test(challenge)
+            ? "challenge_format"
+            : !sameSecret(token, expected)
+              ? "token_mismatch"
+              : null;
+  if (why) {
+    // Why a verification was refused, with no token or challenge value in the log.
+    console.log(
+      JSON.stringify({
+        event: "wa_webhook_verify_refused",
+        why,
+        keys: Object.keys(q).sort(),
+        tokenLength: typeof token === "string" ? token.length : null,
+        challengeLength:
+          typeof challenge === "string" ? challenge.length : null,
+      }),
+    );
     return void res.status(403).json({ error: "forbidden" });
+  }
   res
     .status(200)
     .set({
