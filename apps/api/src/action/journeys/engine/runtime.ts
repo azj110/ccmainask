@@ -5,6 +5,8 @@
  *
  * - The patient channel is OCTA's WhatsApp integration, which is not connected yet: until it is, and while
  *   `whatsappSendingOn()` is off (until DEPLOY.md), every patient send is refused, so nothing reaches a patient.
+ *   For UAT (lane am-wa-push), while `whatsapp.test_patients` has entries, patient sends go through our own
+ *   WhatsApp number to the mapped test users only; every other patient ID is refused (`not_a_test_patient`).
  * - Hand-offs: the lead from cc_ai, the SLM from Command Center's users, the worklist item, then
  *   am-audit-rules' automatic CRM call task through wiring.ts (route manual by default: a ticket, no OCTA change).
  * - Approved templates: the platform's sendable WhatsApp templates by Meta name.
@@ -22,6 +24,18 @@ import { waHooks } from "../../../octa/whatsapp/hooks.js";
 import { whatsappSendingOn } from "../../../octa/whatsapp/switch.js";
 import { staffHooks } from "../../../octa/whatsapp/webhook.js";
 import type { SendOutcome, SendRequest } from "../../../octa/whatsapp/types.js";
+// --- am-wa-push --- the UAT test-patient channel
+import {
+  chooseChannel,
+  testPatientChannel,
+  type TestPatientMap,
+} from "../uat-channel.js";
+import {
+  WA_PUSH_KEYS,
+  parsePairs,
+  waPushSetting,
+} from "../../notify/wa-push-settings.js";
+// --- end am-wa-push ---
 import { journeyEngine, type JourneyEngine } from "./engine.js";
 import { chainPatientInbound } from "./inbound-hook.js";
 import { sqlLeadLookup, worklistHandOff, type LeadLookup } from "./handoff.js";
@@ -33,6 +47,50 @@ export const notConnectedPatientChannel: PatientChannel = async () => {
     return { status: "refused", reasonCode: "switched_off" };
   return { status: "refused", reasonCode: "patient_channel_not_connected" };
 };
+
+// --- am-wa-push ---
+/** The test-patient map from settings; empty (the normal channel) when unset or unreadable. */
+export function testPatientMap(
+  d: Pick<ToolsDeps, "settings">,
+): () => Promise<TestPatientMap> {
+  return async () => {
+    try {
+      return (
+        parsePairs(
+          await waPushSetting(d.settings, WA_PUSH_KEYS.testPatients),
+        ) ?? []
+      );
+    } catch {
+      return [];
+    }
+  };
+}
+
+/** The sendable template with this Meta name (the latest version), or null. */
+export async function sendableByName(metaName: string) {
+  const hit = (await waHooks.templates.listSendable())
+    .filter((t) => t.metaName === metaName)
+    .sort((a, b) => b.version - a.version)[0];
+  return hit ? waHooks.templates.sendable(hit.templateId) : null;
+}
+
+/** Production's patient channel: test patients while the map has entries, else OCTA's (not connected). */
+export function productionPatientChannel(
+  d: Pick<ToolsDeps, "settings">,
+): PatientChannel {
+  const mapping = testPatientMap(d);
+  return chooseChannel(
+    mapping,
+    testPatientChannel({
+      mapping,
+      sendTemplate: (r) => waHooks.send(r),
+      sendText: (r) => waHooks.sendText(r),
+      templateByName: sendableByName,
+    }),
+    notConnectedPatientChannel,
+  );
+}
+// --- end am-wa-push ---
 
 function lookup(): LeadLookup {
   const c = ccAiConfig(process.env);
@@ -73,7 +131,7 @@ export function senderFor(d: ToolsDeps, channel: PatientChannel) {
 
 export async function productionEngine(d: ToolsDeps): Promise<JourneyEngine> {
   const wiring = await import("../../wiring.js");
-  const { register, sender } = senderFor(d, notConnectedPatientChannel);
+  const { register, sender } = senderFor(d, productionPatientChannel(d));
   let engine: JourneyEngine | null = null;
   engine = journeyEngine({
     db: d.db,
@@ -152,7 +210,7 @@ export async function installJourneyChannels(): Promise<void> {
     if (!guarded) {
       const d = await deps();
       const staff = new StaffStore(d.db, d.table, d.now);
-      const { sender } = senderFor(d, notConnectedPatientChannel);
+      const { sender } = senderFor(d, productionPatientChannel(d));
       guarded = sender.reservePatientShare(inner, () =>
         staff.budgetUsed(istDay(d.now())),
       );

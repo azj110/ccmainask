@@ -45,6 +45,9 @@ import { CRM_TOOLS } from "../crm/tools.js";
 // --- am-journey-engine --- journey (op per operation; writes by confirm_write) and conversation_history
 import { JOURNEY_TOOLS } from "../journeys/engine/tools.js";
 // --- end am-journey-engine ---
+// --- am-wa-push --- send_staff_message and send_patient_message (writes by confirm_write)
+import { PUSH_TOOLS } from "../notify/push-tools.js";
+// --- end am-wa-push ---
 
 type Def = ToolDefinition<never, ToolsDeps>;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -355,6 +358,9 @@ export const LEDGER_TOOLS: readonly Def[] = [
   // --- am-journey-engine ---
   ...JOURNEY_TOOLS,
   // --- end am-journey-engine ---
+  // --- am-wa-push ---
+  ...PUSH_TOOLS,
+  // --- end am-wa-push ---
 ];
 export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
 

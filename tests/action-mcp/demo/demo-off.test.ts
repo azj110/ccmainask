@@ -11,8 +11,10 @@ import { UNITS } from "../../../apps/api/src/octa/units.js";
 import type { Principal } from "../../../apps/api/src/action/contracts.js";
 import { HOST, harness, loginPageText } from "./harness.js";
 
+// Re-pinned by lane am-wa-push: the only change is tools/list gaining send_staff_message and
+// send_patient_message (checked by filtering those two out, which gives the 1dcd669 hash again).
 const LIVE_HASH =
-  "0cf985e4ec33675d32b77f2601179aad0acbfc19e69ed2218b899271ba76a9bd";
+  "e471713928708dc294cbe5f29a98ae32cbd3cd9ef15727f1ea9a6d44f5e1fce2";
 
 const keys = UNITS.map((u) => u.key);
 const principals: Record<string, Principal> = {

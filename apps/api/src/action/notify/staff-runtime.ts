@@ -18,6 +18,7 @@ import type {
   Notify,
   OpenWorklistItems,
   StaffMessenger,
+  StaffTemplate,
   WorklistReplySink,
 } from "../contracts.js";
 import { checkScope } from "../scope.js";
@@ -53,6 +54,15 @@ function settings() {
   });
 }
 
+/** The sendable version of a staff template: Meta name `staff_<template>`, or a later `_v<n>` of it. */
+export async function staffTemplateFor(t: StaffTemplate) {
+  const name = new RegExp(`^staff_${t}(_v\\d+)?$`);
+  const hit = (await waHooks.templates.listSendable())
+    .filter((x) => name.test(x.metaName))
+    .sort((a, b) => b.version - a.version)[0];
+  return hit ? waHooks.templates.sendable(hit.templateId) : null;
+}
+
 /** The staff channel on the platform's config table (cheap to build: its state lives in the table). */
 export function productionStaffWhatsApp(): StaffWhatsApp {
   const db = platform.db;
@@ -78,13 +88,7 @@ export function productionStaffWhatsApp(): StaffWhatsApp {
     settings: s,
     person: user,
     sendTemplate: (r) => waHooks.send(r),
-    templateFor: async (t) => {
-      const name = new RegExp(`^staff_${t}(_v\\d+)?$`);
-      const hit = (await waHooks.templates.listSendable())
-        .filter((x) => name.test(x.metaName))
-        .sort((a, b) => b.version - a.version)[0];
-      return hit ? waHooks.templates.sendable(hit.templateId) : null;
-    },
+    templateFor: staffTemplateFor,
     sendText: (r) =>
       waHooks.sendText({
         userId: r.userId,
