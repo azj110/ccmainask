@@ -234,6 +234,16 @@ describe("own UAT stack", () => {
         ]),
       });
     // --- end am-review ---
+    // --- am-staff-wa --- the quiet-hours flush, woken hourly on the IST hour.
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(30 * * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({ octaScheduled: true, job: "staff-wa-flush" }),
+        }),
+      ]),
+    });
+    // --- end am-staff-wa ---
     // --- am-detection --- the three Action MCP jobs after the feed check (10:15, 10:20, 10:25 IST).
     for (const [cron, job] of [
       ["cron(45 4 * * ? *)", "action-detect"],

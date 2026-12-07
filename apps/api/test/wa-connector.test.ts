@@ -546,7 +546,10 @@ describe("W1.6 send", () => {
   const send = (over: Partial<SendRequest> = {}) => waHooks.send(req(over));
 
   it("is the connector lane's send path", async () => {
-    expect(waHooks.send.name).toBe("sendWhatsApp");
+    // Integrator 2026-12-07: the staff share guard (am-staff-wa) may wrap it; the chain ends in sendWhatsApp.
+    let send: { name: string; wraps?: unknown } = waHooks.send;
+    while (typeof send.wraps === "function") send = send.wraps as typeof send;
+    expect(send.name).toBe("sendWhatsApp");
   });
   it("sends nothing while switched off, and does not use up the key", async () => {
     const r = await send();

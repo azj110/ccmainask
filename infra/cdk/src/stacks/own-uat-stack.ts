@@ -547,6 +547,21 @@ export class OwnUatStack extends Stack {
           ],
         });
       // --- end am-review ---
+      // --- am-staff-wa --- hourly on the IST hour: staff WhatsApp messages held by quiet hours go once they
+      // end (the quiet hours are settings; each message keeps its key, so a wake-up never sends twice).
+      new events.Rule(this, "ActionStaffWaFlush", {
+        schedule: events.Schedule.cron({ minute: "30" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "staff-wa-flush",
+            }),
+            retryAttempts: 0,
+          }),
+        ],
+      });
+      // --- end am-staff-wa ---
       // --- am-detection --- Action MCP jobs (US-1.5-1.7, 1.9, 1.12, 1.13, 1.16), after the 10:00 IST feed
       // check: detection 10:15, verification 10:20, escalation 10:25 IST. Escalation acts on working days only.
       for (const [logical, minute, job] of [

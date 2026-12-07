@@ -17,7 +17,6 @@ import {
 } from "../scope.js";
 import { createFeedGate, readFeedSnapshot } from "../feed-gate.js";
 import { readFeedGateSettings } from "../feed-alarm.js";
-import { productionEmailNotify } from "../review/runtime.js";
 import { ccAiConfig, redshiftData } from "../../talk/cc-ai.js";
 import { deps as platform } from "../../octa/platform/store.js";
 import { listUsers, userUnits } from "../../octa/platform/users.js";
@@ -107,7 +106,7 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
   const db = platform.db;
   const table = platform.tables.config;
   const now = () => platform.now();
-  const notify = productionEmailNotify();
+  const notify = await (await import("../wiring.js")).productionNotify(); // integrator: email + WhatsApp
   const settings = new SettingsService({
     db,
     table,

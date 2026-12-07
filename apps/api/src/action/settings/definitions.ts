@@ -24,6 +24,9 @@ import {
   type WordsAllowed,
 } from "../worklist/settings-defs.js";
 // --- end am-worklist ---
+// --- am-staff-wa --- staff WhatsApp: window, quiet hours switch, staff share of the limit, fallback
+import { STAFF_WA_SETTING_DEFINITIONS } from "../notify/staff-settings.js";
+// --- end am-staff-wa ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed:
@@ -253,6 +256,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-worklist --- every worklist number, time, list and switch (PRD Phase 2 §Settings)
   ...WORKLIST_SETTING_DEFINITIONS,
   // --- end am-worklist ---
+  // --- am-staff-wa ---
+  ...STAFF_WA_SETTING_DEFINITIONS,
+  // --- end am-staff-wa ---
 ];
 
 export const definitionFor = (key: string) =>

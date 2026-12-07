@@ -21,7 +21,7 @@ import type { JobDeps, JobName } from "./common.js";
 import { runDetect } from "./detect.js";
 import { runEscalate } from "./escalate.js";
 import { runVerify } from "./verify.js";
-import { productionEmailNotify } from "../review/runtime.js";
+import { productionNotify } from "../wiring.js";
 
 /** For tests and dry runs: records that a notice was due, by kind only. Production jobs use the email Notify. */
 export const loggingNotify: Notify = async (n) => {
@@ -78,8 +78,8 @@ export async function jobDeps(
 }
 
 export async function runActionJob(job: JobName, env: NodeJS.ProcessEnv) {
-  // Email goes out only while the master switch notify.email_enabled is on (off by default).
-  const d = await jobDeps(env, productionEmailNotify());
+  // Email and WhatsApp by preference; email only while notify.email_enabled is on, WhatsApp only once its switch is on.
+  const d = await jobDeps(env, await productionNotify());
   if (!d) {
     console.log(
       JSON.stringify({

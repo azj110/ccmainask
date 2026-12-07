@@ -724,6 +724,17 @@ export function mountOctaPlatform(
   };
   // WhatsApp (docs/whatsapp/PRD.md): its own admin gate, plus Meta's public webhook.
   mountWhatsApp(app, { ctx, who, body, parse, auditWrite });
+  // Integrator: staff WhatsApp replies and the staff share guard (am-staff-wa) joined to am-worklist.
+  void import("../action/wiring.js")
+    .then((m) => m.wireActionChannels())
+    .catch((e: unknown) =>
+      console.error(
+        JSON.stringify({
+          event: "action_wiring_failed",
+          error: e instanceof Error ? e.name : "unknown",
+        }),
+      ),
+    );
 
   app.get(
     "/api/octa/configuration",

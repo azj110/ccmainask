@@ -14,7 +14,7 @@ import type {
   WorklistReplySink,
 } from "../contracts.js";
 import { jobDeps } from "../jobs/run.js";
-import { productionEmailNotify } from "../review/runtime.js";
+import { productionNotify } from "../wiring.js";
 import { deps as platform } from "../../octa/platform/store.js";
 import { listUsers, userUnits } from "../../octa/platform/users.js";
 import { ccAiConfig, redshiftData } from "../../talk/cc-ai.js";
@@ -64,7 +64,7 @@ export async function runWorklistJob(
   | { job: "worklist"; report: WorklistReport }
 > {
   const config = ccAiConfig(env);
-  const d = config ? await jobDeps(env, productionEmailNotify()) : null;
+  const d = config ? await jobDeps(env, await productionNotify()) : null;
   if (!config || !d) {
     console.log(
       JSON.stringify({

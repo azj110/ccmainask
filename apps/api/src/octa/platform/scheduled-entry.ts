@@ -151,6 +151,15 @@ export function createScheduledEntry(
           return { job, ...run };
         }
         // --- end am-review ---
+        // --- am-staff-wa --- hourly: staff WhatsApp messages held by quiet hours go once they end (US-2.17).
+        if (job === "staff-wa-flush") {
+          const { runStaffFlushJob } = await import(
+            "../../action/notify/staff-runtime.js"
+          );
+          await (await import("../../action/wiring.js")).wireActionChannels(); // integrator
+          return { job, ...(await runStaffFlushJob()) };
+        }
+        // --- end am-staff-wa ---
         // --- am-detection --- Action MCP jobs after the 10:00 IST feed check (US-1.5-1.7, 1.9, 1.12, 1.13, 1.16).
         if (
           job === "action-detect" ||
@@ -171,13 +180,18 @@ export function createScheduledEntry(
           const { runWorklistJob } = await import(
             "../../action/worklist/run.js"
           );
-          return runWorklistJob(env);
+          const { productionMessenger } = await import(
+            "../../action/wiring.js"
+          ); // integrator: am-staff-wa's messenger
+          return runWorklistJob(env, await productionMessenger());
         }
         // --- end am-worklist ---
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {
           await import("../whatsapp/triggers/index.js");
+          // Integrator: the staff share guard (am-staff-wa) also wraps the tick's sends.
+          await (await import("../../action/wiring.js")).wireActionChannels();
           return (await import("../whatsapp/triggers/runner.js")).runTick(
             new Date(),
           );
