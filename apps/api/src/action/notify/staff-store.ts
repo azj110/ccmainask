@@ -78,6 +78,8 @@ export type LogRow = {
   text?: string;
 };
 
+let logSeq = 0;
+
 export class StaffStore {
   constructor(
     private readonly db: Db,
@@ -324,7 +326,8 @@ export class StaffStore {
         table: this.table,
         item: {
           pk: STAFF_KEYS.log(istDay(now)),
-          sk: `${at}#${randomUUID()}`,
+          // A process counter keeps rows written in the same millisecond in order.
+          sk: `${at}#s${(++logSeq).toString(36).padStart(8, "0")}#${randomUUID()}`,
           at,
           ...row,
         },
