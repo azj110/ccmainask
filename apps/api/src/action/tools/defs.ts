@@ -33,6 +33,9 @@ import {
   previewSetting,
   previewTransition,
 } from "./writes.js";
+// --- am-crm-adapter --- crm_change and crm_transfer (leaders; confirm_write makes the change)
+import { CRM_TOOLS } from "../crm/tools.js";
+// --- end am-crm-adapter ---
 
 type Def = ToolDefinition<never, ToolsDeps>;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -331,6 +334,9 @@ export const LEDGER_TOOLS: readonly Def[] = [
   payorSplitTool,
   listSettingsTool,
   changeSettingTool,
+  // --- am-crm-adapter ---
+  ...CRM_TOOLS,
+  // --- end am-crm-adapter ---
 ];
 export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
 

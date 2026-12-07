@@ -27,6 +27,9 @@ import {
 // --- am-staff-wa --- staff WhatsApp: window, quiet hours switch, staff share of the limit, fallback
 import { STAFF_WA_SETTING_DEFINITIONS } from "../notify/staff-settings.js";
 // --- end am-staff-wa ---
+// --- am-crm-adapter --- CRM routes per change type (default manual), transfer batches and hours, support addresses
+import { CRM_SETTING_DEFINITIONS } from "../crm/settings-defs.js";
+// --- end am-crm-adapter ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed:
@@ -259,6 +262,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-staff-wa ---
   ...STAFF_WA_SETTING_DEFINITIONS,
   // --- end am-staff-wa ---
+  // --- am-crm-adapter ---
+  ...CRM_SETTING_DEFINITIONS,
+  // --- end am-crm-adapter ---
 ];
 
 export const definitionFor = (key: string) =>

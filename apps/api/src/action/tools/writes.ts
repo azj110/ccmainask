@@ -34,6 +34,9 @@ import {
   rememberIdempotent,
   type Binding,
 } from "./tokens.js";
+// --- am-crm-adapter --- confirm_write hands CRM changes and pipeline transfers to the adapter
+import { confirmCrm, isCrmOp } from "../crm/tools.js";
+// --- end am-crm-adapter ---
 
 /** The operations a confirm token can carry. */
 export const WRITE_OPS = [
@@ -53,6 +56,10 @@ export const WRITE_OPS = [
   "escalate",
   "apply_setting",
   "rollback_setting",
+  // --- am-crm-adapter ---
+  "crm_change",
+  "crm_transfer",
+  // --- end am-crm-adapter ---
 ] as const;
 export type WriteOp = (typeof WRITE_OPS)[number];
 
@@ -744,6 +751,9 @@ async function run(
 ): Promise<WriteOut> {
   const op = b.operation as WriteOp;
   const args = b.args;
+  // --- am-crm-adapter --- US-4.2: the token's CRM change, checked again and made by its route
+  if (isCrmOp(op)) return confirmCrm(d, p, b);
+  // --- end am-crm-adapter ---
   if (b.actionId && op !== "apply_setting" && op !== "rollback_setting") {
     const a = await d.ledger.store.get(b.actionId);
     if (!a || !visible(p, a))
