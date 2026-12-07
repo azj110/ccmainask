@@ -3641,6 +3641,7 @@ export const loadSection = async (
           // A deadline must fail the next statement, not the request, so finished tables still return.
           { reserveMs: 1000 },
         ),
+      to: filter.to,
       short: () =>
         requestBackfill({
           filter,

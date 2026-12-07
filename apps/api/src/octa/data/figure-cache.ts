@@ -225,12 +225,31 @@ export const snapshotStamp = (now = Date.now()) =>
   sha(
     JSON.stringify([SCHEMA, "snapshot", snapshotAt(now).toISOString()]),
   ).slice(0, 32);
+/**
+ * Owner decision 2026-12-07: dates that end before this month (last month, or any earlier range) are
+ * read once a day, not at every update. Their figures are keyed by the update day (06:30 to the next
+ * 06:30), so a range wholly in the past is read at most once a day; this month's still moves with
+ * every update. The month and day are the standing update's, as the D-1 rule's (d1.ts).
+ */
+const updateDay = (now: number) =>
+  new Date(snapshotAt(now).getTime() + 330 * 60_000).toISOString().slice(0, 10);
+export const isPastRange = (to?: string | null, now = Date.now()) =>
+  !!to && /^\d{4}-\d\d-\d\d$/.test(to) && to < updateDay(now).slice(0, 8) + "01";
+export const stampFor = (to?: string | null, now = Date.now()) =>
+  isPastRange(to, now)
+    ? sha(JSON.stringify([SCHEMA, "day", updateDay(now)])).slice(0, 32)
+    : snapshotStamp(now);
+/** A day's entries stand the whole day; an update's, its update. */
+export const DAY_FRESH_MS = STALE_LIMIT_MS;
+export const freshFor = (to?: string | null, now = Date.now()) =>
+  isPastRange(to, now) ? DAY_FRESH_MS : FRESH_MS;
 export async function readDataStamp(
   query: AggregateSource,
+  to?: string | null,
 ): Promise<string | null> {
   try {
     if (!(await query(LEAD_SOURCE_EXISTS_SQL, []))[0]) return null;
-    return snapshotStamp();
+    return stampFor(to);
   } catch {
     return null;
   }
@@ -240,12 +259,12 @@ let stampMemo: { stamp: string | null; at: number } | undefined;
 export const forgetStamp = () => {
   stampMemo = undefined;
 };
-async function currentStamp(query: AggregateSource) {
+async function currentStamp(query: AggregateSource, to?: string | null) {
   // The memo holds only that the summary is there: the stamp follows the clock, so a read just past
   // an update time is never stored under the update before.
   if (stampMemo && Date.now() - stampMemo.at < STAMP_MEMO_MS)
-    return stampMemo.stamp && snapshotStamp();
-  const stamp = await readDataStamp(query);
+    return stampMemo.stamp && stampFor(to);
+  const stamp = await readDataStamp(query, to);
   if (stamp) stampMemo = { stamp, at: Date.now() };
   return stamp;
 }
@@ -399,6 +418,8 @@ export async function readFigures<T>(
     after?: (query: AggregateSource) => Promise<unknown>;
     /** A source read came back short: hand it to the backfill (backfill.ts). Never throws. */
     short?: () => Promise<void>;
+    /** The read's last date: a range ending before this month is keyed by day (stampFor). */
+    to?: string;
   },
 ): Promise<{ value: T; figures?: Figures }> {
   const direct = () =>
@@ -416,7 +437,8 @@ export async function readFigures<T>(
     logStoreProblem(error);
     return direct();
   }
-  const now = snapshotStamp();
+  const now = stampFor(options.to);
+  const fresh_ms = freshFor(options.to);
   const fromCache = async (maxAge: number, only?: string) => {
     for (const { stamp } of only ? [{ stamp: only }] : stamps) {
       const found = await readFromStamp(store, stamp, maxAge, run).catch(
@@ -427,7 +449,7 @@ export async function readFigures<T>(
     return undefined;
   };
   // Only the update now standing answers at once: an earlier one's entries would show its moment.
-  const fresh = await fromCache(FRESH_MS, now);
+  const fresh = await fromCache(fresh_ms, now);
   if (fresh)
     return {
       value: fresh.value,
@@ -447,10 +469,10 @@ export async function readFigures<T>(
       .catch(() => {}));
   try {
     live = await options.connect(async (query) => {
-      const stamp = await currentStamp(query);
+      const stamp = await currentStamp(query, options.to);
       if (stamp && !stamps.some((s) => s.stamp === stamp))
         await publishStamp(store, stamp, Date.now()).catch(logStoreProblem);
-      const through = readThrough(store, stamp, query, tally);
+      const through = readThrough(store, stamp, query, tally, fresh_ms);
       const value = await run(async (sql, values) => {
         try {
           return await through(sql, values);

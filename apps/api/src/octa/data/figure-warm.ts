@@ -17,11 +17,13 @@ import {
 } from "./engine.js";
 import type { BackfillTask } from "./backfill.js";
 import {
-  FRESH_MS,
   figureCache,
   newTally,
   publishStamp,
   readDataStamp,
+  stampFor,
+  isPastRange,
+  freshFor,
   readFeeds,
   type FeedRow,
   readFromStamp,
@@ -825,6 +827,10 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   // Published first: a read that this run completes is served at once, and any other from the older
   // stamp whole, so nobody sees a half-warmed mix.
   await publishStamp(store, stamp, Date.now());
+  // Last month's day key (owner 2026-12-07): its reads are found done after the day's first run.
+  const dayStamp = stampFor("0000-01-01");
+  if (dayStamp && dayStamp !== stamp)
+    await publishStamp(store, dayStamp, Date.now());
   await logFeedAges(now);
   const plan = warmPlan(
     now,
@@ -843,9 +849,13 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   // waits for the first's rows instead of sending the cluster the same statement again.
   const pending = new Map<string, Promise<Record<string, unknown>[]>>();
   const joined =
-    (through: AggregateSource, tally: Tally): AggregateSource =>
+    (
+      through: AggregateSource,
+      tally: Tally,
+      taskStamp: string,
+    ): AggregateSource =>
     (sql, values) => {
-      const key = statementKey(runStamp, sql, values);
+      const key = statementKey(taskStamp, sql, values);
       const already = pending.get(key);
       if (already)
         return already.then(
@@ -882,7 +892,12 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
             task.metrics!.part,
             inputs,
           );
-    if (await readFromStamp(store, runStamp, FRESH_MS, run)) {
+    // A range ending before this month is kept by day, the rest by update (figure-cache stampFor).
+    const taskStamp = isPastRange(task.filter.to)
+      ? stampFor(task.filter.to)
+      : runStamp;
+    const taskFresh = freshFor(task.filter.to);
+    if (await readFromStamp(store, taskStamp, taskFresh, run)) {
       result.alreadyWarm++;
       return;
     }
@@ -902,7 +917,13 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
               throw error;
             }
           };
-          await run(joined(readThrough(store, runStamp, noted, tally), tally));
+          await run(
+            joined(
+              readThrough(store, taskStamp, noted, tally, taskFresh),
+              tally,
+              taskStamp,
+            ),
+          );
           // A data-quality log line once a run, not once per unit.
           if (index === 0) await logDocConflicts(query, task.filter);
         },
@@ -1018,7 +1039,7 @@ export async function runBackfill(raw: unknown) {
   let stamp: string | null = null;
   for (let attempt = 1; attempt <= STAMP_ATTEMPTS && !stamp; attempt++) {
     stamp = await warmSource
-      .connect(readDataStamp, {
+      .connect((query) => readDataStamp(query, task.filter.to), {
         budgetMs: TASK_BUDGET_MS,
         statementMs: STATEMENT_MS,
       })
@@ -1042,13 +1063,14 @@ export async function runBackfill(raw: unknown) {
         task.metrics!.part,
         inputs,
       );
-  if (await readFromStamp(store, stamp, FRESH_MS, run))
+  const fresh = freshFor(task.filter.to);
+  if (await readFromStamp(store, stamp, fresh, run))
     return done("already_warm");
   const tally: Tally = newTally();
   let failure: string | null = null;
   try {
     await warmSource.connect(
-      (query) => run(readThrough(store, stamp, query, tally)),
+      (query) => run(readThrough(store, stamp, query, tally, fresh)),
       { budgetMs: TASK_BUDGET_MS, statementMs: STATEMENT_MS },
     );
   } catch (error) {

@@ -2622,6 +2622,7 @@ export async function loadMetrics(
         : {}),
       short: () =>
         requestBackfill({ filter, metrics: { periods: includePeriods, part } }),
+      to: filter.to,
     },
   );
   return figures ? { ...value, figures, generatedAt: figures.asOf } : value;

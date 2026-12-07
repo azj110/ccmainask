@@ -11,6 +11,8 @@ import {
   DOC_STAMP_SQL,
   FEED_STAMP_SQL,
   FRESH_MS,
+  isPastRange,
+  stampFor,
   figureCache,
   figuresLine,
   forgetStamp,
@@ -914,7 +916,8 @@ describe("the key", () => {
   it("a new load waits for the next update, then is read and stored apart from the old", async () => {
     as({ role: "unit-head", unitKeys: ["hitech"] });
     cacheOn();
-    const path = `payload?detail=core&unit=hitech&base=op&from=${FROM}&to=${TO}`;
+    // This month's dates: they move with every update (a past month is kept by day, below).
+    const path = `payload?detail=core&unit=hitech&base=op&from=2026-11-01&to=2026-11-07`;
     clockAt("2026-11-07T07:30:00Z");
     await runWarm();
     const warm = await get(path);
@@ -943,6 +946,8 @@ describe("the key", () => {
 
 describe("age and limits", () => {
   const path = `payload?detail=core&unit=hitech&base=op&from=${FROM}&to=${TO}`;
+  // This month's dates at the clock these tests set: kept by update, not by day.
+  const thisMonth = "payload?detail=core&unit=hitech&base=op&from=2026-11-01&to=2026-11-07";
   beforeEach(() => as({ role: "unit-head", unitKeys: ["hitech"] }));
 
   it("states the age beside the figures, on hit and miss", async () => {
@@ -976,11 +981,12 @@ describe("age and limits", () => {
   });
   it("past the freshness limit an entry is not a hit: it reads the source", async () => {
     cacheOn();
-    await get(path);
+    clockAt("2026-11-07T07:30:00Z");
+    await get(thisMonth);
     for (const item of items.values())
       if (item.readAt) item.readAt -= FRESH_MS + 1000;
     warehouse.statements = [];
-    const r = await get(path);
+    const r = await get(thisMonth);
     expect(warehouse.statements.length).toBeGreaterThan(0);
     expect(r.body.figures.stale).toBe(false);
     expect(r.body.figures.from).toBe("source");
@@ -988,11 +994,11 @@ describe("age and limits", () => {
   it("an earlier update, with the source down, is served only with the age said out loud", async () => {
     cacheOn();
     clockAt("2026-11-07T07:30:00Z");
-    await get(path);
+    await get(thisMonth);
     clockAt("2026-11-07T09:30:00Z");
     forgetStamp();
     warehouse.fail = () => true;
-    const r = await get(path);
+    const r = await get(thisMonth);
     expect(r.status).toBe(200);
     expect(r.body.figures.stale).toBe(true);
     expect(r.body.meta.freshness[0]).toContain("older than usual");
@@ -1012,19 +1018,70 @@ describe("age and limits", () => {
   it("an entry within the limit fills in for a timed-out read, whole, from one stamp", async () => {
     cacheOn();
     clockAt("2026-11-07T07:30:00Z");
-    await get(path);
+    await get(thisMonth);
     warehouse.dataVersion = 2;
     // The next update came, one statement cannot finish, and nothing is warm under it.
     clockAt("2026-11-07T09:30:00Z");
     forgetStamp();
     warehouse.fail = (sql) => sql.includes("lead_captured");
-    const r = await get(path);
+    const r = await get(thisMonth);
     cacheOff();
     warehouse.dataVersion = 1;
     warehouse.fail = () => false;
-    const old = await get(path);
+    const old = await get(thisMonth);
     expect(figuresOnly(r.body)).toEqual(figuresOnly(old.body));
     expect(r.body.figures.stale).toBe(true);
+  });
+});
+
+// Owner decision 2026-12-07: dates ending before this month are read once a day, not at every update.
+describe("a past month is kept by day", () => {
+  const past = `payload?detail=core&unit=hitech&base=op&from=${FROM}&to=${TO}`;
+  beforeEach(() => as({ role: "unit-head", unitKeys: ["hitech"] }));
+
+  it("keys by the update day when the range ends before this month", () => {
+    const at = Date.parse("2026-11-07T07:30:00Z");
+    expect(isPastRange("2026-10-31", at)).toBe(true);
+    expect(isPastRange("2026-11-01", at)).toBe(false);
+    expect(isPastRange(undefined, at)).toBe(false);
+    // 12:30 and 19:30 IST share a day key; this month's dates do not.
+    expect(stampFor("2026-10-31", at)).toBe(
+      stampFor("2026-10-31", Date.parse("2026-11-07T14:30:00Z")),
+    );
+    expect(stampFor("2026-11-07", at)).not.toBe(
+      stampFor("2026-11-07", Date.parse("2026-11-07T14:30:00Z")),
+    );
+    // Before 06:30 IST the evening's update stands, so the day is still the day before.
+    expect(stampFor("2026-10-31", Date.parse("2026-11-08T00:30:00Z"))).toBe(
+      stampFor("2026-10-31", at),
+    );
+    expect(stampFor("2026-10-31", Date.parse("2026-11-08T01:30:00Z"))).not.toBe(
+      stampFor("2026-10-31", at),
+    );
+    // On the 1st, last month is past from the 06:30 update on.
+    expect(isPastRange("2026-11-30", Date.parse("2026-12-01T00:30:00Z"))).toBe(false);
+    expect(isPastRange("2026-11-30", Date.parse("2026-12-01T01:30:00Z"))).toBe(true);
+  });
+  it("a later update the same day reuses the day's figures; the next day reads again", async () => {
+    cacheOn();
+    clockAt("2026-11-07T07:30:00Z");
+    const first = await get(past);
+    warehouse.dataVersion = 2;
+    clockAt("2026-11-07T14:30:00Z");
+    forgetStamp();
+    warehouse.statements = [];
+    const later = await get(past);
+    expect(warehouse.statements).toEqual([]);
+    expect(later.body.figures.from).toBe("cache");
+    // The figures; the page's update line and OP note follow the clock.
+    expect(later.body.db).toEqual(first.body.db);
+    // 07:00 IST the next day.
+    clockAt("2026-11-08T01:30:00Z");
+    forgetStamp();
+    warehouse.statements = [];
+    const next = await get(past);
+    expect(warehouse.statements.length).toBeGreaterThan(0);
+    expect(next.body.db).not.toEqual(first.body.db);
   });
 });
 
