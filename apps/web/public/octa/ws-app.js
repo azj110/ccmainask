@@ -39,6 +39,9 @@
     // --- am-journey-ui --- shown only to the roles the journeys page allows
     ["journeys", "Journeys"],
     // --- end am-journey-ui ---
+    // --- am-journey-gaps --- the patient templates journeys send
+    ["journey-templates", "Patient templates"],
+    // --- end am-journey-gaps ---
     ["settings", "Settings"],
     ["prefs", "My preferences"],
     ["gallery", "Components"],

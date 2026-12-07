@@ -4769,6 +4769,9 @@
           // --- am-journey-ui --- journeys, approval, results and conversations
           "ws-journey.js",
           // --- end am-journey-ui ---
+          // --- am-journey-gaps --- the patient templates page
+          "ws-templates.js",
+          // --- end am-journey-gaps ---
           "ws-gallery.js",
         ])
           await import(base + "/octa/" + name).catch(() => {});

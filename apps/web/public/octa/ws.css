@@ -1965,3 +1965,111 @@ body.ws-on #page-title:focus:not(:focus-visible) {
   }
 }
 /* --- end am-journey-ui --- */
+
+/* --- am-journey-gaps --- the flow diagram, the templates page, the ready-made journeys */
+.ws-jviews {
+  margin-bottom: 10px;
+}
+.ws-dia-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  padding: 8px 0;
+}
+.ws-dia {
+  display: block;
+  margin: 0 auto;
+  max-width: none;
+  height: auto;
+  font-family: inherit;
+}
+.ws-dia-node rect {
+  fill: var(--card);
+  stroke: var(--line2);
+  stroke-width: 1.5;
+}
+.ws-dia-message rect {
+  stroke: var(--navy);
+}
+.ws-dia-choice rect,
+.ws-dia-wait rect {
+  stroke: #8a6d00;
+}
+.ws-dia-handoff rect {
+  stroke: #0b6b2f;
+}
+.ws-dia-closure rect {
+  fill: #fafbfc;
+  stroke: #4b5565;
+  stroke-dasharray: 4 3;
+}
+.ws-dia-node.has-fail rect {
+  fill: var(--ws-red-b);
+  stroke: var(--ws-red-t);
+}
+.ws-dia-kind {
+  font-size: 11px;
+  font-weight: 700;
+  fill: var(--ws-neutral-t);
+}
+.ws-dia-text {
+  font-size: 12px;
+  fill: currentColor;
+}
+.ws-dia-count {
+  font-size: 11px;
+  fill: var(--ws-blue-t);
+}
+.ws-dia-edge path {
+  fill: none;
+  stroke: #8792a2;
+  stroke-width: 1.5;
+}
+.ws-dia-no_reply path {
+  stroke-dasharray: 5 4;
+}
+.ws-dia-head {
+  fill: #8792a2;
+}
+.ws-dia-elabel {
+  font-size: 11px;
+  fill: var(--ws-neutral-t);
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 4px;
+}
+.ws-jreflist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  list-style: none;
+  padding: 0;
+}
+.ws-tpl-body {
+  white-space: pre-wrap;
+  background: var(--ws-neutral-b);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 6px 0;
+  max-width: 640px;
+}
+.ws-tpl-field {
+  font-weight: 700;
+  color: var(--ws-blue-t);
+}
+.ws-lib-grid {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+@media (max-width: 480px) {
+  .ws-lib-grid {
+    grid-template-columns: 1fr;
+  }
+}
+/* --- end am-journey-gaps --- */

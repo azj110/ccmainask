@@ -180,6 +180,19 @@
       return out;
     },
     // --- end am-journey-ui ---
+    // --- am-journey-gaps --- monitoring reads, templates and the library, opt-outs (counts or one ref's yes/no)
+    journeyNonResponders: (journeyId) =>
+      get("/journeys/" + id(journeyId) + "/non-responders"),
+    journeyChoices: (journeyId) =>
+      get("/journeys/" + id(journeyId) + "/choices"),
+    journeyWeekly: (unitKey) => get("/journeys/weekly", { unit: unitKey }),
+    journeyTemplates: (unitKey) =>
+      get("/journeys/templates", { unit: unitKey }),
+    optOuts: (ref) => get("/journeys/opt-outs", { ref }),
+    previewCallOptOut: (ref) => post("/journeys/opt-outs/preview", { ref }),
+    /** A ready-made journey drafted for one unit: { id, unit, unitLabel, date?, specialties? }. */
+    draftFromLibrary: (b) => post("/journeys/library", b),
+    // --- end am-journey-gaps ---
     constants: {
       ACTION_STATUSES,
       ACTION_TRANSITIONS,

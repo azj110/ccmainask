@@ -8,6 +8,9 @@ import type { Closure, Enrolment, Journey, JourneySpec } from "./model.js";
 import { edgesOf, stepsById } from "./model.js";
 import type { JourneyStore } from "./store.js";
 
+/** One decimal: rates are shown as 14.3%, and a long fraction reads like a number in logs and scans. */
+const r1 = (v: number) => Math.round(v * 10) / 10;
+
 /** The opt-out and failure rates of a journey's messaged group (the auto-pause's own measure). */
 export function ratesOf(es: readonly Enrolment[]) {
   const m = es.filter((e) => e.group === "messaged");
@@ -20,8 +23,8 @@ export function ratesOf(es: readonly Enrolment[]) {
     optedOut,
     tried: sent + failed,
     failed,
-    optOutPct: messaged.length ? (optedOut * 100) / messaged.length : 0,
-    failurePct: sent + failed ? (failed * 100) / (sent + failed) : 0,
+    optOutPct: messaged.length ? r1((optedOut * 100) / messaged.length) : 0,
+    failurePct: sent + failed ? r1((failed * 100) / (sent + failed)) : 0,
   };
 }
 
