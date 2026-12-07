@@ -67,6 +67,9 @@ export interface StaffReplyDeps {
   /** am-worklist (injected; the integrator wires the real ones). */
   openItems: OpenWorklistItems;
   worklistSink: WorklistReplySink;
+  // --- am-worklist-ui --- the SLM asked for their list on WhatsApp: the list counts as opened today
+  listOpened?: (userId: string) => Promise<void>;
+  // --- end am-worklist-ui ---
 }
 
 const hash = (s: string) =>
@@ -449,6 +452,12 @@ async function route(
       );
     const items = await d.openItems(userId);
     await keep("list_sent", undefined, String(items.length));
+    // --- am-worklist-ui ---
+    if (d.listOpened)
+      await d.listOpened(userId).catch(() =>
+        console.error(JSON.stringify({ event: "worklist_opened_unsaved" })),
+      );
+    // --- end am-worklist-ui ---
     // Its own ref per request, so asking again later the same day sends the list again.
     return say(listText(items, replyHint(words)), {
       kind: "worklist",

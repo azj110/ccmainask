@@ -13,11 +13,11 @@ import { HOST, harness, loginPageText } from "./harness.js";
 
 // Re-pinned by lane am-wa-push: the only change is tools/list gaining send_staff_message and
 // send_patient_message (checked by filtering those two out, which gives the 1dcd669 hash again).
-// Re-pinned at the merge of am-admin-gaps and am-journey-gaps (7 Dec 2026): data_status names op "run";
-// the journey tool gains its monitoring, template, library, opt-out and review ops; shorter journey and
-// build_audience descriptions. No other tools/list change.
+// Re-pinned at the merge of am-admin-gaps, am-journey-gaps and am-worklist-ui (7 Dec 2026): data_status names
+// op "run"; the journey tool gains its new ops; the worklist tool is added; shorter descriptions to keep every
+// role under 8,000 bytes. No other tools/list change.
 const LIVE_HASH =
-  "21282fb414aa64fdf89dd292af42c9b739f2202cd29e3c7fc6254361c255e93e";
+  "b4317d37fa3c8105564c95e14bcefd35bcc7b183f8d6fcad9dfabbe9b132d264";
 
 const keys = UNITS.map((u) => u.key);
 const principals: Record<string, Principal> = {

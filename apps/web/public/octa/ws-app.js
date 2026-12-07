@@ -46,6 +46,10 @@
     // --- am-journey-gaps --- the patient templates journeys send
     ["journey-templates", "Patient templates"],
     // --- end am-journey-gaps ---
+    // --- am-worklist-ui --- the SLM's own list, and the unit's lists for the Unit Head and above
+    ["worklist", "My worklist"],
+    ["worklist-unit", "Unit worklist"],
+    // --- end am-worklist-ui ---
     ["settings", "Settings"],
     ["prefs", "My preferences"],
     ["gallery", "Components"],

@@ -50,6 +50,9 @@ import { confirmPush, isPushOp } from "../notify/push-tools.js";
 import { DETECT_RUN_OP, confirmDetectRun } from "../admin/detect-run.js";
 import { CRM_CANCEL_OP, confirmCancel } from "../admin/crm-admin.js";
 // --- end am-admin-gaps ---
+// --- am-worklist-ui --- confirm hands worklist_send tokens (an SLM's list sent now or again)
+import { confirmWorklistSend, isWorklistOp } from "../worklist/ops.js";
+// --- end am-worklist-ui ---
 
 /** The operations a confirm token can carry. */
 export const WRITE_OPS = [
@@ -775,6 +778,15 @@ async function run(
   if (b.operation === DETECT_RUN_OP) return confirmDetectRun(d, p, b);
   if (b.operation === CRM_CANCEL_OP) return confirmCancel(d, p, b);
   // --- end am-admin-gaps ---
+  // --- am-worklist-ui ---
+  if (isWorklistOp(b.operation))
+    return confirmWorklistSend(
+      d,
+      p,
+      b,
+      channel === "website" ? "website" : "claude",
+    );
+  // --- end am-worklist-ui ---
   const op = b.operation as WriteOp;
   const args = b.args;
   // --- am-crm-adapter --- US-4.2: the token's CRM change, checked again and made by its route

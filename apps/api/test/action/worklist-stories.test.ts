@@ -116,9 +116,10 @@ feature("am-worklist: the daily worklist", () => {
 
   story("US-2.5", "Send the worklist")
     .given("built worklists", () => setup(ist(SAT, "08:30")))
-    .when("9:30 arrives", async (s) => {
+    // am-worklist-ui: the send time's best practice is 10:30 (after the 09:45 refresh and the 10:00 feed check).
+    .when("the worklist time (10:30) arrives", async (s) => {
       await runWorklist(s.d);
-      s.clock.now = ist(SAT, "09:30");
+      s.clock.now = ist(SAT, "10:30");
       await runWorklist(s.d);
       return s;
     })

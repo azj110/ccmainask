@@ -216,6 +216,17 @@
     /** A ready-made journey drafted for one unit: { id, unit, unitLabel, date?, specialties? }. */
     draftFromLibrary: (b) => post("/journeys/library", b),
     // --- end am-journey-gaps ---
+    // --- am-worklist-ui --- the worklist routes (action/routes.ts, am-worklist and am-worklist-ui blocks). A
+    // reply is one step (the page's undo is its confirm); a send previews and is confirmed through confirm().
+    worklist: (day) => get("/worklist", { day }),
+    worklistHistory: (days) => get("/worklist/history", { days }),
+    worklistUnit: (unitKey, day) => get("/worklist/unit", { unit: unitKey, day }),
+    worklistReply: (body) => post("/worklist/reply", body),
+    previewWorklistSend: (slm, unitKey) =>
+      post("/worklist/send/preview", { slm, ...(unitKey ? { unit: unitKey } : {}) }),
+    /** A CRM change on one lead (am-crm-adapter's POST /crm/preview), confirmed through confirm(). */
+    previewCrm: (change) => post("/crm/preview", change),
+    // --- end am-worklist-ui ---
     constants: {
       ACTION_STATUSES,
       ACTION_TRANSITIONS,

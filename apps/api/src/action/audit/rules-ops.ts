@@ -237,7 +237,8 @@ export const careRulesTool: ToolDefinition<
 > = {
   name: "care_rules",
   description:
-    "CARE's own detection rules. op list|get|simulate (last 30 days)|define|apply|retire; writes return a token for confirm_write. rule: {name, measure (catalogue id), comparator below|above, threshold, minBase, units[], action{type,title,expectedResult}, owner{roles[]}, check{target}}.",
+    // Tightened by am-worklist-ui (tool budget): the ops are in the schema's enum.
+    "CARE's detection rules by op (simulate: last 30 days); writes give a token for confirm_write. rule: {name, measure (catalogue id), comparator below|above, threshold, minBase, units[], action{type,title,expectedResult}, owner{roles[]}, check{target}}.",
   input: careRulesInput,
   roles: PROCESS_ADMIN_ROLES,
   kind: "write",

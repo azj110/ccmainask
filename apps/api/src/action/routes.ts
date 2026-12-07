@@ -48,6 +48,14 @@ import { TOOL_KEYS } from "./tools/settings-defs.js";
 // --- am-worklist --- my worklist and the unit worklist (Phase 2 Goal 10)
 import { myWorklist, unitWorklist } from "./worklist/read.js";
 // --- end am-worklist ---
+// --- am-worklist-ui --- the my-worklist page's history and replies; the unit page's send (confirm: POST /confirm)
+import { myWorklistHistory } from "./worklist/read.js";
+import {
+  previewWorklistSend,
+  replyBodySchema,
+  replyNow,
+} from "./worklist/ops.js";
+// --- end am-worklist-ui ---
 // --- am-audit-rules --- CARE's rules (US-4.20, 4.21), process admins only
 import {
   listRules,
@@ -256,6 +264,35 @@ export function mountActionRoutes(
     return q && unitWorklist(d, p, q.unit, q.day);
   });
   // --- end am-worklist ---
+  // --- am-worklist-ui --- GET /worklist/history?days=, POST /worklist/reply, POST /worklist/send/preview
+  get("/worklist/history", async (d, p, req, res) => {
+    const q = parse(
+      z
+        .object({ days: z.coerce.number().int().min(1).max(60).default(14) })
+        .strict(),
+      req.query,
+      res,
+    );
+    return q && myWorklistHistory(d, p, q.days);
+  });
+  post("/worklist/reply", async (d, p, req, res) => {
+    const b = parse(replyBodySchema, req.body, res);
+    return b && replyNow(d, p, b);
+  });
+  post("/worklist/send/preview", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          slm: z.string().min(1).max(120),
+          unit: z.string().min(1).max(64).optional(),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return b && previewWorklistSend(d, p, b);
+  });
+  // --- end am-worklist-ui ---
   // --- am-audit-rules --- GET /rules, GET /rules/:id, POST /rules/simulate, POST /rules/preview (confirm: POST /confirm)
   get("/rules", (d, p) => listRules(d, p));
   get("/rules/:id", (d, p, req) => ruleDetail(d, p, param(req, "id")));

@@ -44,12 +44,17 @@ export type ReplyHooks = {
 };
 // --- end am-audit-rules ---
 
+// --- am-worklist-ui --- a reply from the website goes through the same sink, marked with its channel
+/** The contract's reply plus where it came from (WhatsApp when not said). */
+export type ChannelReply = WorklistReply & { channel?: "whatsapp" | "website" };
+// --- end am-worklist-ui ---
+
 export function createReplySink(
   store: WorklistStore,
   now: () => Date = () => new Date(),
   hooks: ReplyHooks = {}, // am-audit-rules
-): WorklistReplySink {
-  return async (r: WorklistReply) => {
+): WorklistReplySink & ((r: ChannelReply) => Promise<WriteResult<WorklistItem>>) {
+  return async (r: ChannelReply) => {
     const rec = await store.item(r.itemId);
     if (!rec)
       return refuse(
@@ -98,7 +103,13 @@ export function createReplySink(
     };
     if (!reason) delete next.reason;
     if (!callbackOn) delete next.callbackOn;
-    const saved = await store.saveItem(rec, { ...rec, item: next });
+    const saved = await store.saveItem(rec, {
+      ...rec,
+      item: next,
+      // am-worklist-ui: the channel and time of the reply, shown on the worklist pages
+      replyChannel: r.channel ?? "whatsapp",
+      repliedAt: now().toISOString(),
+    });
     if (!saved)
       return refuse(
         "conflict",
@@ -115,6 +126,14 @@ export function createReplySink(
         );
       }
     // --- end am-audit-rules ---
+    // --- am-worklist-ui --- a reply means the list was seen
+    await store.markOpened({
+      slmId: saved.item.slmId,
+      day: saved.item.day,
+      at: now().toISOString(),
+      via: r.channel === "website" ? "website" : "reply",
+    });
+    // --- end am-worklist-ui ---
     return {
       ok: true,
       result: saved.item,

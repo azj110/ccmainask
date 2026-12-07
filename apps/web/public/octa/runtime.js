@@ -4776,6 +4776,9 @@
           // --- am-journey-gaps --- the patient templates page
           "ws-templates.js",
           // --- end am-journey-gaps ---
+          // --- am-worklist-ui --- my worklist and the unit worklist
+          "ws-worklist.js",
+          // --- end am-worklist-ui ---
           "ws-gallery.js",
         ])
           await import(base + "/octa/" + name).catch(() => {});

@@ -14,7 +14,10 @@ import {
   itemSk,
   leadPk,
   listPk,
+  openPk,
   parseItemId,
+  silentPk,
+  silentSk,
   unitPk,
   unitSk,
 } from "./keys.js";
@@ -28,7 +31,32 @@ export interface ItemRecord {
   carried: boolean;
   /** The SLM has been told once that a "done" was not confirmed (US-2.10). */
   toldNotVerified?: boolean;
+  // --- am-worklist-ui --- where and when the last reply came from (WhatsApp or the website)
+  replyChannel?: "whatsapp" | "website";
+  repliedAt?: string;
+  // --- end am-worklist-ui ---
 }
+
+// --- am-worklist-ui ---
+/** How an SLM first opened a day's list: the website page, the WhatsApp "Show list", or a reply. */
+export type OpenedVia = "website" | "whatsapp" | "reply" | "claude";
+export interface Opened {
+  slmId: string;
+  day: string;
+  at: string;
+  via: OpenedVia;
+}
+/** An SLM who neither opened nor answered their last lists (Flow 2.1: silent for 2 working days). */
+export interface SilentFlag {
+  unitKey: string;
+  slmId: string;
+  slmName: string;
+  /** The day the flag was raised (the job's IST day). */
+  day: string;
+  /** The list days that went unopened and unanswered, newest first. */
+  listDays: string[];
+}
+// --- end am-worklist-ui ---
 
 /** One SLM's list for one day, as the unit's views and the digest read it. */
 export interface ListSummary {
@@ -117,6 +145,8 @@ export class WorklistStore {
       slmName: r.slmName,
       carried: r.carried,
       ...(r.toldNotVerified ? { toldNotVerified: true } : {}),
+      ...(r.replyChannel ? { replyChannel: r.replyChannel } : {}),
+      ...(r.repliedAt ? { repliedAt: r.repliedAt } : {}),
     };
   }
 
@@ -126,6 +156,10 @@ export class WorklistStore {
       slmName: String(i.slmName ?? ""),
       carried: i.carried === true,
       ...(i.toldNotVerified === true ? { toldNotVerified: true } : {}),
+      ...(i.replyChannel === "whatsapp" || i.replyChannel === "website"
+        ? { replyChannel: i.replyChannel }
+        : {}),
+      ...(typeof i.repliedAt === "string" ? { repliedAt: i.repliedAt } : {}),
     };
   }
 
@@ -343,4 +377,51 @@ export class WorklistStore {
       },
     ]);
   }
+
+  // --- am-worklist-ui ---------------------------------------------------- opened lists and silent SLMs
+
+  /** Records the first time an SLM opened a day's list; later opens keep the first (ifNew). */
+  async markOpened(o: Opened): Promise<boolean> {
+    return this.db.transact([
+      {
+        table: this.table,
+        item: {
+          pk: openPk(o.slmId),
+          sk: o.day,
+          entity: "worklist_opened",
+          opened: o,
+        },
+        ifNew: true,
+      },
+    ]);
+  }
+
+  async opened(slmId: string, day: string): Promise<Opened | null> {
+    const i = await this.db.get(this.table, openPk(slmId), day);
+    return i ? (i.opened as Opened) : null;
+  }
+
+  /** Records a silent flag once per SLM and day; false when it was already recorded. */
+  async flagSilent(f: SilentFlag): Promise<boolean> {
+    return this.db.transact([
+      {
+        table: this.table,
+        item: {
+          pk: silentPk(f.unitKey),
+          sk: silentSk(f.day, f.slmId),
+          entity: "worklist_silent",
+          flag: f,
+        },
+        ifNew: true,
+      },
+    ]);
+  }
+
+  async silentFlags(unitKey: string, day: string): Promise<SilentFlag[]> {
+    const page = await this.db.query(this.table, silentPk(unitKey), {
+      prefix: `${day}#`,
+    });
+    return page.items.map((i) => i.flag as SilentFlag);
+  }
+  // --- end am-worklist-ui ---
 }

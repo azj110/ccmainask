@@ -48,6 +48,9 @@ import { JOURNEY_TOOLS } from "../journeys/engine/tools.js";
 // --- am-wa-push --- send_staff_message and send_patient_message (writes by confirm_write)
 import { PUSH_TOOLS } from "../notify/push-tools.js";
 // --- end am-wa-push ---
+// --- am-worklist-ui --- worklist (op get, unit, send, log; send by confirm_write)
+import { worklistTool } from "../worklist/ops.js";
+// --- end am-worklist-ui ---
 
 type Def = ToolDefinition<never, ToolsDeps>;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -83,7 +86,8 @@ function def<S extends z.ZodType>(
 export const listActionsTool = def({
   name: "list_actions",
   description:
-    "Actions in your scope. view: day (your queues), mine, unit, proposals, tree (what you raised, with children).",
+    // Descriptions tightened by am-worklist-ui (tool budget for the worklist tool).
+    "Actions in your scope by view (day: your queues; tree: what you raised).",
   input: z
     .object({
       view: z
@@ -124,7 +128,7 @@ export const listActionsTool = def({
 export const actionThreadTool = def({
   name: "action_thread",
   description:
-    "One action with its thread, children, what you may do and its unit's data day.",
+    "One action: thread, children, what you may do, its unit's data day.",
   input: z.object({ actionId: id }).strict(),
   kind: "read",
   async handler(d, { principal: p }, a) {
@@ -143,7 +147,7 @@ export const actionThreadTool = def({
 export const raiseActionTool = def({
   name: "raise_action",
   description:
-    "Preview a new action (or a child, with parentId). Returns a token; nothing is saved until confirm_write.",
+    "Preview a new action (a child with parentId). Token for confirm_write.",
   input: z
     .object({
       title: z.string().min(3).max(200),
@@ -188,7 +192,7 @@ export const raiseActionTool = def({
 export const updateActionTool = def({
   name: "update_action",
   description:
-    "Preview a step on an action: accept, reject, start, comment, evidence, claim_done, confirm_done, reject_done, reopen, extend, close, escalate.",
+    "Preview a step (op) on an action. Token for confirm_write.",
   input: z
     .object({
       actionId: id,
@@ -207,7 +211,7 @@ export const updateActionTool = def({
 export const editActionTool = def({
   name: "edit_action",
   description:
-    "Preview an edit (title, result, owner, dates, metric target). Earlier values stay in history.",
+    "Preview an edit; earlier values stay in history.",
   input: z
     .object({
       actionId: id,
@@ -241,7 +245,7 @@ export const confirmWriteTool = def({
 export const reviewPackTool = def({
   name: "review_pack",
   description:
-    "The Tuesday review pack: last week's actions, each unit's bottleneck, cause and proposals.",
+    "Tuesday review pack: last week's actions; each unit's bottleneck, cause, proposals.",
   input: z.object({}).strict(),
   roles: [...LEADER_ROLES, "analyst"],
   kind: "read",
@@ -269,7 +273,7 @@ export const payorSplitTool = def({
 export const listSettingsTool = def({
   name: "list_settings",
   description:
-    "Process settings. view: list (current values), compare (against best practice), history (one key).",
+    "Process settings by view (compare: against best practice; history: one key).",
   input: z
     .object({
       view: z.enum(["list", "compare", "history"]).default("compare"),
@@ -302,7 +306,7 @@ export const listSettingsTool = def({
 export const changeSettingTool = def({
   name: "change_setting",
   description:
-    "op simulate (30-day replay), apply or rollback a setting. apply/rollback return a token for confirm_write.",
+    "op simulate (30-day replay), apply or rollback a setting; apply/rollback give a token for confirm_write.",
   input: z
     .object({
       op: z.enum(["simulate", "apply", "rollback"]),
@@ -362,6 +366,9 @@ export const LEDGER_TOOLS: readonly Def[] = [
   // --- am-wa-push ---
   ...PUSH_TOOLS,
   // --- end am-wa-push ---
+  // --- am-worklist-ui ---
+  worklistTool,
+  // --- end am-worklist-ui ---
 ];
 export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
 

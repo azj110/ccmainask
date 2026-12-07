@@ -356,11 +356,12 @@ async function adaptRestInner(
     )
       return reply(413, "payload_too_large");
     // am-admin-gaps: ws-changes.js and ws-rules.js (the Changes and Rules pages) added to the ws- list.
+    // am-worklist-ui: ws-worklist.js added to the workspace scripts served below.
     if (
       (input.httpMethod === "GET" || input.httpMethod === "HEAD") &&
       (input.path === "/" ||
         input.path.startsWith("/assets/") ||
-        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js|wa-(?:admin|connection|templates|recipients|triggers|alerts)\.js|wa\.css|ask\.js|ws-(?:api|ui|app|ops|day|board|action|raise|review|settings|prefs|journey|gallery|changes|rules)\.js|ws\.css)$/.test(
+        /^\/octa\/(?:chart\.js|chart\.LICENSE\.txt|octa-rules\.js|octa\.css|body\.html|runtime\.js|octa-app\.js|wa-(?:admin|connection|templates|recipients|triggers|alerts)\.js|wa\.css|ask\.js|ws-(?:api|ui|app|ops|day|board|action|raise|review|settings|prefs|journey|gallery|changes|rules|worklist|templates)\.js|ws\.css)$/.test(
           input.path,
         ))
     ) {

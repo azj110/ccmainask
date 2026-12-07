@@ -22,6 +22,7 @@ import { runWorklist, type SlmPerson, type WorklistReport } from "./jobs.js";
 import { createOpenItems, createReplySink, type ReplyHooks } from "./reply.js";
 import { sqlLeadSource } from "./source.js";
 import { WorklistStore } from "./store.js";
+import { istDay } from "../settings/calendar.js"; // am-worklist-ui
 // --- am-crm-adapter --- confirmed CRM writes (reassign, follow-up) count at once: a moved lead is on the new SLM's next list
 import { knownWriteDays, withKnownWrites } from "../crm/known.js";
 import { CrmStore } from "../crm/store.js";
@@ -59,6 +60,19 @@ export const worklistReplySink = (hooks: ReplyHooks = {}): WorklistReplySink =>
   createReplySink(store(), () => platform.now(), hooks);
 export const openWorklistItems = (): OpenWorklistItems =>
   createOpenItems(store(), () => platform.now());
+// --- am-worklist-ui --- "Show list" on WhatsApp marks today's list opened (the 14:00 reminder and silent flag)
+export const worklistListOpened =
+  () =>
+  async (userId: string): Promise<void> => {
+    const at = platform.now();
+    await store().markOpened({
+      slmId: userId,
+      day: istDay(at),
+      at: at.toISOString(),
+      via: "whatsapp",
+    });
+  };
+// --- end am-worklist-ui ---
 
 export async function runWorklistJob(
   env: NodeJS.ProcessEnv,
