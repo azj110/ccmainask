@@ -105,6 +105,18 @@ const sectionQuery = common
     slm: labelSchema.optional(),
     age: labelSchema.optional(),
     challenge: labelSchema.optional(),
+    // Command Center's doctor drill-down (overview only): one table row's specialties or doctors.
+    drill: z.enum(["kpi", "congo"]).optional(),
+    hospital: z
+      .string()
+      .regex(/^[a-z0-9-]{1,40}$/)
+      .optional(),
+    drillPart: z.enum(["rates", "capture"]).optional(),
+    line: z
+      .string()
+      .regex(/^[a-z-]{1,40}$/)
+      .optional(),
+    drillDepartment: labelSchema.optional(),
   })
   .strict();
 const doctorQuery = common
@@ -503,6 +515,34 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           return;
         }
         // Page tables are unit-wide; a doctor's scope is his own patients only.
+        // The doctor drill-down is the overview's alone, and names its row.
+        const overviewDrill =
+          mode === "section" && "drill" in q && q.drill !== undefined
+            ? {
+                table: q.drill,
+                hospital: q.hospital ?? "",
+                ...(q.drillPart !== undefined ? { part: q.drillPart } : {}),
+                ...(q.line !== undefined ? { line: q.line } : {}),
+                ...(q.drillDepartment !== undefined
+                  ? { department: q.drillDepartment }
+                  : {}),
+              }
+            : undefined;
+        if (
+          mode === "section" &&
+          (overviewDrill
+            ? section !== "overview" ||
+              !overviewDrill.hospital ||
+              (overviewDrill.table === "congo"
+                ? !overviewDrill.line || "department" in overviewDrill
+                : !("part" in overviewDrill))
+            : ["hospital", "drillPart", "line", "drillDepartment"].some(
+                (k) => (q as Record<string, unknown>)[k] !== undefined,
+              ))
+        ) {
+          res.status(400).json({ error: "invalid_query" });
+          return;
+        }
         if (mode === "section" && profile.role === "doctor") {
           res.status(403).json({ error: "page_scope_denied" });
           return;
@@ -734,6 +774,7 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                   maskOpdVolume: conversionOnlyCopc,
                   targets: sectionTargets,
                   ...(cardFilter ? { cardFilter } : {}),
+                  ...(overviewDrill ? { overviewDrill } : {}),
                 },
               ),
             );

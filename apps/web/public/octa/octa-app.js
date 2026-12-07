@@ -13239,6 +13239,9 @@ function homeMomCard(view) {
           ? ovCaptureUnits(units, keys)
           : units.filter((u) => !ovRolled(u, keys));
       const t = m.benchmark == null ? { value: null } : ovTarget(m, units);
+      // Each hospital row opens its specialties, each specialty its doctors (owner 2026-12-07).
+      const drills = rows.map((u) => ovKpiDrill(m, u, t));
+      const span = drills.reduce((n, d) => n + d.rows.length, rows.length);
       return rows
         .map((u, i) => {
           const r = m.key.startsWith("svc")
@@ -13263,7 +13266,7 @@ function homeMomCard(view) {
             ">" +
             (i === 0
               ? '<th scope="rowgroup" class="ov-m" rowspan="' +
-                rows.length +
+                span +
                 '"><button type="button" class="lnk" onclick="navTo(\'' +
                 m.page +
                 "')\">" +
@@ -13280,12 +13283,14 @@ function homeMomCard(view) {
                 "</span></th>"
               : "") +
             '<th scope="row" class="ov-u">' +
+            drills[i].button +
             name +
             "</th>" +
             cell(r.now, " ov-now") +
             cell(r.lm, " ov-lm") +
             r.months.map((v) => cell(v)).join("") +
-            "</tr>"
+            "</tr>" +
+            drills[i].rows.join("")
           );
         })
         .join("");
@@ -13349,7 +13354,10 @@ function homeMomCard(view) {
         (hasPair
           ? " Banjara Hills includes COPC, whose admissions are Banjara's: only prescription capture is split, as Banjara IP and Banjara COPC."
           : "") +
-        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. The non-admitting specialties are anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry: their OPD bills and admissions are left out of both rates below OP to IP with ER. Without ER also leaves out an ER admission (one with an ER number, whatever its admission type) unless the same patient was advised admission in OPD by a doctor of the same department in the 45 days before, as on the Conversion page and in Power BI.",
+        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. The non-admitting specialties are anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry: their OPD bills and admissions are left out of both rates below OP to IP with ER. Without ER also leaves out an ER admission (one with an ER number, whatever its admission type) unless the same patient was advised admission in OPD by a doctor of the same department in the 45 days before, as on the Conversion page and in Power BI." +
+        (service === "admission"
+          ? " ▸ before a hospital opens its specialties, and ▸ before a specialty its doctors, each read when opened. Specialty and doctor are the doctor master's (care.doc), as on the department tables: an OPD bill counts under its billing doctor, a capture and its advice under the consulting doctor, an admission under the admitting doctor; doctors the master does not map are on (unmapped). Each row's rate is its own counts divided, so the counts of the rows under a hospital add up to the hospital's, never the rates. A dash on a specialty or doctor means there is nothing to divide by there: a doctor who admits but has no OPD bills of his own has no OP to IP, and one with no captures has no advice. Every metric splits this way; the ER rule of OP to IP without ER is the hospital's (same patient and department), applied before the admission is put under its doctor."
+          : ""),
     },
   );
 }
@@ -13617,6 +13625,11 @@ function ovBlock(name, rows, totalLabel, peers) {
     { prev: ovBlank(), cur: ovBlank() },
   );
   const avg = peers && rows.length > 1 ? total.cur : null;
+  // A hospital's specialty row opens its doctors (owner 2026-12-07); they sit inside the block.
+  const drills = rows.map((r) =>
+    r.drill ? ovSpecDrill(r) : { button: "", rows: [] },
+  );
+  const span = drills.reduce((n, d) => n + d.rows.length, rows.length);
   return (
     rows
       .map(
@@ -13626,16 +13639,18 @@ function ovBlock(name, rows, totalLabel, peers) {
           ">" +
           (i === 0
             ? '<th scope="rowgroup" class="ov-m" rowspan="' +
-              rows.length +
+              span +
               '">' +
               name +
               "</th>"
             : "") +
           '<th scope="row" class="ov-u">' +
+          drills[i].button +
           r.name +
           "</th>" +
           ovCells(r.v, r.scope, { avg }) +
-          "</tr>",
+          "</tr>" +
+          drills[i].rows.join(""),
       )
       .join("") +
     (rows.length > 1
@@ -13684,7 +13699,12 @@ function homeSpecialtyCards(view) {
     // A list narrows by one source department: a line holding two names opens none.
     return d.length === 1 ? { unit: u.name, deptLabel: d[0] } : null;
   };
-  const row = (u, l, name) => ({ name, v: of(u, l), scope: scopeOf(u, l) });
+  const row = (u, l, name) => ({
+    name,
+    v: of(u, l),
+    scope: scopeOf(u, l),
+    drill: { hospital: u.key, line: l.key, unit: u.name },
+  });
   const congo = sp.lines.filter((l) => l.group === "congo");
   const other = sp.lines.filter((l) => l.group === "other");
   const byUnit = (lines) =>
@@ -13727,7 +13747,7 @@ function homeSpecialtyCards(view) {
       })
       .join("");
   const how =
-    "OP billed, captured and admitted in HIS count each doctor's department from the doctor master (care.doc), as the department tables do; dialysis admissions are left out. Capture % = billed visits with a capture for the same patient, date and doctor ÷ billed, so it never passes 100%. Advice % = advised ÷ captured. Converted % = admitted out of advice ÷ advised. OP to IP % = admitted in HIS ÷ OP billed. OP to IP % can pass 100% when a patient is admitted without an OPD bill in that department and window. Click a count for its patients; admitted in HIS has no patient list." +
+    "OP billed, captured and admitted in HIS count each doctor's department from the doctor master (care.doc), as the department tables do; dialysis admissions are left out. Capture % = billed visits with a capture for the same patient, date and doctor ÷ billed, so it never passes 100%. Advice % = advised ÷ captured. Converted % = admitted out of advice ÷ advised. OP to IP % = admitted in HIS ÷ OP billed. OP to IP % can pass 100% when a patient is admitted without an OPD bill in that department and window. Click a count for its patients; admitted in HIS has no patient list. ▸ before a hospital's specialty opens its doctors, read when opened: the same counts by doctor (care.doc names), so they add up to the specialty's row; (unmapped) holds the doctors the master does not name." +
     (units.some((u) => Object.values(OV_PARENT).includes(u.key))
       ? " COPC is counted with Banjara Hills."
       : "");
@@ -13775,9 +13795,222 @@ function homeSpecialtyCards(view) {
           "",
         );
 }
+/* ---- Doctor drill-down (owner request 2026-12-07). A Main KPIs hospital row opens its specialties,
+   and a specialty its doctors; a CONGO table row opens its doctors. Each level is read only when it is
+   opened, with the page's filters, for a hospital the page already shows (the server checks the
+   viewer's hospitals). Doctor and specialty names are the doctor master's (care.doc), as on the
+   department tables. A rate is its counts added, then divided, never an average of rates. */
+let OV_DRILL_P = null;
+let OV_DRILL = new Map();
+let OV_DRILL_OPEN = new Set();
+let OV_DRILL_IDS = [];
+function ovDrillFresh() {
+  if (OV_DRILL_P === P) return;
+  OV_DRILL_P = P;
+  OV_DRILL = new Map();
+  OV_DRILL_OPEN = new Set();
+}
+/* One read per row and level, kept for the payload on screen. */
+function ovDrillRead(params) {
+  ovDrillFresh();
+  const key = JSON.stringify(params);
+  const seen = OV_DRILL.get(key);
+  if (seen) return seen;
+  const e = { key, loading: true };
+  OV_DRILL.set(key, e);
+  const p = P;
+  Promise.resolve()
+    .then(() => window.OCTA.overviewDrill(params))
+    .then(
+      (res) => {
+        e.loading = false;
+        const d = res?.patch?.overviewDrill;
+        const why = res?.unavailable?.overviewDrill;
+        if (d) e.data = d;
+        else if (why && why !== "Not available") e.reason = why;
+        else e.retry = true;
+      },
+      () => {
+        e.loading = false;
+        e.retry = true;
+      },
+    )
+    .then(() => {
+      if (p !== P || OV_DRILL.get(key) !== e) return;
+      if (document.querySelector("[data-ovd]")) redrawHome();
+      else for (const k of Object.keys(rendered)) rendered[k] = false;
+    });
+  return e;
+}
+function ovDrillToggle(i) {
+  const id = OV_DRILL_IDS[i];
+  if (!id) return;
+  ovDrillFresh();
+  if (OV_DRILL_OPEN.has(id)) OV_DRILL_OPEN.delete(id);
+  else OV_DRILL_OPEN.add(id);
+  redrawHome();
+}
+function ovDrillRetry(i) {
+  const key = OV_DRILL_IDS[i];
+  if (key) OV_DRILL.delete(key);
+  redrawHome();
+}
+/* The expand control before a row's name. */
+function ovDrillButton(id, what) {
+  OV_DRILL_IDS.push(id);
+  const open = OV_DRILL_OPEN.has(id);
+  return (
+    '<button type="button" class="lnk ov-x" data-ovd="1" aria-expanded="' +
+    open +
+    '" title="' +
+    (open ? "Hide " : "Show ") +
+    what +
+    '" onclick="ovDrillToggle(' +
+    (OV_DRILL_IDS.length - 1) +
+    ')">' +
+    (open ? "▾" : "▸") +
+    "</button> "
+  );
+}
+/* A row in place of figures: loading, the reason, or a retry. */
+function ovDrillNote(e, depth, cols, what) {
+  let text;
+  if (e.loading) text = "Loading " + what + "…";
+  else if (e.retry) {
+    OV_DRILL_IDS.push(e.key);
+    text =
+      octaText(what[0].toUpperCase() + what.slice(1)) +
+      ' did not load. <button type="button" class="lnk" onclick="ovDrillRetry(' +
+      (OV_DRILL_IDS.length - 1) +
+      ')">Retry</button>';
+  } else text = octaText(e.reason || "No " + what + " for these dates");
+  return (
+    '<tr class="ov-d' +
+    depth +
+    '"><th scope="row" class="ov-u" style="padding-left:' +
+    depth * 14 +
+    'px;font-weight:400"><span class="hsub">' +
+    text +
+    '</span></th><td colspan="' +
+    cols +
+    '"></td></tr>'
+  );
+}
+/* Main KPIs: a hospital row's control and the rows under it, for one metric. */
+function ovKpiDrill(m, u, t) {
+  if (!OV_METRICS.includes(m)) return { button: "", rows: [] };
+  const part = m.key === "compliance" ? "capture" : "rates";
+  const base = { drill: "kpi", hospital: u.unitId, drillPart: part };
+  const id = "kpi|" + m.key + "|" + u.unitId;
+  const button = ovDrillButton(id, "specialties");
+  if (!OV_DRILL_OPEN.has(id)) return { button, rows: [] };
+  const cols = 14;
+  const cell = (v) =>
+    '<td class="num' + ovBand(v, t.value) + '">' + OV_PCT(v) + "</td>";
+  const line = (name, r, depth, control) => {
+    const x = r || {};
+    return (
+      '<tr class="ov-d' +
+      depth +
+      '"><th scope="row" class="ov-u" style="padding-left:' +
+      depth * 14 +
+      'px;font-weight:' +
+      (depth > 1 ? 400 : 600) +
+      '">' +
+      (control || "") +
+      octaText(name) +
+      "</th>" +
+      cell(x.cur ?? null).replace('class="num', 'class="num ov-now') +
+      cell(x.lm ?? null).replace('class="num', 'class="num ov-lm') +
+      Array.from({ length: 12 }, (_, i) => cell(x["m" + i] ?? null)).join("") +
+      "</tr>"
+    );
+  };
+  // A row with no figure in any column for this metric says nothing: left out.
+  const shown = (rows) =>
+    rows.filter((r) =>
+      Object.values(r.rates?.[m.key] || {}).some((v) => v != null),
+    );
+  const e = ovDrillRead(base);
+  if (!e.data) return { button, rows: [ovDrillNote(e, 1, cols, "specialties")] };
+  const specs = shown(e.data.rows || []);
+  if (!specs.length)
+    return { button, rows: [ovDrillNote({}, 1, cols, "specialties")] };
+  const rows = [];
+  for (const s of specs) {
+    const sid = id + "|" + s.name;
+    rows.push(
+      line(s.name, s.rates[m.key], 1, ovDrillButton(sid, "doctors")),
+    );
+    if (!OV_DRILL_OPEN.has(sid)) continue;
+    const d = ovDrillRead({ ...base, drillDepartment: s.name });
+    const docs = d.data ? shown(d.data.rows || []) : [];
+    if (!d.data || !docs.length) rows.push(ovDrillNote(d, 2, cols, "doctors"));
+    else for (const doc of docs) rows.push(line(doc.name, doc.rates[m.key], 2));
+  }
+  return { button, rows };
+}
+/* CONGO table: a hospital's specialty row's control and its doctors, the row's own columns. */
+function ovSpecDrill(r) {
+  const id = "congo|" + r.drill.hospital + "|" + r.drill.line;
+  const button = ovDrillButton(id, "doctors");
+  if (!OV_DRILL_OPEN.has(id)) return { button, rows: [] };
+  const e = ovDrillRead({
+    drill: "congo",
+    hospital: r.drill.hospital,
+    line: r.drill.line,
+  });
+  const cols = OV_HEADS.length * 2;
+  if (!e.data) return { button, rows: [ovDrillNote(e, 1, cols, "doctors")] };
+  // Doctor → {prev, cur} counts, added as the specialty row adds its departments.
+  const masked = (e.data.rows || []).some((x) => x[3] === null);
+  const blank = () => {
+    const b = ovBlank();
+    if (masked) b.billed = b.captured = b.matched = null;
+    return b;
+  };
+  const docs = new Map();
+  for (const x of e.data.rows || []) {
+    const [doctor, department, p, billed, captured, advised, admitted, his, matched] = x;
+    const k = doctor + "|" + department;
+    const d =
+      docs.get(k) ||
+      docs.set(k, { doctor, department, v: { prev: blank(), cur: blank() } }).get(k);
+    if (d.v[p])
+      ovAdd(d.v[p], { billed, captured, advised, admitted, his, matched: matched ?? null });
+  }
+  const list = [...docs.values()].sort(
+    (a, b) =>
+      (a.doctor === "(unmapped)") - (b.doctor === "(unmapped)") ||
+      (b.v.cur.billed ?? 0) - (a.v.cur.billed ?? 0) ||
+      (b.v.cur.captured ?? 0) - (a.v.cur.captured ?? 0) ||
+      a.doctor.localeCompare(b.doctor),
+  );
+  if (!list.length) return { button, rows: [ovDrillNote({}, 1, cols, "doctors")] };
+  const several = new Set(list.map((d) => d.department)).size > 1;
+  return {
+    button,
+    rows: list.map(
+      (d) =>
+        '<tr class="ov-d1"><th scope="row" class="ov-u" style="padding-left:14px;font-weight:400">' +
+        octaText(d.doctor) +
+        (several ? '<span class="hsub">' + octaText(d.department) + "</span>" : "") +
+        "</th>" +
+        ovCells(
+          d.v,
+          d.doctor === "(unmapped)" || !r.drill.unit
+            ? null
+            : { unit: r.drill.unit, deptLabel: d.department, doctorLabel: d.doctor },
+        ) +
+        "</tr>",
+    ),
+  };
+}
 /* The tables under the cards, the same on every level. */
 function homeOverviewTables(view) {
   OV_SCOPES = [];
+  OV_DRILL_IDS = [];
+  ovDrillFresh();
   return (
     '<div class="home-tables">' +
     ovServiceTabs() +
@@ -14872,6 +15105,8 @@ Object.assign(window, {
   setOvCluster,
   ovOpen,
   ovRetry,
+  ovDrillToggle,
+  ovDrillRetry,
   setInsightTab,
   insightsRetry,
   informHcos,

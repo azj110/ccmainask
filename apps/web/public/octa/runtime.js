@@ -4796,6 +4796,16 @@
       q.set("pageSize", "500");
       return request(api + "/drill/pipelineFocus?" + q);
     },
+    // Command Center's doctor drill-down: one table row's specialties or doctors, read when opened.
+    overviewDrill: async (params) => {
+      const q = filterQuery({ ...window.OCTA_RENDER.filters(), casemix: "All" });
+      Object.entries(params).forEach(([key, value]) => {
+        if (value != null) q.set(key, String(value));
+      });
+      const res = await request(api + "/section/overview?" + q);
+      validate({ ...payload, sectionCheck: res });
+      return res;
+    },
     // PRD:419: the tiles under a page filter, counted by the server.
     sectionCards: async (view, pageFilter) => {
       const selected = window.OCTA_RENDER.filters();
