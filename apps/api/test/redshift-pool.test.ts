@@ -109,8 +109,8 @@ describe("every statement sent", () => {
       load,
     );
     const sent = db.query.mock.calls[0]![0] as { text: string };
-    expect(sent.text).toContain(
-      "FROM (SELECT * FROM care.admission_report ndx WHERE COALESCE(UPPER(TRIM(admission_from)),'')<>'DIALYSIS') a",
+    expect(sent.text).toMatch(
+      /FROM \(SELECT \* FROM \(SELECT \* FROM care\.admission_report d1a WHERE d1a\.admissiondate::date<'\d{4}-\d\d-\d\d'\) ndx WHERE COALESCE\(UPPER\(TRIM\(admission_from\)\),''\)<>'DIALYSIS'\) a$/,
     );
   });
 });

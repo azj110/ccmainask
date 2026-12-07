@@ -629,10 +629,24 @@ function octaDay(value) {
   return Number.isNaN(date.getTime()) ? value : OCTA_DAY.format(date);
 }
 window.octaDay = octaDay;
+/* Every page but Settings opens on when its figures were updated, and, in italics, which are a day
+   behind (owner decision 2026-12-07). The words come from the server (snapshot.ts). */
+function renderDataUpdated(v) {
+  const el = document.getElementById("data-updated");
+  const u = P.meta?.updates;
+  if (!el) return;
+  if (!u?.text || v === "settings") {
+    el.hidden = true;
+    return;
+  }
+  el.innerHTML = octaText(u.text) + ". <i>" + octaText(u.d1 || "") + "</i>";
+  el.hidden = false;
+}
 function octaGoCore(v, opts = {}) {
   if (octaLoading) return;
   if (!Object.hasOwn(VIEWMETA, v) || typeof RENDER[v] !== "function") return;
   selectView(v, opts);
+  renderDataUpdated(v);
   // Insights: Date alone; a hidden narrowing filter goes back to All and the figures are read again.
   if (syncInsightsFilters(v, document.getElementById("gfilters"))) return;
   const mix = ["conversion", "advised", "pipeline", "slm"].includes(v)

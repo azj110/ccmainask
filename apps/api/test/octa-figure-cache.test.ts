@@ -79,6 +79,11 @@ vi.mock("../src/redshift.js", () => ({
 }));
 
 const ALL = UNITS.map((u) => u.key);
+/** The clock at an IST time (owner decision 2026-12-07: figures move only at the update times). */
+const clockAt = (iso: string) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(iso));
+};
 const FROM = "2026-10-01";
 const TO = "2026-10-31";
 
@@ -487,6 +492,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(() => {
+  vi.useRealTimers();
   Object.assign(deps, originalDeps);
   figureCache.store = originalStore;
   vi.restoreAllMocks();
@@ -880,38 +886,52 @@ describe("the key", () => {
       statementKey("b", "SELECT 1", []),
     );
   });
-  it("a change to the doctor list moves the data stamp, with no feed load", async () => {
+  it("the stamp follows the update times, not the loads", async () => {
     let doctors = [{ n: 120, h: 9_000_000 }];
+    let op = 5;
     const stampOf = () =>
       readDataStamp(async (sql) => {
         if (sql.includes("pg_class")) return [{ present: 1 }];
-        if (sql.includes("MAX(refreshed_at)"))
-          return [{ refreshed_at: "2026-11-07T09:40:00Z" }];
         if (sql === FEED_STAMP_SQL)
-          return [{ feed: "op", last_day: "2026-11-07", n: 5 }];
+          return [{ feed: "op", last_day: "2026-11-07", n: op }];
         if (sql === DOC_STAMP_SQL) return doctors;
         return [];
       });
+    // 13:00 IST: the 12:30 update stands.
+    clockAt("2026-11-07T07:30:00Z");
     const before = await stampOf();
     expect(before).toBeTruthy();
-    expect(await stampOf()).toBe(before);
-    // A missing doctor added, or a blank department filled: same feeds, new stamp.
+    // A load or a doctor edit before 14:30 waits for it.
     doctors = [{ n: 121, h: 9_100_000 }];
+    op = 6;
+    clockAt("2026-11-07T08:59:00Z");
+    expect(await stampOf()).toBe(before);
+    // 14:30 IST.
+    clockAt("2026-11-07T09:00:00Z");
     expect(await stampOf()).not.toBe(before);
   });
-  it("a new load of the data is read, and stored apart from the old", async () => {
+  it("a new load waits for the next update, then is read and stored apart from the old", async () => {
     as({ role: "unit-head", unitKeys: ["hitech"] });
     cacheOn();
     const path = `payload?detail=core&unit=hitech&base=op&from=${FROM}&to=${TO}`;
+    clockAt("2026-11-07T07:30:00Z");
     await runWarm();
     const warm = await get(path);
     expect(warm.body.figures.from).toBe("cache");
+    // 12:30 IST is the update shown.
+    expect(warm.body.figures.asOf).toBe("2026-11-07T07:00:00.000Z");
     warehouse.dataVersion = 2;
+    forgetStamp();
+    warehouse.statements = [];
+    const held = await get(path);
+    expect(warehouse.statements).toEqual([]);
+    expect(figuresOnly(held.body)).toEqual(figuresOnly(warm.body));
+    // 14:30 IST: the new load shows, warm, without the source.
+    clockAt("2026-11-07T09:00:00Z");
     forgetStamp();
     await runWarm();
     warehouse.statements = [];
     const moved = await get(path);
-    // The new stamp is warm, so it answers without the source, and the number is the new one.
     expect(warehouse.statements).toEqual([]);
     cacheOff();
     const direct = await get(path);
@@ -964,11 +984,11 @@ describe("age and limits", () => {
     expect(r.body.figures.stale).toBe(false);
     expect(r.body.figures.from).toBe("source");
   });
-  it("past the freshness limit, with the source down, it is served only with the age said out loud", async () => {
+  it("an earlier update, with the source down, is served only with the age said out loud", async () => {
     cacheOn();
+    clockAt("2026-11-07T07:30:00Z");
     await get(path);
-    for (const item of items.values())
-      if (item.readAt) item.readAt -= FRESH_MS + 1000;
+    clockAt("2026-11-07T09:30:00Z");
     forgetStamp();
     warehouse.fail = () => true;
     const r = await get(path);
@@ -990,19 +1010,16 @@ describe("age and limits", () => {
   });
   it("an entry within the limit fills in for a timed-out read, whole, from one stamp", async () => {
     cacheOn();
+    clockAt("2026-11-07T07:30:00Z");
     await get(path);
-    const before = warehouse.refreshedAt;
     warehouse.dataVersion = 2;
-    warehouse.refreshedAt = new Date().toISOString();
+    // The next update came, one statement cannot finish, and nothing is warm under it.
+    clockAt("2026-11-07T09:30:00Z");
     forgetStamp();
-    // A new load came and one statement cannot finish, and nothing is warm under the new stamp.
-    for (const item of items.values())
-      if (item.readAt) item.readAt -= FRESH_MS + 1000;
     warehouse.fail = (sql) => sql.includes("lead_captured");
     const r = await get(path);
     cacheOff();
     warehouse.dataVersion = 1;
-    warehouse.refreshedAt = before;
     warehouse.fail = () => false;
     const old = await get(path);
     expect(figuresOnly(r.body)).toEqual(figuresOnly(old.body));
@@ -1342,12 +1359,13 @@ describe("the warmer", () => {
     expect(items.size).toBe(0);
   });
 
-  it("a refresh landing during the run stops it, rather than storing new data under the old stamp", async () => {
+  it("an update time passing during the run stops it, rather than storing new data under the old stamp", async () => {
     cacheOn();
+    clockAt("2026-11-07T08:59:00Z");
     const real = h.query;
     let count = 0;
     h.query = async (sql, values) => {
-      if (++count === 20) warehouse.dataVersion = 2;
+      if (++count === 20) clockAt("2026-11-07T09:00:00Z");
       return real(sql, values);
     };
     const r = await runWarm();
@@ -1383,21 +1401,19 @@ describe("the warmer", () => {
     ]);
   });
 
-  it("knows the lists' five daily rebuild times in India time", () => {
+  it("rebuilds the lists at the five update times, in India time", () => {
     const at = (iso: string) => lastListLeadsSlot(new Date(iso)).toISOString();
-    // 19:30 IST: the 6 pm rebuild (12:30 UTC) is the latest.
-    expect(at("2026-11-11T14:00:00Z")).toBe("2026-11-11T12:30:00.000Z");
-    // Exactly 9 am IST counts as 9 am.
-    expect(at("2026-11-11T03:30:00Z")).toBe("2026-11-11T03:30:00.000Z");
-    // 8:59 am IST: still last night's 9 pm.
-    expect(at("2026-11-11T03:29:00Z")).toBe("2026-11-10T15:30:00.000Z");
-    // 1 am IST, on the UTC day before: last night's 9 pm.
-    expect(at("2026-11-10T19:30:00Z")).toBe("2026-11-10T15:30:00.000Z");
+    // 19:30 IST exactly: the 7:30 pm update.
+    expect(at("2026-11-11T14:00:00Z")).toBe("2026-11-11T14:00:00.000Z");
+    // 13:00 IST: the 12:30 update.
+    expect(at("2026-11-11T07:30:00Z")).toBe("2026-11-11T07:00:00.000Z");
+    // 6:29 am IST: still last evening's 7:30 pm.
+    expect(at("2026-11-11T00:59:00Z")).toBe("2026-11-10T14:00:00.000Z");
   });
 
   it("rebuilds the lists' table on schedule, and a warm-up only catches up on a missed time", async () => {
-    // 19:30 IST: the latest rebuild time was 6 pm IST (12:30 UTC).
-    const now = new Date("2026-11-11T14:00:00Z");
+    // 20:00 IST: the latest update was 7:30 pm IST (14:00 UTC).
+    const now = new Date("2026-11-11T14:30:00Z");
     const run = async (
       rows: Record<string, unknown[]>,
       options?: { force?: boolean },
@@ -1423,7 +1439,7 @@ describe("the warmer", () => {
     // Built after 6 pm: nothing to catch up.
     const fresh = await run({
       ...there,
-      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:31:00Z" }],
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T14:01:00Z" }],
     });
     expect(fresh.outcome).toBe("fresh");
     expect(fresh.sent).not.toContain(LIST_LEADS_REFRESH_SQL);
@@ -1449,7 +1465,7 @@ describe("the warmer", () => {
   });
 
   it("rebuilds K06's stored fees with each lists rebuild, or when the table is missing", async () => {
-    const now = new Date("2026-11-11T14:00:00Z");
+    const now = new Date("2026-11-11T14:30:00Z");
     const run = async (rows: Record<string, unknown[]>) => {
       const sent: string[] = [];
       const real = h.query;
@@ -1490,7 +1506,7 @@ describe("the warmer", () => {
     const rows: Record<string, unknown[]> = {
       [LIST_LEADS_PROCEDURE_SQL]: [{ present: 1 }],
       [LIST_LEADS_EXISTS_SQL]: [{ present: 1 }],
-      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:31:00Z" }],
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T14:01:00Z" }],
       [CONSULT_FEE_PROCEDURE_SQL]: [{ present: 1 }],
       [CENSUS_PAYOR_PROCEDURE_SQL]: [{ present: 1 }],
     };

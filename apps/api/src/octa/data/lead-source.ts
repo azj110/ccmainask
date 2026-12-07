@@ -1,3 +1,4 @@
+import { snapshotAt } from "./snapshot.js";
 import type { AggregateSource } from "./engine.js";
 import {
   CAPTURE_KEYS_EXISTS_SQL,
@@ -57,25 +58,12 @@ export const CENSUS_PAYOR_PROCEDURE_SQL = `SELECT 1 present FROM pg_proc p JOIN 
 export const CENSUS_PAYOR_EXISTS_SQL = `SELECT 1 present FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='octa_census_payor'`;
 export const CENSUS_PAYOR_REFRESH_SQL = "CALL care.refresh_octa_census_payor()";
 /**
- * When the lists' table is rebuilt, in India time (owner decision 2026-11-11): 9 am, noon, 3 pm, 6 pm
- * and 9 pm. A schedule calls the rebuild at each; the warm-up only catches up on a missed one.
+ * When the lists' table is rebuilt: at the update times every KPI follows (owner decision 2026-12-07,
+ * snapshot.ts; before, 9 am, noon, 3 pm, 6 pm and 9 pm). The warm-up runs at each and rebuilds a copy
+ * older than the standing update.
  */
-export const LIST_LEADS_HOURS_IST = [9, 12, 15, 18, 21] as const;
-const IST_OFFSET_MS = 330 * 60 * 1000;
-/** The latest rebuild time at or before now: a copy older than this is due. */
 export function lastListLeadsSlot(now: Date): Date {
-  const ist = new Date(now.getTime() + IST_OFFSET_MS);
-  const midnight = Date.UTC(
-    ist.getUTCFullYear(),
-    ist.getUTCMonth(),
-    ist.getUTCDate(),
-  );
-  // Today's times, then yesterday's last, as UTC instants.
-  const slots = [
-    ...LIST_LEADS_HOURS_IST.map((h) => midnight + h * 3_600_000),
-    midnight - 86_400_000 + LIST_LEADS_HOURS_IST.at(-1)! * 3_600_000,
-  ].map((t) => t - IST_OFFSET_MS);
-  return new Date(Math.max(...slots.filter((t) => t <= now.getTime())));
+  return snapshotAt(now.getTime());
 }
 export const LIST_SOURCE_READY_SQL = `SELECT COUNT(*) present FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='captured_leads_summary' AND a.attnum>0 AND NOT a.attisdropped AND a.attname IN (${LIST_COLUMNS.map((c) => `'${c}'`).join(",")})`;
 

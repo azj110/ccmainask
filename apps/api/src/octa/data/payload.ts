@@ -7,6 +7,7 @@ import {
 import type { OctaProfile } from "../platform-routes.js";
 import type { EffectiveConfiguration } from "../platform/configuration.js";
 import { billingLine, loadingLines } from "./freshness.js";
+import { updateLine } from "./snapshot.js";
 import { lateRequests } from "./late.js";
 import {
   LATE_LOADING,
@@ -1337,6 +1338,8 @@ export function buildPayload(
     meta: {
       schemaVersion: "v21.1",
       asOf: result.generatedAt,
+      // The line at the top of every page (owner decision 2026-12-07, snapshot.ts).
+      updates: updateLine(),
       leadSource: result.leadSource ?? null,
       freshness: [
         billingLine(result.units.map((u) => u.billing)),
