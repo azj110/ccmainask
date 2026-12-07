@@ -458,3 +458,49 @@ describe("testPatientChannel (UAT)", () => {
     expect(calls).toEqual(["octa", "test"]);
   });
 });
+
+// Owner rule (7 Dec 2026): nothing reaches a patient other than the registered test patients.
+describe("production patient channel: test patients only", () => {
+  const settingsWith = (value: string | null | Error) => ({
+    get: async () => {
+      if (value instanceof Error) throw value;
+      return value === null ? null : ({ value } as never);
+    },
+  });
+  const msg = (patientId: string) =>
+    ({
+      patientId,
+      content: { text: "hello" },
+      requestKey: "k-" + patientId,
+    }) as never;
+
+  for (const [label, value] of [
+    ["unset", null],
+    ["cleared", ""],
+    ["unreadable", new Error("settings down")],
+  ] as const) {
+    it(`refuses every patient when the test-patient map is ${label}`, async () => {
+      const { productionPatientChannel } = await import(
+        "../../src/action/journeys/engine/runtime.js"
+      );
+      const ch = productionPatientChannel({ settings: settingsWith(value) as never });
+      expect(await ch(msg("SYN000123"))).toEqual({
+        status: "refused",
+        reasonCode: "test_patients_only",
+      });
+    });
+  }
+
+  it("refuses a patient who is not on the map while the map has entries", async () => {
+    const { productionPatientChannel } = await import(
+      "../../src/action/journeys/engine/runtime.js"
+    );
+    const ch = productionPatientChannel({
+      settings: settingsWith("TESTPAT1=ritesh, TESTPAT2=ayush") as never,
+    });
+    expect(await ch(msg("SYN000123"))).toEqual({
+      status: "refused",
+      reasonCode: "not_a_test_patient",
+    });
+  });
+});

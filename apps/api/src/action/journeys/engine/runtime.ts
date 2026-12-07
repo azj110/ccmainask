@@ -77,7 +77,18 @@ export async function sendableByName(metaName: string) {
   return hit ? waHooks.templates.sendable(hit.templateId) : null;
 }
 
-/** Production's patient channel: test patients while the map has entries, else OCTA's (not connected). */
+/**
+ * Owner rule (7 Dec 2026): no message reaches any patient except the registered test patients. With no
+ * test-patient map (empty, unset or unreadable) every patient send is refused here, in code: it never falls
+ * back to another channel, so neither clearing the setting nor connecting OCTA's channel can reach a real
+ * patient. Lifting this needs a deliberate code change and the owner's approval.
+ */
+export const testPatientsOnlyChannel: PatientChannel = async () => ({
+  status: "refused",
+  reasonCode: "test_patients_only",
+});
+
+/** Production's patient channel: test patients only (the map's users' own numbers); everyone else refused. */
 export function productionPatientChannel(
   d: Pick<ToolsDeps, "settings">,
 ): PatientChannel {
@@ -90,7 +101,7 @@ export function productionPatientChannel(
       sendText: (r) => waHooks.sendText(r),
       templateByName: sendableByName,
     }),
-    notConnectedPatientChannel,
+    testPatientsOnlyChannel,
   );
 }
 // --- end am-wa-push ---
