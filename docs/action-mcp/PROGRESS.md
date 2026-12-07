@@ -43,3 +43,11 @@
 - Gates 11/11 on 0292f5e (base 3eb6f59).
 - Open for the owner: OCTA screens and whether a change ref shows on the lead; service login in a secret store and the real address; where Chromium runs and where screenshots live; robot timeout (`crm.api_timeout_seconds` 30 s may be short); data-lead addresses; test lead id and the 02:00 IST smoke hour. R-2 (a `text` setting kind) deferred.
 - ask-gates reports 5 known failures now passing; left in `known-failures.json` until confirmed stable across runs.
+
+## 2026-12-07: am-journey-engine merged; am-journey-ui launched
+
+- f1ed595 merge lane/am-journey-engine (50a36e2). Conflicts only between the am-rpa and am-journey-engine marked blocks in `scheduled-entry.ts` and the UAT stack and its test; both kept. Gates 11/11 (base 1fc5ec4).
+- One `journey` tool with `op`, plus `conversation_history` (ten tools broke the role budget; largest role 7,354 of 8,000 bytes).
+- Patient-share guard and patient inbound chain installed in `wireActionChannels`; real `isApproved` in `automatic()`. Hand-off SQL validates the unit key and patient id before use.
+- Open for the owner: clinical-lead wording review (Flow 3.6) not built; OCTA patient channel and number-to-patient lookup not connected (patient sends refused, replies not routed); the stricter template rule (template wherever the 24-hour window may be shut on any path); test patient ids and the per-unit emergency number (default 108).
+- Brief `am-journey-ui.md`; lane launched from the commit below.
