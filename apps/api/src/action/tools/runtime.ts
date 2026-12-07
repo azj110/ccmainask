@@ -23,6 +23,9 @@ import { listUsers, userUnits } from "../../octa/platform/users.js";
 import { UNIT_BY_KEY } from "../../octa/units.js";
 import { OVERVIEW_LINES } from "../../octa/data/overview.js";
 import { peopleBook, type PersonRecord, type ToolsDeps } from "./deps.js";
+// --- am-optout-audience ---
+import { sqlAudienceSource } from "../journeys/audience-source.js";
+// --- end am-optout-audience ---
 
 /** How long the people list is reused; a role change shows within this time. */
 const PEOPLE_TTL_MS = 60_000;
@@ -56,6 +59,16 @@ function warehouse(): ToolsDeps["warehouse"] {
   });
   return { run: masked.run, schema: "cc_ai_m" };
 }
+
+// --- am-optout-audience --- audiences read lead rows on the server's cc_ai reader, as the worklist job does;
+// only counts leave build_audience. No live-journey lookup until am-journey-engine connects one.
+function journeys(): ToolsDeps["journeys"] {
+  const c = ccAiConfig(process.env);
+  return c
+    ? { source: sqlAudienceSource(redshiftData(c, undefined, 120_000).run) }
+    : {};
+}
+// --- end am-optout-audience ---
 
 function dayStatus(): ToolsDeps["dayStatus"] {
   const c = ccAiConfig(process.env);
@@ -137,6 +150,9 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
     warehouse: warehouse(),
     unitLabel: (k) => UNIT_BY_KEY.get(k)?.label ?? k,
     targets,
+    // --- am-optout-audience ---
+    journeys: journeys(),
+    // --- end am-optout-audience ---
   };
   cached = { at: t, deps };
   return deps;

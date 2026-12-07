@@ -27,6 +27,9 @@ import {
 // --- am-staff-wa --- staff WhatsApp: window, quiet hours switch, staff share of the limit, fallback
 import { STAFF_WA_SETTING_DEFINITIONS } from "../notify/staff-settings.js";
 // --- end am-staff-wa ---
+// --- am-optout-audience --- opt-out words, audience exclusions, the patient share of the limit
+import { JOURNEY_SETTING_DEFINITIONS } from "../journeys/settings-defs.js";
+// --- end am-optout-audience ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed:
@@ -259,6 +262,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-staff-wa ---
   ...STAFF_WA_SETTING_DEFINITIONS,
   // --- end am-staff-wa ---
+  // --- am-optout-audience ---
+  ...JOURNEY_SETTING_DEFINITIONS,
+  // --- end am-optout-audience ---
 ];
 
 export const definitionFor = (key: string) =>
