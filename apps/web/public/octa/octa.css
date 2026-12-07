@@ -8173,12 +8173,14 @@ button.pf-card:hover {
 #tbl-comp-coord tr.coord-doc td:first-child {
   color: var(--slate);
 }
-/* When the figures were updated, above the filters on every page but Settings (owner 2026-12-07). */
+/* When the figures were updated: top right of the masthead on every page but Settings (owner 2026-12-07). */
 .data-updated {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: 12px;
+  line-height: 1.45;
+  text-align: right;
   color: var(--muted, #5b6b7f);
 }
 .data-updated i {
-  margin-left: 4px;
+  display: block;
 }

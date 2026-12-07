@@ -221,11 +221,11 @@ it("pins reviewed formatted older-open rules, native-hidden CSS/body and unchang
     createHash("sha256").update(read("octa/octa-rules.js")).digest("hex"),
   ).toBe("c9180cb6b8871f3e83dcd5179f204550111fc6e7d546ea6dd6397582f1cb7aa8");
   expect(createHash("sha256").update(read("octa/octa.css")).digest("hex")).toBe(
-    "9304e40addcac75d073b66de7a975d7d6521244aa08ab83f58809d959b10fb9e",
+    "a1db7f5140e92f1681170c4d3fd2afcd4798edd6f9460672240b1b02fcee16b8",
   );
   expect(
     createHash("sha256").update(read("octa/body.html")).digest("hex"),
-  ).toBe("037c2ede2a77d78ea13554685d5db58cdb75abf3e8dd0ec8abc7fbe4df334713");
+  ).toBe("9761c1d040dbf4d8de7705af05e0663737f115961251a9ff0db0ee7689016bf7");
 });
 
 it("reads the extracted public files through the checked manifest and REST route", async () => {

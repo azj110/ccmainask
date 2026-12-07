@@ -639,7 +639,7 @@ function renderDataUpdated(v) {
     el.hidden = true;
     return;
   }
-  el.innerHTML = octaText(u.text) + ". <i>" + octaText(u.d1 || "") + "</i>";
+  el.innerHTML = octaText(u.text) + "<i>" + octaText(u.d1 || "") + "</i>";
   el.hidden = false;
 }
 function octaGoCore(v, opts = {}) {
