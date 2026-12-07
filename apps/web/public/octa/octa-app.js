@@ -12541,15 +12541,18 @@ function syncFilterExplain(view) {
   };
   const notes = window.OCTA?.filterNotes?.() || {};
   const lines = [];
-  if (v !== "settings" && gstate.payor && gstate.payor !== "All")
-    lines.push(notes[gstate.payor]);
+  // The payor rules sit collapsed under one line (owner 2026-12-07); the other notes show as they are.
+  const payorNote =
+    v !== "settings" && gstate.payor && gstate.payor !== "All"
+      ? notes[gstate.payor] || ""
+      : "";
   if (v !== "settings" && shown("gf-specialty")) {
     if (CONV_SPEC.congo) lines.push(notes.CONGO);
     if (CONV_SPEC.adm !== "All") lines.push(notes[CONV_SPEC.adm]);
   }
   let box = document.getElementById("filter-explain");
   const text = lines.filter(Boolean);
-  if (!text.length) {
+  if (!text.length && !payorNote) {
     if (box) box.hidden = true;
     return;
   }
@@ -12561,11 +12564,21 @@ function syncFilterExplain(view) {
     gf.parentNode.insertBefore(box, gf.nextSibling);
   }
   box.hidden = false;
-  // A note may hold several lines (the payor rules, owner 2026-12-07): one row each.
-  box.innerHTML = text
-    .flatMap((t) => String(t).split("\n"))
-    .map((t) => "<div>" + octaText(t) + "</div>")
-    .join("");
+  // A note may hold several lines: one row each.
+  const rows = (t) =>
+    String(t)
+      .split("\n")
+      .map((l) => "<div>" + octaText(l) + "</div>")
+      .join("");
+  const wasOpen = !!box.querySelector?.("details.payor-how[open]");
+  box.innerHTML =
+    (payorNote
+      ? '<details class="payor-how"' +
+        (wasOpen ? " open" : "") +
+        "><summary>See how CTI &amp; Non-CTI is classified</summary>" +
+        rows(payorNote) +
+        "</details>"
+      : "") + text.map(rows).join("");
 }
 function syncDecNote(view) {
   const gf = document.getElementById("gfilters");
@@ -13352,7 +13365,7 @@ function homeMomCard(view) {
       waiting,
     {
       cls: "ov-card",
-      right: ovClusterPick(view),
+      right: ovExcelButton() + ovClusterPick(view),
       how:
         (service === "admission"
           ? ""
@@ -13770,7 +13783,7 @@ function homeSpecialtyCards(view) {
               ? " · OP billed and captured are not shown: they include COPC, which isn't among your units"
               : ""),
           ovTable(first, second, body),
-          { cls: "ov-card", right, how: how + bands },
+          { cls: "ov-card", right: ovExcelButton() + right, how: how + bands },
         )
       : "";
   const click = "click a count for its patients";
@@ -13801,6 +13814,93 @@ function homeSpecialtyCards(view) {
           blocks(other),
           "",
         );
+}
+/* ---- Excel download of a Command Center table (owner request 2026-12-07: Main KPI and CONGO tables).
+   The file holds what the table shows, with the page's filters on top: the rows open on screen (a
+   hospital's specialties or a specialty's doctors only when opened), numbers as numbers, per cents as
+   per cents. Made in the browser by runtime.js; aggregate figures only, no patient rows. */
+function ovExcelButton() {
+  return window.OCTA?.canExport?.()
+    ? '<button type="button" class="mx-action ov-xls" onclick="ovExcel(this)" title="Download this table as an Excel file">⬇ Excel</button>'
+    : "";
+}
+function ovExcelValue(text) {
+  const t = String(text || "")
+    .split("\n")
+    .map((l) => l.replace(/^[\s▸▾►▼]+/, "").trim())
+    .filter(Boolean)
+    .join(" · ");
+  if (t === "" || t === "—" || t === "-") return null;
+  let m = t.match(/^(-?[\d,]+(?:\.\d+)?)\s?%$/);
+  if (m) return { pct: Number(m[1].replace(/,/g, "")) / 100 };
+  m = t.match(/^₹?\s?(-?[\d,]+(?:\.\d+)?)$/);
+  if (m) return Number(m[1].replace(/,/g, ""));
+  return t;
+}
+/* A table's rows as a grid, a header cell spanning rows or columns written once and merged. */
+function ovExcelGrid(table) {
+  const grid = [],
+    merges = [];
+  const taken = new Set();
+  const trs = [...table.querySelectorAll("tr")].filter(
+    (tr) => tr.offsetParent !== null || !tr.closest("tbody"),
+  );
+  trs.forEach((tr, r) => {
+    grid[r] = grid[r] || [];
+    let c = 0;
+    for (const cell of tr.cells) {
+      while (taken.has(r + ":" + c)) c++;
+      const rs = Math.max(1, cell.rowSpan || 1),
+        cs = Math.max(1, cell.colSpan || 1);
+      grid[r][c] = ovExcelValue(cell.innerText);
+      if (rs > 1 || cs > 1) merges.push([r, c, r + rs - 1, c + cs - 1]);
+      for (let i = 0; i < rs; i++)
+        for (let j = 0; j < cs; j++) taken.add(r + i + ":" + (c + j));
+      c += cs;
+    }
+  });
+  const headRows = table.tHead ? table.tHead.rows.length : 1;
+  return { grid, merges, headRows };
+}
+function ovExcel(btn) {
+  const card = btn?.closest?.(".hcard");
+  const table = card?.querySelector("table");
+  if (!table) return;
+  const title = card.querySelector("h3")?.textContent?.trim() || "Table";
+  const { grid, merges, headRows } = ovExcelGrid(table);
+  const filters = [
+    document.getElementById("dp-trigger")?.textContent?.trim(),
+    "Unit: " + (document.getElementById("f-unit")?.selectedOptions?.[0]?.textContent?.trim() || "All units"),
+    "Payor: " + (gstate.payor || "All"),
+    "Specialty: " + (CONV_SPEC.congo ? "CONGO" : "All"),
+    CONV_SPEC.adm && CONV_SPEC.adm !== "All" ? CONV_SPEC.adm : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const top = [[title], [filters], []];
+  const today = new Date().toLocaleDateString("en-CA", {
+    timeZone: "Asia/Kolkata",
+  });
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  try {
+    window.OCTA.saveTableXlsx("octa-" + slug + "-" + today + ".xlsx", {
+      sheet: title,
+      rows: [...top, ...grid],
+      headRows: top.length + headRows,
+      merges: merges.map(([r0, c0, r1, c1]) => [
+        r0 + top.length,
+        c0,
+        r1 + top.length,
+        c1,
+      ]),
+    });
+  } catch (e) {
+    btn.textContent = "⬇ Excel (failed)";
+    btn.title = String(e?.message || e);
+  }
 }
 /* ---- Doctor drill-down (owner request 2026-12-07). A Main KPIs hospital row opens its specialties,
    and a specialty its doctors; a CONGO table row opens its doctors. Each level is read only when it is
@@ -15132,6 +15232,7 @@ Object.assign(window, {
   setOvCluster,
   ovOpen,
   ovRetry,
+  ovExcel,
   ovDrillToggle,
   ovDrillRetry,
   setInsightTab,

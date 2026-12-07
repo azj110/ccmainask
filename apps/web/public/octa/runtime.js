@@ -3375,6 +3375,171 @@
     });
     d.showModal?.();
   }
+  /* A table on screen as an Excel file, made in the browser (owner, 2026-12-07: Main KPI and CONGO
+     tables). Only the figures the viewer already sees, no patient rows, so no server round trip. A
+     real .xlsx: one sheet, a bold header block, numbers as numbers and per cents as per cents. */
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  // A zip with every entry stored (no compression): what an .xlsx is, without a library.
+  function zipStored(files) {
+    const enc = new TextEncoder();
+    const parts = [],
+      central = [];
+    let offset = 0;
+    for (const [name, text] of files) {
+      const nameB = enc.encode(name),
+        data = enc.encode(text),
+        crc = crc32(data);
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 20, true);
+      local.setUint16(6, 0x0800, true);
+      local.setUint32(14, crc, true);
+      local.setUint32(18, data.length, true);
+      local.setUint32(22, data.length, true);
+      local.setUint16(26, nameB.length, true);
+      parts.push(new Uint8Array(local.buffer), nameB, data);
+      const cd = new DataView(new ArrayBuffer(46));
+      cd.setUint32(0, 0x02014b50, true);
+      cd.setUint16(4, 20, true);
+      cd.setUint16(6, 20, true);
+      cd.setUint16(8, 0x0800, true);
+      cd.setUint32(16, crc, true);
+      cd.setUint32(20, data.length, true);
+      cd.setUint32(24, data.length, true);
+      cd.setUint16(28, nameB.length, true);
+      cd.setUint32(42, offset, true);
+      central.push(new Uint8Array(cd.buffer), nameB);
+      offset += 30 + nameB.length + data.length;
+    }
+    const size = central.reduce((s, p) => s + p.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, size, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+  }
+  const xmlText = (s) =>
+    String(s)
+      .split("")
+      .filter((ch) => ch.charCodeAt(0) > 31 || [9, 10, 13].includes(ch.charCodeAt(0)))
+      .join("")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const colName = (i) => {
+    let s = "";
+    for (i += 1; i > 0; i = Math.floor((i - 1) / 26))
+      s = String.fromCharCode(65 + ((i - 1) % 26)) + s;
+    return s;
+  };
+  /* rows: arrays of cells; a cell is a string, a number, {pct: fraction} or null. The first headRows
+     rows are bold; merges are [r0, c0, r1, c1] (0-based) for a header that spans cells. */
+  function tableXlsx({ sheet, rows, headRows = 1, merges = [] }) {
+    const cell = (v, r, c) => {
+      const ref = colName(c) + (r + 1);
+      const head = r < headRows;
+      if (v == null || v === "") return head ? `<c r="${ref}" s="1"/>` : "";
+      if (typeof v === "object" && Number.isFinite(v.pct))
+        return `<c r="${ref}" s="${head ? 1 : 2}"><v>${v.pct}</v></c>`;
+      if (typeof v === "number" && Number.isFinite(v))
+        return `<c r="${ref}"${head ? ' s="1"' : ""}><v>${v}</v></c>`;
+      return `<c r="${ref}" t="inlineStr"${head ? ' s="1"' : ""}><is><t xml:space="preserve">${xmlText(v)}</t></is></c>`;
+    };
+    const cols = Math.max(1, ...rows.map((r) => r.length));
+    const sheetXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane xSplit="2" ySplit="' +
+      headRows +
+      '" topLeftCell="C' +
+      (headRows + 1) +
+      '" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>' +
+      Array.from(
+        { length: cols },
+        (_, i) =>
+          `<col min="${i + 1}" max="${i + 1}" width="${i < 2 ? 30 : 13}" customWidth="1"/>`,
+      ).join("") +
+      "</cols><sheetData>" +
+      rows
+        .map(
+          (r, ri) =>
+            `<row r="${ri + 1}">` +
+            r.map((v, ci) => cell(v, ri, ci)).join("") +
+            "</row>",
+        )
+        .join("") +
+      "</sheetData>" +
+      (merges.length
+        ? `<mergeCells count="${merges.length}">` +
+          merges
+            .map(
+              ([r0, c0, r1, c1]) =>
+                `<mergeCell ref="${colName(c0)}${r0 + 1}:${colName(c1)}${r1 + 1}"/>`,
+            )
+            .join("") +
+          "</mergeCells>"
+        : "") +
+      "</worksheet>";
+    const name = xmlText(
+      String(sheet || "Sheet1")
+        .replace(/[\\/?*[\]:]/g, " ")
+        .slice(0, 31),
+    );
+    return zipStored([
+      [
+        "[Content_Types].xml",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+      ],
+      [
+        "_rels/.rels",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      ],
+      [
+        "xl/workbook.xml",
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ],
+      [
+        "xl/_rels/workbook.xml.rels",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+      ],
+      [
+        "xl/styles.xml",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00%"/></numFmts><fonts count="2"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFECF3FF"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+      ],
+      ["xl/worksheets/sheet1.xml", sheetXml],
+    ]);
+  }
+  function saveTableXlsx(fileName, table) {
+    if (!me?.profile?.exportAndEmail || me.profile.role === "doctor")
+      throw new Error("Downloads are not authorized");
+    const url = URL.createObjectURL(tableXlsx(table));
+    const a = element("a", null, document.body, {
+      href: url,
+      download: fileName,
+    });
+    try {
+      a.click();
+    } finally {
+      a.remove();
+    }
+    savedFile(url, fileName, false);
+  }
   // Draft from the server, the user edits, each recipient is one request (README composer contract).
   async function composeAction(action, options = {}) {
     if (!me.profile.exportAndEmail)
@@ -4823,6 +4988,9 @@
       return true;
     },
     userId: () => window.OCTA_PRINCIPAL?.userId ?? null,
+    // A table on screen as an Excel file (Command Center's Main KPI and CONGO tables).
+    saveTableXlsx,
+    tableXlsx,
     // Whether this viewer may download a list (exportView's own check, asked before drawing a button).
     canExport: () =>
       !!me?.profile?.exportAndEmail && me.profile.role !== "doctor",

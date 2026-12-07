@@ -8184,3 +8184,29 @@ button.pf-card:hover {
 .data-updated i {
   display: block;
 }
+/* The CTI / Non-CTI rules, collapsed under one line (owner, 2026-12-07). */
+.filter-explain details.payor-how > summary {
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+.filter-explain details.payor-how > summary::-webkit-details-marker {
+  display: none;
+}
+.filter-explain details.payor-how > summary::after {
+  content: "\25B8";
+  display: inline-block;
+  margin-left: 6px;
+  transition: transform 0.15s;
+}
+.filter-explain details.payor-how[open] > summary::after {
+  transform: rotate(90deg);
+}
+.filter-explain details.payor-how[open] > summary {
+  margin-bottom: 4px;
+}
+/* Excel download on the Command Center tables (owner, 2026-12-07). */
+.hcard-r .ov-xls {
+  margin-right: 8px;
+  white-space: nowrap;
+}
