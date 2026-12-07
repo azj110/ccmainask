@@ -27,6 +27,7 @@ import {
 import { buildXlsx, XLSX_CONTENT_TYPE } from "./platform/xlsx.js";
 import { mountOctaAccounts } from "./platform/accounts.js";
 import { mountWhatsApp } from "./whatsapp/routes.js";
+import { mountActionRoutes } from "../action/routes.js"; // am-ledger-tools
 import { randomBytes } from "node:crypto";
 import express from "express";
 import { z } from "zod";
@@ -1460,6 +1461,27 @@ export function mountOctaPlatform(
   );
 
   mountOctaAccounts(app, ctx, { who, body, auditWrite });
+  // --- am-ledger-tools --- the Actions workspace routes (/api/octa/ws/*), same handlers as the MCP tools
+  mountActionRoutes(app, {
+    guarded: ctx.guarded,
+    protectedMutation: ctx.protectedMutation,
+    async principal(req, res) {
+      const s = await ctx.session(req, res);
+      if (!s) return null;
+      const { productionPrincipal } = await import(
+        "../action/tools/runtime.js"
+      );
+      const p = await productionPrincipal(s.principal.userId, {
+        sessionAdmin: !!s.principal.scope.admin,
+        analyst: false,
+      });
+      if (!p) res.status(403).json({ error: "forbidden" });
+      return p;
+    },
+    deps: async () =>
+      (await import("../action/tools/runtime.js")).productionToolsDeps(),
+  });
+  // --- end am-ledger-tools ---
 
   app.post(
     "/api/octa/actions/email",

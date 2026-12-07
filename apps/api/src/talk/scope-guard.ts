@@ -9,6 +9,7 @@ import type { Principal } from "../action/contracts.js";
 import type { Classified } from "../action/tool-record.js";
 import { CLUSTERS, UNIT_BY_KEY, UNITS } from "../octa/units.js";
 import { SessionExpired, ToolInputError } from "./tools.js";
+import { LedgerToolRefused } from "../action/tools/refused.js"; // am-ledger-tools
 
 export class ScopeRefused extends ToolInputError {
   constructor(
@@ -139,6 +140,15 @@ export function scopeToolCall(
 /** Outcome and reason code for the tool-call record; never the message itself. */
 export function classifyToolError(e: unknown): Classified {
   if (e instanceof ScopeRefused) return { outcome: "refused", reason: e.code };
+  // --- am-ledger-tools --- Action tool refusals (a tool outside the role files as out_of_scope)
+  if (e instanceof LedgerToolRefused)
+    return e.code === "invalid_input"
+      ? { outcome: "error", reason: "invalid_input" }
+      : {
+          outcome: "refused",
+          reason: e.code === "no_units" ? "no_units" : "out_of_scope",
+        };
+  // --- end am-ledger-tools ---
   if (e instanceof SessionExpired)
     return { outcome: "error", reason: "session_expired" };
   if (e instanceof ToolInputError)

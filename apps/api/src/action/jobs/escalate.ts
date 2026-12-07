@@ -12,7 +12,7 @@
  * Each (action, rung) is claimed once; the reminder is written to the action's thread as a
  * `reminder_sent` event, then the notice is sent. A re-run sends nothing twice.
  */
-import type { Action, ActionEvent, NoticeKind } from "../contracts.js";
+import type { Action, NoticeKind } from "../contracts.js";
 import { SettingsSnapshot } from "../detection/settings-reader.js";
 import {
   addDays,
@@ -69,32 +69,18 @@ async function remind(
   };
   if (!(await d.db.transact([{ table: d.table, item: claim, ifNew: true }])))
     return "already";
-  const fresh = await d.ledger.store.get(a.actionId);
-  const after = fresh && {
-    ...fresh,
-    version: fresh.version + 1,
-    updatedAt: at,
-  };
-  const event: ActionEvent | null = after && {
-    actionId: a.actionId,
-    seq: after.version,
-    kind: "reminder_sent",
-    actor: jobActor(JOB),
-    channel: "system",
-    at,
+  // --- am-ledger-tools --- the reminder goes through the ledger's write path (Ledger.recordReminder)
+  const recorded = await d.ledger.recordReminder(jobActor(JOB), a.actionId, {
+    to,
+    rung,
     text: what,
-    mentions: [to],
-  };
-  if (
-    !fresh ||
-    !after ||
-    !event ||
-    !(await d.ledger.store.commit([{ before: fresh, after, events: [event] }]))
-  ) {
+  });
+  if (!recorded.ok) {
     // Not recorded: release the claim so the next run tries again.
     await d.db.transact([{ table: d.table, item: claim, remove: true }]);
     return "conflict";
   }
+  // --- end am-ledger-tools ---
   try {
     await d.notify({
       kind,

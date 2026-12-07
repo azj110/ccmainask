@@ -1,0 +1,1494 @@
+{
+  "now": "2026-12-07T05:00:00.000Z",
+  "people": [
+    {
+      "userId": "u-ceo",
+      "name": "Arvind Mehra",
+      "role": "group-ceo",
+      "unitKeys": ["banjara", "hitech", "malakpet", "nampally"],
+      "reportsTo": null
+    },
+    {
+      "userId": "u-ch",
+      "name": "Sunita Varma",
+      "role": "cluster-head",
+      "unitKeys": ["banjara", "hitech", "malakpet", "nampally"],
+      "reportsTo": "u-ceo"
+    },
+    {
+      "userId": "u-ro",
+      "name": "Neha Kulkarni",
+      "role": "review-owner",
+      "unitKeys": ["banjara", "hitech", "malakpet", "nampally"],
+      "reportsTo": "u-ceo"
+    },
+    {
+      "userId": "u-admin",
+      "name": "Prodigy support",
+      "role": "prodigy-admin",
+      "unitKeys": ["banjara", "hitech", "malakpet", "nampally"],
+      "reportsTo": null
+    },
+    {
+      "userId": "u-uh-ban",
+      "name": "Rahul Desai",
+      "role": "unit-head",
+      "unitKeys": ["banjara"],
+      "reportsTo": "u-ch"
+    },
+    {
+      "userId": "u-uh-hit",
+      "name": "Kiran Reddy",
+      "role": "unit-head",
+      "unitKeys": ["hitech"],
+      "reportsTo": "u-ch"
+    },
+    {
+      "userId": "u-uh-mal",
+      "name": "Farah Siddiqui",
+      "role": "unit-head",
+      "unitKeys": ["malakpet"],
+      "reportsTo": "u-ch"
+    },
+    {
+      "userId": "u-uh-nam",
+      "name": "Vikram Joshi",
+      "role": "unit-head",
+      "unitKeys": ["nampally"],
+      "reportsTo": "u-ch"
+    },
+    {
+      "userId": "u-mkt",
+      "name": "Priya Nair",
+      "role": "marketing",
+      "unitKeys": ["banjara", "hitech"],
+      "reportsTo": "u-ch"
+    },
+    {
+      "userId": "u-md-ban",
+      "name": "Dr. Meera Iyer",
+      "role": "medical-director",
+      "unitKeys": ["banjara"],
+      "reportsTo": "u-uh-ban"
+    },
+    {
+      "userId": "u-slm-dr",
+      "name": "Deepa Raman",
+      "role": "slm",
+      "unitKeys": ["banjara"],
+      "reportsTo": "u-uh-ban"
+    },
+    {
+      "userId": "u-slm-ap",
+      "name": "Arjun Pillai",
+      "role": "slm",
+      "unitKeys": ["banjara"],
+      "reportsTo": "u-uh-ban"
+    },
+    {
+      "userId": "u-slm-lr",
+      "name": "Lakshmi Rao",
+      "role": "slm",
+      "unitKeys": ["malakpet"],
+      "reportsTo": "u-uh-mal"
+    },
+    {
+      "userId": "u-slm-is",
+      "name": "Imran Shaikh",
+      "role": "slm",
+      "unitKeys": ["hitech"],
+      "reportsTo": "u-uh-hit"
+    },
+    {
+      "userId": "u-an",
+      "name": "Tanvi Shah",
+      "role": "analyst",
+      "unitKeys": ["banjara", "hitech", "malakpet", "nampally"],
+      "reportsTo": "u-ro"
+    }
+  ],
+  "actions": [
+    {
+      "action": {
+        "parentId": null,
+        "metric": {
+          "measure": "op_to_ip_pct",
+          "baseline": 15.1,
+          "target": 19,
+          "measured": null
+        },
+        "checkDate": "2027-01-30",
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-17T04:30:00.000Z",
+        "updatedAt": "2026-12-06T04:30:00.000Z",
+        "version": 4,
+        "actionId": "A-1001",
+        "type": "performance",
+        "title": "Lift CONGO OP to IP conversion at Banjara Hills to 19%",
+        "expectedResult": "Advised-base OP to IP for cardiac, oncology, neuro, gastro and ortho reaches 19% on the 90-day window.",
+        "raisedBy": "u-ceo",
+        "ownerId": "u-ch",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "unit",
+          "key": "banjara",
+          "label": "Banjara Hills"
+        },
+        "verification": "data",
+        "dueDate": "2026-12-31",
+        "status": "in_progress"
+      },
+      "thread": [
+        {
+          "actionId": "A-1001",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-ceo",
+          "channel": "website",
+          "at": "2026-11-17T04:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": "A-1001",
+        "metric": {
+          "measure": "op_to_ip_pct",
+          "baseline": 14.2,
+          "target": 20,
+          "measured": null
+        },
+        "checkDate": "2026-12-17",
+        "slips": 0,
+        "evidence": [
+          {
+            "label": "Advised, last 90 days",
+            "value": "246"
+          },
+          {
+            "label": "Admitted within 45 days",
+            "value": "35"
+          },
+          {
+            "label": "Group CONGO average",
+            "value": "18.4%"
+          }
+        ],
+        "source": null,
+        "createdAt": "2026-11-19T04:30:00.000Z",
+        "updatedAt": "2026-12-06T04:30:00.000Z",
+        "version": 3,
+        "actionId": "A-1002",
+        "type": "performance",
+        "title": "Lift cardiology OP to IP at Banjara Hills from 14.2% to 20%",
+        "expectedResult": "Cardiology advised-to-admit reaches 20% with every advised lead called within 48 hours.",
+        "raisedBy": "u-ch",
+        "ownerId": "u-uh-ban",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "specialty",
+          "key": "CARDIO",
+          "label": "Cardiology"
+        },
+        "verification": "data",
+        "dueDate": "2026-12-09",
+        "status": "in_progress"
+      },
+      "thread": [
+        {
+          "actionId": "A-1002",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-ch",
+          "channel": "website",
+          "at": "2026-11-19T04:30:00.000Z"
+        },
+        {
+          "actionId": "A-1002",
+          "seq": 2,
+          "kind": "accepted",
+          "actor": "u-uh-ban",
+          "channel": "whatsapp",
+          "at": "2026-11-20T04:42:00.000Z"
+        },
+        {
+          "actionId": "A-1002",
+          "seq": 3,
+          "kind": "child_added",
+          "actor": "u-uh-ban",
+          "channel": "website",
+          "at": "2026-11-23T05:35:00.000Z",
+          "text": "Added 3 actions for the SLM team and the Medical Director."
+        },
+        {
+          "actionId": "A-1002",
+          "seq": 4,
+          "kind": "comment",
+          "actor": "u-ch",
+          "channel": "claude",
+          "at": "2026-12-04T12:10:00.000Z",
+          "text": "@Rahul Desai the Tuesday pack shows two doctors below 10%. Can Dr. Meera Iyer cover both?",
+          "mentions": ["u-uh-ban", "u-md-ban"]
+        },
+        {
+          "actionId": "A-1002",
+          "seq": 5,
+          "kind": "comment",
+          "actor": "u-md-ban",
+          "channel": "whatsapp",
+          "at": "2026-12-05T03:45:00.000Z",
+          "text": "Yes, both on Thursday's list."
+        },
+        {
+          "actionId": "A-1002",
+          "seq": 6,
+          "kind": "reminder_sent",
+          "actor": "system:escalation",
+          "channel": "system",
+          "at": "2026-12-06T03:30:00.000Z",
+          "text": "Reminder sent by email and WhatsApp: due in 5 days."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": "A-1002",
+        "metric": null,
+        "checkDate": null,
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-23T04:30:00.000Z",
+        "updatedAt": "2026-12-07T03:10:00.000Z",
+        "version": 5,
+        "actionId": "A-1003",
+        "type": "lead",
+        "title": "Call every advised cardiology lead within 48 hours",
+        "expectedResult": "No advised cardiology lead older than 48 hours without a first call; checked from the SLM call log.",
+        "raisedBy": "u-uh-ban",
+        "ownerId": "u-slm-dr",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "slm",
+          "key": "u-slm-dr",
+          "label": "Deepa Raman (SLM)"
+        },
+        "verification": "raiser",
+        "dueDate": "2026-12-06",
+        "status": "done_claimed"
+      },
+      "thread": [
+        {
+          "actionId": "A-1003",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-uh-ban",
+          "channel": "website",
+          "at": "2026-11-23T04:30:00.000Z"
+        },
+        {
+          "actionId": "A-1003",
+          "seq": 2,
+          "kind": "accepted",
+          "actor": "u-slm-dr",
+          "channel": "whatsapp",
+          "at": "2026-11-24T04:10:00.000Z"
+        },
+        {
+          "actionId": "A-1003",
+          "seq": 3,
+          "kind": "evidence",
+          "actor": "u-slm-dr",
+          "channel": "email",
+          "at": "2026-12-06T12:50:00.000Z",
+          "text": "Call log export for 30 Nov to 6 Dec attached: 52 of 52 advised cardiology leads called within 48 hours.",
+          "attachmentKey": "evidence/A-1003/call-log-week.pdf"
+        },
+        {
+          "actionId": "A-1003",
+          "seq": 4,
+          "kind": "done_claimed",
+          "actor": "u-slm-dr",
+          "channel": "whatsapp",
+          "at": "2026-12-07T03:10:00.000Z",
+          "text": "Done. Every new lead called the same or next day."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": "A-1002",
+        "metric": null,
+        "checkDate": null,
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-23T04:30:00.000Z",
+        "updatedAt": "2026-12-06T04:30:00.000Z",
+        "version": 2,
+        "actionId": "A-1004",
+        "type": "clinical",
+        "title": "Review advised-not-admitted cardiology cases with Dr. S. Narayan",
+        "expectedResult": "Agreed list of reasons and a next step per reason, shared with the Unit Head.",
+        "raisedBy": "u-uh-ban",
+        "ownerId": "u-md-ban",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "doctor",
+          "key": "D-SN",
+          "label": "Dr. S. Narayan (Cardiology)"
+        },
+        "verification": "raiser",
+        "dueDate": "2026-12-09",
+        "status": "accepted"
+      },
+      "thread": [
+        {
+          "actionId": "A-1004",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-uh-ban",
+          "channel": "website",
+          "at": "2026-11-23T04:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": "A-1002",
+        "metric": {
+          "measure": "stale_leads",
+          "baseline": 41,
+          "target": 0,
+          "measured": null
+        },
+        "checkDate": "2026-12-12",
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-23T04:30:00.000Z",
+        "updatedAt": "2026-12-06T04:30:00.000Z",
+        "version": 3,
+        "actionId": "A-1005",
+        "type": "process",
+        "title": "Clear cardiology leads open 14 days or more",
+        "expectedResult": "Every cardiology lead open 14+ days has an outcome or a dated follow-up.",
+        "raisedBy": "u-uh-ban",
+        "ownerId": "u-slm-ap",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "lead_list",
+          "key": "stale-14d",
+          "label": "Leads open 14+ days"
+        },
+        "verification": "data",
+        "dueDate": "2026-12-05",
+        "status": "in_progress"
+      },
+      "thread": [
+        {
+          "actionId": "A-1005",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-uh-ban",
+          "channel": "website",
+          "at": "2026-11-23T04:30:00.000Z"
+        },
+        {
+          "actionId": "A-1005",
+          "seq": 2,
+          "kind": "status",
+          "actor": "u-slm-ap",
+          "channel": "whatsapp",
+          "at": "2026-12-03T10:32:00.000Z",
+          "text": "Started. 41 on the list, 18 closed so far."
+        },
+        {
+          "actionId": "A-1005",
+          "seq": 3,
+          "kind": "reminder_sent",
+          "actor": "system:escalation",
+          "channel": "system",
+          "at": "2026-12-05T03:30:00.000Z",
+          "text": "Due today. Reminder sent to the owner."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": "A-1001",
+        "metric": {
+          "measure": "op_to_ip_pct",
+          "baseline": 8.1,
+          "target": 12,
+          "measured": 9.4
+        },
+        "checkDate": "2026-12-06",
+        "slips": 1,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-10-28T04:30:00.000Z",
+        "updatedAt": "2026-12-06T04:30:00.000Z",
+        "version": 6,
+        "actionId": "A-1006",
+        "type": "performance",
+        "title": "Bring Malakpet orthopaedics conversion back to 12%",
+        "expectedResult": "Orthopaedics OP to IP (advised base) at 12% or better on the 90-day window.",
+        "raisedBy": "u-ch",
+        "ownerId": "u-uh-mal",
+        "unitKey": "malakpet",
+        "target": {
+          "kind": "specialty",
+          "key": "ORTHO",
+          "label": "Orthopaedics"
+        },
+        "verification": "data",
+        "dueDate": "2026-12-04",
+        "status": "slipped"
+      },
+      "thread": [
+        {
+          "actionId": "A-1006",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-ch",
+          "channel": "website",
+          "at": "2026-10-28T04:30:00.000Z"
+        },
+        {
+          "actionId": "A-1006",
+          "seq": 2,
+          "kind": "verified",
+          "actor": "system:verification",
+          "channel": "system",
+          "at": "2026-12-06T05:00:00.000Z",
+          "text": "Slipped: measured 9.4% against a target of 12% (baseline 8.1%)."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": "A-1001",
+        "metric": null,
+        "checkDate": null,
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-07T04:30:00.000Z",
+        "updatedAt": "2026-12-02T04:30:00.000Z",
+        "version": 5,
+        "actionId": "A-1007",
+        "type": "marketing",
+        "title": "Follow-up plan for the November cardiac screening camp",
+        "expectedResult": "Every camp attendee advised a consult is offered a slot within 7 days.",
+        "raisedBy": "u-ch",
+        "ownerId": "u-mkt",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "unit",
+          "key": "banjara",
+          "label": "Banjara Hills"
+        },
+        "verification": "raiser",
+        "dueDate": "2026-12-01",
+        "status": "closed"
+      },
+      "thread": [
+        {
+          "actionId": "A-1007",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-ch",
+          "channel": "website",
+          "at": "2026-11-07T04:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": {
+          "measure": "op_to_ip_pct",
+          "baseline": 11.3,
+          "target": 14,
+          "measured": null
+        },
+        "checkDate": "2026-12-06",
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-02T04:30:00.000Z",
+        "updatedAt": "2026-12-06T04:30:00.000Z",
+        "version": 4,
+        "actionId": "A-1008",
+        "type": "review",
+        "title": "Hitech oncology pipeline review with the SLM team",
+        "expectedResult": "Each open oncology lead has an owner and a dated next step.",
+        "raisedBy": "u-ch",
+        "ownerId": "u-uh-hit",
+        "unitKey": "hitech",
+        "target": {
+          "kind": "specialty",
+          "key": "ONCO",
+          "label": "Medical oncology"
+        },
+        "verification": "data",
+        "dueDate": "2026-11-29",
+        "status": "awaiting_data"
+      },
+      "thread": [
+        {
+          "actionId": "A-1008",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-ch",
+          "channel": "website",
+          "at": "2026-11-02T04:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": {
+          "measure": "advice_capture_pct",
+          "baseline": 72.4,
+          "target": 85,
+          "measured": 88.1
+        },
+        "checkDate": "2026-12-05",
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-07T04:30:00.000Z",
+        "updatedAt": "2026-12-05T04:30:00.000Z",
+        "version": 5,
+        "actionId": "A-1009",
+        "type": "process",
+        "title": "Advice capture at Nampally OPD back above 85%",
+        "expectedResult": "Advice captured for 85% or more of billed OPD visits for two weeks running.",
+        "raisedBy": "u-ch",
+        "ownerId": "u-uh-nam",
+        "unitKey": "nampally",
+        "target": {
+          "kind": "department",
+          "key": "OPD-FRONT",
+          "label": "OPD front desk"
+        },
+        "verification": "data",
+        "dueDate": "2026-11-28",
+        "status": "landed"
+      },
+      "thread": [
+        {
+          "actionId": "A-1009",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-ch",
+          "channel": "website",
+          "at": "2026-11-07T04:30:00.000Z"
+        },
+        {
+          "actionId": "A-1009",
+          "seq": 2,
+          "kind": "verified",
+          "actor": "system:verification",
+          "channel": "system",
+          "at": "2026-12-05T05:00:00.000Z",
+          "text": "Landed: measured 88.1% against a target of 85% (baseline 72.4%)."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": {
+          "measure": "op_to_ip_pct",
+          "baseline": 12.1,
+          "target": 18,
+          "measured": null
+        },
+        "checkDate": "2027-01-06",
+        "slips": 0,
+        "evidence": [
+          {
+            "label": "Last 14 days",
+            "value": "12.1%"
+          },
+          {
+            "label": "Previous 14 days",
+            "value": "18.3%"
+          },
+          {
+            "label": "Advised in window",
+            "value": "58"
+          },
+          {
+            "label": "Doctors below 10%",
+            "value": "2 of 6"
+          }
+        ],
+        "source": {
+          "rule": "conversion_drop_14d",
+          "settingsVersion": 4
+        },
+        "createdAt": "2026-12-07T04:22:00.000Z",
+        "updatedAt": "2026-12-07T04:22:00.000Z",
+        "version": 1,
+        "actionId": "A-1010",
+        "type": "performance",
+        "title": "Cardiology advised-to-admit fell 6 points in two weeks",
+        "expectedResult": "Find the cause by doctor and lift cardiology back to 18% within 30 days.",
+        "raisedBy": "system:detection",
+        "ownerId": "u-uh-ban",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "specialty",
+          "key": "CARDIO",
+          "label": "Cardiology"
+        },
+        "verification": "data",
+        "dueDate": "2026-12-21",
+        "status": "proposed"
+      },
+      "thread": [
+        {
+          "actionId": "A-1010",
+          "seq": 1,
+          "kind": "created",
+          "actor": "system:detection",
+          "channel": "system",
+          "at": "2026-12-07T04:22:00.000Z",
+          "text": "Proposed from the data after the morning refresh."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": {
+          "measure": "touched_48h_pct",
+          "baseline": 62,
+          "target": 95,
+          "measured": null
+        },
+        "checkDate": "2026-12-16",
+        "slips": 0,
+        "evidence": [
+          {
+            "label": "Leads untouched 48 h",
+            "value": "17"
+          },
+          {
+            "label": "SLM worklist size",
+            "value": "64"
+          },
+          {
+            "label": "Unit average untouched",
+            "value": "6"
+          }
+        ],
+        "source": {
+          "rule": "slm_untouched_48h",
+          "settingsVersion": 4
+        },
+        "createdAt": "2026-12-07T04:22:00.000Z",
+        "updatedAt": "2026-12-07T04:22:00.000Z",
+        "version": 1,
+        "actionId": "A-1011",
+        "type": "process",
+        "title": "17 advised leads untouched for 48 hours (Arjun Pillai)",
+        "expectedResult": "Every lead on the list has a first call logged within 2 working days.",
+        "raisedBy": "system:detection",
+        "ownerId": "u-uh-ban",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "slm",
+          "key": "u-slm-ap",
+          "label": "Arjun Pillai (SLM)"
+        },
+        "verification": "data",
+        "dueDate": "2026-12-09",
+        "status": "proposed"
+      },
+      "thread": [
+        {
+          "actionId": "A-1011",
+          "seq": 1,
+          "kind": "created",
+          "actor": "system:detection",
+          "channel": "system",
+          "at": "2026-12-07T04:22:00.000Z",
+          "text": "Proposed from the data after the morning refresh."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": {
+          "measure": "advice_capture_pct",
+          "baseline": 61,
+          "target": 85,
+          "measured": null
+        },
+        "checkDate": "2026-12-28",
+        "slips": 0,
+        "evidence": [
+          {
+            "label": "Billed visits, 14 days",
+            "value": "212"
+          },
+          {
+            "label": "Advice captured",
+            "value": "129"
+          },
+          {
+            "label": "Unit capture rate",
+            "value": "84%"
+          }
+        ],
+        "source": {
+          "rule": "compliance_gap_doctor",
+          "settingsVersion": 4
+        },
+        "createdAt": "2026-12-06T04:20:00.000Z",
+        "updatedAt": "2026-12-06T04:20:00.000Z",
+        "version": 1,
+        "actionId": "A-1012",
+        "type": "process",
+        "title": "Advice capture 61% at Dr. P. Bose's clinic",
+        "expectedResult": "Advice captured for 85% of billed visits at the clinic for two weeks.",
+        "raisedBy": "system:detection",
+        "ownerId": "u-uh-ban",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "doctor",
+          "key": "D-PB",
+          "label": "Dr. P. Bose (Orthopaedics)"
+        },
+        "verification": "data",
+        "dueDate": "2026-12-14",
+        "status": "proposed"
+      },
+      "thread": [
+        {
+          "actionId": "A-1012",
+          "seq": 1,
+          "kind": "created",
+          "actor": "system:detection",
+          "channel": "system",
+          "at": "2026-12-06T04:20:00.000Z",
+          "text": "Proposed from the data after the morning refresh."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": {
+          "measure": "op_to_ip_pct",
+          "baseline": 13.5,
+          "target": 20,
+          "measured": null
+        },
+        "checkDate": "2027-01-06",
+        "slips": 0,
+        "evidence": [
+          {
+            "label": "Last 30 days",
+            "value": "13.5%"
+          },
+          {
+            "label": "Previous 30 days",
+            "value": "21.0%"
+          }
+        ],
+        "source": {
+          "rule": "conversion_drop_30d",
+          "settingsVersion": 4
+        },
+        "createdAt": "2026-12-05T04:21:00.000Z",
+        "updatedAt": "2026-12-05T04:21:00.000Z",
+        "version": 1,
+        "actionId": "A-1013",
+        "type": "performance",
+        "title": "Malakpet gastro day-care leads not converting",
+        "expectedResult": "Gastro day-care conversion back to 20% in 30 days.",
+        "raisedBy": "system:detection",
+        "ownerId": "u-uh-mal",
+        "unitKey": "malakpet",
+        "target": {
+          "kind": "specialty",
+          "key": "GASTRO",
+          "label": "Gastroenterology"
+        },
+        "verification": "data",
+        "dueDate": "2026-12-21",
+        "status": "proposed"
+      },
+      "thread": [
+        {
+          "actionId": "A-1013",
+          "seq": 1,
+          "kind": "created",
+          "actor": "system:detection",
+          "channel": "system",
+          "at": "2026-12-05T04:21:00.000Z",
+          "text": "Proposed from the data after the morning refresh."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": "A-1005",
+        "metric": null,
+        "checkDate": null,
+        "slips": 2,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-16T04:30:00.000Z",
+        "updatedAt": "2026-12-06T01:30:00.000Z",
+        "version": 7,
+        "actionId": "A-1014",
+        "type": "lead",
+        "title": "Call-back dates missing on 23 cardiology leads",
+        "expectedResult": "Every listed lead has a dated call-back in OCTA.",
+        "raisedBy": "u-uh-ban",
+        "ownerId": "u-slm-ap",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "lead_list",
+          "key": "stale-14d",
+          "label": "Leads open 14+ days"
+        },
+        "verification": "raiser",
+        "dueDate": "2026-12-02",
+        "status": "escalated"
+      },
+      "thread": [
+        {
+          "actionId": "A-1014",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-uh-ban",
+          "channel": "website",
+          "at": "2026-11-16T04:30:00.000Z"
+        },
+        {
+          "actionId": "A-1014",
+          "seq": 2,
+          "kind": "escalated",
+          "actor": "system:escalation",
+          "channel": "system",
+          "at": "2026-12-06T01:30:00.000Z",
+          "text": "Second slip: escalated to Rahul Desai (owner's manager)."
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": null,
+        "checkDate": null,
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-12-01T04:30:00.000Z",
+        "updatedAt": "2026-12-06T04:30:00.000Z",
+        "version": 2,
+        "actionId": "A-1015",
+        "type": "process",
+        "title": "Weekly SLM huddle notes shared every Monday",
+        "expectedResult": "Notes in the unit channel by 11:00 each Monday.",
+        "raisedBy": "u-ch",
+        "ownerId": "u-uh-ban",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "unit",
+          "key": "banjara",
+          "label": "Banjara Hills"
+        },
+        "verification": "raiser",
+        "dueDate": "2026-12-18",
+        "status": "accepted"
+      },
+      "thread": [
+        {
+          "actionId": "A-1015",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-ch",
+          "channel": "website",
+          "at": "2026-12-01T04:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": null,
+        "checkDate": null,
+        "slips": 0,
+        "evidence": [],
+        "source": null,
+        "createdAt": "2026-11-28T04:30:00.000Z",
+        "updatedAt": "2026-12-06T04:30:00.000Z",
+        "version": 2,
+        "actionId": "A-1017",
+        "type": "review",
+        "title": "Share the cardiology case-review outcome with the cluster",
+        "expectedResult": "One page with reasons by doctor and the agreed next steps, sent to the Cluster Head.",
+        "raisedBy": "u-ch",
+        "ownerId": "u-uh-ban",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "specialty",
+          "key": "CARDIO",
+          "label": "Cardiology"
+        },
+        "verification": "raiser",
+        "dueDate": "2026-12-06",
+        "status": "in_progress"
+      },
+      "thread": [
+        {
+          "actionId": "A-1017",
+          "seq": 1,
+          "kind": "created",
+          "actor": "u-ch",
+          "channel": "website",
+          "at": "2026-11-28T04:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "action": {
+        "parentId": null,
+        "metric": null,
+        "checkDate": null,
+        "slips": 0,
+        "evidence": [],
+        "source": {
+          "rule": "opd_wait_weekend",
+          "settingsVersion": 3
+        },
+        "createdAt": "2026-12-03T04:30:00.000Z",
+        "updatedAt": "2026-12-04T04:30:00.000Z",
+        "version": 2,
+        "actionId": "A-1016",
+        "type": "process",
+        "title": "OPD wait time above 40 minutes on Saturdays",
+        "expectedResult": "Saturday OPD wait under 30 minutes.",
+        "raisedBy": "system:detection",
+        "ownerId": "u-uh-ban",
+        "unitKey": "banjara",
+        "target": {
+          "kind": "unit",
+          "key": "banjara",
+          "label": "Banjara Hills"
+        },
+        "verification": "raiser",
+        "dueDate": "2026-12-17",
+        "status": "rejected"
+      },
+      "thread": [
+        {
+          "actionId": "A-1016",
+          "seq": 1,
+          "kind": "created",
+          "actor": "system:detection",
+          "channel": "system",
+          "at": "2026-12-03T04:30:00.000Z",
+          "text": "Proposed from the data after the morning refresh."
+        },
+        {
+          "actionId": "A-1016",
+          "seq": 2,
+          "kind": "rejected",
+          "actor": "u-uh-ban",
+          "channel": "website",
+          "at": "2026-12-04T05:50:00.000Z",
+          "reason": "not_our_lever",
+          "text": "Saturday OPD staffing is set by the group roster."
+        }
+      ]
+    }
+  ],
+  "targets": [
+    {
+      "kind": "unit",
+      "key": "banjara",
+      "label": "Banjara Hills"
+    },
+    {
+      "kind": "unit",
+      "key": "malakpet",
+      "label": "Malakpet"
+    },
+    {
+      "kind": "unit",
+      "key": "hitech",
+      "label": "Hitech City"
+    },
+    {
+      "kind": "unit",
+      "key": "nampally",
+      "label": "Nampally"
+    },
+    {
+      "kind": "specialty",
+      "key": "CARDIO",
+      "label": "Cardiology"
+    },
+    {
+      "kind": "specialty",
+      "key": "ORTHO",
+      "label": "Orthopaedics"
+    },
+    {
+      "kind": "specialty",
+      "key": "ONCO",
+      "label": "Medical oncology"
+    },
+    {
+      "kind": "specialty",
+      "key": "GASTRO",
+      "label": "Gastroenterology"
+    },
+    {
+      "kind": "doctor",
+      "key": "D-SN",
+      "label": "Dr. S. Narayan (Cardiology)"
+    },
+    {
+      "kind": "doctor",
+      "key": "D-PB",
+      "label": "Dr. P. Bose (Orthopaedics)"
+    },
+    {
+      "kind": "doctor",
+      "key": "D-KM",
+      "label": "Dr. K. Menon (Oncology)"
+    },
+    {
+      "kind": "slm",
+      "key": "u-slm-ap",
+      "label": "Arjun Pillai (SLM)"
+    },
+    {
+      "kind": "slm",
+      "key": "u-slm-dr",
+      "label": "Deepa Raman (SLM)"
+    },
+    {
+      "kind": "lead_list",
+      "key": "stale-14d",
+      "label": "Leads open 14+ days"
+    },
+    {
+      "kind": "department",
+      "key": "OPD-FRONT",
+      "label": "OPD front desk"
+    }
+  ],
+  "dataDays": [
+    {
+      "unitKey": "banjara",
+      "day": "2026-12-06",
+      "complete": true,
+      "feeds": {
+        "opd": {
+          "rows": 520,
+          "floor": 300,
+          "ok": true
+        },
+        "admission": {
+          "rows": 71,
+          "floor": 40,
+          "ok": true
+        },
+        "advice": {
+          "rows": 240,
+          "floor": 120,
+          "ok": true
+        },
+        "crm": {
+          "rows": 130,
+          "floor": 60,
+          "ok": true
+        }
+      },
+      "checkedAt": "2026-12-07T04:16:00.000Z"
+    },
+    {
+      "unitKey": "hitech",
+      "day": "2026-12-06",
+      "complete": true,
+      "feeds": {
+        "opd": {
+          "rows": 520,
+          "floor": 300,
+          "ok": true
+        },
+        "admission": {
+          "rows": 71,
+          "floor": 40,
+          "ok": true
+        },
+        "advice": {
+          "rows": 240,
+          "floor": 120,
+          "ok": true
+        },
+        "crm": {
+          "rows": 130,
+          "floor": 60,
+          "ok": true
+        }
+      },
+      "checkedAt": "2026-12-07T04:16:00.000Z"
+    },
+    {
+      "unitKey": "malakpet",
+      "day": "2026-12-06",
+      "complete": false,
+      "feeds": {
+        "opd": {
+          "rows": 412,
+          "floor": 300,
+          "ok": true
+        },
+        "admission": {
+          "rows": 0,
+          "floor": 40,
+          "ok": false
+        },
+        "advice": {
+          "rows": 188,
+          "floor": 120,
+          "ok": true
+        },
+        "crm": {
+          "rows": 96,
+          "floor": 60,
+          "ok": true
+        }
+      },
+      "reason": "the admission feed has no rows",
+      "checkedAt": "2026-12-07T04:16:00.000Z"
+    },
+    {
+      "unitKey": "nampally",
+      "day": "2026-12-06",
+      "complete": true,
+      "feeds": {
+        "opd": {
+          "rows": 520,
+          "floor": 300,
+          "ok": true
+        },
+        "admission": {
+          "rows": 71,
+          "floor": 40,
+          "ok": true
+        },
+        "advice": {
+          "rows": 240,
+          "floor": 120,
+          "ok": true
+        },
+        "crm": {
+          "rows": 130,
+          "floor": 60,
+          "ok": true
+        }
+      },
+      "checkedAt": "2026-12-07T04:16:00.000Z"
+    }
+  ],
+  "packSample": [
+    {
+      "unitKey": "banjara",
+      "label": "Banjara Hills",
+      "available": true,
+      "bottleneck": {
+        "measure": "op_to_ip_pct",
+        "label": "OP to IP conversion (advised base)",
+        "value": 15.1,
+        "target": 19,
+        "previous": 17.8
+      },
+      "causes": [
+        {
+          "kind": "specialty",
+          "label": "Cardiology",
+          "text": "12.1% against 18.3% the fortnight before; 58 advised."
+        },
+        {
+          "kind": "doctor",
+          "label": "Dr. S. Narayan (Cardiology)",
+          "text": "9 of 31 advised admitted within 45 days."
+        },
+        {
+          "kind": "slm",
+          "label": "Arjun Pillai (SLM)",
+          "text": "17 advised leads untouched for 48 hours."
+        }
+      ],
+      "proposals": [
+        {
+          "parentId": null,
+          "metric": {
+            "measure": "op_to_ip_pct",
+            "baseline": 12.1,
+            "target": 18,
+            "measured": null
+          },
+          "checkDate": "2027-01-06",
+          "slips": 0,
+          "evidence": [
+            {
+              "label": "Last 14 days",
+              "value": "12.1%"
+            },
+            {
+              "label": "Previous 14 days",
+              "value": "18.3%"
+            },
+            {
+              "label": "Advised in window",
+              "value": "58"
+            },
+            {
+              "label": "Doctors below 10%",
+              "value": "2 of 6"
+            }
+          ],
+          "source": {
+            "rule": "conversion_drop_14d",
+            "settingsVersion": 4
+          },
+          "createdAt": "2026-12-07T04:22:00.000Z",
+          "updatedAt": "2026-12-07T04:22:00.000Z",
+          "version": 1,
+          "actionId": "A-1010",
+          "type": "performance",
+          "title": "Cardiology advised-to-admit fell 6 points in two weeks",
+          "expectedResult": "Find the cause by doctor and lift cardiology back to 18% within 30 days.",
+          "raisedBy": "system:detection",
+          "ownerId": "u-uh-ban",
+          "unitKey": "banjara",
+          "target": {
+            "kind": "specialty",
+            "key": "CARDIO",
+            "label": "Cardiology"
+          },
+          "verification": "data",
+          "dueDate": "2026-12-21",
+          "status": "proposed",
+          "allowed": ["accept", "reject", "edit", "comment"],
+          "blocked": {},
+          "childCount": 0
+        },
+        {
+          "parentId": null,
+          "metric": {
+            "measure": "touched_48h_pct",
+            "baseline": 62,
+            "target": 95,
+            "measured": null
+          },
+          "checkDate": "2026-12-16",
+          "slips": 0,
+          "evidence": [
+            {
+              "label": "Leads untouched 48 h",
+              "value": "17"
+            },
+            {
+              "label": "SLM worklist size",
+              "value": "64"
+            },
+            {
+              "label": "Unit average untouched",
+              "value": "6"
+            }
+          ],
+          "source": {
+            "rule": "slm_untouched_48h",
+            "settingsVersion": 4
+          },
+          "createdAt": "2026-12-07T04:22:00.000Z",
+          "updatedAt": "2026-12-07T04:22:00.000Z",
+          "version": 1,
+          "actionId": "A-1011",
+          "type": "process",
+          "title": "17 advised leads untouched for 48 hours (Arjun Pillai)",
+          "expectedResult": "Every lead on the list has a first call logged within 2 working days.",
+          "raisedBy": "system:detection",
+          "ownerId": "u-uh-ban",
+          "unitKey": "banjara",
+          "target": {
+            "kind": "slm",
+            "key": "u-slm-ap",
+            "label": "Arjun Pillai (SLM)"
+          },
+          "verification": "data",
+          "dueDate": "2026-12-09",
+          "status": "proposed",
+          "allowed": ["accept", "reject", "edit", "comment"],
+          "blocked": {},
+          "childCount": 0
+        },
+        {
+          "parentId": null,
+          "metric": {
+            "measure": "advice_capture_pct",
+            "baseline": 61,
+            "target": 85,
+            "measured": null
+          },
+          "checkDate": "2026-12-28",
+          "slips": 0,
+          "evidence": [
+            {
+              "label": "Billed visits, 14 days",
+              "value": "212"
+            },
+            {
+              "label": "Advice captured",
+              "value": "129"
+            },
+            {
+              "label": "Unit capture rate",
+              "value": "84%"
+            }
+          ],
+          "source": {
+            "rule": "compliance_gap_doctor",
+            "settingsVersion": 4
+          },
+          "createdAt": "2026-12-06T04:20:00.000Z",
+          "updatedAt": "2026-12-06T04:20:00.000Z",
+          "version": 1,
+          "actionId": "A-1012",
+          "type": "process",
+          "title": "Advice capture 61% at Dr. P. Bose's clinic",
+          "expectedResult": "Advice captured for 85% of billed visits at the clinic for two weeks.",
+          "raisedBy": "system:detection",
+          "ownerId": "u-uh-ban",
+          "unitKey": "banjara",
+          "target": {
+            "kind": "doctor",
+            "key": "D-PB",
+            "label": "Dr. P. Bose (Orthopaedics)"
+          },
+          "verification": "data",
+          "dueDate": "2026-12-14",
+          "status": "proposed",
+          "allowed": ["accept", "reject", "edit", "comment"],
+          "blocked": {},
+          "childCount": 0
+        }
+      ]
+    },
+    {
+      "unitKey": "hitech",
+      "label": "Hitech City",
+      "available": true,
+      "bottleneck": {
+        "measure": "op_to_ip_pct",
+        "label": "Oncology OP to IP",
+        "value": 11.3,
+        "target": 14,
+        "previous": 12
+      },
+      "causes": [
+        {
+          "kind": "specialty",
+          "label": "Medical oncology",
+          "text": "Volume down since June; conversion holding near 11%."
+        }
+      ],
+      "proposals": []
+    },
+    {
+      "unitKey": "malakpet",
+      "label": "Malakpet",
+      "available": false,
+      "day": "2026-12-06",
+      "reason": "the admission feed has no rows; the pack does not estimate this unit",
+      "proposals": [
+        {
+          "parentId": null,
+          "metric": {
+            "measure": "op_to_ip_pct",
+            "baseline": 13.5,
+            "target": 20,
+            "measured": null
+          },
+          "checkDate": "2027-01-06",
+          "slips": 0,
+          "evidence": [
+            {
+              "label": "Last 30 days",
+              "value": "13.5%"
+            },
+            {
+              "label": "Previous 30 days",
+              "value": "21.0%"
+            }
+          ],
+          "source": {
+            "rule": "conversion_drop_30d",
+            "settingsVersion": 4
+          },
+          "createdAt": "2026-12-05T04:21:00.000Z",
+          "updatedAt": "2026-12-05T04:21:00.000Z",
+          "version": 1,
+          "actionId": "A-1013",
+          "type": "performance",
+          "title": "Malakpet gastro day-care leads not converting",
+          "expectedResult": "Gastro day-care conversion back to 20% in 30 days.",
+          "raisedBy": "system:detection",
+          "ownerId": "u-uh-mal",
+          "unitKey": "malakpet",
+          "target": {
+            "kind": "specialty",
+            "key": "GASTRO",
+            "label": "Gastroenterology"
+          },
+          "verification": "data",
+          "dueDate": "2026-12-21",
+          "status": "proposed",
+          "allowed": ["accept", "reject", "edit", "comment"],
+          "blocked": {},
+          "childCount": 0
+        }
+      ]
+    },
+    {
+      "unitKey": "nampally",
+      "label": "Nampally",
+      "available": true,
+      "bottleneck": {
+        "measure": "advice_capture_pct",
+        "label": "Advice capture",
+        "value": 88.1,
+        "target": 85,
+        "previous": 72.4
+      },
+      "causes": [
+        {
+          "kind": "department",
+          "label": "OPD front desk",
+          "text": "Back above target for two weeks."
+        }
+      ],
+      "proposals": []
+    }
+  ]
+}

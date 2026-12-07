@@ -36,6 +36,8 @@ describe("DynamoDB key design (contract)", () => {
   it("an open action has one index item per access pattern, each a single-partition read", () => {
     expect(indexKeys(base)).toEqual([
       { pk: "ACTION#RAISER#u-ceo", sk: "2026-12-07T04:30:00.000Z#act-1" },
+      // am-ledger-tools: every action of a unit, for the board and lists
+      { pk: "ACTION#UNITALL#BAN", sk: "2026-12-07T04:30:00.000Z#act-1" },
       { pk: "ACTION#CHILDREN#act-0", sk: "act-1" },
       { pk: "ACTION#OWNER#u-uh-ban", sk: "OPEN#2026-12-31#act-1" },
       { pk: "ACTION#UNIT#BAN", sk: "OPEN#performance#act-1" },
@@ -44,10 +46,11 @@ describe("DynamoDB key design (contract)", () => {
     ]);
   });
 
-  it("a finished action keeps only its tree links", () => {
+  it("a finished action keeps only its tree links (and its unit's full list, am-ledger-tools)", () => {
     for (const status of ["closed", "rejected"] as const)
       expect(indexKeys({ ...base, status }).map((k) => k.pk)).toEqual([
         "ACTION#RAISER#u-ceo",
+        "ACTION#UNITALL#BAN",
         "ACTION#CHILDREN#act-0",
       ]);
   });
@@ -85,6 +88,7 @@ describe("DynamoDB key design (contract)", () => {
         "ACTION#OWNER#u-uh-ban | OPEN#2026-12-31#act-001",
         "ACTION#RAISER#u-ceo | <at>#act-001",
         "ACTION#UNIT#BAN | OPEN#performance#act-001",
+        "ACTION#UNITALL#BAN | <at>#act-001", // am-ledger-tools
       ].sort(),
     );
     for (const i of items)

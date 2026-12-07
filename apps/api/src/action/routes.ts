@@ -1,0 +1,429 @@
+/**
+ * REST routes for the Actions workspace (lane am-ledger-tools): exactly the answers
+ * apps/web/public/octa/ws-api.js (window.OCTA_WS_API) gives its pages, from the same handlers as the
+ * MCP tools. Session and CSRF follow octa/platform-routes.ts; the caller's Principal is resolved on
+ * the server and never taken from the request. A refusal the page shows is a 200 with ok:false; a
+ * malformed request is 400, no Command Center record or no units 403, no session 401.
+ */
+import express from "express";
+import { z } from "zod";
+import type { Principal } from "./contracts.js";
+import type { ToolsDeps } from "./tools/deps.js";
+import {
+  baselineFor,
+  changes,
+  getAction,
+  listActions,
+  me,
+  myDay,
+  people,
+  preferences,
+  reviewPack,
+  savedViews,
+  tree,
+  units,
+  viewsPk,
+} from "./tools/reads.js";
+import { payorArgsSchema, payorSplit } from "./tools/payor.js";
+import {
+  compareSettings,
+  settingsView,
+  simulate,
+} from "./tools/settings-ops.js";
+import {
+  TRANSITION_OPS,
+  commentNow,
+  confirm,
+  previewEdit,
+  previewRaise,
+  previewRollback,
+  previewSetting,
+  previewTransition,
+  rollbackNow,
+  transitionArgsSchema,
+  transitionNow,
+} from "./tools/writes.js";
+import { settingNumber } from "./tools/settings-read.js";
+import { TOOL_KEYS } from "./tools/settings-defs.js";
+
+export type ActionRoutesOptions = {
+  /** Any throw becomes 503 (ctx.guarded). */
+  guarded: (handler: express.RequestHandler) => express.RequestHandler;
+  /** The caller's Principal, or null after writing 401 (no session) or 403 (no Command Center record). */
+  principal: (
+    req: express.Request,
+    res: express.Response,
+  ) => Promise<Principal | null>;
+  /** Origin + CSRF header check on every mutation (ctx.protectedMutation). */
+  protectedMutation: (req: express.Request) => boolean;
+  deps: () => Promise<ToolsDeps>;
+};
+
+export const WS_BASE = "/api/octa/ws";
+
+const filterSchema = z
+  .object({
+    unit: z.string().max(64).optional(),
+    owner: z.string().max(200).optional(),
+    type: z.string().max(20).optional(),
+    status: z.string().max(20).optional(),
+    mine: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((v) => v === "true"),
+    due: z.enum(["overdue", "week", "month"]).optional(),
+    q: z.string().max(200).optional(),
+  })
+  .strip();
+
+const settingKey = z.string().min(1).max(120);
+const unitKey = z.string().min(1).max(64).nullable().optional();
+
+export function mountActionRoutes(
+  app: express.Express,
+  o: ActionRoutesOptions,
+): void {
+  const body = [
+    express.json({ limit: "64kb" }),
+    ((_e, _req, res, next) => {
+      void next;
+      res.status(400).json({ error: "invalid_request" });
+    }) as express.ErrorRequestHandler,
+  ];
+  type Handler = (
+    d: ToolsDeps,
+    p: Principal,
+    req: express.Request,
+    res: express.Response,
+  ) => Promise<unknown>;
+  const bad = (res: express.Response) =>
+    void res.status(400).json({ error: "invalid_request" });
+
+  const run =
+    (mutation: boolean, h: Handler): express.RequestHandler =>
+    async (req, res) => {
+      if (mutation && !o.protectedMutation(req))
+        return void res.status(403).json({ error: "forbidden" });
+      const p = await o.principal(req, res);
+      if (!p) return;
+      if (!p.unitKeys.length)
+        return void res.status(403).json({ error: "no_units" });
+      const out = await h(await o.deps(), p, req, res);
+      if (!res.headersSent) res.json(out);
+    };
+  const get = (path: string, h: Handler) =>
+    app.get(WS_BASE + path, o.guarded(run(false, h)));
+  const post = (path: string, h: Handler) =>
+    app.post(WS_BASE + path, ...body, o.guarded(run(true, h)));
+  const del = (path: string, h: Handler) =>
+    app.delete(WS_BASE + path, o.guarded(run(true, h)));
+  /** Parses or answers 400; undefined means the answer is written. */
+  const parse = <T>(
+    schema: z.ZodType<T>,
+    value: unknown,
+    res: express.Response,
+  ): T | undefined => {
+    const r = schema.safeParse(value ?? {});
+    if (r.success) return r.data;
+    bad(res);
+    return undefined;
+  };
+  const param = (req: express.Request, name: string) =>
+    String(req.params[name] ?? "").slice(0, 80);
+
+  // ---------------------------------------------------------------- reads
+  get("/me", (d, p) => me(d, p));
+  get("/my-day", async (d, p) => ({
+    ...(await myDay(d, p)),
+    me: await me(d, p),
+  }));
+  get("/actions", async (d, p, req, res) => {
+    const f = parse(filterSchema, req.query, res);
+    return f && listActions(d, p, f);
+  });
+  get("/actions/:id", (d, p, req) => getAction(d, p, param(req, "id")));
+  get("/tree", (d, p) => tree(d, p));
+  get("/units", async (d, p) => units(d, p));
+  get("/targets", (d, p) => d.targets(p));
+  get("/people", async (d, p, req, res) => {
+    const q = parse(
+      z.object({ unit: z.string().max(64).optional() }).strict(),
+      req.query,
+      res,
+    );
+    return q && people(d, p, q.unit);
+  });
+  get("/baseline", async (d, p, req, res) => {
+    const q = parse(
+      z
+        .object({
+          measure: z.string().max(80),
+          unit: z.string().max(64),
+          target: z.string().max(200).default(""),
+        })
+        .strict(),
+      req.query,
+      res,
+    );
+    return q && baselineFor(d, p, q.measure, q.unit, q.target);
+  });
+  get("/review-pack", (d, p) => reviewPack(d, p));
+  get("/preferences", (d, p) => preferences(d, p));
+  get("/changes", async (d, p, req, res) => {
+    const q = parse(
+      z.object({ since: z.coerce.number().min(0).default(0) }).strict(),
+      req.query,
+      res,
+    );
+    return q && changes(d, p, q.since);
+  });
+  get("/payor-split", async (d, p, req, res) => {
+    const q = parse(
+      z
+        .object({
+          from: z.string(),
+          to: z.string(),
+          units: z.string().max(400).optional(),
+        })
+        .strict(),
+      req.query,
+      res,
+    );
+    if (!q) return undefined;
+    const args = parse(
+      payorArgsSchema,
+      {
+        from: q.from,
+        to: q.to,
+        ...(q.units ? { units: q.units.split(",") } : {}),
+      },
+      res,
+    );
+    if (!args) return undefined;
+    const asked = args.units ?? [...p.unitKeys];
+    if (asked.some((u) => !p.unitKeys.includes(u)))
+      return {
+        status: "unavailable",
+        reason: "Some of those units are outside your units.",
+      };
+    return payorSplit(d, p, asked, args);
+  });
+
+  // ---------------------------------------------------------------- writes on actions
+  post("/actions/:id/transition", async (d, p, req, res) => {
+    const b = parse(
+      transitionArgsSchema
+        .omit({ actionId: true })
+        .extend({
+          op: z.enum(TRANSITION_OPS),
+          expectedVersion: z.number().int().min(1).optional(),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    if (!b) return undefined;
+    const { op, ...rest } = b;
+    return transitionNow(d, p, param(req, "id"), op, rest);
+  });
+  post("/actions/:id/comments", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          text: z.string().max(4000),
+          mentions: z.array(z.string().max(200)).max(20).default([]),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return b && commentNow(d, p, param(req, "id"), b.text, b.mentions);
+  });
+  post("/preview/raise", async (d, p, req, res) => {
+    const b = parse(z.record(z.string(), z.unknown()), req.body, res);
+    return b && previewRaise(d, p, b);
+  });
+  post("/preview/edit/:id", async (d, p, req, res) => {
+    const b = parse(z.record(z.string(), z.unknown()), req.body, res);
+    return b && previewEdit(d, p, param(req, "id"), b);
+  });
+  post("/preview/transition/:id", async (d, p, req, res) => {
+    const b = parse(
+      transitionArgsSchema
+        .omit({ actionId: true })
+        .extend({ op: z.enum(TRANSITION_OPS) })
+        .strict(),
+      req.body,
+      res,
+    );
+    if (!b) return undefined;
+    const { op, ...rest } = b;
+    return previewTransition(d, p, op, { ...rest, actionId: param(req, "id") });
+  });
+  post("/confirm", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          token: z.string().max(200),
+          idempotencyKey: z.string().max(100),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return b && confirm(d, p, b, "website");
+  });
+
+  // ---------------------------------------------------------------- settings
+  get("/settings", async (d, p, req, res) => {
+    const q = parse(
+      z.object({ unit: z.string().max(64).optional() }).strict(),
+      req.query,
+      res,
+    );
+    return q && settingsView(d, p, q.unit ?? null);
+  });
+  get("/settings/compare", async (d, p, req, res) => {
+    const q = parse(
+      z.object({ unit: z.string().max(64).optional() }).strict(),
+      req.query,
+      res,
+    );
+    return q && compareSettings(d, p, q.unit ?? null);
+  });
+  post("/settings/simulate", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          key: settingKey,
+          unitKey,
+          value: z.union([z.number(), z.string().max(2000)]),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return b && simulate(d, p, b.key, b.unitKey ?? null, b.value);
+  });
+  post("/preview/setting", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          key: settingKey,
+          unitKey,
+          value: z.union([z.number(), z.string().max(2000)]),
+          startsOn: z.string().max(10),
+          note: z.string().max(500).nullable().optional(),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return (
+      b &&
+      previewSetting(d, p, {
+        key: b.key,
+        unitKey: b.unitKey ?? null,
+        value: b.value,
+        startsOn: b.startsOn,
+        ...(b.note ? { note: b.note } : {}),
+      })
+    );
+  });
+  post("/preview/rollback", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          key: settingKey,
+          unitKey,
+          note: z.string().max(500).optional(),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return (
+      b &&
+      previewRollback(d, p, {
+        key: b.key,
+        unitKey: b.unitKey ?? null,
+        ...(b.note ? { note: b.note } : {}),
+      })
+    );
+  });
+  post("/settings/rollback", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          key: settingKey,
+          unitKey,
+          toVersion: z.number().int().min(0),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return b && rollbackNow(d, p, b.key, b.unitKey ?? null, b.toVersion);
+  });
+
+  // ---------------------------------------------------------------- saved views
+  get("/views", (d, p) => savedViews(d, p));
+  post("/views", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          name: z.string().max(200),
+          filter: z
+            .record(
+              z.string().max(20),
+              z.union([z.string().max(200), z.boolean()]),
+            )
+            .default({}),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    if (!b) return undefined;
+    const name = b.name.trim().slice(0, 60);
+    if (!name)
+      return { ok: false, reason: "refused", message: "Name the view." };
+    const own = (await savedViews(d, p)).filter((v) => !v.builtIn);
+    const max = await settingNumber(d, TOOL_KEYS.savedViewsMax);
+    const same = own.find((v) => v.name === name);
+    const drop = [
+      ...(same ? [same] : []),
+      ...own
+        .filter((v) => v !== same)
+        .slice(0, Math.max(0, own.length - (same ? 0 : 1) - max + 1)),
+    ];
+    const view = {
+      id: `v-${d.now().getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      filter: b.filter,
+    };
+    await d.db.transact([
+      ...drop.map((v) => ({
+        table: d.table,
+        item: { pk: viewsPk(p.userId), sk: `V#${v.id}` },
+        remove: true,
+      })),
+      {
+        table: d.table,
+        item: {
+          pk: viewsPk(p.userId),
+          sk: `V#${view.id}`,
+          entity: "saved_view",
+          view,
+        },
+        ifNew: true,
+      },
+    ]);
+    return { ok: true, result: view, auditId: `view#${view.id}` };
+  });
+  del("/views/:id", async (d, p, req) => {
+    const id = param(req, "id");
+    await d.db.delete(d.table, viewsPk(p.userId), `V#${id}`);
+    return { ok: true, result: true, auditId: `view#${id}` };
+  });
+}
