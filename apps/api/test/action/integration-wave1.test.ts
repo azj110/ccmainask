@@ -66,3 +66,18 @@ describe("settings from every lane form one valid set (integrator)", () => {
     ).toEqual([]);
   });
 });
+
+describe("Action tool refusals keep their own code in the tool-call record (integrator)", () => {
+  it("GIVEN a tool outside the caller's role WHEN it is refused THEN the record says role_not_allowed", async () => {
+    const { classifyToolError } = await import("../../src/talk/scope-guard.js");
+    const { LedgerToolRefused } = await import(
+      "../../src/action/tools/refused.js"
+    );
+    expect(
+      classifyToolError(new LedgerToolRefused("role_not_allowed", "no")),
+    ).toEqual({ outcome: "refused", reason: "role_not_allowed" });
+    expect(
+      classifyToolError(new LedgerToolRefused("out_of_scope", "no")),
+    ).toEqual({ outcome: "refused", reason: "out_of_scope" });
+  });
+});

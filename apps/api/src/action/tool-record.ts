@@ -9,7 +9,11 @@
  * field by field from the whitelist below, so nothing else can slip in.
  */
 import { randomBytes } from "node:crypto";
-import type { ActionRole, ToolCallRecord } from "./contracts.js";
+import {
+  TOOL_OUTCOME_CODES,
+  type ActionRole,
+  type ToolCallRecord,
+} from "./contracts.js";
 import { deps, istDate, type Put } from "../octa/platform/store.js";
 import { UNIT_BY_KEY } from "../octa/units.js";
 
@@ -18,14 +22,8 @@ export type StoredToolCallRecord = Omit<ToolCallRecord, "role"> & {
   role: ActionRole | "none";
 };
 
-export const REASONS = [
-  "out_of_scope",
-  "no_units",
-  "sql_refused",
-  "invalid_input",
-  "session_expired",
-  "error",
-] as const;
+/** The contract's outcome codes (integrator 2026-12-07: one list, so role refusals keep their own code). */
+export const REASONS = TOOL_OUTCOME_CODES;
 export type ToolCallReason = (typeof REASONS)[number];
 
 export const toolRecordPk = (day: string) => `ACTION#TOOLCALL#${day}`;

@@ -140,13 +140,13 @@ export function scopeToolCall(
 /** Outcome and reason code for the tool-call record; never the message itself. */
 export function classifyToolError(e: unknown): Classified {
   if (e instanceof ScopeRefused) return { outcome: "refused", reason: e.code };
-  // --- am-ledger-tools --- Action tool refusals (a tool outside the role files as out_of_scope)
+  // --- am-ledger-tools --- Action tool refusals, each under its own code
   if (e instanceof LedgerToolRefused)
     return e.code === "invalid_input"
       ? { outcome: "error", reason: "invalid_input" }
       : {
           outcome: "refused",
-          reason: e.code === "no_units" ? "no_units" : "out_of_scope",
+          reason: e.code,
         };
   // --- end am-ledger-tools ---
   if (e instanceof SessionExpired)
