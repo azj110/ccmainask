@@ -341,3 +341,43 @@ describe("default page at the stage root", () => {
       );
   });
 });
+
+// Integrator (7 Dec): the workspace and Ask scripts runtime.js loads were missing from the route's list,
+// so the deployed site answered 404 for them while local checks (a file server) passed.
+it("serves every script and style runtime.js loads at run time", async () => {
+  const runtime = read("octa/runtime.js");
+  const loaded = [
+    ...new Set(
+      [...runtime.matchAll(/"((?:ws-[a-z]+|ask)\.js|ws\.css)"/g)].map(
+        (m) => `/octa/${m[1]}`,
+      ),
+    ),
+    "/octa/ws.css",
+    "/octa/ask.js",
+  ];
+  expect(loaded).toContain("/octa/ws-journey.js");
+  const files = [...new Set(loaded)];
+  const manifest = Object.fromEntries(
+    ["/index.html", ...files].map((path) => {
+      const bytes = Buffer.from(
+        read(path === "/index.html" ? "assets/v21.html" : path.slice(1)),
+      );
+      return [
+        path,
+        {
+          body: bytes.toString("base64"),
+          size: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          mime: assetMime(path),
+        },
+      ];
+    }),
+  );
+  const assets = checkedAssets(manifest);
+  const invoke = vi.fn();
+  for (const path of files) {
+    const result = await adaptRest(event(path), invoke, { ...options, assets });
+    expect([path, result.statusCode]).toEqual([path, 200]);
+  }
+  expect(invoke).not.toHaveBeenCalled();
+});
