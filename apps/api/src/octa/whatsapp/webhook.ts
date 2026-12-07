@@ -111,6 +111,59 @@ async function countInbound(type: string): Promise<void> {
   );
 }
 
+// --- am-staff-wa --- staff replies and late failures reach the staff channel (action/notify/staff-replies.ts).
+// Installed by action/notify/staff-runtime.ts; while unset nothing changes here. A staff reply's text is
+// handed over (redacted there before it is stored); a number that is not staff is only counted, as before.
+export type StaffInboundEvent = {
+  from: string;
+  messageId: string;
+  at: string;
+  type: string;
+  text?: string;
+  button?: string;
+  contextId?: string;
+};
+export const staffHooks: {
+  inbound: ((m: StaffInboundEvent) => Promise<boolean>) | null;
+  status:
+    | ((e: {
+        messageId: string;
+        status: string;
+        reasonCode?: string;
+      }) => Promise<void>)
+    | null;
+} = { inbound: null, status: null };
+function staffEvent(
+  message: Obj,
+  from: string,
+  type: string,
+): StaffInboundEvent | null {
+  const messageId = str(message.id);
+  if (!messageId) return null;
+  const text = type === "text" ? str(obj(message.text)?.body, 4096) : undefined;
+  const reply =
+    obj(obj(message.interactive)?.button_reply) ??
+    obj(obj(message.interactive)?.list_reply);
+  const button =
+    type === "button"
+      ? (str(obj(message.button)?.payload, 256) ??
+        str(obj(message.button)?.text, 256))
+      : type === "interactive"
+        ? (str(reply?.id, 256) ?? str(reply?.title, 256))
+        : undefined;
+  const contextId = str(obj(message.context)?.id);
+  return {
+    from,
+    messageId,
+    at: at(message.timestamp),
+    type,
+    ...(text ? { text } : {}),
+    ...(button ? { button } : {}),
+    ...(contextId ? { contextId } : {}),
+  };
+}
+// --- end am-staff-wa ---
+
 async function onMessages(value: Obj): Promise<void> {
   for (const s of list(value.statuses)) {
     const status = obj(s);
@@ -132,6 +185,21 @@ async function onMessages(value: Obj): Promise<void> {
           }
         : {}),
     });
+    // --- am-staff-wa --- a late "failed" for a staff message goes by email instead.
+    if (staffHooks.status)
+      await staffHooks.status({
+        messageId,
+        status: state,
+        ...(state === "failed"
+          ? {
+              reasonCode:
+                typeof code === "number" && Number.isSafeInteger(code)
+                  ? `meta_${code}`
+                  : "meta_failed",
+            }
+          : {}),
+      });
+    // --- end am-staff-wa ---
   }
   for (const m of list(value.messages)) {
     const message = obj(m);
@@ -153,7 +221,17 @@ async function onMessages(value: Obj): Promise<void> {
         keyword,
         at(message.timestamp),
       );
-    else await countInbound(type);
+    else {
+      // --- am-staff-wa --- a reply from a staff number is handled by the staff channel.
+      const event =
+        from && /^[1-9]\d{6,14}$/.test(from) && staffHooks.inbound
+          ? staffEvent(message, `+${from}`, type)
+          : null;
+      if (event && staffHooks.inbound && (await staffHooks.inbound(event)))
+        continue;
+      // --- end am-staff-wa ---
+      await countInbound(type);
+    }
   }
 }
 

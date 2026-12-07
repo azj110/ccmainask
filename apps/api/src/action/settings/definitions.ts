@@ -17,6 +17,9 @@ import { FEED_GATE_SETTING_DEFINITIONS } from "../feed-gate.js";
 // --- am-ledger-tools --- the front doors' settings (tokens, workspace switch, lists, quiet hours)
 import { TOOL_SETTING_DEFINITIONS } from "../tools/settings-defs.js";
 // --- end am-ledger-tools ---
+// --- am-staff-wa --- staff WhatsApp: window, quiet hours switch, staff share of the limit, fallback
+import { STAFF_WA_SETTING_DEFINITIONS } from "../notify/staff-settings.js";
+// --- end am-staff-wa ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed: SettingDefinition["allowed"] | { kind: "days" };
@@ -238,6 +241,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-ledger-tools ---
   ...TOOL_SETTING_DEFINITIONS,
   // --- end am-ledger-tools ---
+  // --- am-staff-wa ---
+  ...STAFF_WA_SETTING_DEFINITIONS,
+  // --- end am-staff-wa ---
 ];
 
 export const definitionFor = (key: string) =>

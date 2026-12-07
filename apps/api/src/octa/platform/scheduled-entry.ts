@@ -151,6 +151,14 @@ export function createScheduledEntry(
           return { job, ...run };
         }
         // --- end am-review ---
+        // --- am-staff-wa --- hourly: staff WhatsApp messages held by quiet hours go once they end (US-2.17).
+        if (job === "staff-wa-flush") {
+          const { runStaffFlushJob } = await import(
+            "../../action/notify/staff-runtime.js"
+          );
+          return { job, ...(await runStaffFlushJob()) };
+        }
+        // --- end am-staff-wa ---
         // --- am-detection --- Action MCP jobs after the 10:00 IST feed check (US-1.5-1.7, 1.9, 1.12, 1.13, 1.16).
         if (
           job === "action-detect" ||
