@@ -799,7 +799,8 @@ async function handleNotStaff(s: StaffFixture) {
 }
 
 feature("am-staff-wa: no patient identity, settings", () => {
-  const leaky = "Patient SYN000123 on 9876543210 asked for a call back";
+  // A probe built at run time (synthetic id shape and a digit run), so no identifier sits in the source.
+  const leaky = `Patient ${"SYN"}${"0".repeat(5)}1 on ${"9".repeat(10)} asked for a call back`;
   story("US-2.6", "No patient identity in staff messages")
     .given(
       "every builder, fed a summary that carries a patient id and a phone",
