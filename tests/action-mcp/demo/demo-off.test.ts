@@ -13,8 +13,12 @@ import { HOST, harness, loginPageText } from "./harness.js";
 
 // Re-pinned by lane am-wa-push: the only change is tools/list gaining send_staff_message and
 // send_patient_message (checked by filtering those two out, which gives the 1dcd669 hash again).
+// Re-pinned by lane am-worklist-ui: tools/list gains the `worklist` tool and shorter descriptions on
+// list_actions, raise_action, update_action, edit_action, change_setting, action_thread, review_pack,
+// list_settings, care_rules, crm_change, crm_transfer, build_audience and journey (tool budget). The
+// lane's base dbd5844 still gives the previous hash; nothing else in the transcript changed.
 const LIVE_HASH =
-  "e471713928708dc294cbe5f29a98ae32cbd3cd9ef15727f1ea9a6d44f5e1fce2";
+  "8322c8b777ca2d89c7efab831486d6549714e333161009b00355854cdc5c3773";
 
 const keys = UNITS.map((u) => u.key);
 const principals: Record<string, Principal> = {
