@@ -294,6 +294,7 @@ export const listSettingsTool = def({
       value: i.current?.value ?? i.definition.bestPractice,
       bestPractice: i.definition.bestPractice,
       canChange: i.canChange.ok,
+      ...(i.warning ? { warning: i.warning } : {}), // am-admin-gaps
     }));
   },
 });

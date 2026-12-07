@@ -13,8 +13,10 @@ import { HOST, harness, loginPageText } from "./harness.js";
 
 // Re-pinned by lane am-wa-push: the only change is tools/list gaining send_staff_message and
 // send_patient_message (checked by filtering those two out, which gives the 1dcd669 hash again).
+// Re-pinned by lane am-admin-gaps: the only change is data_status's description naming op "run" (Run
+// detection now); with talk/tools.ts at its base text the file gives e4717139… again.
 const LIVE_HASH =
-  "e471713928708dc294cbe5f29a98ae32cbd3cd9ef15727f1ea9a6d44f5e1fce2";
+  "1ced37038fa5b3e2a8b7a505de00f1e72ac927f4a266672e225c23242409287a";
 
 const keys = UNITS.map((u) => u.key);
 const principals: Record<string, Principal> = {

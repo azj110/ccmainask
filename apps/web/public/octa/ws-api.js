@@ -180,6 +180,29 @@
       return out;
     },
     // --- end am-journey-ui ---
+    // --- am-admin-gaps --- the Changes page (CRM requests, tickets, retry, transfers), the Rules page (CARE's
+    // rules and the built-in detection rules) and Run detection now. Writes preview here; confirm() makes them.
+    crmChanges: (filter = {}) => get("/crm/list", filter),
+    crmChange: (changeId) => get("/crm/change/" + id(changeId)),
+    previewCrmRetry: (changeId) =>
+      post("/crm/change/" + id(changeId) + "/retry"),
+    crmTransfers: (unitKey) => get("/crm/transfers", { unit: unitKey }),
+    crmTransfer: (runId) => get("/crm/transfer/" + id(runId)),
+    resumeTransfer: (runId) => post("/crm/transfer/" + id(runId) + "/resume"),
+    previewTransferCancel: (runId) =>
+      post("/crm/transfer/" + id(runId) + "/cancel"),
+    careRules: () => get("/rules"),
+    careRule: (ruleId) => get("/rules/" + id(ruleId)),
+    simulateCareRule: (rule) => post("/rules/simulate", { rule }),
+    /** op: define (ruleId?, definition) | apply (ruleId, version?) | retire (ruleId); note optional. */
+    previewCareRule: (body) => post("/rules/preview", body),
+    detectionRules: () => get("/detection/rules"),
+    detectionRuns: (unitKey) => get("/detection/runs", { unit: unitKey }),
+    previewDetectionRun: (unitKey, day) =>
+      post("/detection/run", day ? { unitKey, day } : { unitKey }),
+    previewRollback: (key, unitKey, note) =>
+      post("/preview/rollback", { key, unitKey, ...(note ? { note } : {}) }),
+    // --- end am-admin-gaps ---
     constants: {
       ACTION_STATUSES,
       ACTION_TRANSITIONS,

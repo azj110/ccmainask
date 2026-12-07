@@ -35,6 +35,9 @@ import { AUDIT_SETTING_DEFINITIONS } from "../audit/settings-defs.js";
 // --- end am-audit-rules ---
 // --- am-crm-adapter --- CRM routes per change type (default manual), transfer batches and hours, support addresses
 import { CRM_SETTING_DEFINITIONS } from "../crm/settings-defs.js";
+// --- am-admin-gaps ---
+import { ADMIN_SETTING_DEFINITIONS } from "../admin/settings-defs.js";
+// --- end am-admin-gaps ---
 // --- end am-crm-adapter ---
 // --- am-wa-push --- opt-in requirement (default off), Claude's direct patient sends, UAT test patients
 import {
@@ -296,6 +299,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- in-app Ask ---
   ...ASK_SETTING_DEFINITIONS,
   // --- end in-app Ask ---
+  // --- am-admin-gaps --- run detection now, and the settings simulation's check days
+  ...ADMIN_SETTING_DEFINITIONS,
+  // --- end am-admin-gaps ---
 ];
 
 export const definitionFor = (key: string) =>

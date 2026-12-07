@@ -63,6 +63,20 @@ import { LEAD_CHANGE_TYPES } from "./crm/adapter.js";
 // --- am-journey-engine --- the journey pages: list, detail (flow, status per patient), results, conversation
 import { journeyRoutes } from "./journeys/engine/routes.js";
 // --- end am-journey-engine ---
+// --- am-admin-gaps --- the Changes page, the built-in detection rules and Run detection now
+import {
+  CHANGE_ROUTES,
+  CHANGE_STATUSES,
+  changeDetail,
+  changesList,
+  previewCancel,
+  previewRetry,
+  transfersList,
+} from "./admin/crm-admin.js";
+import { builtinRules } from "./admin/rules-admin.js";
+import { detectRuns, previewDetectRun } from "./admin/detect-run.js";
+import { CRM_CHANGE_TYPES } from "./contracts.js";
+// --- end am-admin-gaps ---
 
 export type ActionRoutesOptions = {
   /** Any throw becomes 503 (ctx.guarded). */
@@ -355,6 +369,59 @@ export function mountActionRoutes(
     (await crmFor(d)).transfers.resume(p, param(req, "id")),
   );
   // --- end am-crm-adapter ---
+  // --- am-admin-gaps --- GET /crm/list?unit=&type=&route=&status=, GET /crm/change/:id (with its ticket),
+  // POST /crm/change/:id/retry (preview), GET /crm/transfers?unit=, POST /crm/transfer/:id/cancel (preview),
+  // GET /detection/rules, GET /detection/runs?unit=, POST /detection/run (preview); confirm is POST /confirm
+  const optUnit = z.string().min(1).max(64).optional();
+  get("/crm/list", async (d, p, req, res) => {
+    const q = parse(
+      z
+        .object({
+          unit: optUnit,
+          type: z.enum(CRM_CHANGE_TYPES).optional(),
+          route: z.enum(CHANGE_ROUTES).optional(),
+          status: z.enum(CHANGE_STATUSES).optional(),
+        })
+        .strict(),
+      req.query,
+      res,
+    );
+    return q && changesList(d, p, q);
+  });
+  get("/crm/change/:id", (d, p, req) => changeDetail(d, p, param(req, "id")));
+  post("/crm/change/:id/retry", (d, p, req) =>
+    previewRetry(d, p, param(req, "id")),
+  );
+  get("/crm/transfers", async (d, p, req, res) => {
+    const q = parse(z.object({ unit: optUnit }).strict(), req.query, res);
+    return q && transfersList(d, p, q.unit);
+  });
+  post("/crm/transfer/:id/cancel", (d, p, req) =>
+    previewCancel(d, p, param(req, "id")),
+  );
+  get("/detection/rules", (d, p) => builtinRules(d, p));
+  get("/detection/runs", async (d, p, req, res) => {
+    const q = parse(
+      z.object({ unit: z.string().min(1).max(64) }).strict(),
+      req.query,
+      res,
+    );
+    return q && detectRuns(d, p, q.unit);
+  });
+  post("/detection/run", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          unitKey: z.string().min(1).max(64),
+          day: z.string().max(10).optional(),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return b && previewDetectRun(d, p, b);
+  });
+  // --- end am-admin-gaps ---
   // --- am-journey-engine --- GET /journeys, GET /journeys/:id, GET /journeys/:id/results,
   // GET /journeys/conversation/:ref, POST /journeys (draft), POST /journeys/:id/preview; confirm is POST /confirm
   journeyRoutes({ get, post, parse, param });

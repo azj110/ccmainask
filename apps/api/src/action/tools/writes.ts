@@ -46,6 +46,10 @@ import { confirmJourney, isJourneyOp } from "../journeys/engine/tools.js";
 // --- am-wa-push --- confirm_write hands push_* tokens (staff and patient WhatsApp messages)
 import { confirmPush, isPushOp } from "../notify/push-tools.js";
 // --- end am-wa-push ---
+// --- am-admin-gaps --- confirm_write runs "Run detection now" and cancels a pipeline transfer
+import { DETECT_RUN_OP, confirmDetectRun } from "../admin/detect-run.js";
+import { CRM_CANCEL_OP, confirmCancel } from "../admin/crm-admin.js";
+// --- end am-admin-gaps ---
 
 /** The operations a confirm token can carry. */
 export const WRITE_OPS = [
@@ -767,6 +771,10 @@ async function run(
   // --- am-wa-push ---
   if (isPushOp(b.operation)) return confirmPush(d, p, b);
   // --- end am-wa-push ---
+  // --- am-admin-gaps ---
+  if (b.operation === DETECT_RUN_OP) return confirmDetectRun(d, p, b);
+  if (b.operation === CRM_CANCEL_OP) return confirmCancel(d, p, b);
+  // --- end am-admin-gaps ---
   const op = b.operation as WriteOp;
   const args = b.args;
   // --- am-crm-adapter --- US-4.2: the token's CRM change, checked again and made by its route

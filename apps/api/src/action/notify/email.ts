@@ -227,7 +227,8 @@ const ASK: Partial<Record<NoticeKind, string>> = {
     "Please confirm it is done, or reject the claim with a reason.",
   escalation: "It has been escalated to you. Please decide the next step.",
   action_reminder: "Please open it and bring it up to date.",
-  setting_changed: "Please review the change.",
+  setting_changed:
+    "Please review the change in Settings; you can roll it back there.", // am-admin-gaps (US-1.17)
   alarm: "Please look into it.",
 };
 

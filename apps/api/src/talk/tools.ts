@@ -327,7 +327,9 @@ import { UNIT_BY_KEY } from "../octa/units.js";
 export const DATA_STATUS_TOOL = {
   name: "data_status",
   description:
-    "Is each unit's data complete per day (last 14 days)? Args: units[], from, to.",
+    // am-admin-gaps: op run previews Run detection now for one unit and day (confirm_write runs it); the talk
+    // list has 3 characters of its 12,000 left, so the text is terse.
+    "Data complete per unit-day (14d)? units[],from,to. op:run,units[1],day: detect",
   inputSchema: { type: "object" },
 } as const;
 export const FEEDGATE_TOOL_NAMES = new Set(["data_status"]);
