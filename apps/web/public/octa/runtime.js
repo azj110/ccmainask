@@ -1614,15 +1614,12 @@
       ["Never called", (s) => s.total, true],
       ["Value shown", (s) => money(s.valueL)],
     ],
+    // The server's call statuses (drill.ts CALL_STATUS); v21's names read 0 on every tile.
     calls: [
       ["Total Advised Leads", (s) => s.total],
-      ["Followup Completed", byStatus("Followup Completed")],
-      ["Never Attempted", byStatus("Never Attempted"), true],
-      [
-        "Attempted, Not Completed",
-        byStatus("Attempted But Not Completed"),
-        true,
-      ],
+      ["Followup Completed", byStatus("Follow-up completed")],
+      ["Never Attempted", byStatus("Not attempted"), true],
+      ["Attempted, Not Completed", byStatus("Attempted, not completed"), true],
     ],
     converted: [
       ["Inorganic", byStatus("Inorganic")],

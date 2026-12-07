@@ -142,7 +142,10 @@ type El = {
 };
 const walk = (n: El): El[] => [n, ...n.children.flatMap(walk)];
 
-function popup(rowsReplies: Record<string, unknown>[]) {
+function popup(
+  rowsReplies: Record<string, unknown>[],
+  tiles: Record<string, unknown> = { total: 1, byStatus: {} },
+) {
   const make = (tag: string) =>
     ({
       tag,
@@ -212,7 +215,7 @@ function popup(rowsReplies: Record<string, unknown>[]) {
       ? {
           status: "available",
           rows: [],
-          summary: { total: 1, byStatus: {} },
+          summary: tiles,
           options: {},
         }
       : rowsReplies[Math.min(rowsAsked.length, rowsReplies.length) - 1];
@@ -245,6 +248,13 @@ function popup(rowsReplies: Record<string, unknown>[]) {
   };
   const nodes = () => walk(dialog()!);
   const text = () => nodes().map((n) => n.textContent);
+  const tile = (label: string) => {
+    const shell = nodes().find(
+      (n) =>
+        n.className?.startsWith("mk") && n.children[1]?.textContent === label,
+    );
+    return shell?.children[0]?.textContent;
+  };
   const retry = () =>
     nodes().find((n) => n.tag === "button" && n.textContent === "Retry");
   return {
@@ -254,6 +264,7 @@ function popup(rowsReplies: Record<string, unknown>[]) {
     settle,
     text,
     retry,
+    tile,
   };
 }
 const timedOut = {
@@ -318,5 +329,23 @@ describe("popup: a list whose read ran out of time", () => {
       "Not available because this unit has no billing feed.",
     );
     expect(ui.retry()).toBeUndefined();
+  });
+});
+
+describe("popup: SLM call coverage tiles", () => {
+  it("count the server's call statuses (they read 0 before)", async () => {
+    const ui = popup([rows], {
+      total: 343,
+      byStatus: {
+        "Follow-up completed": 325,
+        "Attempted, not completed": 18,
+      },
+    });
+    await ui.drill("calls");
+    await ui.settle();
+    expect(ui.tile("Total Advised Leads")).toBe("343");
+    expect(ui.tile("Followup Completed")).toBe("325");
+    expect(ui.tile("Attempted, Not Completed")).toBe("18");
+    expect(ui.tile("Never Attempted")).toBe("0");
   });
 });
