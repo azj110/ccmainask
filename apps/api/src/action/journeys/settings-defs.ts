@@ -10,6 +10,9 @@
 import type { SettingDefinition } from "../contracts.js";
 import type { SettingsReader } from "../review/settings-defs.js";
 import { STAFF_WA_KEYS } from "../notify/staff-settings.js";
+// --- am-journey-engine --- the engine's settings (windows, caps, quiet hours, holdout, word lists, auto-pause)
+import { ENGINE_SETTING_DEFINITIONS } from "./engine/settings-defs.js";
+// --- end am-journey-engine ---
 
 const SWITCH = { kind: "enum", values: ["on", "off"] } as const;
 
@@ -109,6 +112,9 @@ export const JOURNEY_SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     allowed: { kind: "int", min: 1, max: 14 },
     bestPractice: 3,
   },
+  // --- am-journey-engine ---
+  ...ENGINE_SETTING_DEFINITIONS,
+  // --- end am-journey-engine ---
 ];
 
 const BEST: Record<string, number | string> = Object.fromEntries(

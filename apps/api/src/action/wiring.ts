@@ -31,12 +31,27 @@ async function automatic() {
   return automaticWrites({
     crm: crm.adapter,
     settings: d.settings,
-    journeys: { isApproved: async () => false },
+    // --- am-journey-engine --- only a journey whose current version is approved may hand off (US-3.8, 4.13)
+    journeys: {
+      isApproved: async (id) =>
+        (
+          await (await import("./journeys/engine/tools.js")).journeysFor(d)
+        ).isApproved(id),
+    },
+    // --- end am-journey-engine ---
     worklistItem: async (id) => (await items.item(id))?.item ?? null,
     lockedRecord: d.lockedRecord,
     now: d.now,
   });
 }
+
+// --- am-journey-engine --- the hand-off's CRM call task (US-3.16) and the scheduled journey run
+export const journeyAutomatic = () => automatic();
+export async function runJourneys() {
+  await wireActionChannels();
+  return (await import("./journeys/engine/runtime.js")).runJourneyJob();
+}
+// --- end am-journey-engine ---
 
 /** am-crm-adapter R-1: the scheduled bulk-transfer run (batches, allowed hours, pause on failure). */
 export async function runCrmTransfers() {
@@ -59,6 +74,11 @@ export function wireActionChannels(): Promise<void> {
         onCallBack: async (item) => (await automatic()).followUpFromReply(item),
       }),
     });
+    // --- am-journey-engine --- patient replies after staff replies; other sends stop at the patient share
+    await (
+      await import("./journeys/engine/runtime.js")
+    ).installJourneyChannels();
+    // --- end am-journey-engine ---
   })();
   return wired;
 }
