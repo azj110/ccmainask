@@ -44,6 +44,11 @@ import {
   transitionNow,
 } from "./tools/writes.js";
 import { settingNumber } from "./tools/settings-read.js";
+// --- am-actions-ux ---
+import { digestChannels } from "./tools/reads.js";
+import { savePreferences } from "./profiles.js";
+import { readEvidenceFile, uploadEvidenceFile } from "./files.js";
+// --- end am-actions-ux ---
 import { TOOL_KEYS } from "./tools/settings-defs.js";
 // --- am-worklist --- my worklist and the unit worklist (Phase 2 Goal 10)
 import { myWorklist, unitWorklist } from "./worklist/read.js";
@@ -91,6 +96,14 @@ const filterSchema = z
       .transform((v) => v === "true"),
     due: z.enum(["overdue", "week", "month"]).optional(),
     q: z.string().max(200).optional(),
+    // --- am-actions-ux ---
+    who: z.enum(["owned", "raised", "verify"]).optional(),
+    deleted: z
+      .enum(["true", "false", "1"])
+      .optional()
+      .transform((v) => v === "true" || v === "1"),
+    sort: z.enum(["due", "updated", "created", "status"]).optional(),
+    // --- end am-actions-ux ---
   })
   .strip();
 
@@ -154,6 +167,13 @@ export function mountActionRoutes(
   get("/my-day", async (d, p) => ({
     ...(await myDay(d, p)),
     me: await me(d, p),
+    // --- am-actions-ux --- where the digest really goes (none when no channel is on)
+    digest: await digestChannels(
+      d,
+      (d.profiles ? await d.profiles.get(p.userId) : null)?.channel ??
+        p.channel,
+    ),
+    // --- end am-actions-ux ---
   }));
   get("/actions", async (d, p, req, res) => {
     const f = parse(filterSchema, req.query, res);
@@ -423,6 +443,66 @@ export function mountActionRoutes(
     );
     return b && confirm(d, p, b, "website");
   });
+
+  // --- am-actions-ux --- own preferences; evidence files (upload, then the evidence step; download)
+  post("/preferences", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          channel: z.enum(["whatsapp", "email", "both"]),
+          expectedVersion: z.number().int().min(0),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return b && savePreferences(d, p.userId, b);
+  });
+  app.post(
+    WS_BASE + "/actions/:id/files",
+    express.json({ limit: "8mb" }),
+    ((_e, _req, res, next) => {
+      void next;
+      res.status(413).json({
+        ok: false,
+        reason: "refused",
+        code: "file_too_large",
+        message: "That file is too large.",
+      });
+    }) as express.ErrorRequestHandler,
+    o.guarded(
+      run(true, async (d, p, req, res) => {
+        const b = parse(
+          z
+            .object({
+              contentType: z.string().max(60),
+              data: z.string().max(8_000_000),
+            })
+            .strict(),
+          req.body,
+          res,
+        );
+        return b && uploadEvidenceFile(d, p, param(req, "id"), b);
+      }),
+    ),
+  );
+  get("/actions/:id/files/:fileId", async (d, p, req, res) => {
+    const f = await readEvidenceFile(
+      d,
+      p,
+      param(req, "id"),
+      String(req.params.fileId ?? "").slice(0, 60),
+    );
+    if (!f) return void res.status(404).json({ error: "not_found" });
+    res.status(200);
+    res.setHeader("Content-Type", f.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${f.name}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.end(Buffer.from(f.body));
+    return undefined;
+  });
+  // --- end am-actions-ux ---
 
   // ---------------------------------------------------------------- settings
   get("/settings", async (d, p, req, res) => {

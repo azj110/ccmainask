@@ -437,6 +437,33 @@ describe("own UAT stack", () => {
   });
   // --- end am-audit-rules ---
 
+  // --- am-actions-ux --- evidence files: private bucket, the API adds and reads under actions/ only
+  it("action evidence files: private bucket, put and get only, named to the API", () => {
+    const t = synth({
+      ...base,
+      connector: { redshiftClusterId: "arete1", redshiftDatabase: "dev" },
+    });
+    const buckets = Object.entries(t.findResources("AWS::S3::Bucket")).filter(
+      ([, b]) =>
+        String(b.Properties.BucketName).startsWith("aster-stage1-action-files-"),
+    );
+    expect(buckets).toHaveLength(1);
+    const [id, bucket] = buckets[0]!;
+    expect(bucket.DeletionPolicy).toBe("Retain");
+    expect(bucket.Properties.PublicAccessBlockConfiguration).toMatchObject({
+      BlockPublicAcls: true,
+      RestrictPublicBuckets: true,
+    });
+    const json = JSON.stringify(t.toJSON());
+    expect(json).toContain("ACTION_FILES_BUCKET");
+    expect(json).not.toMatch(/"s3:DeleteObject"/);
+    void id;
+    expect(JSON.stringify(synth().toJSON())).not.toContain(
+      "ACTION_FILES_BUCKET",
+    );
+  });
+  // --- end am-actions-ux ---
+
   it("refuses bad inputs", () => {
     expect(() => synth({ ...base, suffix: "" })).toThrow();
     expect(() => synth({ ...base, suffix: "Ayush" })).toThrow();

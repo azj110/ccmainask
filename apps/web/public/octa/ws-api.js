@@ -23,24 +23,31 @@
     "closed",
     "escalated",
     "rejected",
+    // --- am-actions-ux ---
+    "cancelled",
+    "deleted",
+    // --- end am-actions-ux ---
   ];
   const ACTION_TRANSITIONS = {
-    proposed: ["accepted", "rejected"],
-    accepted: ["in_progress", "done_claimed", "escalated"],
-    in_progress: ["done_claimed", "escalated"],
+    proposed: ["accepted", "rejected", "cancelled", "deleted"],
+    accepted: ["in_progress", "done_claimed", "escalated", "cancelled"],
+    in_progress: ["done_claimed", "escalated", "cancelled"],
     done_claimed: [
       "landed",
       "slipped",
       "awaiting_data",
       "closed",
       "in_progress",
+      "cancelled",
     ],
-    awaiting_data: ["landed", "slipped"],
+    awaiting_data: ["landed", "slipped", "cancelled"],
     landed: ["closed"],
-    slipped: ["in_progress", "escalated"],
-    escalated: ["in_progress", "closed"],
+    slipped: ["in_progress", "escalated", "cancelled"],
+    escalated: ["in_progress", "closed", "cancelled"],
     closed: [],
     rejected: [],
+    cancelled: [],
+    deleted: ["proposed"],
   };
   const ACTION_TYPES = [
     "performance",
@@ -152,6 +159,27 @@
     deleteView: (viewId) =>
       request("/views/" + id(viewId), { method: "DELETE" }),
     changes: (since = 0) => get("/changes", { since }),
+    // --- am-actions-ux --- previews for cancel/delete/restore (warnings first), own channel, evidence files
+    previewTransition: (actionId, op, body = {}) =>
+      post("/preview/transition/" + id(actionId), { ...body, op }),
+    savePreferences: (channel, expectedVersion) =>
+      post("/preferences", { channel, expectedVersion }),
+    /** data: the file's bytes as base64; answers { ok, attachmentKey } or a refusal. */
+    uploadFile: (actionId, contentType, data) =>
+      post("/actions/" + id(actionId) + "/files", { contentType, data }),
+    /** The download address of a stored file (attachmentKey actions/<actionId>/<fileId>). */
+    fileUrl: (attachmentKey) => {
+      const [, actionId, fileId] = String(attachmentKey).split("/");
+      return (
+        (root.OCTA?.apiBase ?? "/uat") +
+        BASE +
+        "/actions/" +
+        id(actionId) +
+        "/files/" +
+        id(fileId)
+      );
+    },
+    // --- end am-actions-ux ---
     // --- am-journey-ui --- the journey engine's routes (action/journeys/engine/routes.ts); writes preview
     // here and are confirmed through confirm() with the preview's token, like every other write.
     journeys: (unitKey) => get("/journeys", { unit: unitKey }),

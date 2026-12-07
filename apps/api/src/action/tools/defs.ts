@@ -188,7 +188,7 @@ export const raiseActionTool = def({
 export const updateActionTool = def({
   name: "update_action",
   description:
-    "Preview a step on an action: accept, reject, start, comment, evidence, claim_done, confirm_done, reject_done, reopen, extend, close, escalate.",
+    "Preview one step (op) on an action. cancel and delete need a reason; delete is for a proposal raised by mistake.",
   input: z
     .object({
       actionId: id,

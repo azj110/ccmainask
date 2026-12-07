@@ -13,8 +13,10 @@ import { HOST, harness, loginPageText } from "./harness.js";
 
 // Re-pinned by lane am-wa-push: the only change is tools/list gaining send_staff_message and
 // send_patient_message (checked by filtering those two out, which gives the 1dcd669 hash again).
+// Re-pinned by lane am-actions-ux (intended): update_action's op list gains cancel, delete and restore,
+// and its description is shorter to keep the process admins' list under 8,000 bytes. Was e4717139…
 const LIVE_HASH =
-  "e471713928708dc294cbe5f29a98ae32cbd3cd9ef15727f1ea9a6d44f5e1fce2";
+  "765f13305612344c88e176bfefd4e4955aabebb1b1d4ccf40f947ef44047fb20";
 
 const keys = UNITS.map((u) => u.key);
 const principals: Record<string, Principal> = {

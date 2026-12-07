@@ -339,15 +339,14 @@ describe("US-1.8 Accept, edit, reject", () => {
     );
   });
 
-  it("refuses an edit after the action is finished, and an owner change after acceptance", async () => {
+  // am-actions-ux (playbook C13): reassigning after acceptance is now allowed; the status stays.
+  it("refuses an edit after the action is finished; reassigns an accepted one", async () => {
     const s = setup();
     const a = await accepted(s);
-    expect(
+    const moved = ok(
       await s.ledger.edit(P("u-ceo"), a.actionId, { ownerId: "u-slm-ban" }),
-    ).toMatchObject({
-      ok: false,
-      code: "owner_locked",
-    });
+    );
+    expect(moved).toMatchObject({ ownerId: "u-slm-ban", status: "accepted" });
     const p = ok(
       await s.ledger.raise(P("u-ceo"), input({ title: "Another one" })),
     );

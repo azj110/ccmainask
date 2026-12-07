@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import {
   ACTION_TRANSITIONS,
+  PROCESS_ADMIN_ROLES, // am-actions-ux
   type Action,
   type ActionEvent,
   type ActionEventKind,
@@ -62,6 +63,8 @@ const ESCALATABLE: readonly ActionStatus[] = [
   "slipped",
 ];
 const MAX_CHAIN = 12;
+/** am-actions-ux: open children one cancel may take with it (one transaction stays small). */
+export const MAX_CASCADE = 10;
 
 type Failure = Extract<LedgerResult, { ok: false }>;
 type Step = {
@@ -579,7 +582,12 @@ export class Ledger {
         `An action that is ${a.status} cannot be edited.`,
       );
     const mayEdit =
-      p.userId === a.raisedBy || (isSystem(a.raisedBy) && this.canDecide(p, a));
+      p.userId === a.raisedBy ||
+      (isSystem(a.raisedBy) && this.canDecide(p, a)) ||
+      // --- am-actions-ux --- a process admin in scope can correct any open action (C13)
+      (PROCESS_ADMIN_ROLES.includes(p.role) &&
+        this.unitInScope(p, a.unitKey) === null);
+    // --- end am-actions-ux ---
     if (!mayEdit)
       return fail(
         "refused",
@@ -605,12 +613,8 @@ export class Ledger {
         "A data-verified action needs a metric.",
       );
     if (c.ownerId && c.ownerId !== a.ownerId) {
-      if (a.status !== "proposed")
-        return fail(
-          "refused",
-          "owner_locked",
-          "The owner can change only before the action is accepted.",
-        );
+      // am-actions-ux (playbook C13): reassign any time the action is open for edits; the new owner is
+      // told as for a new action, and the status stays. Before this, owners were locked after acceptance.
       const scope = await this.ownerInScope(p, c.ownerId, a.unitKey);
       if (scope) return scope;
     }
@@ -1180,6 +1184,207 @@ export class Ledger {
       ],
     );
   }
+
+  // --- am-actions-ux --- cancel a live action, delete one raised by mistake, restore a deleted one
+
+  /** Who may cancel: the raiser, a leader above them in scope, or a process admin in scope (playbook C13). */
+  async mayCancel(p: Principal, a: Action): Promise<boolean> {
+    if (p.userId === a.raisedBy) return true;
+    if (this.unitInScope(p, a.unitKey)) return false;
+    if (PROCESS_ADMIN_ROLES.includes(p.role)) return true;
+    // The owner does not cancel work given to them: they escalate, or ask the raiser.
+    if (p.userId === a.ownerId) return false;
+    if (DECIDER_ROLES.includes(p.role)) return true;
+    return !isSystem(a.raisedBy) && this.reportsUpTo(a.raisedBy, p.userId);
+  }
+
+  /** Delete (soft): only a proposal no one has worked on, by its raiser or a process admin in scope. */
+  mayDelete(p: Principal, a: Action): boolean {
+    if (isSystem(a.raisedBy) || a.status !== "proposed") return false;
+    return (
+      p.userId === a.raisedBy ||
+      (PROCESS_ADMIN_ROLES.includes(p.role) &&
+        this.unitInScope(p, a.unitKey) === null)
+    );
+  }
+
+  /**
+   * Cancel with a reason. Open child actions are refused unless `cascade`, which cancels each of them in
+   * the same transaction (at most MAX_CASCADE) with the same reason.
+   */
+  async cancel(
+    p: Principal,
+    actionId: string,
+    reason: string,
+    opts: { cascade?: boolean; channel?: Channel } = {},
+  ): Promise<LedgerResult> {
+    const a = await this.load(actionId);
+    if ("ok" in a) return a;
+    if (!canTransition(a.status, "cancelled"))
+      return fail(
+        "invalid_transition",
+        "invalid_transition",
+        `An action that is ${a.status} cannot be cancelled.`,
+      );
+    if (!(await this.mayCancel(p, a)))
+      return fail(
+        "refused",
+        "not_allowed",
+        "Only the raiser, a leader above them or a process admin can cancel an action.",
+      );
+    const r = reasonSchema.safeParse(reason);
+    if (!r.success)
+      return fail(
+        "refused",
+        "reason_required",
+        "Cancelling needs a reason (at least 3 characters).",
+      );
+    const open = await this.openDescendants(a.actionId);
+    if (open.length && !opts.cascade)
+      return fail(
+        "refused",
+        "children_open",
+        `${open.length} child action(s) are still open: ${open.map((c) => c.actionId).join(", ")}. Cancel them too, or close them first.`,
+      );
+    if (open.length > MAX_CASCADE)
+      return fail(
+        "refused",
+        "too_many_children",
+        `${open.length} open child actions is more than ${MAX_CASCADE} at once. Cancel some of them first.`,
+      );
+    const actor = userActor(p, opts.channel ?? "website");
+    const step = (text: string): Step => ({
+      kind: "cancelled",
+      to: "cancelled",
+      fields: { reason: r.data, text },
+    });
+    const main = this.build(actor, a, [step("Cancelled")]);
+    if ("ok" in main) return main;
+    const changes: Change[] = [{ before: a, ...main }];
+    for (const c of open) {
+      const built = this.build(actor, c, [
+        step(`Cancelled with its parent ${a.actionId}`),
+      ]);
+      if ("ok" in built) return built;
+      changes.push({ before: c, ...built });
+    }
+    const notices = changes.flatMap(({ after: x }) => [
+      this.notice("action_update", x.ownerId, x, "Cancelled"),
+      this.notice("action_update", x.raisedBy, x, "Cancelled"),
+    ]);
+    return this.write(actor, changes, notices);
+  }
+
+  /** Open actions below this one, children first, then theirs (a cancel takes the whole open branch). */
+  async openDescendants(actionId: string): Promise<Action[]> {
+    const out: Action[] = [];
+    const seen = new Set([actionId]);
+    let level = [actionId];
+    for (let depth = 0; level.length && depth < MAX_CHAIN; depth += 1) {
+      const next: string[] = [];
+      for (const id of level)
+        for (const c of await this.store.children(id)) {
+          if (seen.has(c.actionId)) continue;
+          seen.add(c.actionId);
+          next.push(c.actionId);
+          if (!FINISHED.includes(c.status)) out.push(c);
+        }
+      level = next;
+    }
+    return out;
+  }
+
+  /** Delete: a proposal raised by mistake leaves every list; it stays in the ledger for audit and restore. */
+  async remove(
+    p: Principal,
+    actionId: string,
+    reason: string,
+    channel: Channel = "website",
+  ): Promise<LedgerResult> {
+    const a = await this.load(actionId);
+    if ("ok" in a) return a;
+    if (a.status !== "proposed")
+      return fail(
+        "invalid_transition",
+        "not_deletable",
+        `Only a proposal no one has accepted can be deleted; this one is ${a.status}. Cancel it instead.`,
+      );
+    if (!this.mayDelete(p, a))
+      return fail(
+        "refused",
+        "not_allowed",
+        isSystem(a.raisedBy)
+          ? "A proposal from the data is rejected with a reason, not deleted."
+          : "Only the raiser or a process admin can delete an action.",
+      );
+    if ((await this.store.children(a.actionId)).length)
+      return fail(
+        "refused",
+        "has_children",
+        "This action has child actions, so it is cancelled rather than deleted.",
+      );
+    const r = reasonSchema.safeParse(reason);
+    if (!r.success)
+      return fail(
+        "refused",
+        "reason_required",
+        "Deleting needs a reason (at least 3 characters).",
+      );
+    return this.change(
+      userActor(p, channel),
+      a,
+      [{ kind: "deleted", to: "deleted", fields: { reason: r.data } }],
+      (x) => [this.notice("action_update", x.ownerId, x, "Withdrawn")],
+    );
+  }
+
+  /** Restore a deleted action as a proposal, by a process admin in scope, within `withinDays` of the delete. */
+  async restore(
+    p: Principal,
+    actionId: string,
+    withinDays: number,
+    channel: Channel = "website",
+  ): Promise<LedgerResult> {
+    const a = await this.load(actionId);
+    if ("ok" in a) return a;
+    if (a.status !== "deleted")
+      return fail(
+        "invalid_transition",
+        "invalid_transition",
+        `An action that is ${a.status} is not deleted.`,
+      );
+    if (
+      !PROCESS_ADMIN_ROLES.includes(p.role) ||
+      this.unitInScope(p, a.unitKey)
+    )
+      return fail(
+        "refused",
+        "not_allowed",
+        "Only a process admin can restore a deleted action.",
+      );
+    const deletedAt = (await this.store.thread(a.actionId))
+      .filter((e) => e.kind === "deleted")
+      .at(-1)?.at;
+    const limit = deletedAt
+      ? new Date(Date.parse(deletedAt) + withinDays * 86_400_000)
+      : null;
+    if (!limit || this.now() > limit)
+      return fail(
+        "refused",
+        "restore_window_passed",
+        `A deleted action can be restored within ${withinDays} days; this one was deleted ${deletedAt ? istDay(new Date(deletedAt)) : "too long ago"}.`,
+      );
+    return this.change(
+      userActor(p, channel),
+      a,
+      [{ kind: "restored", to: "proposed", fields: { text: "Restored" } }],
+      (x) => [
+        this.notice("action_new", x.ownerId, x, "Restored for you"),
+        this.notice("action_update", x.raisedBy, x, "Restored"),
+      ],
+    );
+  }
+  // --- end am-actions-ux ---
 
   // ------------------------------------------------------------------ reads
 

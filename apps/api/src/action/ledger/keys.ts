@@ -44,7 +44,14 @@ export const unitOpenPrefix = (type?: ActionType) =>
   type ? `${OPEN_PREFIX}${type}#` : OPEN_PREFIX;
 
 /** Statuses after which an action no longer counts as open anywhere. */
-export const FINISHED: readonly ActionStatus[] = ["closed", "rejected"];
+export const FINISHED: readonly ActionStatus[] = [
+  "closed",
+  "rejected",
+  // --- am-actions-ux --- a cancelled or deleted action leaves every open index (boards, caps, jobs)
+  "cancelled",
+  "deleted",
+  // --- end am-actions-ux ---
+];
 export const isOpen = (s: ActionStatus) => !FINISHED.includes(s);
 
 /** Every index item the action should have in its current state. */
