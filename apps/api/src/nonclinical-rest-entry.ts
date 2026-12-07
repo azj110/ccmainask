@@ -1,3 +1,6 @@
+// --- am-demo-mcp --- first import: swaps in the demo unit catalogue when CC_DEMO_MODE=1, else does nothing
+import "./demo/install.js";
+// --- end am-demo-mcp ---
 import { readFileSync } from "node:fs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 import {

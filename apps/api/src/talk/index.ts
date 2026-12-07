@@ -48,6 +48,9 @@ import type { ToolsDeps } from "../action/tools/deps.js";
 import { checkScope } from "../action/scope.js";
 // --- end am-ledger-tools ---
 // --- end am-scope ---
+// --- am-demo-mcp ---
+import { DEMO_REFUSED, type DemoTalk } from "../demo/talk.js";
+// --- end am-demo-mcp ---
 
 /**
  * Talk to Command Center: an MCP connector (Streamable HTTP, stateless JSON) with its own small
@@ -99,6 +102,13 @@ export type TalkOptions = {
   /** The ledger tools' dependencies (tests swap it). Default: action/tools/runtime.ts. */
   ledgerTools?: () => Promise<ToolsDeps>;
   // --- end am-ledger-tools ---
+  // --- am-demo-mcp ---
+  /**
+   * Demo mode (docs/action-mcp/05-demo-mcp.md): set only when CC_DEMO_MODE=1 at start-up. Neutral
+   * name and texts, cc_demo reads, data tools only. Undefined: the live connector, unchanged.
+   */
+  demo?: DemoTalk;
+  // --- end am-demo-mcp ---
 };
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -139,7 +149,7 @@ const esc = (s: string) =>
       ]!,
   );
 
-function loginPage(
+function liveLoginPage( // am-demo-mcp: renamed; mountTalk picks the demo page in demo mode
   action: string,
   request: string,
   clientName: string,
@@ -185,6 +195,10 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
   const form = express.urlencoded({ extended: false, limit: "8kb" });
   const json = express.json({ limit: "16kb" });
   const resourceMetadata = `${base}/.well-known/oauth-protected-resource`;
+  // --- am-demo-mcp ---
+  const demo = options.demo;
+  const loginPage = demo ? demo.loginPage : liveLoginPage;
+  // --- end am-demo-mcp ---
 
   const protectedResource: express.RequestHandler = (_q, res) => {
     res.json({
@@ -192,7 +206,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
       authorization_servers: [base],
       bearer_methods_supported: ["header"],
       scopes_supported: ["command-center"],
-      resource_name: "Command Center",
+      resource_name: demo ? demo.name : "Command Center", // am-demo-mcp
     });
   };
   // RFC 9728 / 8414 put a path-bearing resource's or issuer's path after the well-known name
@@ -486,8 +500,13 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
             reply({
               protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
               capabilities: { tools: { listChanged: false } },
-              serverInfo: { name: "command-center", version: "0.2.0" },
-              instructions: CONNECTOR_INSTRUCTIONS,
+              // --- am-demo-mcp ---
+              serverInfo: {
+                name: demo ? demo.serverName : "command-center",
+                version: "0.2.0",
+              },
+              instructions: demo ? demo.instructions : CONNECTOR_INSTRUCTIONS,
+              // --- end am-demo-mcp ---
             });
             break;
           }
@@ -502,6 +521,23 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
               if (e instanceof SessionExpired) return void unauthorized(res);
               throw e;
             }
+            // --- am-demo-mcp --- data tools only; Action read tools only when shown, never writes
+            if (demo) {
+              reply({
+                tools: [
+                  ...demo.tools.filter(
+                    (t) => t.name !== "review_notes" || me.admin,
+                  ),
+                  ...(demo.showActions && me.principal
+                    ? toolsFor(me.principal.role)
+                        .filter((t) => t.kind !== "write")
+                        .map(listing)
+                    : []),
+                ],
+              });
+              break;
+            }
+            // --- end am-demo-mcp ---
             reply({
               tools: [
                 ...DATA_TOOLS.filter(
@@ -541,8 +577,22 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
               record.setScope(scoped.scope);
               const args = scoped.args;
               // --- end am-scope ---
+              // --- am-demo-mcp --- anything not listed in the demo is refused (and recorded)
+              if (
+                demo &&
+                !demo.allowed.has(name) &&
+                !(
+                  demo.showActions &&
+                  caller.principal &&
+                  toolsFor(caller.principal.role).some(
+                    (t) => t.name === name && t.kind !== "write",
+                  )
+                )
+              )
+                throw new ToolInputError(DEMO_REFUSED);
+              // --- end am-demo-mcp ---
               // --- am-feedgate --- data_status, and one feed gate (masked copy: counts only) for every call
-              const feedRun = options.ccAi?.masked?.run;
+              const feedRun = demo ? undefined : options.ccAi?.masked?.run; // am-demo-mcp: no live feed gate
               const feedCtx = async () => ({
                 readFn: readAs,
                 userId: caller.userId, // integrator: one identify per call
@@ -606,7 +656,14 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                         ? options.ccAi?.full
                         : options.ccAi?.masked
                       )?.resume,
-                      schema: me.analyst ? "cc_ai" : "cc_ai_m",
+                      // --- am-demo-mcp ---
+                      schema: demo
+                        ? "cc_demo"
+                        : me.analyst
+                          ? "cc_ai"
+                          : "cc_ai_m",
+                      ...(demo ? { topics: demo.topics } : {}),
+                      // --- end am-demo-mcp ---
                       principal: me.principal, // am-scope
                     });
                     console.log(
@@ -680,7 +737,7 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                     text:
                       e instanceof ToolInputError
                         ? e.message
-                        : "Command Center could not answer right now. Try again shortly.",
+                        : `${demo ? demo.name : "Command Center"} could not answer right now. Try again shortly.`, // am-demo-mcp
                   },
                 ],
               });
