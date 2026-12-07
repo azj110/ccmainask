@@ -12537,7 +12537,9 @@ function syncFilterExplain(view) {
     gf.parentNode.insertBefore(box, gf.nextSibling);
   }
   box.hidden = false;
+  // A note may hold several lines (the payor rules, owner 2026-12-07): one row each.
   box.innerHTML = text
+    .flatMap((t) => String(t).split("\n"))
     .map((t) => "<div>" + octaText(t) + "</div>")
     .join("");
 }
