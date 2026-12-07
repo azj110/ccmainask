@@ -511,6 +511,29 @@ export class OwnUatStack extends Stack {
     }
     // --- end am-audit-rules ---
 
+    // --- am-actions-ux --- evidence files on actions (PRD US-1.10), connector mode only. Private, encrypted,
+    // TLS only; the API may add a file and read it, never delete or overwrite (IfNoneMatch on every put).
+    // Kept on stack delete; old versions expire after a year so a mistaken upload does not live forever.
+    if (i.connector) {
+      const files = new s3.Bucket(this, "ActionFilesBucket", {
+        bucketName: `aster-stage1-action-files-${i.suffix}-${account}`,
+        versioned: true,
+        encryption: s3.BucketEncryption.S3_MANAGED,
+        blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+        enforceSSL: true,
+        removalPolicy: RemovalPolicy.RETAIN,
+        lifecycleRules: [{ noncurrentVersionExpiration: Duration.days(365) }],
+      });
+      apiRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["s3:PutObject", "s3:GetObject"],
+          resources: [files.arnForObjects("actions/*")],
+        }),
+      );
+      apiFn.addEnvironment("ACTION_FILES_BUCKET", files.bucketName);
+    }
+    // --- end am-actions-ux ---
+
     // ---- API: root and {proxy+}, ANY, Lambda proxy; stage "uat", throttled.
     const integration = new api.LambdaIntegration(apiFn, { proxy: true });
     restApi.root.addMethod("ANY", integration);

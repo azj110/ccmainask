@@ -1,4 +1,4 @@
-/* global window, crypto */
+/* global window, crypto, clearTimeout, setTimeout */
 /*
  * Raise action (lane am-workspace, Flow 1.1, US-1.1 – US-1.3). A form with the owner picker
  * limited to the unit, the verification kind, a metric picker when the data checks it, then a
@@ -77,6 +77,29 @@
       if (r.ok) parent = r.action;
     }
     if (!ctx.live()) return;
+    // --- am-actions-ux --- a child needs the parent's add_child; a fresh raise needs a leader
+    if (parentId ? !parent?.allowed?.includes("add_child") : !ctx.me.isLeader) {
+      ctx.setTitle("Can't add an action here");
+      ctx.paint(
+        ui.emptyState({
+          title: parentId
+            ? "You can't add a child action to this one."
+            : "Raising actions is for leaders.",
+          detail: parentId
+            ? "Only its owner, people with a team under them and leaders add child actions, while it is open."
+            : "Ask your unit head to raise it, or add a child action to one you own.",
+          action: ui.link(
+            parent ? "Back to the action" : "Go to My day",
+            parent ? "#ws/action/" + parent.actionId : "#ws/day",
+            "ws-btn",
+          ),
+        }),
+      );
+      return;
+    }
+    const q = (k) => ctx.query.get(k) || "";
+    const draftKey = "ws-raise-draft:" + ctx.me.userId + ":" + (parentId || "");
+    // --- end am-actions-ux ---
     const names = Object.fromEntries(people0.map((p) => [p.userId, p.name]));
     const unitKeys = Object.keys(ctx.units);
     const today = ctx.today;
@@ -94,11 +117,12 @@
     });
     const type = ui.select(
       Object.entries(ui.TYPES),
-      parent?.type || "performance",
+      parent?.type || (ui.TYPES[q("type")] ? q("type") : "performance"),
     );
     const unit = ui.select(
       unitKeys.map((k) => [k, ctx.units[k]]),
-      parent?.unitKey || unitKeys[0],
+      parent?.unitKey ||
+        (unitKeys.includes(q("unit")) ? q("unit") : unitKeys[0]),
     );
     if (parent) unit.disabled = true;
     const owner = h("select", { class: "ws-input" });
@@ -117,7 +141,9 @@
     });
     const measure = ui.select(
       Object.entries(C.MEASURES).map(([k, v]) => [k, v.label]),
-      "op_to_ip_pct",
+      C.MEASURES[q("measure")]
+        ? q("measure")
+        : parent?.metric?.measure || "op_to_ip_pct",
     );
     const baselineOut = h("output", {
       class: "ws-baseline",
@@ -240,6 +266,8 @@
           ),
       );
       if (list.some((p) => p.userId === keep)) owner.value = keep;
+      else if (list.some((p) => p.userId === q("owner")))
+        owner.value = q("owner");
     }
     function fillTargets() {
       const keep = target.value;
@@ -257,6 +285,11 @@
       );
       if ([...target.options].some((o) => o.value === keep))
         target.value = keep;
+      else if (
+        q("target") &&
+        [...target.options].some((o) => o.value === q("target"))
+      )
+        target.value = q("target"); // am-actions-ux: prefilled from the page it was raised from
       else if (parent)
         target.value = parent.target.kind + ":" + parent.target.key;
     }
@@ -373,6 +406,7 @@
           api.confirm({ token: r.preview.token, idempotencyKey: key }),
       });
       if (saved?.ok) {
+        clearDraft();
         ui.toast(
           "Raised " +
             saved.result.actionId +
@@ -384,10 +418,99 @@
         ws.go("action", saved.result.actionId);
       }
     }
+    // --- am-actions-ux --- a draft in this browser only (the ledger records actions, not drafts)
+    const store = (() => {
+      try {
+        return window.localStorage;
+      } catch {
+        return null;
+      }
+    })();
+    const draftNote = h("p", {
+      class: "ws-hint ws-draft-note",
+      role: "status",
+    });
+    function saveDraft() {
+      if (!store) return;
+      const d = {
+        title: title.value,
+        expectedResult: expected.value,
+        type: type.value,
+        unitKey: unit.value,
+        ownerId: owner.value,
+        target: target.value,
+        verification: vData.checked ? "data" : "raiser",
+        measure: measure.value,
+        targetValue: targetValue.value,
+        dueDate: due.value,
+        checkDate: check.value,
+        savedAt: new Date().toISOString(),
+      };
+      if (!d.title.trim() && !d.expectedResult.trim()) return clearDraft();
+      try {
+        store.setItem(draftKey, JSON.stringify(d));
+        draftNote.replaceChildren(
+          "Draft kept in this browser. ",
+          ui.button("Discard draft", discardDraft, { small: true }),
+        );
+      } catch {
+        /* storage full or blocked: no draft */
+      }
+    }
+    function clearDraft() {
+      store?.removeItem(draftKey);
+      draftNote.replaceChildren();
+    }
+    function discardDraft() {
+      clearDraft();
+      title.value = "";
+      expected.value = "";
+      q("title") && (title.value = q("title"));
+      ui.toast("Draft discarded.");
+      title.focus();
+    }
+    function readDraft() {
+      try {
+        return JSON.parse(store?.getItem(draftKey) || "null");
+      } catch {
+        return null;
+      }
+    }
+    async function restoreDraft(d) {
+      title.value = d.title || "";
+      expected.value = d.expectedResult || "";
+      if (ui.TYPES[d.type]) type.value = d.type;
+      if (!parent && unitKeys.includes(d.unitKey)) unit.value = d.unitKey;
+      await fillOwners();
+      if ([...owner.options].some((o) => o.value === d.ownerId))
+        owner.value = d.ownerId;
+      fillTargets();
+      if ([...target.options].some((o) => o.value === d.target))
+        target.value = d.target;
+      vData.checked = d.verification !== "raiser";
+      vRaiser.checked = d.verification === "raiser";
+      if (C.MEASURES[d.measure]) measure.value = d.measure;
+      targetValue.value = d.targetValue || "";
+      if (d.dueDate >= today) due.value = d.dueDate;
+      if (d.checkDate >= today) check.value = d.checkDate;
+      syncVerify();
+      draftNote.replaceChildren(
+        "Your draft from " + ui.fmtTime(d.savedAt, today) + " is back. ",
+        ui.button("Discard draft", discardDraft, { small: true }),
+      );
+    }
+    if (q("title")) title.value = q("title");
+    let draftTimer;
+    // --- end am-actions-ux ---
     const form = h(
       "form",
       {
         class: "ws-form",
+        oninput: () => {
+          clearTimeout(draftTimer);
+          draftTimer = setTimeout(saveDraft, 400);
+        },
+        onchange: () => saveDraft(),
         novalidate: true,
         onsubmit: preview,
         aria: { label: parent ? "Add a child action" : "Raise an action" },
@@ -426,6 +549,7 @@
         verify,
         metricBox,
       ),
+      draftNote,
       h(
         "div",
         { class: "ws-form-foot" },
@@ -446,6 +570,8 @@
     await fillOwners();
     fillTargets();
     syncVerify();
+    const kept = readDraft();
+    if (kept) await restoreDraft(kept);
     ctx.paint(form);
     void fillBaseline();
   }
@@ -453,7 +579,8 @@
   ws.actionCard = actionCard;
   ws.register("raise", {
     title: "Raise action",
-    allow: (me) => me.isLeader,
+    // am-actions-ux: a child action is open to anyone the parent offers "add_child" to (checked in render).
+    allow: (me, query) => me.isLeader || !!query?.get?.("parent"),
     render,
   });
 })();

@@ -206,6 +206,18 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
       ).liveJourneys(ids),
   };
   // --- end am-journey-engine ---
+  // --- am-actions-ux --- own channel on the user record; evidence files in the stack's bucket when it has one
+  deps.profiles = (await import("../profiles.js")).userRecordProfiles(
+    db,
+    table,
+    now,
+  );
+  {
+    const f = await import("../files.js");
+    const bucket = (process.env.ACTION_FILES_BUCKET ?? "").trim();
+    deps.files = bucket ? f.s3FileStore(bucket) : f.dbFileStore(db, table);
+  }
+  // --- end am-actions-ux ---
   // --- integrator --- the locked record (US-4.19) in the stack's Object Lock bucket, when it has one
   const locked = (
     await import("../audit/s3-runtime.js")

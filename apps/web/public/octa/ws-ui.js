@@ -99,7 +99,13 @@
     closed: ["Closed", "grey"],
     escalated: ["Escalated", "red"],
     rejected: ["Rejected", "grey"],
+    // --- am-actions-ux ---
+    cancelled: ["Cancelled", "grey"],
+    deleted: ["Deleted", "grey"],
+    // --- end am-actions-ux ---
   };
+  /** am-actions-ux: statuses with nothing left to do (date chips go quiet). */
+  const FINISHED = ["closed", "landed", "rejected", "cancelled", "deleted"];
   const TYPES = {
     performance: "Performance",
     process: "Process",
@@ -131,6 +137,11 @@
     reminder_sent: "sent a reminder",
     escalated: "escalated",
     closed: "closed",
+    // --- am-actions-ux ---
+    cancelled: "cancelled it",
+    deleted: "deleted it",
+    restored: "restored it",
+    // --- end am-actions-ux ---
   };
   const ROLES = {
     "group-ceo": "Group CEO",
@@ -392,11 +403,14 @@
   /**
    * One line per action with one primary button (principle 1).
    * opts: { names, units, today, primary: {label, run, keys}, secondary: [{label, run}],
-   *         select: { checked, onChange }, showOwner, showStatus }
+   *         select: { checked, onChange }, selectFor(a) → select or null, showOwner, showStatus }
    */
   function listRow(a, opts) {
+    // am-actions-ux: selectFor(a) gives each row its own checkbox state (board bulk actions).
+    if (!opts.select && opts.selectFor)
+      opts = { ...opts, select: opts.selectFor(a) };
     const names = opts.names || {};
-    const done = ["closed", "landed", "rejected"].includes(a.status);
+    const done = FINISHED.includes(a.status); // am-actions-ux
     const unitLabel = opts.units?.[a.unitKey] || a.unitKey;
     const titleId = "ws-row-" + a.actionId;
     const row = h(
@@ -507,7 +521,9 @@
     const slipped = children.filter((c) =>
       ["slipped", "escalated"].includes(c.status),
     ).length;
-    const live = children.filter((c) => c.status !== "rejected").length;
+    const live = children.filter(
+      (c) => !["rejected", "cancelled", "deleted"].includes(c.status), // am-actions-ux
+    ).length;
     return (
       done +
       " of " +
@@ -584,7 +600,7 @@
     ["Accepted and in progress", ["accepted", "in_progress"]],
     ["Claimed or checking", ["done_claimed", "awaiting_data"]],
     ["Off track", ["slipped", "escalated"]],
-    ["Done", ["landed", "closed"]],
+    ["Done or stopped", ["landed", "closed", "cancelled"]], // am-actions-ux
   ];
   function columns(actions, opts) {
     return h(
@@ -766,8 +782,31 @@
       const u = measures?.[a.metric.measure]?.unit || "";
       parts.push("target " + b.metric.target + u + " → " + a.metric.target + u);
     }
+    // --- am-actions-ux --- every field an edit can change shows old → new
+    if (a.metric && b.metric && a.metric.measure !== b.metric.measure)
+      parts.push(
+        "measure " +
+          (measures?.[b.metric.measure]?.label || b.metric.measure) +
+          " → " +
+          (measures?.[a.metric.measure]?.label || a.metric.measure),
+      );
+    if (a.title && b.title && a.title !== b.title)
+      parts.push("title “" + b.title + "” → “" + a.title + "”");
+    if (a.expectedResult && b.expectedResult)
+      parts.push("what done looks like changed");
+    if ("checkDate" in a && "checkDate" in b && a.checkDate !== b.checkDate)
+      parts.push(
+        "check " +
+          (b.checkDate ? fmtDay(b.checkDate) : "none") +
+          " → " +
+          (a.checkDate ? fmtDay(a.checkDate) : "none"),
+      );
+    if (a.target && b.target && a.target.key !== b.target.key)
+      parts.push("about " + b.target.label + " → " + a.target.label);
+    // --- end am-actions-ux ---
     return parts.join(" · ");
   }
+  const FILE_KIND = { pdf: "PDF", png: "image", jpg: "image" }; // am-actions-ux
   function thread(events, opts) {
     const names = opts.names || {};
     const reasons = Object.fromEntries(opts.reasons || []);
@@ -824,7 +863,20 @@
                   "p",
                   { class: "ws-ev-file" },
                   icon("file"),
-                  "File stored: " + e.attachmentKey.split("/").pop(),
+                  // am-actions-ux: a stored file downloads from the action (never an outside link)
+                  opts.fileUrl
+                    ? h(
+                        "a",
+                        {
+                          href: opts.fileUrl(e.attachmentKey),
+                          download: "",
+                          class: "ws-file-link",
+                        },
+                        "Download the " +
+                          (FILE_KIND[e.attachmentKey.split(".").pop()] ||
+                            "file"),
+                      )
+                    : "File stored: " + e.attachmentKey.split("/").pop(),
                 )
               : null,
           ),
@@ -1536,6 +1588,7 @@
     daysBetween,
     humanRule,
     STATUS,
+    FINISHED, // am-actions-ux
     TYPES,
     ROLES,
     CHANNELS,

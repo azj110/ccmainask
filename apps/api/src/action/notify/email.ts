@@ -218,6 +218,10 @@ const STATUS_LABEL: Record<Action["status"], string> = {
   closed: "Closed",
   escalated: "Escalated",
   rejected: "Rejected",
+  // --- am-actions-ux ---
+  cancelled: "Cancelled",
+  deleted: "Withdrawn",
+  // --- end am-actions-ux ---
 };
 export const statusLabel = (s: Action["status"]) => STATUS_LABEL[s] ?? s;
 

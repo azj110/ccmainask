@@ -30,6 +30,7 @@ import {
   visible,
 } from "./access.js";
 import { settingNumber, settingText } from "./settings-read.js";
+import { definitionFor } from "../settings/definitions.js"; // am-actions-ux
 import { TOOL_KEYS } from "./settings-defs.js";
 
 const SYSTEM_NAMES: Record<string, string> = {
@@ -169,6 +170,14 @@ export type ListFilter = {
   mine?: boolean;
   due?: "overdue" | "week" | "month";
   q?: string;
+  // --- am-actions-ux ---
+  /** owned = I own it; raised = I raised it; verify = a claim waits for my confirmation. */
+  who?: "owned" | "raised" | "verify";
+  /** Process admins only: the deleted actions (restorable within actions.restore_days). */
+  deleted?: boolean;
+  /** due (default: overdue first), updated (latest change first), created (newest first), status. */
+  sort?: "due" | "updated" | "created" | "status";
+  // --- end am-actions-ux ---
 };
 
 export async function listActions(
@@ -178,7 +187,23 @@ export async function listActions(
 ) {
   const all = await visibleActions(d, p);
   const t = today(d);
-  let list = all;
+  // --- am-actions-ux --- deleted actions only in the admins' Deleted filter; never in counts
+  let list = all.filter((a) =>
+    filter.deleted && isProcessAdmin(p)
+      ? a.status === "deleted"
+      : a.status !== "deleted",
+  );
+  if (filter.who === "owned") list = list.filter((a) => a.ownerId === p.userId);
+  if (filter.who === "raised")
+    list = list.filter((a) => a.raisedBy === p.userId);
+  if (filter.who === "verify")
+    list = list.filter(
+      (a) =>
+        a.status === "done_claimed" &&
+        a.verification === "raiser" &&
+        a.raisedBy === p.userId,
+    );
+  // --- end am-actions-ux ---
   if (filter.unit) list = list.filter((a) => a.unitKey === filter.unit);
   if (filter.owner) list = list.filter((a) => a.ownerId === filter.owner);
   if (filter.type) list = list.filter((a) => a.type === filter.type);
@@ -204,11 +229,40 @@ export async function listActions(
         a.target.label.toLowerCase().includes(q),
     );
   }
+  // --- am-actions-ux --- sort
+  const STATUS_ORDER = [
+    "escalated",
+    "slipped",
+    "proposed",
+    "done_claimed",
+    "awaiting_data",
+    "in_progress",
+    "accepted",
+    "landed",
+    "closed",
+    "cancelled",
+    "rejected",
+    "deleted",
+  ];
+  const sort = filter.sort ?? "due";
+  list = [...list].sort((a, b) =>
+    sort === "updated"
+      ? b.updatedAt.localeCompare(a.updatedAt)
+      : sort === "created"
+        ? b.createdAt.localeCompare(a.createdAt)
+        : sort === "status"
+          ? STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) ||
+            a.dueDate.localeCompare(b.dueDate)
+          : Number(isOpen(b.status)) - Number(isOpen(a.status)) ||
+            a.dueDate.localeCompare(b.dueDate),
+  );
+  const shown = all.filter((a) => a.status !== "deleted");
+  // --- end am-actions-ux ---
   const v = new Viewer(d, p);
   return {
     today: t,
-    actions: await views(v, list, all),
-    all: all.map((a) => ({ actionId: a.actionId, parentId: a.parentId })),
+    actions: await views(v, list, shown),
+    all: shown.map((a) => ({ actionId: a.actionId, parentId: a.parentId })),
     units: unitList(d, p),
     dataDays: await dataDays(d, p.unitKeys),
     names: await names(d),
@@ -523,6 +577,7 @@ export async function reviewPack(
       (a) =>
         a.status !== "proposed" &&
         a.status !== "rejected" &&
+        a.status !== "deleted" && // am-actions-ux
         (a.updatedAt.slice(0, 10) >= weekFrom || isOpen(a.status)),
     )
     .sort(
@@ -560,18 +615,54 @@ export async function reviewPack(
 
 export async function preferences(d: ToolsDeps, p: Principal) {
   const hh = (n: number) => `${String(n).padStart(2, "0")}:00`;
+  // --- am-actions-ux --- the channel is the person's own choice (US-2.1); quiet hours stay group-wide
+  const profile = d.profiles ? await d.profiles.get(p.userId) : null;
+  const channels = await liveChannels(d);
   return {
-    channel: p.channel,
+    channel: profile?.channel ?? p.channel,
     quietHours: {
       from: hh(await settingNumber(d, TOOL_KEYS.quietFrom)),
       to: hh(await settingNumber(d, TOOL_KEYS.quietTo)),
     },
-    readOnly: true,
-    reason:
-      "Prodigy sets these during onboarding for now. Ask support to change them.",
+    readOnly: !profile,
+    reason: profile
+      ? "Quiet hours are the same for everyone; a process admin sets them in Settings."
+      : "Prodigy sets these during onboarding for now. Ask support to change them.",
+    hasPhone: profile?.hasPhone ?? false,
+    version: profile?.version ?? null,
+    emailOn: channels.email,
+    whatsappOn: channels.whatsapp,
+    digest: await digestChannels(d, profile?.channel ?? p.channel),
     digestAt: hh(await settingNumber(d, "digest.send_hour")),
   };
+  // --- end am-actions-ux ---
 }
+
+// --- am-actions-ux --- which channels really send now, and where this person's digest goes
+async function liveChannels(d: ToolsDeps) {
+  const on = async (key: string) =>
+    definitionFor(key) ? (await settingText(d, key)) === "on" : false;
+  return {
+    email: await on("notify.email_enabled"),
+    whatsapp: await on("staff_wa.enabled"),
+  };
+}
+
+/** The channels the daily digest reaches this person on: their choice, else the other one if theirs is off. */
+export async function digestChannels(
+  d: ToolsDeps,
+  channel: Principal["channel"],
+): Promise<("email" | "whatsapp")[]> {
+  if (definitionFor("digest.enabled") && (await settingText(d, "digest.enabled")) !== "on")
+    return [];
+  const live = await liveChannels(d);
+  const wanted: ("email" | "whatsapp")[] =
+    channel === "both" ? ["whatsapp", "email"] : [channel];
+  const got = wanted.filter((c) => live[c]);
+  if (got.length) return got;
+  return live.whatsapp ? ["whatsapp"] : live.email ? ["email"] : [];
+}
+// --- end am-actions-ux ---
 
 export const viewsPk = (userId: string) => `ACTION#VIEWS#${userId}`;
 const BUILT_IN_VIEWS: SavedView[] = [

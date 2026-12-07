@@ -40,7 +40,13 @@ const inUnits = (p: Principal, unitKey: string) => p.unitKeys.includes(unitKey);
 
 /** An action is visible to its owner, its raiser and anyone whose units cover it. */
 export const visible = (p: Principal, a: Action) =>
-  inUnits(p, a.unitKey) || a.ownerId === p.userId || a.raisedBy === p.userId;
+  // --- am-actions-ux --- a deleted action shows only to its raiser and to process admins in scope
+  a.status === "deleted"
+    ? a.raisedBy === p.userId || (isProcessAdmin(p) && inUnits(p, a.unitKey))
+    : // --- end am-actions-ux ---
+      inUnits(p, a.unitKey) ||
+      a.ownerId === p.userId ||
+      a.raisedBy === p.userId;
 
 const canDecide = (p: Principal, a: Action) =>
   p.userId === a.ownerId ||
@@ -53,7 +59,29 @@ export type AccessFacts = {
   openChildren: number;
   escalatedTo: string | null;
   hasReports: boolean;
+  // --- am-actions-ux --- the viewer is above the raiser in the reporting line (may cancel, C13)
+  aboveRaiser?: boolean;
+  // --- end am-actions-ux ---
 };
+
+// --- am-actions-ux --- statuses a cancel applies to, and who may cancel / delete (mirrors the ledger)
+const CANCELLABLE = Object.entries(ACTION_TRANSITIONS)
+  .filter(([, to]) => to.includes("cancelled"))
+  .map(([from]) => from);
+export function mayCancel(p: Principal, a: Action, aboveRaiser = false) {
+  if (!CANCELLABLE.includes(a.status)) return false;
+  if (a.raisedBy === p.userId) return true;
+  if (!inUnits(p, a.unitKey)) return false;
+  if (isProcessAdmin(p)) return true;
+  if (a.ownerId === p.userId) return false;
+  if (DECIDER_ROLES.includes(p.role)) return true;
+  return !isSystem(a.raisedBy) && aboveRaiser;
+}
+export const mayDelete = (p: Principal, a: Action) =>
+  a.status === "proposed" &&
+  !isSystem(a.raisedBy) &&
+  (a.raisedBy === p.userId || (isProcessAdmin(p) && inUnits(p, a.unitKey)));
+// --- end am-actions-ux ---
 
 export function permissions(
   p: Principal,
@@ -69,7 +97,9 @@ export function permissions(
   if (s === "proposed" && canDecide(p, a)) ops.push("accept", "reject");
   if (
     ["proposed", "accepted", "in_progress"].includes(s) &&
-    (raiser || (isSystem(a.raisedBy) && canDecide(p, a)))
+    (raiser ||
+      (isSystem(a.raisedBy) && canDecide(p, a)) ||
+      (isProcessAdmin(p) && inUnits(p, a.unitKey))) // am-actions-ux
   )
     ops.push("edit");
   if (owner && s === "accepted") ops.push("start");
@@ -92,6 +122,16 @@ export function permissions(
     ops.push("escalate");
   if (owner && isOpen(s)) ops.push("evidence");
   if (!FINISHED.includes(s)) ops.push("comment");
+  // --- am-actions-ux --- delete a mistake (raiser, process admin), else cancel; restore within the window
+  if (mayDelete(p, a)) ops.push("delete");
+  else if (
+    mayCancel(p, a, f.aboveRaiser) &&
+    !(s === "proposed" && ops.includes("reject"))
+  )
+    ops.push("cancel");
+  if (s === "deleted" && isProcessAdmin(p) && inUnits(p, a.unitKey))
+    ops.push("restore");
+  // --- end am-actions-ux ---
   return { allowed: ops, blocked: s === "proposed" ? {} : blocked };
 }
 
@@ -129,6 +169,18 @@ export class Viewer {
     return this.reports;
   }
 
+  // --- am-actions-ux --- the viewer is somewhere above `userId` in the reporting line
+  private async above(userId: string): Promise<boolean> {
+    const book = await this.d.people.all();
+    let cur = book.find((x) => x.userId === userId)?.reportsTo;
+    for (let i = 0; cur && i < 12; i += 1) {
+      if (cur === this.p.userId) return true;
+      cur = book.find((x) => x.userId === cur)?.reportsTo;
+    }
+    return false;
+  }
+  // --- end am-actions-ux ---
+
   async facts(a: Action): Promise<AccessFacts> {
     const owner = a.ownerId === this.p.userId;
     const claimable =
@@ -143,6 +195,16 @@ export class Viewer {
           ? escalationOf(await this.thread(a.actionId))
           : null,
       hasReports: claimable ? await this.hasReports() : false,
+      // --- am-actions-ux ---
+      aboveRaiser:
+        CANCELLABLE.includes(a.status) &&
+        a.raisedBy !== this.p.userId &&
+        !isSystem(a.raisedBy) &&
+        !DECIDER_ROLES.includes(this.p.role) &&
+        !isProcessAdmin(this.p)
+          ? await this.above(a.raisedBy)
+          : false,
+      // --- end am-actions-ux ---
     };
   }
 

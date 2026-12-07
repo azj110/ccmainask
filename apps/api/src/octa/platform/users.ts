@@ -354,3 +354,36 @@ export async function authorizedRecipients(
   }
   return recipients.every((email) => allowed.has(email.toLowerCase()));
 }
+
+// --- am-actions-ux --- the Action fields an admin sets in the user editor, checked against the directory
+/**
+ * null when `reportsTo` and `channel` make sense for this user, else an error code: the manager must be
+ * another active user and must not report (up the line) to this user; WhatsApp needs a mobile number.
+ */
+export function actionFieldsProblem(
+  userId: string,
+  user: Pick<OctaUser, "reportsTo" | "channel" | "phone">,
+  directory: readonly (Pick<OctaUser, "reportsTo" | "disabled"> & {
+    userId: string;
+  })[],
+):
+  | "reports_to_self"
+  | "reports_to_unknown"
+  | "reports_to_loop"
+  | "whatsapp_needs_phone"
+  | null {
+  if (user.channel && user.channel !== "email" && !user.phone)
+    return "whatsapp_needs_phone";
+  if (!user.reportsTo) return null;
+  if (user.reportsTo === userId) return "reports_to_self";
+  const byId = new Map(directory.map((u) => [u.userId, u]));
+  const manager = byId.get(user.reportsTo);
+  if (!manager || manager.disabled) return "reports_to_unknown";
+  let cur: string | undefined = manager.reportsTo;
+  for (let i = 0; cur && i < 50; i += 1) {
+    if (cur === userId) return "reports_to_loop";
+    cur = byId.get(cur)?.reportsTo;
+  }
+  return null;
+}
+// --- end am-actions-ux ---

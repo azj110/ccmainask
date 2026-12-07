@@ -207,7 +207,7 @@ type Def = ToolDefinition<never, ToolsDeps>;
 export const buildAudienceTool = {
   name: "build_audience",
   description:
-    "Journey audience (cohort or trigger): counts by unit, specialty, segment and each exclusion. Counts only.",
+    "Journey audience counts by unit, specialty, segment and exclusion (cohort or trigger).",
   input: audienceDefinitionSchema,
   roles: AUDIENCE_ROLES,
   units: (a: AudienceDefinition) => a.units ?? "all",

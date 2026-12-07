@@ -192,7 +192,7 @@ export const raiseActionTool = def({
 export const updateActionTool = def({
   name: "update_action",
   description:
-    "Preview a step (op) on an action. Token for confirm_write.",
+    "Preview a step (op) on an action; cancel and delete need a reason. Token for confirm_write.",
   input: z
     .object({
       actionId: id,

@@ -27,6 +27,13 @@
     close: "Close action",
     add_child: "Add child action",
     comment: "Comment",
+    // --- am-actions-ux ---
+    escalate: "Escalate",
+    evidence: "Add evidence",
+    cancel: "Cancel action",
+    delete: "Delete",
+    restore: "Restore",
+    // --- end am-actions-ux ---
   };
   const NEXT = {
     accept: "accepted",
@@ -38,6 +45,7 @@
     reopen: "in_progress",
     extend: "in_progress",
     close: "closed",
+    escalate: "escalated", // am-actions-ux
   };
   const DONE_TEXT = {
     accept: "Accepted",
@@ -49,7 +57,34 @@
     reopen: "Reopened",
     extend: "Extended",
     close: "Closed",
+    escalate: "Escalated", // am-actions-ux
+    evidence: "Evidence added", // am-actions-ux
   };
+  // --- am-actions-ux --- reasons offered for the new moves; free text is always allowed too
+  const ESCALATE_REASONS = [
+    ["blocked", "Blocked by something I can't fix"],
+    ["needs_decision", "Needs a decision above me"],
+    ["no_capacity", "Not enough people or time"],
+    ["other", "Other"],
+  ];
+  const CANCEL_REASONS = [
+    ["no_longer_needed", "No longer needed"],
+    ["replaced", "Replaced by another action"],
+    ["wrong_target", "Aimed at the wrong thing"],
+    ["other", "Other"],
+  ];
+  const DELETE_REASONS = [
+    ["raised_twice", "Raised twice"],
+    ["wrong_unit", "Wrong unit or owner"],
+    ["raised_by_mistake", "Raised by mistake"],
+    ["other", "Other"],
+  ];
+  const REASON_LABELS = Object.fromEntries([
+    ...ESCALATE_REASONS,
+    ...CANCEL_REASONS,
+    ...DELETE_REASONS,
+  ]);
+  // --- end am-actions-ux ---
   const CLOSE_REASONS = [
     ["result_reached", "The result is reached"],
     ["no_longer_needed", "No longer needed"],
@@ -163,7 +198,16 @@
    * Returns false when the user cancelled a dialog.
    */
   async function run(a, op, opts = {}) {
-    if (op === "edit") return edit(a, opts);
+    // --- am-actions-ux --- edit is the action page's inline form; cancel, delete and restore preview first
+    if (op === "edit") {
+      if (opts.onEdit) return opts.onEdit();
+      ws.go("action", a.actionId, "edit=1");
+      return true;
+    }
+    if (op === "cancel" || op === "delete" || op === "restore")
+      return stopOrRestore(a, op, opts);
+    if (op === "evidence") return evidence(a, opts);
+    // --- end am-actions-ux ---
     if (op === "add_child") {
       ws.go("raise", null, "parent=" + encodeURIComponent(a.actionId));
       return true;
@@ -196,6 +240,21 @@
       });
       if (!r) return false;
       body = { ...body, ...r };
+    } else if (op === "escalate") {
+      // am-actions-ux
+      const r = await ui.reasonDialog({
+        title: "Escalate: " + a.title,
+        describe:
+          "It goes one level up the owner's reporting line with its history. Say what is in the way.",
+        reasons: ESCALATE_REASONS,
+        confirmLabel: "Escalate",
+      });
+      if (!r) return false;
+      body = {
+        ...body,
+        reason:
+          label(r) + (r.text && r.reason !== "other" ? ": " + r.text : ""),
+      };
     } else if (op === "claim_done") {
       const r = await claimDialog(a);
       if (!r) return false;
@@ -223,6 +282,248 @@
     });
     return true;
   }
+
+  // --- am-actions-ux --------------------------------------------------------------------------------
+  /** A reason code reads as its words in the thread; "other" is the person's own text. */
+  function label(r) {
+    if (r.reason === "other" || !r.reason) return r.text;
+    return REASON_LABELS[r.reason] || r.reason;
+  }
+
+  /** Cancel, delete or restore: reason (and the branch below, for cancel), preview with warnings, confirm. */
+  async function stopOrRestore(a, op, opts) {
+    let body = {};
+    if (op !== "restore") {
+      const r = await stopDialog(a, op);
+      if (!r) return false;
+      body = r;
+    }
+    const p = await api.previewTransition(a.actionId, op, body);
+    if (!p.ok) {
+      ui.toast("Not possible: " + p.message, "red");
+      return false;
+    }
+    const saved = await ui.confirmPreview({
+      title:
+        op === "cancel"
+          ? "Cancel this action?"
+          : op === "delete"
+            ? "Delete this action?"
+            : "Restore this action?",
+      preview: p.preview,
+      body: h(
+        "dl",
+        { class: "ws-dl" },
+        h("dt", null, "Action"),
+        h("dd", null, a.actionId + " · " + a.title),
+        body.reason
+          ? [h("dt", null, "Reason"), h("dd", null, body.reason)]
+          : null,
+        h("dt", null, "Becomes"),
+        h("dd", null, ui.statusChip(NEXT_STATUS[op])),
+      ),
+      confirmLabel: LABELS[op],
+      onConfirm: () =>
+        api.confirm({
+          token: p.preview.token,
+          idempotencyKey: op + "-" + p.preview.token.slice(0, 40),
+        }),
+    });
+    if (!saved?.ok) return false;
+    ui.toast(
+      op === "cancel"
+        ? "Cancelled. The owner and raiser are told."
+        : op === "delete"
+          ? "Deleted. It no longer shows on boards or counts."
+          : "Restored as a proposal. The owner is asked to accept it.",
+      "green",
+    );
+    opts.onSaved?.(saved);
+    return true;
+  }
+  const NEXT_STATUS = {
+    cancel: "cancelled",
+    delete: "deleted",
+    restore: "proposed",
+  };
+  function stopDialog(a, op) {
+    return new Promise((resolve) => {
+      const name = "ws-stop-" + a.actionId;
+      const reasons = op === "cancel" ? CANCEL_REASONS : DELETE_REASONS;
+      const picks = h(
+        "fieldset",
+        { class: "ws-fieldset" },
+        h("legend", { class: "ws-label" }, "Why?"),
+        reasons.map(([value, text], i) =>
+          h(
+            "label",
+            { class: "ws-radio" },
+            h("input", {
+              type: "radio",
+              name,
+              value,
+              checked: i === 0 ? true : null,
+            }),
+            text,
+          ),
+        ),
+      );
+      const text = h("textarea", {
+        class: "ws-input ws-textarea",
+        rows: "3",
+        maxlength: "500",
+      });
+      const more = ui.field("Say more (optional; required for Other)", text);
+      const cascade = h("input", {
+        type: "checkbox",
+        checked: true,
+        class: "ws-check-inline",
+      });
+      const kids =
+        op === "cancel" && a.childCount
+          ? h(
+              "label",
+              { class: "ws-radio" },
+              cascade,
+              h(
+                "span",
+                null,
+                h("b", null, "Also cancel the open actions below it. "),
+                "Unticked, the cancel is refused while any of them is open.",
+              ),
+            )
+          : null;
+      let out = null;
+      ui.openDialog({
+        title: (op === "cancel" ? "Cancel: " : "Delete: ") + a.title,
+        describe:
+          op === "cancel"
+            ? "Stops the action for good. It stays on record with your reason, and the owner and raiser are told."
+            : "For an action raised by mistake. It leaves every board and count; a process admin can restore it for a while.",
+        body: h("div", null, picks, more, kids),
+        actions: [
+          { label: "Keep it", run: () => true },
+          {
+            label: "Next: check it",
+            primary: true,
+            danger: true,
+            run: ({ message }) => {
+              const reason = picks.querySelector("input:checked")?.value;
+              const t = text.value.trim();
+              if (reason === "other" && t.length < 3) {
+                message.textContent = "Add a line saying why.";
+                text.focus();
+                return false;
+              }
+              out = {
+                reason: label({ reason, text: t }),
+                ...(t && reason !== "other" ? { text: t } : {}),
+                ...(kids ? { cascade: cascade.checked } : {}),
+              };
+              return true;
+            },
+          },
+        ],
+        onClose: () => resolve(out),
+      });
+    });
+  }
+
+  /** Evidence: a note and/or one PDF, PNG or JPEG; the file is stored first, then recorded in the thread. */
+  function readBase64(file) {
+    return new Promise((resolve, reject) => {
+      const r = new window.FileReader();
+      r.onload = () => resolve(String(r.result).split(",")[1] || "");
+      r.onerror = () => reject(new Error("The file could not be read."));
+      r.readAsDataURL(file);
+    });
+  }
+  async function evidence(a, opts) {
+    const note = h("textarea", {
+      class: "ws-input ws-textarea",
+      rows: "3",
+      maxlength: "2000",
+    });
+    const file = h("input", {
+      type: "file",
+      class: "ws-input",
+      accept: "application/pdf,image/png,image/jpeg",
+    });
+    const fNote = ui.field("What was done", note);
+    const fFile = ui.field(
+      "File (optional)",
+      file,
+      "A PDF, PNG or JPEG, up to 2 MB. No patient names, numbers or IDs in it.",
+    );
+    let saved = null;
+    await new Promise((resolve) =>
+      ui.openDialog({
+        title: "Add evidence: " + a.title,
+        describe:
+          a.verification === "raiser"
+            ? "The raiser confirms from what you add here."
+            : "It goes on the action's thread for everyone on it.",
+        body: h("div", null, fNote, fFile),
+        actions: [
+          { label: "Cancel", run: () => true },
+          {
+            label: "Add evidence",
+            primary: true,
+            run: async ({ message }) => {
+              const f = file.files?.[0];
+              const text = note.value.trim();
+              if (!f && !text) {
+                fNote.setError("Write a line or attach a file.");
+                note.focus();
+                return false;
+              }
+              let attachmentKey;
+              if (f) {
+                if (
+                  !["application/pdf", "image/png", "image/jpeg"].includes(
+                    f.type,
+                  )
+                ) {
+                  fFile.setError("Attach a PDF, PNG or JPEG file.");
+                  return false;
+                }
+                message.textContent = "Uploading…";
+                const up = await api.uploadFile(
+                  a.actionId,
+                  f.type,
+                  await readBase64(f),
+                );
+                if (!up.ok) {
+                  message.textContent = "";
+                  fFile.setError(up.message);
+                  return false;
+                }
+                attachmentKey = up.attachmentKey;
+              }
+              const r = await api.transition(a.actionId, "evidence", {
+                expectedVersion: a.version,
+                ...(text ? { text } : {}),
+                ...(attachmentKey ? { attachmentKey } : {}),
+              });
+              if (!r.ok) {
+                message.textContent = r.message;
+                return false;
+              }
+              saved = r;
+              return true;
+            },
+          },
+        ],
+        onClose: resolve,
+      }),
+    );
+    if (saved) {
+      ui.toast("Evidence added to the thread.", "green");
+      opts.onSaved?.(saved);
+    }
+    return !!saved;
+  }
+  // --- end am-actions-ux ---
 
   /** Accept several proposals in one go, with one undo (principle 2). */
   function bulkAccept(list, opts = {}) {
@@ -258,92 +559,6 @@
     });
   }
 
-  /** Edit a proposal (US-1.8): due date, owner, target. Preview → confirm; history keeps the old values. */
-  async function edit(a, opts) {
-    const people = await api.people(a.unitKey);
-    const due = h("input", {
-      type: "date",
-      class: "ws-input",
-      value: a.dueDate,
-      min: api.today(),
-    });
-    const owner = ui.select(
-      people.map((p) => [
-        p.userId,
-        p.name + " · " + (ui.ROLES[p.role] || p.role),
-      ]),
-      a.ownerId,
-    );
-    const target = a.metric
-      ? h("input", {
-          type: "number",
-          step: "0.1",
-          class: "ws-input",
-          value: a.metric.target ?? "",
-        })
-      : null;
-    const fDue = ui.field("Due date", due);
-    const fOwner = ui.field("Owner", owner);
-    const fTarget = target
-      ? ui.field(
-          "Target value (" +
-            (C.MEASURES[a.metric.measure]?.label || a.metric.measure) +
-            ")",
-          target,
-        )
-      : null;
-    let saved = null;
-    await new Promise((resolve) =>
-      ui.openDialog({
-        title: "Edit proposal",
-        describe: a.title,
-        body: h("div", { class: "ws-form-grid" }, fDue, fOwner, fTarget),
-        actions: [
-          { label: "Cancel", run: () => true },
-          {
-            label: "Preview",
-            primary: true,
-            run: async ({ close, message }) => {
-              const r = await api.previewEdit(a.actionId, {
-                dueDate: due.value,
-                ownerId: owner.value,
-                ...(target ? { target: target.value } : {}),
-              });
-              if (!r.ok) {
-                fDue.setError(r.errors?.dueDate);
-                fOwner.setError(r.errors?.ownerId);
-                fTarget?.setError(r.errors?.target);
-                message.textContent = r.message;
-                return false;
-              }
-              close();
-              const names = Object.fromEntries(
-                people.map((p) => [p.userId, p.name]),
-              );
-              saved = await ui.confirmPreview({
-                title: "Confirm the edit",
-                preview: r.preview,
-                body: compare(r.preview.current, r.preview.proposed, names),
-                confirmLabel: "Save edit",
-                onConfirm: () =>
-                  api.confirm({
-                    token: r.preview.token,
-                    idempotencyKey: "edit-" + r.preview.token,
-                  }),
-              });
-              return true;
-            },
-          },
-        ],
-        onClose: resolve,
-      }),
-    );
-    if (saved?.ok) {
-      ui.toast("Edit saved. The original values stay in the history.", "green");
-      opts.onSaved?.(saved);
-    }
-    return !!saved;
-  }
   function compare(before, after, names) {
     const rows = [];
     const add = (label, b, a) =>
@@ -400,16 +615,28 @@
       "reject_done",
       "edit",
       "add_child",
+      // --- am-actions-ux ---
+      "evidence",
+      "escalate",
+      "restore",
+      "cancel",
+      "delete",
+      // --- end am-actions-ux ---
     ];
     const ops = order.filter((op) => a.allowed?.includes(op));
     return ops.map((op, i) => {
       const blocked = a.blocked?.[op];
       return ui.button(
         LABELS[op],
-        () => run(a, op, { el: opts.el?.(), onSaved: opts.onSaved }),
+        () =>
+          run(a, op, {
+            el: opts.el?.(),
+            onSaved: opts.onSaved,
+            onEdit: opts.onEdit, // am-actions-ux: the action page edits inline
+          }),
         {
           primary: i === 0 && !blocked,
-          danger: op === "reject" || op === "reject_done",
+          danger: ["reject", "reject_done", "cancel", "delete"].includes(op), // am-actions-ux
           small: opts.small,
           disabled: !!blocked,
           title: blocked || null,
@@ -422,5 +649,5 @@
     });
   }
 
-  ws.ops = { run, bulkAccept, buttonsFor, rowEffect, LABELS };
+  ws.ops = { run, bulkAccept, buttonsFor, rowEffect, LABELS, compare };
 })();

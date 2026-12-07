@@ -35,6 +35,9 @@ import {
   type PersonRecord,
   type ToolsDeps,
 } from "../../apps/api/src/action/tools/deps.js";
+// --- am-actions-ux ---
+import { dbFileStore } from "../../apps/api/src/action/files.js";
+// --- end am-actions-ux ---
 // --- am-journey-ui --- seeded journeys on the real journey engine (dev only)
 import { seedJourneys } from "./ws-journey-seed.js";
 // --- end am-journey-ui ---
@@ -83,9 +86,16 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
   const now = () => new Date(Date.parse(DEV_NOW) + (Date.now() - started));
   let deps: ToolsDeps;
   let worklistSent: StaffMessage[] = []; // am-worklist-ui
+  const profileVersions = new Map<string, number>(); // am-actions-ux
 
   async function seed() {
     started = Date.now();
+    // --- am-actions-ux ---
+    profileVersions.clear();
+    for (const x of people)
+      x.channel = (fx.people.find((q) => q.userId === x.userId)?.channel ??
+        "email") as PersonRecord["channel"];
+    // --- end am-actions-ux ---
     const db = memoryDb();
     const table = "config";
     const notify = async () => ({ delivered: [], failed: [] });
@@ -117,6 +127,30 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
       warehouse: null,
       unitLabel: (k) => fx.packSample.find((u) => u.unitKey === k)?.label ?? k,
       targets: async () => fx.targets,
+      // --- am-actions-ux --- own channel over the fixture's people (SLMs have no mobile on record),
+      // and evidence files in the memory table
+      profiles: {
+        get: async (userId) => {
+          const x = people.find((q) => q.userId === userId);
+          return x
+            ? {
+                channel: x.channel ?? "email",
+                hasPhone: x.role !== "slm",
+                version: profileVersions.get(userId) ?? 1,
+              }
+            : null;
+        },
+        setChannel: async (userId, channel, expectedVersion) => {
+          const x = people.find((q) => q.userId === userId);
+          if (!x || (profileVersions.get(userId) ?? 1) !== expectedVersion)
+            return false;
+          x.channel = channel;
+          profileVersions.set(userId, expectedVersion + 1);
+          return true;
+        },
+      },
+      files: dbFileStore(db, table),
+      // --- end am-actions-ux ---
     };
     const store = new ActionStore(db, table);
     for (const { action, thread } of fx.actions) {
@@ -231,6 +265,32 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
     },
     deps: async () => deps,
   });
+  // --- am-actions-ux --- a bare page that runs the real workspace scripts against these routes, for UI
+  // tests and a look in a browser: /__ws?as=<userId>#ws/day (dev only; the viewer is the query's person).
+  const pub = path.resolve(here, "../../apps/web/public");
+  app.get("/__ws", (req, res) => {
+    const as = String(req.query.as ?? "u-uh-ban").replace(/[^a-z0-9-]/g, "");
+    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Actions (dev)</title>
+<link rel="stylesheet" href="/octa/ws.css"></head><body>
+<h1 id="page-title">Actions</h1><p id="crumb"></p><nav class="tabs"></nav><main class="main"></main>
+<script>
+window.OCTA = { apiBase: "/uat", async request(p, o = {}) {
+  const r = await fetch("/uat" + p, { ...o, headers: { "Content-Type": "application/json", "x-ws-viewer": ${JSON.stringify(as)} } });
+  if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { status: r.status });
+  return r.json();
+} };
+</script>
+<script type="module">
+for (const n of ["ws-api.js","ws-ui.js","ws-app.js","ws-ops.js","ws-day.js","ws-board.js","ws-action.js","ws-raise.js","ws-review.js","ws-settings.js","ws-prefs.js","ws-gallery.js"])
+  await import("/octa/" + n);
+await window.OCTA_WS.mount();
+if (!location.hash) location.hash = "#ws/day";
+window.__wsReady = true;
+</script></body></html>`);
+  });
+  app.use("/octa", express.static(path.join(pub, "octa")));
+  // --- end am-actions-ux ---
   // The routes answer under /api/octa/ws; the page asks under /uat/api/octa/ws.
   const outer = express();
   outer.use("/uat", app);

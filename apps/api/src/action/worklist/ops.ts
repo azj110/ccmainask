@@ -403,7 +403,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const worklistTool = {
   name: "worklist",
   description:
-    "SLM worklists. op get (yours or slm's), unit (per SLM: sent, opened, answered; silent), send (slm's list today; token for confirm_write), log (staff messages, admins).",
+    "SLM worklists. op get (yours or slm's), unit (per-SLM counts), send (token for confirm_write), log (admins).",
   input: z
     .object({
       op: z.enum(["get", "unit", "send", "log"]),

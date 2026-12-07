@@ -114,28 +114,36 @@ export const ACTION_STATUSES = [
   "closed",
   "escalated",
   "rejected",
+  // --- am-actions-ux --- owner ask 2026-12-07: cancel a live action, delete (soft) one raised by mistake
+  "cancelled", // stopped with a reason by the raiser, a leader above or a process admin; history kept
+  "deleted", // raised by mistake and withdrawn before any work; hidden, restorable by a process admin
+  // --- end am-actions-ux ---
 ] as const;
 export type ActionStatus = (typeof ACTION_STATUSES)[number];
 
 /** Allowed transitions. The ledger refuses anything not listed. */
 export const ACTION_TRANSITIONS: Record<ActionStatus, readonly ActionStatus[]> =
   {
-    proposed: ["accepted", "rejected"],
-    accepted: ["in_progress", "done_claimed", "escalated"],
-    in_progress: ["done_claimed", "escalated"],
+    // am-actions-ux: "cancelled" from every live status, "deleted" from proposed, and back (restore).
+    proposed: ["accepted", "rejected", "cancelled", "deleted"],
+    accepted: ["in_progress", "done_claimed", "escalated", "cancelled"],
+    in_progress: ["done_claimed", "escalated", "cancelled"],
     done_claimed: [
       "landed",
       "slipped",
       "awaiting_data",
       "closed",
       "in_progress",
+      "cancelled",
     ],
-    awaiting_data: ["landed", "slipped"],
+    awaiting_data: ["landed", "slipped", "cancelled"],
     landed: ["closed"],
-    slipped: ["in_progress", "escalated"], // reopens once with a new date; second slip escalates (US-1.15)
-    escalated: ["in_progress", "closed"],
+    slipped: ["in_progress", "escalated", "cancelled"], // reopens once with a new date; second slip escalates (US-1.15)
+    escalated: ["in_progress", "closed", "cancelled"],
     closed: [],
     rejected: [],
+    cancelled: [],
+    deleted: ["proposed"],
   };
 
 export const ACTION_TYPES = [
@@ -228,6 +236,11 @@ export const ACTION_EVENT_KINDS = [
   "reminder_sent",
   "escalated",
   "closed",
+  // --- am-actions-ux ---
+  "cancelled", // requires reason
+  "deleted", // requires reason
+  "restored",
+  // --- end am-actions-ux ---
 ] as const;
 export type ActionEventKind = (typeof ACTION_EVENT_KINDS)[number];
 
@@ -447,6 +460,11 @@ export const ACTION_OPS = [
   "escalate",
   "comment",
   "evidence",
+  // --- am-actions-ux ---
+  "cancel",
+  "delete",
+  "restore",
+  // --- end am-actions-ux ---
 ] as const;
 export type ActionOp = (typeof ACTION_OPS)[number];
 

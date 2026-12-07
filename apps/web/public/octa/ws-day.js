@@ -44,6 +44,16 @@
     ],
   ];
 
+  // --- am-actions-ux --- the digest line follows the channels the digest really goes by (GET /my-day
+  // digest: the person's own channel when it is on, else WhatsApp, else email; none → no sentence).
+  const CHANNEL_WORDS = { whatsapp: "on WhatsApp", email: "by email" };
+  function digestLine(channels) {
+    const words = (channels || []).map((c) => CHANNEL_WORDS[c]).filter(Boolean);
+    return words.length
+      ? " You'll get the digest " + words.join(" and ") + "."
+      : "";
+  }
+  // --- end am-actions-ux ---
   function fmtNext(iso) {
     const [day, hm] = iso.split("T");
     return ui.fmtDay(day) + " after the " + hm + " refresh";
@@ -127,12 +137,26 @@
             detail:
               "Next proposals: " +
               fmtNext(data.nextRefresh) +
-              ". You'll get the digest by email" +
-              (data.me.channel !== "email" ? " and WhatsApp" : "") +
-              ".",
+              "." +
+              digestLine(data.digest),
             action: ui.link("Open the action board", "#ws/board", "ws-btn"),
           });
-      ctx.paint(lede, banners, tiles, body);
+      // am-actions-ux: leaders raise from My day, prefilled with their unit when they have one.
+      const raise = data.me.isLeader
+        ? h(
+            "div",
+            { class: "ws-day-raise" },
+            ui.link(
+              "Raise action",
+              "#ws/raise" +
+                (data.me.unitKeys.length === 1
+                  ? "?unit=" + encodeURIComponent(data.me.unitKeys[0])
+                  : ""),
+              "ws-btn ws-btn-primary",
+            ),
+          )
+        : null;
+      ctx.paint(lede, raise, banners, tiles, body);
     }
     function section(key, title, help, ops, list) {
       const headId = "ws-day-h-" + key;

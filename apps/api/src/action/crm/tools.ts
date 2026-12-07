@@ -119,7 +119,7 @@ export const crmChangeTool = def({
 export const crmTransferTool = def({
   name: "crm_transfer",
   description:
-    "Move a departed SLM's open leads to another SLM of the unit. op preview (counts; token for confirm_write), progress, resume (runId).",
+    "Move a departed SLM's open leads to another SLM. op preview (token for confirm_write), progress, resume.",
   input: z
     .object({
       op: z.enum(["preview", "progress", "resume"]),

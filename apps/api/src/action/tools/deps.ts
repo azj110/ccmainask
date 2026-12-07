@@ -100,4 +100,33 @@ export interface ToolsDeps {
   detectJob?: () => Promise<JobDeps | null>;
   feedSnapshot?: () => Promise<FeedSnapshot>;
   // --- end am-admin-gaps ---
+  // --- am-actions-ux --- a person's own channel (absent: read-only preferences), evidence file storage
+  profiles?: ProfileStore;
+  files?: FileStore;
+  // --- end am-actions-ux ---
 }
+
+// --- am-actions-ux ---
+/** The part of a person's Command Center record they may change themselves (US-2.1). */
+export interface ProfileStore {
+  get(userId: string): Promise<{
+    channel: ChannelPreference;
+    hasPhone: boolean;
+    version: number;
+  } | null>;
+  /** false = the record changed since `expectedVersion` (someone else saved it). */
+  setChannel(
+    userId: string,
+    channel: ChannelPreference,
+    expectedVersion: number,
+  ): Promise<boolean>;
+}
+
+/** Evidence files: bytes under an object key; never patient data by policy, never in DynamoDB above `maxBytes`. */
+export interface FileStore {
+  /** Largest file this store holds (the setting may ask for less, never more). */
+  maxBytes: number;
+  put(key: string, body: Uint8Array, contentType: string): Promise<void>;
+  get(key: string): Promise<{ body: Uint8Array; contentType: string } | null>;
+}
+// --- end am-actions-ux ---

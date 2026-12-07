@@ -58,10 +58,10 @@
   function register(name, page) {
     pages[name] = page;
   }
-  const allowedPage = (name) => {
+  const allowedPage = (name, query) => {
     const p = pages[name];
     if (!p || !me) return false;
-    return !p.allow || p.allow(me);
+    return !p.allow || p.allow(me, query); // am-actions-ux: the query lets "raise?parent=" open to owners
   };
 
   // ---- shell ---------------------------------------------------------------------------------------
@@ -254,7 +254,7 @@
     ensureSection();
     activate();
     if (!pages[r.name]) r.name = "day";
-    if (!allowedPage(r.name)) {
+    if (!allowedPage(r.name, r.query)) {
       current = { name: r.name };
       setHeading("Not available", "Actions");
       clear(host).append(

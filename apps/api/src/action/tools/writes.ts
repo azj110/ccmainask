@@ -27,6 +27,11 @@ import type { ToolsDeps } from "./deps.js";
 import { Viewer, visible, lastActor, isLeader } from "./access.js";
 import { nameOf, today } from "./reads.js";
 import { settingNumber } from "./settings-read.js";
+// --- am-actions-ux ---
+import { ACTIONS_UX_KEYS } from "./actions-ux-defs.js";
+import { MAX_CASCADE } from "../ledger/service.js";
+import { isOpen } from "../ledger/keys.js";
+// --- end am-actions-ux ---
 // --- am-audit-rules ---
 import { confirmRuleOp, isRuleOp } from "../audit/rules-ops.js";
 // --- end am-audit-rules ---
@@ -72,6 +77,11 @@ export const WRITE_OPS = [
   "escalate",
   "apply_setting",
   "rollback_setting",
+  // --- am-actions-ux ---
+  "cancel",
+  "delete",
+  "restore",
+  // --- end am-actions-ux ---
   // --- am-crm-adapter ---
   "crm_change",
   "crm_transfer",
@@ -93,6 +103,11 @@ export const TRANSITION_OPS = [
   "extend",
   "close",
   "escalate",
+  // --- am-actions-ux ---
+  "cancel",
+  "delete",
+  "restore",
+  // --- end am-actions-ux ---
 ] as const;
 export type TransitionOp = (typeof TRANSITION_OPS)[number];
 
@@ -120,13 +135,28 @@ const NEXT: Partial<Record<TransitionOp, Action["status"]>> = {
   extend: "in_progress",
   close: "closed",
   escalate: "escalated",
+  // --- am-actions-ux ---
+  cancel: "cancelled",
+  delete: "deleted",
+  restore: "proposed",
+  // --- end am-actions-ux ---
 };
 const NEEDS_REASON: readonly TransitionOp[] = [
   "reject",
   "reject_done",
   "escalate",
+  "cancel", // am-actions-ux
+  "delete", // am-actions-ux
 ];
 const NEEDS_DATE: readonly TransitionOp[] = ["reopen", "extend"];
+
+// --- am-actions-ux --- a reason code with the person's own words after it, as one line in the thread
+function withText(args: Record<string, unknown>): string {
+  const r = reasonText(args.reason);
+  const t = String(args.text ?? "").trim();
+  return r && t && t !== r ? `${r}: ${t}` : r || t;
+}
+// --- end am-actions-ux ---
 
 /** A fixed reason code reads as its label in the thread; anything else is the person's own words. */
 export function reasonText(raw: unknown): string {
@@ -146,6 +176,9 @@ export const transitionArgsSchema = z
     checkDate: z.string().max(10).nullable().optional(),
     mentions: z.array(z.string().max(200)).max(20).optional(),
     attachmentKey: z.string().max(400).optional(),
+    // --- am-actions-ux --- cancel: also cancel the open child actions (default true; false refuses if any)
+    cascade: z.boolean().optional(),
+    // --- end am-actions-ux ---
   })
   .strict();
 export type TransitionArgs = z.infer<typeof transitionArgsSchema>;
@@ -168,7 +201,9 @@ async function checkTransition(
   p: Principal,
   op: TransitionOp,
   args: TransitionArgs,
-): Promise<{ action: Action; proposed: Action } | Refusal> {
+): Promise<
+  { action: Action; proposed: Action; warnings?: string[] } | Refusal
+> {
   const a = await loadVisible(d, p, args.actionId);
   if ("ok" in a) return a;
   const view = await new Viewer(d, p).view(a);
@@ -181,7 +216,13 @@ async function checkTransition(
     );
   const blocked = view.blocked[op as ActionOp];
   if (blocked) return refuse("refused", "children_open", blocked);
-  if (NEEDS_REASON.includes(op) && reasonText(args.reason).length < 3)
+  if (
+    NEEDS_REASON.includes(op) &&
+    (op === "cancel" || op === "delete" // am-actions-ux: the reason may be the person's own words
+      ? withText(args)
+      : reasonText(args.reason)
+    ).length < 3
+  )
     return refuse("refused", "reason_required", "A reason is required.", {
       errors: { reason: "A reason is required." },
     });
@@ -218,6 +259,53 @@ async function checkTransition(
       "evidence_required",
       "Add the evidence: the data can't show this one, so the raiser confirms from what you send.",
     );
+  // --- am-actions-ux --- cancel names the open children it takes with it; restore keeps to its window
+  const warnings: string[] = [];
+  if (op === "cancel") {
+    const open = (await d.ledger.openDescendants(a.actionId)).filter((c) =>
+      isOpen(c.status),
+    );
+    if (open.length && args.cascade === false)
+      return refuse(
+        "refused",
+        "children_open",
+        `${open.length} action${open.length > 1 ? "s are" : " is"} still open below it. Cancel ${open.length > 1 ? "them" : "it"} too, or close ${open.length > 1 ? "them" : "it"} first.`,
+      );
+    if (open.length > MAX_CASCADE)
+      return refuse(
+        "refused",
+        "too_many_children",
+        `${open.length} open actions below it is more than ${MAX_CASCADE} at once. Cancel some of them first.`,
+      );
+    if (open.length)
+      warnings.push(
+        `${open.length === 1 ? "This open action below it is" : `These ${open.length} open actions below it are`} cancelled with it: ${open.map((c) => `${c.actionId} ${c.title}`).join("; ")}.`,
+      );
+    warnings.push(
+      `${await nameOf(d, a.ownerId)} and ${await nameOf(d, a.raisedBy)} are told. The action and its history stay on record.`,
+    );
+  }
+  if (op === "delete")
+    warnings.push(
+      `It leaves every board and count. ${await restoreNote(d)}`,
+    );
+  if (op === "restore") {
+    const days = await settingNumber(d, ACTIONS_UX_KEYS.restoreDays);
+    const at = (await d.ledger.store.thread(a.actionId))
+      .filter((e) => e.kind === "deleted")
+      .at(-1)?.at;
+    if (!at || d.now().getTime() > Date.parse(at) + days * 86_400_000)
+      return refuse(
+        "refused",
+        "restore_window_passed",
+        `A deleted action can be restored within ${days} days of the delete; this one is past that.`,
+      );
+    if (a.dueDate < today(d))
+      warnings.push(
+        `Its due date ${a.dueDate} has passed: edit it after restoring.`,
+      );
+  }
+  // --- end am-actions-ux ---
   const next = NEXT[op];
   const proposed: Action = {
     ...a,
@@ -226,8 +314,17 @@ async function checkTransition(
       ? { dueDate: args.dueDate }
       : {}),
   };
-  return { action: a, proposed };
+  return { action: a, proposed, warnings };
 }
+
+// --- am-actions-ux ---
+async function restoreNote(d: ToolsDeps) {
+  const days = await settingNumber(d, ACTIONS_UX_KEYS.restoreDays);
+  return days > 0
+    ? `A process admin can restore it within ${days} days.`
+    : "It cannot be restored.";
+}
+// --- end am-actions-ux ---
 
 /** Field errors for the raise form, from the ledger's own schema. */
 function fieldErrors(issues: readonly z.core.$ZodIssue[]) {
@@ -481,7 +578,7 @@ export async function previewTransition(
       operation: op,
       current: c.action,
       proposed: c.proposed,
-      warnings: [],
+      warnings: c.warnings ?? [], // am-actions-ux
     },
   };
 }
@@ -527,16 +624,37 @@ export async function previewEdit(
     !Number.isFinite((changes.metric as { target?: unknown }).target)
   )
     errors.target = "Enter a number.";
+  // --- am-actions-ux --- reassign any time the action is open for edits (playbook C13)
+  const editWarnings: string[] = [];
   if (typeof changes.ownerId === "string" && changes.ownerId !== a.ownerId) {
-    if (a.status !== "proposed")
-      errors.ownerId =
-        "The owner can change only before the action is accepted.";
-    else {
-      const o = await d.people.person(changes.ownerId);
-      if (!o || !o.unitKeys.includes(a.unitKey))
-        errors.ownerId = `Pick someone in ${d.unitLabel(a.unitKey)}.`;
-    }
+    const o = await d.people.person(changes.ownerId);
+    if (
+      !o ||
+      !(
+        o.unitKeys.includes(a.unitKey) ||
+        (await d.ledger.reportsUpTo(changes.ownerId, p.userId))
+      )
+    )
+      errors.ownerId = `Pick someone in ${d.unitLabel(a.unitKey)}.`;
+    else
+      editWarnings.push(
+        `${await nameOf(d, changes.ownerId)} is told it is theirs now${a.status === "proposed" ? " and asked to accept" : ""}; ${await nameOf(d, a.ownerId)} no longer owns it.`,
+      );
   }
+  if (
+    typeof changes.checkDate === "string" &&
+    typeof (changes.dueDate ?? a.dueDate) === "string" &&
+    changes.checkDate < String(changes.dueDate ?? a.dueDate)
+  )
+    errors.checkDate = "The check date can't be before the due date.";
+  if (
+    changes.target &&
+    typeof changes.target === "object" &&
+    (changes.target as { kind?: string; key?: string }).kind === "unit" &&
+    (changes.target as { key?: string }).key !== a.unitKey
+  )
+    errors.target = "An action stays in its unit; pick something in it.";
+  // --- end am-actions-ux ---
   if (Object.keys(errors).length || !parsed.success)
     return refuse("refused", "invalid_input", "Fix the marked fields.", {
       errors,
@@ -555,7 +673,7 @@ export async function previewEdit(
       operation: "edit_action",
       current: a,
       proposed: { ...a, ...(parsed.data as Partial<Action>) },
-      warnings: [],
+      warnings: editWarnings, // am-actions-ux
     },
   };
 }
@@ -931,6 +1049,30 @@ async function run(
           reasonText(args.reason),
         ),
       );
+    // --- am-actions-ux ---
+    case "cancel":
+      return resultOf(
+        d,
+        p,
+        await L.cancel(p, id, withText(args), {
+          cascade: args.cascade !== false,
+          channel,
+        }),
+      );
+    case "delete":
+      return resultOf(d, p, await L.remove(p, id, withText(args), channel));
+    case "restore":
+      return resultOf(
+        d,
+        p,
+        await L.restore(
+          p,
+          id,
+          await settingNumber(d, ACTIONS_UX_KEYS.restoreDays),
+          channel,
+        ),
+      );
+    // --- end am-actions-ux ---
     case "apply_setting":
     case "rollback_setting": {
       const key = String(args.key);

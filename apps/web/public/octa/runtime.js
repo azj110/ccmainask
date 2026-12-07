@@ -4551,6 +4551,12 @@
     coordinator: "Coordinator",
     "unit-user": "Unit User",
     doctor: "Doctor",
+    // --- am-actions-ux --- Action MCP roles (users.ts ROLES, am-scope)
+    "review-owner": "Review Owner",
+    marketing: "Marketing",
+    "medical-director": "Medical Director",
+    "clinical-lead": "Clinical Lead",
+    // --- end am-actions-ux ---
   };
   const friendlyRole = (role) => ROLE_LABELS[role] || "Team member";
   // v21's user pill. Settings and the Reports route follow the same access checks.
@@ -4924,7 +4930,7 @@
         const actions = element("td", null, row, { className: "staff-act" });
         element("button", "Edit", actions, {
           type: "button",
-          onclick: () => editStaff(record, status),
+          onclick: () => editStaff(record, status, users),
         });
         // Not on your own row: deleting yourself is refused, and a reset would sign you out
         // mid-way (use Forgot password on the sign-in page for your own).
@@ -5028,7 +5034,7 @@
     }
   }
   window.OCTA.targetHistory = targetHistory;
-  function editStaff(record, status) {
+  function editStaff(record, status, directory = []) {
     if (!me?.profile.admin || !permitted("settings")) return;
     const dialog = modal(
       "Edit " + record.userId + " · version " + record.version,
@@ -5061,6 +5067,12 @@
       "coordinator",
       "unit-user",
       "doctor",
+      // --- am-actions-ux ---
+      "review-owner",
+      "marketing",
+      "medical-director",
+      "clinical-lead",
+      // --- end am-actions-ux ---
     ];
     roles
       .filter((r) => (r === "admin") === (record.role === "admin"))
@@ -5077,6 +5089,35 @@
     });
     const doctor = field("Doctor name", record.doctorName);
     const slm = field("SLM name, as on leads", record.slmName);
+    // --- am-actions-ux --- Action MCP: who this person reports to (escalations) and how they are told
+    const reportsLabel = element("label", "Reports to (for actions) ", form);
+    const reportsTo = element("select", null, reportsLabel);
+    element("option", "Nobody set (cluster head, else Group CEO)", reportsTo, {
+      value: "",
+    });
+    directory
+      .filter((u) => u.userId !== record.userId && !u.disabled)
+      .sort((a, b) => a.displayName.localeCompare(b.displayName))
+      .forEach((u) => {
+        const option = element(
+          "option",
+          u.displayName + " · " + friendlyRole(u.role),
+          reportsTo,
+          { value: u.userId },
+        );
+        option.selected = u.userId === record.reportsTo;
+      });
+    const channelLabel = element("label", "Action notices by ", form);
+    const channel = element("select", null, channelLabel);
+    [
+      ["email", "Email"],
+      ["whatsapp", "WhatsApp"],
+      ["both", "WhatsApp and email"],
+    ].forEach(([value, label]) => {
+      const option = element("option", label, channel, { value });
+      option.selected = value === (record.channel || "email");
+    });
+    // --- end am-actions-ux ---
     const checks = (title, entries, selected) => {
       const box = element("fieldset", null, form);
       element("legend", title, box);
@@ -5145,6 +5186,16 @@
       user.pages = pages
         .filter(([, input]) => input.checked)
         .map(([key]) => key);
+      // --- am-actions-ux ---
+      if (reportsTo.value) user.reportsTo = reportsTo.value;
+      if (channel.value !== "email" || record.channel)
+        user.channel = channel.value;
+      if (user.channel && user.channel !== "email" && !user.phone) {
+        message.textContent =
+          "WhatsApp notices need a mobile number. Add the phone, or choose Email.";
+        return;
+      }
+      // --- end am-actions-ux ---
       if (
         (role.value === "cluster-head" && !user.clusterKey) ||
         (!["admin", "cxo", "cluster-head"].includes(role.value) &&
@@ -5169,6 +5220,7 @@
       } catch (e) {
         message.textContent =
           contactClash(e) ||
+          actionFieldClash(e) ||
           (e.status === 409
             ? "Version stale: another admin changed this account. Close and reload the directory before editing."
             : e.message);
@@ -5198,6 +5250,22 @@
         : "";
   }
   window.OCTA.contactClash = contactClash;
+  // --- am-actions-ux --- the server's reportsTo / channel checks (users.ts actionFieldsProblem)
+  function actionFieldClash(e) {
+    return (
+      {
+        whatsapp_needs_phone:
+          "WhatsApp notices need a mobile number on the account. Add the phone, or choose Email.",
+        reports_to_self: "A person can't report to themselves.",
+        reports_to_unknown:
+          "The manager picked is not an enabled account. Pick someone else.",
+        reports_to_loop:
+          "That would make a loop: the manager already reports, through others, to this person.",
+      }[e?.body?.error] || ""
+    );
+  }
+  window.OCTA.actionFieldClash = actionFieldClash;
+  // --- end am-actions-ux ---
   function resetStaffPassword(record, status) {
     if (!me?.profile.admin || !permitted("settings")) return;
     const dialog = modal(

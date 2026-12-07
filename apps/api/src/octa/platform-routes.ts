@@ -61,6 +61,7 @@ import {
   createOctaUser,
   listUsers,
   OctaUserSchema,
+  actionFieldsProblem, // am-actions-ux
   userIdSchema,
   userSk,
   USERS_PK,
@@ -1391,6 +1392,14 @@ export function mountOctaPlatform(
       if (!input) return;
       const clash = await contactConflict(input.user);
       if (clash) return void res.status(409).json({ error: clash });
+      // --- am-actions-ux --- reporting line and channel make sense
+      const actionProblem = actionFieldsProblem(
+        input.userId,
+        input.user,
+        await listUsers(),
+      );
+      if (actionProblem) return bad(res, actionProblem);
+      // --- end am-actions-ux ---
       if (
         !(await createOctaUser(
           input,
@@ -1441,6 +1450,14 @@ export function mountOctaPlatform(
         return bad(res, "admin_role_change_requires_recreate");
       const clash = await contactConflict(user.data, userId.data);
       if (clash) return void res.status(409).json({ error: clash });
+      // --- am-actions-ux --- reporting line and channel make sense
+      const actionProblem = actionFieldsProblem(
+        userId.data,
+        user.data,
+        await listUsers(),
+      );
+      if (actionProblem) return bad(res, actionProblem);
+      // --- end am-actions-ux ---
       const ok = await deps.db.transact([
         auditWrite({
           actor: w.userId,

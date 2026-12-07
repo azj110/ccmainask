@@ -46,6 +46,9 @@ import {
   type PairsAllowed,
 } from "../notify/wa-push-settings.js";
 // --- end am-wa-push ---
+// --- am-actions-ux --- restore window after a delete, evidence file size and count
+import { ACTIONS_UX_SETTING_DEFINITIONS } from "../tools/actions-ux-defs.js";
+// --- end am-actions-ux ---
 // --- in-app Ask switch (owner decision 2026-12-07: off) ---
 import { ASK_SETTING_DEFINITIONS } from "../../talk/in-app-ask.js";
 // --- end in-app Ask ---
@@ -296,6 +299,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-wa-push ---
   ...WA_PUSH_SETTING_DEFINITIONS,
   // --- end am-wa-push ---
+  // --- am-actions-ux ---
+  ...ACTIONS_UX_SETTING_DEFINITIONS,
+  // --- end am-actions-ux ---
   // --- in-app Ask ---
   ...ASK_SETTING_DEFINITIONS,
   // --- end in-app Ask ---
