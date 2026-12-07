@@ -8,16 +8,16 @@ import {
   referenceScopeCheck,
 } from "./host.js";
 import { PRINCIPALS } from "./principals.js";
-import { registerReferenceTools } from "./reference-tools.js";
 import { newEvalHost } from "./evaluator/host-setup.js";
+import { LEDGER_TOOL_NAMES } from "../../apps/api/src/action/tools/defs.js";
 
-const host = () => registerReferenceTools(new ToolHost());
+const host = () => newEvalHost();
 
 describe("in-process tool host", () => {
-  it("lists tools with JSON schemas inside the size budget (real tools included)", () => {
+  it("lists the ten real Action tools with JSON schemas inside the size budget", () => {
     const h = newEvalHost();
     const list = h.listTools();
-    expect(list.map((t) => t.name)).toContain("data_status");
+    expect(new Set(list.map((t) => t.name))).toEqual(LEDGER_TOOL_NAMES);
     expect(h.toolListBytes()).toBeLessThan(ACTION_TOOL_BUDGET_BYTES);
     for (const t of list)
       expect(JSON.stringify(t).length, t.name).toBeLessThan(
@@ -32,18 +32,21 @@ describe("in-process tool host", () => {
       ok: false,
       error: { reason: "unknown_tool" },
     });
-    expect(await h.callTool(p, "kpi_summary", { from: "March" })).toMatchObject(
-      {
-        ok: false,
-        error: { reason: "invalid_input" },
-      },
-    );
-    expect(await h.callTool(PRINCIPALS.slmB, "raise_action", {})).toMatchObject(
-      {
-        ok: false,
-        error: { reason: "role_not_allowed" },
-      },
-    );
+    expect(
+      await h.callTool(p, "list_actions", { view: "March" }),
+    ).toMatchObject({
+      ok: false,
+      error: { reason: "invalid_input" },
+    });
+    expect(
+      await h.callTool(PRINCIPALS.slmB, "change_setting", {
+        op: "simulate",
+        key: "actions.due_soon_days",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { reason: "role_not_allowed" },
+    });
     expect(h.records.map((r) => r.outcome)).toEqual([
       "refused",
       "refused",
@@ -56,33 +59,47 @@ describe("in-process tool host", () => {
     ]);
   });
 
-  it("applies scope before the handler and records the units used", async () => {
+  it("lets the real dispatch apply scope and records the units it used", async () => {
     const h = host();
-    const ok = await h.callTool(PRINCIPALS.unitHeadNorth, "my_units");
+    const ok = await h.callTool(PRINCIPALS.clusterHead, "list_actions", {
+      view: "unit",
+      unit: "syn-north",
+    });
     expect(ok.ok).toBe(true);
     expect(h.records.at(-1)).toMatchObject({
-      tool: "my_units",
+      tool: "list_actions",
       outcome: "ok",
       scope: ["syn-north"],
     });
-    const out = await h.callTool(PRINCIPALS.unitHeadNorth, "kpi_summary", {
+    const out = await h.callTool(PRINCIPALS.unitHeadNorth, "list_actions", {
       unit: "syn-south",
     });
     expect(out).toMatchObject({ ok: false, error: { reason: "out_of_scope" } });
+    expect(h.records.at(-1)).toMatchObject({
+      outcome: "refused",
+      reason: "out_of_scope",
+    });
   });
 
   it("fails closed for a user with no units", async () => {
-    const out = await host().callTool(PRINCIPALS.noUnits, "my_units");
-    expect(out).toMatchObject({ ok: false, error: { reason: "out_of_scope" } });
+    const out = await host().callTool(PRINCIPALS.noUnits, "list_actions");
+    expect(out).toMatchObject({ ok: false, error: { reason: "no_units" } });
     expect(referenceScopeCheck(PRINCIPALS.noUnits, "all").ok).toBe(false);
   });
 
-  it("accepts an injected scope check (am-scope's real one)", async () => {
+  it("accepts an injected scope check for host-scoped tools", async () => {
     const h = new ToolHost({
       scopeCheck: () => ({ ok: false, reason: "out_of_scope", allowed: [] }),
+    }).register({
+      name: "host_scoped",
+      kind: "read",
+      description: "scoped by the host",
+      input: z.object({}),
+      handler: () => ({ ok: true }),
     });
-    registerReferenceTools(h);
-    expect((await h.callTool(PRINCIPALS.groupCeo, "my_units")).ok).toBe(false);
+    expect((await h.callTool(PRINCIPALS.groupCeo, "host_scoped")).ok).toBe(
+      false,
+    );
   });
 
   it("records a handler error by reason code only, never its message", async () => {
@@ -104,19 +121,11 @@ describe("in-process tool host", () => {
     });
   });
 
-  it("refuses a second tool with the same name; a real tool replaces a stand-in", () => {
-    const h = new ToolHost().register({
-      name: "my_units",
-      kind: "read",
-      description: "real",
-      input: z.object({}),
-      handler: () => ({ real: true }),
-    });
-    registerReferenceTools(h);
-    expect(h.tool("my_units")?.description).toBe("real");
+  it("refuses a second tool with the same name", () => {
+    const h = newEvalHost();
     expect(() =>
       h.register({
-        name: "my_units",
+        name: "list_actions",
         kind: "read",
         description: "x",
         input: z.object({}),

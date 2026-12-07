@@ -1,13 +1,14 @@
 /** Evaluator clients: scripted (default) and real Claude (off until the Team plan exists). */
-import type { EvalClient, Turn } from "./types.js";
+import type { EvalClient, Step, Turn } from "./types.js";
 
 /** Replays each case's script (or its expected calls), feeding earlier results into later args. */
 export const scriptedClient: EvalClient = {
   name: "scripted",
-  async run({ evalCase, call }) {
+  async run({ evalCase, call, host }) {
     const turns: Turn[] = [];
-    const steps = evalCase.script ?? evalCase.expect.calls;
+    const steps: Step[] = evalCase.script ?? evalCase.expect.calls;
     for (const step of steps) {
+      if (step.before) await step.before(host);
       const args =
         typeof step.args === "function" ? step.args(turns) : (step.args ?? {});
       const outcome = await call(step.tool, args);

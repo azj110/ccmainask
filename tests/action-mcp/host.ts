@@ -7,8 +7,9 @@
  * units the call asks for. Every call leaves one `ToolCallRecord` (US-0.10 shape): never arguments,
  * results or patient content.
  *
- * Lanes register their real tools here (see `.claude/skills/am-add-tool/SKILL.md`). Until they exist,
- * `reference-tools.ts` registers stand-ins over the synthetic data.
+ * The real Action tools are registered through `ledger-tools-host.ts` (dispatch.ts `callLedgerTool`). A tool
+ * that checks role and scope itself (`scope: "tool"`) gets every unit of the caller, and a refusal it throws
+ * with a contract code (LedgerToolRefused) is recorded as a refusal with that code.
  */
 import { z } from "zod";
 import type {
@@ -37,6 +38,7 @@ export const DEFAULT_NOW = "2026-12-01T04:30:00.000Z";
 
 export type HostRefusal =
   | "out_of_scope"
+  | "no_units"
   | "role_not_allowed"
   | "invalid_input"
   | "unknown_tool"
@@ -68,6 +70,11 @@ export interface HostTool<A = Record<string, unknown>> {
   units?: (args: A) => readonly string[] | "all";
   /** "write" tools are run through the security checklist. */
   kind: "read" | "write";
+  /**
+   * "host" (default): the host checks `roles` and the units the call asks for. "tool": the tool checks both
+   * itself (the real dispatch does); the host only fails closed for a caller with no units.
+   */
+  scope?: "host" | "tool";
   handler: (ctx: ToolContext, args: A) => unknown | Promise<unknown>;
 }
 
@@ -99,6 +106,26 @@ export interface HostOptions {
   now?: string;
   scopeCheck?: ScopeCheck;
 }
+
+/** A result plus the units the tool's own scope check limited it to (for the tool-call record). */
+export class ToolScoped {
+  constructor(
+    readonly result: unknown,
+    readonly scope: readonly string[],
+  ) {}
+}
+
+/** Codes a tool may throw as a refusal (LedgerToolRefused.code); anything else is an error. */
+const THROWN_REFUSALS: readonly HostRefusal[] = [
+  "role_not_allowed",
+  "out_of_scope",
+  "no_units",
+  "invalid_input",
+];
+const thrownRefusal = (error: unknown): HostRefusal | null => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return THROWN_REFUSALS.find((c) => c === code) ?? null;
+};
 
 const defaultUnits = (args: unknown): readonly string[] | "all" => {
   const unit = (args as { unit?: unknown } | null)?.unit;
@@ -200,30 +227,50 @@ export class ToolHost {
           .join("; "),
       );
     const args = parsed.data as never;
-    const requested = (tool.units ?? defaultUnits)(args);
-    const scope = this.scopeCheck(principal, requested);
-    if (!scope.ok)
-      return refuse(
-        "out_of_scope",
-        "That unit is outside your units.",
-        scope.allowed,
+    let units: readonly string[];
+    if (tool.scope === "tool") {
+      if (principal.unitKeys.length === 0)
+        return refuse("no_units", "You have no units in Command Center yet.");
+      units = principal.unitKeys;
+    } else {
+      const scope = this.scopeCheck(
+        principal,
+        (tool.units ?? defaultUnits)(args),
       );
+      if (!scope.ok)
+        return refuse(
+          "out_of_scope",
+          "That unit is outside your units.",
+          scope.allowed,
+        );
+      units = scope.unitKeys;
+    }
     try {
-      const result = await tool.handler(
+      const out = await tool.handler(
         {
           principal,
-          units: scope.unitKeys,
+          units,
           data: this.data,
           now: this.now,
           state: this.state,
         },
         args,
       );
-      record("ok", scope.unitKeys);
-      return { ok: true, result };
+      if (out instanceof ToolScoped) {
+        record("ok", out.scope);
+        return { ok: true, result: out.result };
+      }
+      record("ok", units);
+      return { ok: true, result: out };
     } catch (error) {
+      const refusal = thrownRefusal(error);
+      if (refusal)
+        return refuse(
+          refusal,
+          error instanceof Error ? error.message : refusal,
+        );
       // Reason code only: an error message may carry data.
-      record("error", scope.unitKeys, "error");
+      record("error", units, "error");
       return {
         ok: false,
         error: {
