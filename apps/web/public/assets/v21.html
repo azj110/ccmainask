@@ -139,7 +139,7 @@
               ><button onclick="setSeg('period','YoY',this)">YoY</button>
             </div>
           </div>
-          <div class="gfilter">
+          <div class="gfilter" id="gf-payor" style="display: none">
             <span class="gf-lbl">Payor</span>
             <div class="seg" id="seg-payor">
               <button class="on" onclick="setSeg('payor','All',this)">
@@ -246,6 +246,7 @@
         <!-- views injected here -->
         <section class="view on" id="view-command"></section>
         <section class="view" id="view-insights"></section>
+        <section class="view" id="view-payorwise"></section>
         <section class="view" id="view-compliance"></section>
         <section class="view" id="view-conversion"></section>
         <section class="view" id="view-pipeline"></section>

@@ -100,8 +100,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Re-pinned 2026-12-04: pipeline reads period first and Overall pipeline (since go-live) below it.
   // Re-pinned 2026-12-05: services read "Available in the next release" (SERVICES_RELEASED).
   // Re-pinned 2026-12-07: Command Center's doctor drill-down, a ▸ before each Main KPIs hospital row and
-  // each CONGO specialty row, and both tables' notes on it.
+  // each CONGO specialty row, and both tables' notes on it. Re-pinned 2026-12-07: the Payor filter on
+  // Pipeline only, and the Payor Wise Conversion page with its button on Command Center and Conversion.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("c18f3627af63dc37da5ee03664e9f73e72f1e3dcd8ac440a6a08d5cfe1dc60da");
+  ).toBe("a3be393fdef681ce81ceacb5e23fa0c63d5c41086ee6dbd1a6df50ec63ef48b4");
 });

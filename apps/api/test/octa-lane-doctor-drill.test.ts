@@ -297,7 +297,7 @@ describe("CONGO drill", () => {
 describe("route and runtime", () => {
   it("takes the drill on the overview section only, and asks only when a row is opened", () => {
     const routes = readFileSync("apps/api/src/octa/data-routes.ts", "utf8");
-    expect(routes).toContain('drill: z.enum(["kpi", "congo"]).optional()');
+    expect(routes).toContain('drill: z.enum(["kpi", "congo", "payor"]).optional()');
     expect(routes).toContain("section !== \"overview\"");
     const runtime = readFileSync("apps/web/public/octa/runtime.js", "utf8");
     expect(runtime).toContain('request(api + "/section/overview?" + q)');

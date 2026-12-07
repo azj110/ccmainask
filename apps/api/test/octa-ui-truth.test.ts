@@ -265,8 +265,8 @@ describe("OCTA v21 PRD navigation behaviour", () => {
 
   it("Back survives tab switches one step at a time", async () => {
     const { run } = boot();
-    // CTI/Non-CTI is a Compliance-only choice (owner decision), so the trail starts there.
-    run("octaGoCore=(v,o)=>selectView(v,o); state.view='compliance';");
+    // CTI/Non-CTI is a Pipeline-only choice (owner, 2026-12-07), so the trail starts there.
+    run("octaGoCore=(v,o)=>selectView(v,o); state.view='pipeline';");
     run("gstate.payor='CTI'; navTo('command'); gstate.payor='All';");
     run("navTo('conversion')");
     expect(run("NAV_STACK.length")).toBe(2);
@@ -274,7 +274,7 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     expect(run("[state.view,gstate.payor]")).toEqual(["command", "All"]);
     await run("goBack()");
     expect(run("[state.view,gstate.payor,NAV_STACK.length]")).toEqual([
-      "compliance",
+      "pipeline",
       "CTI",
       0,
     ]);

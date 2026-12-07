@@ -106,7 +106,8 @@ const sectionQuery = common
     age: labelSchema.optional(),
     challenge: labelSchema.optional(),
     // Command Center's doctor drill-down (overview only): one table row's specialties or doctors.
-    drill: z.enum(["kpi", "congo"]).optional(),
+    // payor: the Payor Wise Conversion table's (section payorwise) hospital row or department row.
+    drill: z.enum(["kpi", "congo", "payor"]).optional(),
     hospital: z
       .string()
       .regex(/^[a-z0-9-]{1,40}$/)
@@ -505,7 +506,12 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               : mode === "section"
                 ? ["command", "overview", "insights"].includes(section)
                   ? "command-center"
-                  : // The Conversion page's service tabs read the Advised section's service rows.
+                  : // Payor Wise Conversion opens from Command Center and from Conversion (owner 2026-12-07).
+                    section === "payorwise"
+                    ? pages.includes("command-center")
+                      ? "command-center"
+                      : "conversion"
+                    : // The Conversion page's service tabs read the Advised section's service rows.
                     section === "advised" && !pages.includes("advised")
                     ? "conversion"
                     : section
@@ -531,7 +537,12 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
         if (
           mode === "section" &&
           (overviewDrill
-            ? section !== "overview" ||
+            ? overviewDrill.table === "payor"
+              ? section !== "payorwise" ||
+                !overviewDrill.hospital ||
+                "part" in overviewDrill ||
+                "line" in overviewDrill
+              : section !== "overview" ||
               !overviewDrill.hospital ||
               (overviewDrill.table === "congo"
                 ? !overviewDrill.line || "department" in overviewDrill

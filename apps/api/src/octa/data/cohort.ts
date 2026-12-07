@@ -129,6 +129,13 @@ export const LEAD_PAYOR = `COALESCE(${capturedPayor("vp.t")},vp.t)`;
  */
 export const BILL_PAYOR = `COALESCE(vp.t,${capturedPayor("vp.t", "cp.t", "cp0.t")},cp.t,cp0.t)`;
 /**
+ * Admitted from advised by payor (owner decision 2026-12-07, CTI_NONCTI workbook, every month): a converted
+ * lead is classed by the admission payor captured on the lead (scheme-aware as BILL_PAYOR reads it), and
+ * a lead with a blank admission payor by its OPD bill's payor (BILL_PAYOR). Never matched to HIS by UHID.
+ * Advised, the denominator, stays by BILL_PAYOR, so a small group's ratio can pass 100%.
+ */
+export const ADMITTED_PAYOR = `COALESCE(NULLIF(TRIM(${capturedPayor("vp.t", "cp.t", "cp0.t")}),''),${BILL_PAYOR})`;
+/**
  * The service census (care.master, the revenue report) as the last payor source: each patient's
  * company type over the last 365 days of billing, the latest invoice's where the patient had two.
  * Grouping 13 M census rows takes about 12 s, the app's whole limit, so a procedure stores it
