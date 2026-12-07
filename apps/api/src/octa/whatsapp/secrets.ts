@@ -8,6 +8,20 @@ import { requestSignal, requestWait } from "@aster/runtime";
  */
 export const WA_PARAMETER_NAME = "/aster/stage1/nonclinical/rest/whatsapp";
 
+/**
+ * Integrator (7 Dec): a second copy (ASTER_DEPLOY_SUFFIX, e.g. the Ask UAT "ask") reads its own
+ * parameter under its own path, so a test WhatsApp number never shares the live app's secret. The
+ * copy's Lambda role already reads `/aster/stage1/nonclinical/rest-<suffix>/*`.
+ */
+export function waParameterName(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const suffix = (env.ASTER_DEPLOY_SUFFIX ?? "").trim();
+  return /^[a-z0-9]{1,16}$/.test(suffix)
+    ? `/aster/stage1/nonclinical/rest-${suffix}/whatsapp`
+    : WA_PARAMETER_NAME;
+}
+
 export type WaSecrets = {
   accessToken?: string;
   appSecret?: string;
@@ -45,7 +59,7 @@ export async function loadWaSecretsFromSsm(
   const result = (await requestWait(async () =>
     (client as SSMClient).send(
       new GetParameterCommand({
-        Name: WA_PARAMETER_NAME,
+        Name: waParameterName(),
         WithDecryption: true,
       }),
       { abortSignal: requestSignal() },
