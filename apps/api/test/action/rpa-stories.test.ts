@@ -308,6 +308,8 @@ feature("am-rpa: the OCTA robot", () => {
         expect(x.s.mails).toHaveLength(1);
         expect(x.s.notices.map((n) => n.kind)).toEqual(["alarm"]);
         expect((await x.s.store.tickets(NORTH))[0]!.why).toBe("routes_failed");
+        // Integrator (am-rpa R-1): the ticket names the screen the robot stopped on.
+        expect(x.s.mails[0]!.html).toContain("Lead details");
       },
     );
 

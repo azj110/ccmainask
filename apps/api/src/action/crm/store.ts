@@ -41,7 +41,13 @@ export interface ChangeRecord {
   requestedAt: string;
   status: CrmChangeStatus | "in_progress";
   route: CrmRoute | null;
-  attempts: { route: CrmRoute; outcome: AttemptOutcome; at: string }[];
+  attempts: {
+    route: CrmRoute;
+    outcome: AttemptOutcome;
+    at: string;
+    /** The robot's own reason when it stops (the unfamiliar screen and screenshot reference). */
+    detail?: string;
+  }[];
   ticketId?: string;
   reason?: string;
   finishedAt?: string;

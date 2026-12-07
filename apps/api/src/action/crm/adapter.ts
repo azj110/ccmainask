@@ -662,21 +662,28 @@ export class CrmService implements CrmAdapter {
     via: OctaCrm,
     w: OctaWrite,
     timeoutMs: number,
-  ): Promise<AttemptOutcome> {
+  ): Promise<{ outcome: AttemptOutcome; detail?: string }> {
     try {
       await via.write(w, { timeoutMs });
-      return "ok";
+      return { outcome: "ok" };
     } catch (e) {
       const kind = e instanceof OctaError ? e.kind : "failed";
+      // Integrator (am-rpa R-1): the robot's message names the screen it stopped on and its screenshot.
+      const detail =
+        via.route === "robot" && e instanceof OctaError && e.message
+          ? e.message.slice(0, 300)
+          : undefined;
+      const out = (outcome: AttemptOutcome) =>
+        detail ? { outcome, detail } : { outcome };
       if (kind === "timeout") {
         // The change may have landed: read back before trying anything else, so it is never made twice.
         try {
-          if (shows(w, await via.read(w.crmLeadId))) return "ok";
+          if (shows(w, await via.read(w.crmLeadId))) return { outcome: "ok" };
         } catch {
           /* unreadable: counts as the time-out */
         }
       }
-      return kind;
+      return out(kind);
     }
   }
 
@@ -737,13 +744,14 @@ export class CrmService implements CrmAdapter {
     const w = { ...c.write, ref: changeId } as OctaWrite;
     const timeoutMs = (await this.number(CRM_KEYS.apiTimeoutSeconds)) * 1000;
     for (const step of chain) {
-      const outcome = step.via
+      const { outcome, detail } = step.via
         ? await this.attempt(step.via, w, timeoutMs)
-        : "not_configured";
+        : { outcome: "not_configured" as const, detail: undefined };
       rec.attempts.push({
         route: step.route,
         outcome,
         at: this.now().toISOString(),
+        ...(detail ? { detail } : {}),
       });
       if (outcome !== "ok") continue;
       // US-4.5: done only when the record shows the new value.
@@ -830,7 +838,11 @@ export class CrmService implements CrmAdapter {
       ]),
       [
         "Attempts",
-        rec.attempts.map((a) => `${a.route} ${a.outcome}`).join(", ") || "-",
+        rec.attempts
+          .map(
+            (a) => `${a.route} ${a.outcome}${a.detail ? ` (${a.detail})` : ""}`,
+          )
+          .join(", ") || "-",
       ],
     ];
     const html = `<p>${escapeHtml(what)}</p><table>${rows
