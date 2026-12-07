@@ -33,6 +33,7 @@ import {
   lostLead,
   MAPPED_DOCTORS,
   countedDoctor,
+  ADMITTED_PAYOR,
   BILL_PAYOR,
   CENSUS_PAYOR_JOIN,
   mappedLeadJoin,
@@ -91,6 +92,7 @@ export const SECTION_PAGES = [
   "command",
   "overview",
   "insights",
+  "payorwise",
 ] as const;
 export type SectionPage = (typeof SECTION_PAGES)[number];
 export type SectionResult = {
@@ -1545,6 +1547,163 @@ export function overviewDrillRatesSql(
   };
 }
 /**
+ * Payor Wise Conversion (owner decision 2026-12-07, CTI_NONCTI workbook): the conversion funnel with
+ * CTI and Non-CTI side by side, every count by its own payor, in one statement grouped by payor group
+ * (g); All is CTI + Non-CTI, added up by the caller. A row per hospital (fam), or per department (k,
+ * care.doc bi_doc) or doctor (k, care.doc department_bi) of one hospital's department, as Command
+ * Center's drill-down (overviewDrillRatesSql: the same start day, ER rule and non-admitting list).
+ * - billed, admitting: OPD bills (mapped doctors), the bill's payor (VISIT_PAYOR); admitting leaves out
+ *   the non-admitting specialties.
+ * - advised: advised leads by the lead's OPD bill payor (BILL_PAYOR, the Pipeline filter's rule).
+ * - admitted: advised and converted leads by the admission payor on the lead, blank → OPD bill payor
+ *   (cohort.ts ADMITTED_PAYOR). Never matched to HIS by UHID.
+ * - his_all: every HIS admission (dialysis kept); his, no_er, admitting_er: the app's admission base
+ *   (dialysis out) and its two OP to IP numerators, as the overview's. An admission's group is its
+ *   company's type (COMPANY_TYPE), its department and doctor its admitting doctor's.
+ * narrow: the page's Department and Doctor filters, by the same names.
+ */
+export type PayorwiseLevel = { department?: string; byDepartment?: boolean };
+export const PAYOR_GROUP_OF = (type: string) =>
+  `CASE WHEN ${payorIs("CTI", type)} THEN 'CTI' ELSE 'Non-CTI' END`;
+export function payorwiseSql(
+  filter: DataFilter,
+  windows: { key: string; from: string; to: string }[],
+  level: PayorwiseLevel,
+  narrowTo: { department?: string; doctor?: string } = {},
+) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes({ ...filter, payor: "All" }, values, {
+    from: windows.map((w) => w.from).sort()[0]!,
+    to: windows
+      .map((w) => w.to)
+      .sort()
+      .at(-1)!,
+  });
+  const key =
+    level.department !== undefined
+      ? DOCTOR
+      : level.byDepartment
+        ? DEPARTMENT
+        : "''::varchar";
+  const narrow = [
+    level.department !== undefined
+      ? ` AND ${DEPARTMENT}=${bind(level.department)}::varchar`
+      : "",
+    narrowTo.department
+      ? ` AND ${DEPARTMENT}=${bind(narrowTo.department)}::varchar`
+      : "",
+    narrowTo.doctor ? ` AND ${DOCTOR}=${bind(narrowTo.doctor)}::varchar` : "",
+  ].join("");
+  const hospitals = filter.unitKeys
+    .map((unitKey) => {
+      const unit = UNIT_BY_KEY.get(unitKey)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : unitKey;
+      return `SELECT ${bind(unit.admission)}::varchar adm,${bind(fam)}::varchar fam`;
+    })
+    .join(" UNION ALL ");
+  const { win, lo, hi } = drillWindows(bind, windows);
+  const out = SHEET_NON_ADMITTING.map((x) => `${bind(x)}::varchar`).join(",");
+  const hscope = filter.unitKeys
+    .map((unitKey) => {
+      const unit = UNIT_BY_KEY.get(unitKey)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : unitKey;
+      return `SELECT ${bind(fam)}::varchar unit_key,LOWER(${bind(UNIT_BY_KEY.get(fam)!.doc)}::varchar) doc_unit,LOWER(${bind(unit.captured)}::varchar) loc,LOWER(${bind(unit.admission)}::varchar) adm`;
+    })
+    .join(" UNION ALL ");
+  const onLead = (expr: string) =>
+    expr.replaceAll("c.admission_payor", "l.admission_payor");
+  const admissionGroup = PAYOR_GROUP_OF("ct.t");
+  const hisDoctor = `LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' '))`;
+  return {
+    values,
+    sql: `${ctes},
+ win AS (${win}),
+ hospital AS (${hospitals}),
+ op_start AS (SELECT s.fam,MIN(o.d) d FROM (SELECT unitname,MIN(date::date) d FROM care.opvisit GROUP BY 1) o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY 1),
+ adm_start AS (SELECT h.fam,MIN(x.d) d FROM (SELECT facility,MIN(admissiondate::date) d FROM care.admission_report GROUP BY 1) x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) GROUP BY 1),
+ live AS (SELECT p.fam,CASE WHEN q.d>p.d THEN q.d ELSE p.d END d FROM op_start p JOIN adm_start q ON q.fam=p.fam),
+ ${COMPANY_TYPE},
+ lead_visit AS (SELECT s.fam,TRIM(o.registrationno::varchar) r,o.date dt,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${VISIT_PAYOR})))=1 THEN MIN(${VISIT_PAYOR}) END t FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date GROUP BY 1,2,3),
+ b AS (SELECT s.fam,${key} k,w.p,${PAYOR_GROUP_OF(VISIT_PAYOR)} g,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND LOWER(TRIM(${DEPARTMENT})) NOT IN (${out}) THEN o.registrationno END) admitting FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN live v ON v.fam=s.fam JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date>=v.d AND o.date::date BETWEEN ${lo}::date AND ${hi}::date${narrow} GROUP BY 1,2,3,4),
+ hscope AS (${hscope}),
+ ${headlineCtes(`SELECT h.unit_key,h.doc_unit,w.p period_id,x.registrationno,x.admissiondate,x.facility,x.admission_from,x.doctorname,x.speciality,x.ernumber,${admissionGroup} pg FROM care.admission_report x JOIN hscope h ON LOWER(TRIM(x.facility))=h.adm JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname)) WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'`, "hscope")},
+ a AS (SELECT x.unit_key fam,${key} k,x.period_id p,x.pg g,COUNT(*) his,COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN x.registrationno END) admitting_er FROM headline_admissions x JOIN live v ON v.fam=x.unit_key LEFT JOIN visit_map m ON m.doc_unit=x.doc_unit AND m.k=${hisDoctor} WHERE x.admissiondate::date>=v.d${narrow} GROUP BY 1,2,3,4),
+ ha AS (SELECT h.unit_key fam,${key} k,w.p,${admissionGroup} g,COUNT(*) his_all FROM care.admission_report x JOIN hscope h ON LOWER(TRIM(x.facility))=h.adm JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t JOIN live v ON v.fam=h.unit_key LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname)) LEFT JOIN visit_map m ON m.doc_unit=h.doc_unit AND m.k=${hisDoctor} WHERE x.admissiondate::date>=v.d AND x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date${narrow} GROUP BY 1,2,3,4),
+ lg AS (SELECT s.fam,${key} k,w.p,${PAYOR_GROUP_OF(onLead(BILL_PAYOR))} ga,${PAYOR_GROUP_OF(onLead(ADMITTED_PAYOR))} gm,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t LEFT JOIN lead_visit vp ON vp.fam=s.fam AND vp.r=TRIM(l.uhid::varchar) AND vp.dt=l.cons_date ${CENSUS_PAYOR_JOIN.replaceAll("c.uhid", "l.uhid")} ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date${narrow} GROUP BY 1,2,3,4,5),
+ c AS (SELECT fam,k,p,CASE WHEN z.i=0 THEN ga ELSE gm END g,SUM(CASE WHEN z.i=0 THEN advised ELSE 0 END) advised,SUM(CASE WHEN z.i=1 THEN admitted ELSE 0 END) admitted FROM lg CROSS JOIN (SELECT 0 i UNION ALL SELECT 1 i) z GROUP BY 1,2,3,4),
+ u AS (SELECT fam,k,p,g,billed,admitting,NULL::bigint his,NULL::bigint no_er,NULL::bigint admitting_er,NULL::bigint his_all,NULL::bigint advised,NULL::bigint admitted FROM b
+  UNION ALL SELECT fam,k,p,g,NULL,NULL,his,no_er,admitting_er,NULL,NULL,NULL FROM a
+  UNION ALL SELECT fam,k,p,g,NULL,NULL,NULL,NULL,NULL,his_all,NULL,NULL FROM ha
+  UNION ALL SELECT fam,k,p,g,NULL,NULL,NULL,NULL,NULL,NULL,advised,admitted FROM c)
+ SELECT fam,k,p,g,COALESCE(SUM(billed),0) billed,COALESCE(SUM(admitting),0) admitting,COALESCE(SUM(his),0) his,COALESCE(SUM(no_er),0) no_er,COALESCE(SUM(admitting_er),0) admitting_er,COALESCE(SUM(his_all),0) his_all,COALESCE(SUM(advised),0) advised,COALESCE(SUM(admitted),0) admitted FROM u GROUP BY 1,2,3,4 ORDER BY 1,2,3,4`,
+  };
+}
+/** The page's five ratios and their counts (owner, 2026-12-07), one place for the server and its tests. */
+export const PAYORWISE_COUNTS = [
+  "billed",
+  "advised",
+  "admitted",
+  "his_all",
+  "his",
+] as const;
+export const PAYORWISE_RATES = [
+  ["opipEr", "his", "billed"],
+  ["opipAdmitting", "admitting_er", "admitting"],
+  ["opipNoEr", "no_er", "admitting"],
+  ["advice", "advised", "billed"],
+  ["conversion", "admitted", "advised"],
+] as const;
+const PAYORWISE_SUMS = [
+  "billed",
+  "admitting",
+  "his",
+  "no_er",
+  "admitting_er",
+  "his_all",
+  "advised",
+  "admitted",
+] as const;
+export type PayorwiseCells = Record<string, [number | null, number | null, number | null]>;
+/**
+ * Rows of payorwiseSql (one window) as table rows: for each count and rate, [All, CTI, Non-CTI]. All is
+ * CTI + Non-CTI; a rate is its counts added, then divided, never an average, and is not clamped (an
+ * admitted-from-advised group can pass 100%, owner 2026-12-07). Under the COPC mask OPD billed is blank.
+ */
+export function payorwiseRows(
+  rows: Row[],
+  keyOf: (r: Row) => string,
+  maskOpdVolume: boolean,
+): { key: string; cells: PayorwiseCells }[] {
+  const acc = new Map<string, Record<string, Record<string, number>>>();
+  for (const r of rows) {
+    const key = keyOf(r);
+    const g = text(r, "g") === "CTI" ? "CTI" : "Non-CTI";
+    const row = acc.get(key) ?? { All: {}, CTI: {}, "Non-CTI": {} };
+    acc.set(key, row);
+    for (const c of PAYORWISE_SUMS)
+      for (const side of ["All", g])
+        row[side]![c] = (row[side]![c] ?? 0) + (num(r, c) ?? 0);
+  }
+  return [...acc.entries()].map(([key, sides]) => {
+    const triple = (f: (s: Record<string, number>) => number | null) =>
+      (["All", "CTI", "Non-CTI"] as const).map((s) => f(sides[s]!)) as [
+        number | null,
+        number | null,
+        number | null,
+      ];
+    const cells: PayorwiseCells = {};
+    for (const c of PAYORWISE_COUNTS)
+      cells[c] = triple((s) =>
+        c === "billed" && maskOpdVolume ? null : (s[c] ?? 0),
+      );
+    for (const [name, n, d] of PAYORWISE_RATES)
+      cells[name] = triple((s) => pct(s[n] ?? 0, s[d] ?? 0));
+    return { key, cells };
+  });
+}
+/**
  * ownCaptureSql by department or doctor (k). A key with captures before the cut-over but no bill keeps
  * its matched, so the rows add up to the hospital's matched and billed.
  */
@@ -2032,7 +2191,8 @@ export function momGrid({
  * a department: its doctors. congo: the CONGO table, one hospital's specialty line, by doctor.
  */
 export type OverviewDrill = {
-  table: "kpi" | "congo";
+  /** payor: the Payor Wise Conversion table's row (section payorwise). */
+  table: "kpi" | "congo" | "payor";
   hospital: string;
   part?: "rates" | "capture";
   line?: string;
@@ -2247,6 +2407,7 @@ export function createSectionLoader(source: AggregateSource) {
       command: ["focus", "diagCompliance", "pipelineCaseMix"],
       overview: ["overviewSpecialties", "overviewRates", "overviewCapture"],
       insights: ["insightCompliance", "insightAdvice", "insightAdmission"],
+      payorwise: ["payorwise"],
     };
     if (!["compliance", "command", "overview", "insights"].includes(section)) {
       const gap = conversionGap(filter);
@@ -2427,6 +2588,92 @@ export function createSectionLoader(source: AggregateSource) {
       }
       if (Object.keys(rates).length) patch.rates = rates;
       return finish({ overview: patch });
+    }
+    if (section === "payorwise") {
+      // Payor Wise Conversion (owner decision 2026-12-07): All, CTI and Non-CTI side by side. Without a
+      // drill, a row per hospital (the hero cards are their total); with one, a hospital's departments,
+      // or a department's doctors. The page's Department and Doctor filters narrow every count.
+      const gap = conversionGap(filter);
+      if (gap) return blocked(["payorwise"], gap);
+      const drill = overviewDrill?.table === "payor" ? overviewDrill : undefined;
+      const unitKeys = drill
+        ? overviewDrillUnits(filter.unitKeys, drill.hospital, false)
+        : filter.unitKeys;
+      if (!unitKeys.length)
+        return blocked(
+          ["payorwise"],
+          "Not available: that hospital is not in this selection",
+        );
+      const scoped = { ...filter, unitKeys, payor: "All" as const };
+      const level: PayorwiseLevel = drill
+        ? drill.department === undefined
+          ? { byDepartment: true }
+          : { department: drill.department }
+        : {};
+      const rows = await read(
+        payorwiseSql(
+          scoped,
+          [{ key: "cur", from: filter.from, to: filter.to }],
+          level,
+          {
+            ...(cardFilter?.department ? { department: cardFilter.department } : {}),
+            ...(cardFilter?.doctor ? { doctor: cardFilter.doctor } : {}),
+          },
+        ),
+      );
+      if (!rows) return blocked(["payorwise"], FAILED);
+      available.push("payorwise");
+      const pool = pooledUnitKey(unitKeys);
+      const units = [
+        ...new Map(
+          levelSelections(unitKeys).map((keys) => {
+            const key = pool(keys[0]!);
+            const label =
+              key === keys[0]
+                ? UNIT_BY_KEY.get(key)!.label
+                : groupOfUnit(keys[0]!)!.label;
+            return [key, label] as const;
+          }),
+        ),
+      ];
+      const labelOf = new Map(units);
+      const table = payorwiseRows(
+        rows,
+        (r) => (drill ? text(r, "k") : pool(text(r, "fam"))),
+        maskOpdVolume,
+      );
+      const total = payorwiseRows(rows, () => "total", maskOpdVolume)[0];
+      return finish({
+        payorwise: {
+          ...(drill
+            ? {
+                hospital: drill.hospital,
+                ...(drill.department === undefined
+                  ? {}
+                  : { department: drill.department }),
+              }
+            : {}),
+          level: drill
+            ? drill.department === undefined
+              ? "department"
+              : "doctor"
+            : "unit",
+          rows: table
+            .map(({ key, cells }) => ({
+              key,
+              name: drill ? key : (labelOf.get(key) ?? key),
+              cells,
+            }))
+            .sort(
+              (a, b) =>
+                Number(a.name === "(unmapped)") -
+                  Number(b.name === "(unmapped)") ||
+                (b.cells.advised![0] ?? 0) - (a.cells.advised![0] ?? 0) ||
+                a.name.localeCompare(b.name),
+            ),
+          ...(total ? { total: total.cells } : {}),
+        },
+      });
     }
     if (section === "insights") {
       // Insights: top 3 specialties by compliance, advice and admission (review meeting 2026-11-25).

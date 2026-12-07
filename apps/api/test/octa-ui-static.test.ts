@@ -196,6 +196,7 @@ describe("OCTA extracted entrypoint", () => {
     ).toEqual([
       "command",
       "insights",
+      "payorwise",
       "compliance",
       "conversion",
       "pipeline",
@@ -225,7 +226,7 @@ it("pins reviewed formatted older-open rules, native-hidden CSS/body and unchang
   );
   expect(
     createHash("sha256").update(read("octa/body.html")).digest("hex"),
-  ).toBe("86cbe57923112278602b9a6a5674d56c92d792e58c032f821255e6b8150153c6");
+  ).toBe("682a5b7dd9905ae8c2723efb589f3b835ae7a6872a70b5c9c300896d79f598c6");
 });
 
 it("reads the extracted public files through the checked manifest and REST route", async () => {

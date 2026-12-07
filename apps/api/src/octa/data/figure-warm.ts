@@ -144,7 +144,11 @@ function selections(): string[][] {
 /** No page reads Command's old section any more (review 2026-11-25): the next two replace it. */
 const WARM_SECTIONS = SECTION_PAGES.filter((s) => s !== "command");
 /** Read for this month; last month's are read when someone picks it. */
-const THIS_MONTH_SECTIONS: readonly SectionPage[] = ["overview", "insights"];
+const THIS_MONTH_SECTIONS: readonly SectionPage[] = [
+  "overview",
+  "insights",
+  "payorwise",
+];
 function tasksFor(
   unitKeys: string[],
   window: { from: string; to: string },
@@ -188,9 +192,11 @@ function tasksFor(
       });
     }
   }
-  // Sections' statements do not read the base.
+  // Sections' statements do not read the base. Payor Wise Conversion reads every payor group at once,
+  // and is warmed for its landing filters only (Specialty All).
   for (const section of sections)
-    tasks.push({
+    if (section !== "payorwise" || (payor === "All" && !specialty))
+      tasks.push({
       name: `${tag} ${section}`,
       filter: filter("advised"),
       section,
@@ -308,6 +314,9 @@ export function firstLook(task: WarmTask, currentFrom: string): 0 | 1 | 2 {
   // with CTI, its company-type statements too slow to read inside a request). Each hospital's stay later.
   if (f.payor !== "All") return landing && f.unitKeys.length > 2 ? 1 : 2;
   if (landing) return 0;
+  // Payor Wise Conversion (owner 2026-12-07): its CTI / Non-CTI statement is slow until the company
+  // type table is installed, so this month's read for each unit list follows the landing reads.
+  if (task.section === "payorwise") return 1;
   return task.metrics ? 1 : 2;
 }
 

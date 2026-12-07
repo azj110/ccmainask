@@ -498,6 +498,7 @@
     command: "Command Center",
     overview: "Command Center",
     insights: "Insights",
+    payorwise: "Payor Wise Conversion",
     group: "Group Command Center",
     cluster: "Cluster Command Center",
     compliance: "Compliance",
@@ -514,6 +515,10 @@
       me?.pages?.map(viewName).includes(v) ||
       // Insights reads the Command Center's hospitals.
       (v === "insights" && me?.pages?.includes("command-center")) ||
+      // Payor Wise Conversion opens from Command Center and from Conversion (owner 2026-12-07).
+      (v === "payorwise" &&
+        (me?.pages?.includes("command-center") ||
+          me?.pages?.includes("conversion"))) ||
       (me?.pages?.includes("command-center") &&
         ((v === "cluster" &&
           ["cluster-head", "cxo", "admin"].includes(me?.profile.role)) ||
@@ -626,6 +631,7 @@
     "reports",
     "overview",
     "insights",
+    "payorwise",
   ];
   function merge(target, patch) {
     for (const [key, value] of Object.entries(patch)) {
@@ -3031,7 +3037,11 @@
   const commandPage = (view) =>
     ["command", "cluster", "group", "insights"].includes(view)
       ? "command-center"
-      : view;
+      : view === "payorwise"
+        ? me?.pages?.includes("command-center")
+          ? "command-center"
+          : "conversion"
+        : view;
   async function compose(to = "", subject = "", body = "", followup = false) {
     if (!me.profile.exportAndEmail)
       throw new Error("Messaging is not authorized");
@@ -5042,6 +5052,20 @@
         if (value != null) q.set(key, String(value));
       });
       const res = await request(api + "/section/overview?" + q);
+      validate({ ...payload, sectionCheck: res });
+      return res;
+    },
+    // Payor Wise Conversion with its Department or Doctor filter, or a table row opened: read when asked.
+    payorwise: async (params) => {
+      const q = filterQuery({
+        ...window.OCTA_RENDER.filters(),
+        casemix: "All",
+        payor: "All",
+      });
+      Object.entries(params).forEach(([key, value]) => {
+        if (value != null && value !== "") q.set(key, String(value));
+      });
+      const res = await request(api + "/section/payorwise?" + q);
       validate({ ...payload, sectionCheck: res });
       return res;
     },
