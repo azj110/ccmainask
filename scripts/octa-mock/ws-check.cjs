@@ -1,5 +1,6 @@
 /* global document, location, window */
-// Lane am-workspace: drives every workspace page in a real browser over the mock API, saves
+// Lane am-workspace: drives every workspace page in a real browser over the ledger's real routes
+// (lane am-ledger-tools: scripts/action-mcp/ws-dev-server.ts, memoryDb seeded with invented people), saves
 // screenshots at 1440 px and 375 px, runs axe (WCAG 2.2 AA) on the workspace and its dialogs,
 // and checks the main interactions (undo, bulk accept, preview warnings, poll, conflict).
 // Usage: WS_SCREENS_DIR=<folder> node scripts/octa-mock/ws-check.cjs
@@ -9,6 +10,37 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const assert = require("assert");
+const { spawn } = require("child_process");
+
+// The ledger's REST routes on a seeded in-memory store (dev only); one viewer per page via a header.
+let dev = null;
+function startDev() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        path.resolve(__dirname, "../../node_modules/tsx/dist/cli.mjs"),
+        path.resolve(__dirname, "../action-mcp/ws-dev-server.ts"),
+        "0",
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    child.stdout.on("data", (b) => {
+      const m = String(b).match(/http:\/\/127\.0\.0\.1:(\d+)/);
+      if (m && !dev) {
+        dev = { child, base: "http://127.0.0.1:" + m[1] };
+        resolve(dev);
+      }
+    });
+    child.once("exit", (c) => !dev && reject(Error("dev server exited " + c)));
+  });
+}
+const devPost = (p, body) =>
+  fetch(dev.base + p, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  }).then((r) => r.json());
 
 const root = path.resolve(__dirname, "../../apps/web/public/octa");
 const out = process.env.WS_SCREENS_DIR;
@@ -103,14 +135,19 @@ async function open(browser, { width, as, hash, profile = "admin" }) {
       });
     return route.fulfill({ status: 204 });
   });
+  // Registered last, so it wins: the workspace's own routes go to the dev server as this viewer.
+  await page.route("**/uat/api/octa/ws/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const response = await route.fetch({
+      url: dev.base + url.pathname + url.search,
+      headers: { ...req.headers(), "x-ws-viewer": as || "u-uh-ban" },
+    });
+    return route.fulfill({ response });
+  });
+  await devPost("/__dev/reset");
   const port = server.address().port;
-  await page.goto(
-    "http://127.0.0.1:" +
-      port +
-      "/uat/assets/v21.html" +
-      (as ? "?ws-as=" + as : "") +
-      hash,
-  );
+  await page.goto("http://127.0.0.1:" + port + "/uat/assets/v21.html" + hash);
   await ready(page);
   return { page, context, errors };
 }
@@ -184,6 +221,7 @@ const PAGES = [
 ];
 
 (async () => {
+  await startDev();
   server.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const browser = await chromium.launch({ headless: true });
@@ -342,6 +380,12 @@ const PAGES = [
         as: "u-uh-ban",
         hash: "#ws/action/A-1005",
       });
+      await devPost("/__dev/comment", {
+        actionId: "A-1005",
+        by: "u-slm-ap",
+        text: "29 of 41 closed now. The rest are call-backs booked for Wednesday.",
+        channel: "whatsapp",
+      });
       await page.clock.setFixedTime(new Date(NOW.getTime() + 40_000));
       await page.evaluate(() => window.OCTA_WS.pollNow());
       await page.locator(".ws-save-changed").waitFor();
@@ -361,9 +405,12 @@ const PAGES = [
         location.hash = "#ws/action/A-1015";
       });
       await ready(page);
-      await page.evaluate(() =>
-        window.OCTA_WS_API.simulateExternalEdit("A-1015", "u-ch"),
-      );
+      await devPost("/__dev/comment", {
+        actionId: "A-1015",
+        by: "u-ch",
+        text: "Moved the review to Friday.",
+        channel: "whatsapp",
+      });
       await page.locator('[data-ws-op="start"]').click();
       await page.locator(".ws-toast-undo button").waitFor();
       await page.waitForTimeout(10800);
@@ -422,6 +469,7 @@ const PAGES = [
   } finally {
     await browser.close();
     server.close();
+    dev?.child.kill();
   }
 })().catch((e) => {
   console.error(e);

@@ -1,44 +1,69 @@
-// Lane am-workspace: the workspace mock (apps/web/public/octa/ws-api.js) keeps the contract's
-// rules: transitions, scope, two-step writes, idempotency, conflicts and honest unknowns.
+// Lane am-workspace, swapped to the real routes by lane am-ledger-tools: apps/web/public/octa/ws-api.js
+// keeps the contract's rules (transitions, scope, two-step writes, idempotency, conflicts, honest
+// unknowns) against apps/api/src/action/routes.ts on the dev server's seeded memoryDb.
 import { readFileSync, readdirSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
 import { createContext, runInContext } from "node:vm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ACTION_TRANSITIONS } from "../src/action/contracts.js";
+import { createWsDevApp } from "../../../scripts/action-mcp/ws-dev-server.js";
 
 const dir = new URL("../../web/public/octa/", import.meta.url);
 const source = readFileSync(new URL("ws-api.js", dir), "utf8");
-const NOW = Date.parse("2026-12-07T05:00:00Z");
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Api = any;
 
+let server: Server;
+let base = "";
+beforeAll(async () => {
+  const app = await createWsDevApp();
+  server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => new Promise<void>((r) => server.close(() => r())));
+
+const devPost = (path: string, body: unknown = {}) =>
+  fetch(base + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then((r) => r.json());
+
+/** ws-api.js in a sandbox whose window.OCTA.request reaches the routes as `as`, like runtime.js. */
 function load(as = "u-uh-ban"): Api {
-  const store = new Map<string, string>();
   const window: Record<string, unknown> = {
-    localStorage: {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => store.set(k, v),
-      removeItem: (k: string) => store.delete(k),
+    OCTA: {
+      async request(path: string, options: RequestInit = {}) {
+        const r = await fetch(base + "/uat" + path, {
+          ...options,
+          headers: { "Content-Type": "application/json", "x-ws-viewer": as },
+        });
+        if (!r.ok)
+          throw Object.assign(new Error("HTTP " + r.status), {
+            status: r.status,
+          });
+        return r.json();
+      },
     },
   };
   window.window = window;
   const context = createContext({
     window,
     globalThis: window,
-    localStorage: window.localStorage,
-    setTimeout,
-    clearTimeout,
+    URLSearchParams,
     console,
   });
   runInContext(source, context);
-  const api = window.OCTA_WS_API as Api;
-  api.configure({ as, clock: () => NOW, latency: 0 });
-  return api;
+  return window.OCTA_WS_API as Api;
 }
 
-describe("ws-api mock", () => {
+describe("ws-api over the ledger routes", () => {
   let api: Api;
-  beforeEach(() => {
+  beforeEach(async () => {
+    await devPost("/__dev/reset");
     api = load();
   });
 
@@ -160,7 +185,11 @@ describe("ws-api mock", () => {
 
   it("reports changes since a cursor", async () => {
     const start = await api.changes(0);
-    api.simulateExternalEdit("A-1002", "u-ch");
+    await devPost("/__dev/comment", {
+      actionId: "A-1002",
+      by: "u-ch",
+      text: "Moved the review to Friday.",
+    });
     const next = await api.changes(start.cursor);
     expect(next.changed).toEqual([
       expect.objectContaining({ actionId: "A-1002", updatedBy: "u-ch" }),

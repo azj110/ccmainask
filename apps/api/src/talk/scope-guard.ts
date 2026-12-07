@@ -9,7 +9,7 @@ import type { Principal } from "../action/contracts.js";
 import type { Classified } from "../action/tool-record.js";
 import { CLUSTERS, UNIT_BY_KEY, UNITS } from "../octa/units.js";
 import { SessionExpired, ToolInputError } from "./tools.js";
-import { LedgerToolRefused } from "../action/tools/dispatch.js"; // am-ledger-tools
+import { LedgerToolRefused } from "../action/tools/refused.js"; // am-ledger-tools
 
 export class ScopeRefused extends ToolInputError {
   constructor(

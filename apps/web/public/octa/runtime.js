@@ -4736,44 +4736,41 @@
       // the background after boot, as modules (each sets its window.OCTA_WS_* global), so the
       // app's own script order is unchanged; a missing file leaves the workspace out and never
       // holds up or stops the app.
-      // Integrator gate: the workspace runs on mock data until am-ledger-tools lands its routes, so it
-      // loads only on a local host or when turned on in this browser (?ws=on, kept; ?ws=off clears).
-      const wsOn = (() => {
+      // Switched by setting workspace.enabled (on/off, default off; lane am-ledger-tools), read
+      // from the ledger's own /me. Local hosts always load it. Never holds up the app.
+      const local = (() => {
         try {
-          const flag = new URLSearchParams(location.search).get("ws");
-          if (flag === "on" || flag === "off")
-            localStorage.setItem("octa.ws", flag);
-          const stored = localStorage.getItem("octa.ws");
-          if (stored) return stored === "on";
           return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
         } catch {
           return false;
         }
       })();
-      if (wsOn) {
+      void (async () => {
+        if (!local) {
+          const me = await request("/api/octa/ws/me").catch(() => null);
+          if (!me || me.workspaceEnabled !== true) return;
+        }
         element("link", null, document.head, {
           rel: "stylesheet",
           href: base + "/octa/ws.css",
         });
-        void (async () => {
-          for (const name of [
-            "ws-api.js",
-            "ws-ui.js",
-            "ws-app.js",
-            "ws-ops.js",
-            "ws-day.js",
-            "ws-board.js",
-            "ws-action.js",
-            "ws-raise.js",
-            "ws-review.js",
-            "ws-settings.js",
-            "ws-prefs.js",
-            "ws-gallery.js",
-          ])
-            await import(base + "/octa/" + name).catch(() => {});
-          await window.OCTA_WS?.mount?.();
-        })().catch(() => {});
-      }
+        for (const name of [
+          "ws-api.js",
+          "ws-ui.js",
+          "ws-app.js",
+          "ws-ops.js",
+          "ws-day.js",
+          "ws-board.js",
+          "ws-action.js",
+          "ws-raise.js",
+          "ws-review.js",
+          "ws-settings.js",
+          "ws-prefs.js",
+          "ws-gallery.js",
+        ])
+          await import(base + "/octa/" + name).catch(() => {});
+        await window.OCTA_WS?.mount?.();
+      })().catch(() => {});
       // --- end am-workspace ---
       document.body?.classList?.remove?.("octa-booting");
       show("");

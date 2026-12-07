@@ -6,21 +6,9 @@
 import type { Principal, ScopeCheck } from "../contracts.js";
 import type { ToolsDeps } from "./deps.js";
 import { LEDGER_TOOLS } from "./defs.js";
-import { ToolInputError } from "../../talk/tools.js";
+import { LedgerToolRefused } from "./refused.js";
 
-/** A ToolInputError, so the connector shows its message to Claude. */
-export class LedgerToolRefused extends ToolInputError {
-  constructor(
-    readonly code:
-      | "role_not_allowed"
-      | "out_of_scope"
-      | "no_units"
-      | "invalid_input",
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { LedgerToolRefused };
 
 export async function callLedgerTool(
   name: string,

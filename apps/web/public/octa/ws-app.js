@@ -544,9 +544,7 @@
   async function mount() {
     if (mounted) return;
     mounted = true;
-    // Mock only: ?ws-as=<userId> shows the workspace as another invented person (screens, demos).
-    const as = new URLSearchParams(location.search).get("ws-as") || undefined;
-    api.configure({ profile: window.OCTA_PROFILE, as });
+    // The viewer is the signed-in person (lane am-ledger-tools: the server resolves them).
     me = await api.me();
     for (const u of await api.units()) units[u.key] = u.label;
     // Doctors have no actions in this phase.

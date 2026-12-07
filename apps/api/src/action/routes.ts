@@ -74,7 +74,7 @@ const filterSchema = z
     due: z.enum(["overdue", "week", "month"]).optional(),
     q: z.string().max(200).optional(),
   })
-  .strict();
+  .strip();
 
 const settingKey = z.string().min(1).max(120);
 const unitKey = z.string().min(1).max(64).nullable().optional();
@@ -133,7 +133,10 @@ export function mountActionRoutes(
 
   // ---------------------------------------------------------------- reads
   get("/me", (d, p) => me(d, p));
-  get("/my-day", (d, p) => myDay(d, p));
+  get("/my-day", async (d, p) => ({
+    ...(await myDay(d, p)),
+    me: await me(d, p),
+  }));
   get("/actions", async (d, p, req, res) => {
     const f = parse(filterSchema, req.query, res);
     return f && listActions(d, p, f);
