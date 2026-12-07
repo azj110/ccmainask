@@ -659,6 +659,22 @@ export class OwnUatStack extends Stack {
         ],
       });
       // --- end integrator ---
+      // --- am-journey-engine --- the journey step runner every 15 minutes (due steps, replies' no-reply rule,
+      // the patient queue, auto-pause); its daily pass (converted, stuck check, triggers) claims once a day after
+      // the hour in setting journeys.daily_pass_hour. Each message has a claimed key, so a run never sends twice.
+      new events.Rule(this, "ActionJourneys", {
+        schedule: events.Schedule.cron({ minute: "*/15" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "journeys",
+            }),
+            retryAttempts: 0,
+          }),
+        ],
+      });
+      // --- end am-journey-engine ---
       const mismatch = new logs.MetricFilter(this, "CcAiParityMismatch", {
         logGroup: warmLogs,
         filterPattern: logs.FilterPattern.literal('"cc_ai_parity_mismatch"'),

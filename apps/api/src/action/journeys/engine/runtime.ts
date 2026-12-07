@@ -1,0 +1,164 @@
+/**
+ * Production wiring for the journey engine (lane am-journey-engine). Loaded only when a journey tool, route,
+ * webhook reply or the scheduled job first needs it. Installing the channels reads nothing (the wiring test
+ * loads it); deps load on first use.
+ *
+ * - The patient channel is OCTA's WhatsApp integration, which is not connected yet: until it is, and while
+ *   `whatsappSendingOn()` is off (until DEPLOY.md), every patient send is refused, so nothing reaches a patient.
+ * - Hand-offs: the lead from cc_ai, the SLM from Command Center's users, the worklist item, then
+ *   am-audit-rules' automatic CRM call task through wiring.ts (route manual by default: a ticket, no OCTA change).
+ * - Approved templates: the platform's sendable WhatsApp templates by Meta name.
+ */
+import { OptOutRegister } from "../optout.js";
+import { patientSender, type PatientChannel } from "../journey-send.js";
+import { JOURNEY_KEYS } from "../settings-defs.js";
+import type { ToolsDeps } from "../../tools/deps.js";
+import { StaffStore } from "../../notify/staff-store.js";
+import { staffNumber } from "../../notify/staff-settings.js";
+import { istDay } from "../../settings/calendar.js";
+import { loadSlms } from "../../worklist/run.js";
+import { ccAiConfig, redshiftData } from "../../../talk/cc-ai.js";
+import { waHooks } from "../../../octa/whatsapp/hooks.js";
+import { whatsappSendingOn } from "../../../octa/whatsapp/switch.js";
+import { staffHooks } from "../../../octa/whatsapp/webhook.js";
+import type { SendOutcome, SendRequest } from "../../../octa/whatsapp/types.js";
+import { journeyEngine, type JourneyEngine } from "./engine.js";
+import { chainPatientInbound } from "./inbound-hook.js";
+import { sqlLeadLookup, worklistHandOff, type LeadLookup } from "./handoff.js";
+import { audiencePort, conversionPort } from "./tools.js";
+
+/** OCTA's patient integration is not connected: every send is refused (nothing reaches a patient). */
+export const notConnectedPatientChannel: PatientChannel = async () => {
+  if (!(await whatsappSendingOn()))
+    return { status: "refused", reasonCode: "switched_off" };
+  return { status: "refused", reasonCode: "patient_channel_not_connected" };
+};
+
+function lookup(): LeadLookup {
+  const c = ccAiConfig(process.env);
+  return c
+    ? sqlLeadLookup(redshiftData(c, undefined, 120_000).run)
+    : async () => null;
+}
+
+export function senderFor(d: ToolsDeps, channel: PatientChannel) {
+  const staff = new StaffStore(d.db, d.table, d.now);
+  const register = new OptOutRegister(d.db, d.table, d.now);
+  return {
+    register,
+    sender: patientSender({
+      db: d.db,
+      table: d.table,
+      now: d.now,
+      settings: d.settings,
+      channel,
+      isOptedOut: (id) => register.isOptedOut(id),
+      takeShared: async () => {
+        const day = istDay(d.now());
+        const limit = await staffNumber(
+          d.settings,
+          JOURNEY_KEYS.dailyLimit,
+          day,
+        );
+        const pct = await staffNumber(
+          d.settings,
+          JOURNEY_KEYS.staffSharePct,
+          day,
+        );
+        return staff.takeBudget("other", limit, Math.ceil((limit * pct) / 100));
+      },
+    }),
+  };
+}
+
+export async function productionEngine(d: ToolsDeps): Promise<JourneyEngine> {
+  const wiring = await import("../../wiring.js");
+  const { register, sender } = senderFor(d, notConnectedPatientChannel);
+  let engine: JourneyEngine | null = null;
+  engine = journeyEngine({
+    db: d.db,
+    table: d.table,
+    now: d.now,
+    settings: d.settings,
+    sender,
+    register,
+    templateApproved: async (name) =>
+      (await waHooks.templates.listSendable()).some((t) => t.metaName === name),
+    audience: audiencePort(d, (ids) => engine!.liveJourneys(ids)),
+    conversions: conversionPort(d),
+    handOff: worklistHandOff({
+      db: d.db,
+      table: d.table,
+      now: d.now,
+      lookup: lookup(),
+      slms: loadSlms,
+      automatic: () => wiring.journeyAutomatic(),
+      notify: await wiring.productionNotify(),
+    }),
+    notify: await wiring.productionNotify(),
+    ...(d.lockedRecord ? { lockedRecord: d.lockedRecord } : {}),
+  });
+  return engine;
+}
+
+/** The scheduled job: due steps and the patient queue every run, the daily pass once a day. */
+export async function runJourneyJob() {
+  const { productionToolsDeps } = await import("../../tools/runtime.js");
+  const { journeysFor } = await import("./tools.js");
+  const e = await journeysFor(await productionToolsDeps());
+  const run = await e.runDue();
+  const daily = await e.runDaily();
+  return {
+    due: run.due,
+    stepped: run.stepped,
+    drained: run.drained,
+    paused: run.paused.length,
+    daily: daily.ran,
+    converted: daily.converted,
+    enrolled: daily.enrolled,
+  };
+}
+
+/** OCTA's patient ID for a sending number: not connected yet, so no number is a known patient. */
+export const patientIdForNumber = async (
+  from: string,
+): Promise<string | null> => {
+  void from;
+  return null;
+};
+
+let installed = false;
+
+/**
+ * Once per process, after the staff channel is installed: patient replies (after staff replies) reach the
+ * journeys, and the platform's other WhatsApp sends stop where the unused patient share starts.
+ */
+export async function installJourneyChannels(): Promise<void> {
+  if (installed) return;
+  installed = true;
+  // Nothing is read at install: the API's start (and the wiring test) must not touch the store. Deps load
+  // on the first patient reply or the first guarded send.
+  const deps = async () =>
+    (await import("../../tools/runtime.js")).productionToolsDeps();
+  const { journeysFor } = await import("./tools.js");
+  staffHooks.inbound = chainPatientInbound(
+    staffHooks.inbound,
+    patientIdForNumber,
+    async (m) => (await journeysFor(await deps())).onInbound(m),
+  );
+  const inner = waHooks.send;
+  let guarded: ((r: SendRequest) => Promise<SendOutcome>) | null = null;
+  const lazy = async (r: SendRequest): Promise<SendOutcome> => {
+    if (!guarded) {
+      const d = await deps();
+      const staff = new StaffStore(d.db, d.table, d.now);
+      const { sender } = senderFor(d, notConnectedPatientChannel);
+      guarded = sender.reservePatientShare(inner, () =>
+        staff.budgetUsed(istDay(d.now())),
+      );
+    }
+    return guarded(r);
+  };
+  // Names the send path it wraps, so checks can follow the chain to sendWhatsApp.
+  waHooks.send = Object.assign(lazy, { wraps: inner });
+}

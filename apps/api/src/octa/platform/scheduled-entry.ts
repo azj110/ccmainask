@@ -192,6 +192,12 @@ export function createScheduledEntry(
           return { job, report: await runCrmTransfers() };
         }
         // --- end integrator ---
+        // --- am-journey-engine --- the journey step runner (every 15 minutes) and its once-a-day pass.
+        if (job === "journeys") {
+          const { runJourneys } = await import("../../action/wiring.js");
+          return { job, ...(await runJourneys()) };
+        }
+        // --- end am-journey-engine ---
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {

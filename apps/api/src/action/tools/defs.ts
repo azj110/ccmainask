@@ -42,6 +42,9 @@ import { careRulesTool } from "../audit/rules-ops.js";
 // --- am-crm-adapter --- crm_change and crm_transfer (leaders; confirm_write makes the change)
 import { CRM_TOOLS } from "../crm/tools.js";
 // --- end am-crm-adapter ---
+// --- am-journey-engine --- journey (op per operation; writes by confirm_write) and conversation_history
+import { JOURNEY_TOOLS } from "../journeys/engine/tools.js";
+// --- end am-journey-engine ---
 
 type Def = ToolDefinition<never, ToolsDeps>;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -349,6 +352,9 @@ export const LEDGER_TOOLS: readonly Def[] = [
   // --- am-crm-adapter ---
   ...CRM_TOOLS,
   // --- end am-crm-adapter ---
+  // --- am-journey-engine ---
+  ...JOURNEY_TOOLS,
+  // --- end am-journey-engine ---
 ];
 export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
 

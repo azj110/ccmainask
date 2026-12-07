@@ -60,6 +60,9 @@ import {
 import { crmFor } from "./crm/tools.js";
 import { LEAD_CHANGE_TYPES } from "./crm/adapter.js";
 // --- end am-crm-adapter ---
+// --- am-journey-engine --- the journey pages: list, detail (flow, status per patient), results, conversation
+import { journeyRoutes } from "./journeys/engine/routes.js";
+// --- end am-journey-engine ---
 
 export type ActionRoutesOptions = {
   /** Any throw becomes 503 (ctx.guarded). */
@@ -352,6 +355,10 @@ export function mountActionRoutes(
     (await crmFor(d)).transfers.resume(p, param(req, "id")),
   );
   // --- end am-crm-adapter ---
+  // --- am-journey-engine --- GET /journeys, GET /journeys/:id, GET /journeys/:id/results,
+  // GET /journeys/conversation/:ref, POST /journeys (draft), POST /journeys/:id/preview; confirm is POST /confirm
+  journeyRoutes({ get, post, parse, param });
+  // --- end am-journey-engine ---
   // ---------------------------------------------------------------- writes on actions
   post("/actions/:id/transition", async (d, p, req, res) => {
     const b = parse(

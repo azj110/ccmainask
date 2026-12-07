@@ -154,6 +154,15 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
     journeys: journeys(),
     // --- end am-optout-audience ---
   };
+  // --- am-journey-engine --- audiences leave out patients already in a live journey (US-3.2)
+  deps.journeys = {
+    ...deps.journeys,
+    liveJourneys: async (ids) =>
+      (
+        await (await import("../journeys/engine/tools.js")).journeysFor(deps)
+      ).liveJourneys(ids),
+  };
+  // --- end am-journey-engine ---
   cached = { at: t, deps };
   return deps;
 }

@@ -40,6 +40,9 @@ import {
 // --- am-crm-adapter --- confirm_write hands CRM changes and pipeline transfers to the adapter
 import { confirmCrm, isCrmOp } from "../crm/tools.js";
 // --- end am-crm-adapter ---
+// --- am-journey-engine --- confirm_write hands journey_* tokens (test, approve, launch, pause, resume, edit, stop)
+import { confirmJourney, isJourneyOp } from "../journeys/engine/tools.js";
+// --- end am-journey-engine ---
 
 /** The operations a confirm token can carry. */
 export const WRITE_OPS = [
@@ -755,6 +758,9 @@ async function run(
   // --- am-audit-rules --- a CARE rule token (define, apply, retire) runs the rule's own confirm
   if (isRuleOp(b.operation)) return confirmRuleOp(d, p, b);
   // --- end am-audit-rules ---
+  // --- am-journey-engine ---
+  if (isJourneyOp(b.operation)) return confirmJourney(d, p, b);
+  // --- end am-journey-engine ---
   const op = b.operation as WriteOp;
   const args = b.args;
   // --- am-crm-adapter --- US-4.2: the token's CRM change, checked again and made by its route
