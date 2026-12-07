@@ -269,6 +269,16 @@ describe("own UAT stack", () => {
       ]),
     });
     // --- end am-worklist ---
+    // --- integrator --- bulk CRM transfers every 15 minutes.
+    t.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "cron(*/15 * * * ? *)",
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Input: JSON.stringify({ octaScheduled: true, job: "crm-transfers" }),
+        }),
+      ]),
+    });
+    // --- end integrator ---
     t.resourceCountIs("AWS::CloudWatch::Alarm", 1);
     t.resourceCountIs("AWS::SNS::Topic", 1);
     // The D-1 tables are rebuilt daily at 09:45 IST.

@@ -13,6 +13,38 @@ import type { Notify, StaffMessenger } from "./contracts.js";
 
 let wired: Promise<void> | null = null;
 
+/**
+ * am-audit-rules' automatic CRM writes on am-crm-adapter's adapter. Journeys hand off nothing until
+ * am-journey-engine merges and passes its approved-journey read here.
+ */
+async function automatic() {
+  const [{ productionToolsDeps }, { crmFor }, { automaticWrites }, wl] =
+    await Promise.all([
+      import("./tools/runtime.js"),
+      import("./crm/tools.js"),
+      import("./audit/auto-writes.js"),
+      import("./worklist/store.js"),
+    ]);
+  const d = await productionToolsDeps();
+  const crm = await crmFor(d);
+  const items = new wl.WorklistStore(d.db, d.table);
+  return automaticWrites({
+    crm: crm.adapter,
+    settings: d.settings,
+    journeys: { isApproved: async () => false },
+    worklistItem: async (id) => (await items.item(id))?.item ?? null,
+    lockedRecord: d.lockedRecord,
+    now: d.now,
+  });
+}
+
+/** am-crm-adapter R-1: the scheduled bulk-transfer run (batches, allowed hours, pause on failure). */
+export async function runCrmTransfers() {
+  const { productionToolsDeps } = await import("./tools/runtime.js");
+  const { crmFor } = await import("./crm/tools.js");
+  return (await crmFor(await productionToolsDeps())).transfers.runAll();
+}
+
 export function wireActionChannels(): Promise<void> {
   wired ??= (async () => {
     const [staff, worklist] = await Promise.all([
@@ -21,7 +53,11 @@ export function wireActionChannels(): Promise<void> {
     ]);
     staff.installStaffWhatsApp({
       openItems: worklist.openWorklistItems(),
-      worklistSink: worklist.worklistReplySink(),
+      // am-audit-rules US-4.14: an SLM's own call-back reply sets the follow-up date through the CRM adapter,
+      // within the automatic-write limits (switch `audit.auto.slm_follow_up`, route `crm.route.set_follow_up`).
+      worklistSink: worklist.worklistReplySink({
+        onCallBack: async (item) => (await automatic()).followUpFromReply(item),
+      }),
     });
   })();
   return wired;

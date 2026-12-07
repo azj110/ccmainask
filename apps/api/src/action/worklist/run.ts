@@ -19,7 +19,7 @@ import { deps as platform } from "../../octa/platform/store.js";
 import { listUsers, userUnits } from "../../octa/platform/users.js";
 import { ccAiConfig, redshiftData } from "../../talk/cc-ai.js";
 import { runWorklist, type SlmPerson, type WorklistReport } from "./jobs.js";
-import { createOpenItems, createReplySink } from "./reply.js";
+import { createOpenItems, createReplySink, type ReplyHooks } from "./reply.js";
 import { sqlLeadSource } from "./source.js";
 import { WorklistStore } from "./store.js";
 // --- am-crm-adapter --- confirmed CRM writes (reassign, follow-up) count at once: a moved lead is on the new SLM's next list
@@ -55,8 +55,8 @@ export async function loadSlms(): Promise<SlmPerson[]> {
 const store = () => new WorklistStore(platform.db, platform.tables.config);
 
 /** For am-staff-wa's webhook (the integrator wires them). */
-export const worklistReplySink = (): WorklistReplySink =>
-  createReplySink(store(), () => platform.now());
+export const worklistReplySink = (hooks: ReplyHooks = {}): WorklistReplySink =>
+  createReplySink(store(), () => platform.now(), hooks);
 export const openWorklistItems = (): OpenWorklistItems =>
   createOpenItems(store(), () => platform.now());
 

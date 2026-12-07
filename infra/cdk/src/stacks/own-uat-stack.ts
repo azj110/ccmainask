@@ -644,6 +644,21 @@ export class OwnUatStack extends Stack {
         ],
       });
       // --- end am-worklist ---
+      // --- integrator --- am-crm-adapter's bulk pipeline transfers: every 15 minutes; batch size and the
+      // allowed hours are settings, a failure pauses the run, and every route defaults to manual.
+      new events.Rule(this, "ActionCrmTransfers", {
+        schedule: events.Schedule.cron({ minute: "*/15" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "crm-transfers",
+            }),
+            retryAttempts: 0,
+          }),
+        ],
+      });
+      // --- end integrator ---
       const mismatch = new logs.MetricFilter(this, "CcAiParityMismatch", {
         logGroup: warmLogs,
         filterPattern: logs.FilterPattern.literal('"cc_ai_parity_mismatch"'),

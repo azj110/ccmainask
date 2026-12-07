@@ -186,6 +186,12 @@ export function createScheduledEntry(
           return runWorklistJob(env, await productionMessenger());
         }
         // --- end am-worklist ---
+        // --- integrator --- am-crm-adapter's bulk transfers (US-4.11): runs the confirmed, unpaused ones.
+        if (job === "crm-transfers") {
+          const { runCrmTransfers } = await import("../../action/wiring.js");
+          return { job, report: await runCrmTransfers() };
+        }
+        // --- end integrator ---
         // WhatsApp phase 2 (lane trg-engine): the 15-minute trigger tick. Every lane's hooks load
         // with the trigger routes' index, so the tick reaches lifecycle and actions as the API does.
         if (job === "triggers") {
