@@ -15,6 +15,7 @@
     "@aster/governance": "0.1.0",
     "@aster/runtime": "0.1.0",
     "@aws-sdk/client-redshift-data": "3.1119.0",
+    "@aws-sdk/client-s3": "3.1119.0",
     "@aws-sdk/client-ssm": "3.1119.0",
     "express": "5.1.0",
     "pg": "^8.16.3",

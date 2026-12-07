@@ -49,7 +49,8 @@ function leadSource(): LeadSource {
 
 export async function productionCrm(
   d: ToolsDeps,
-  locked: LockedRecord = configTableLocked(d),
+  // Integrator: the Object Lock record when the stack has one, else the config-table stand-in.
+  locked: LockedRecord = d.lockedRecord ?? configTableLocked(d),
 ): Promise<Crm> {
   return crmOf({
     tools: d,

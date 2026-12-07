@@ -163,6 +163,12 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
       ).liveJourneys(ids),
   };
   // --- end am-journey-engine ---
+  // --- integrator --- the locked record (US-4.19) in the stack's Object Lock bucket, when it has one
+  const locked = (
+    await import("../audit/s3-runtime.js")
+  ).productionLockedRecord(settings);
+  if (locked) deps.lockedRecord = locked;
+  // --- end integrator ---
   cached = { at: t, deps };
   return deps;
 }

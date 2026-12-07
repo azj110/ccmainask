@@ -489,7 +489,9 @@ export class OwnUatStack extends Stack {
           principals: [new iam.AnyPrincipal()],
           actions: [
             "s3:PutBucketObjectLockConfiguration",
-            "s3:PutObjectRetention",
+            // Integrator: s3:PutObjectRetention is not denied. S3 checks it on every PutObject that carries
+            // its own retain-until date, so denying it refused every entry. In compliance mode a date can
+            // only be lengthened, never shortened or removed, so allowing it does not loosen the lock.
             "s3:PutObjectLegalHold",
             "s3:BypassGovernanceRetention",
             "s3:DeleteObjectVersion",
@@ -500,7 +502,7 @@ export class OwnUatStack extends Stack {
       for (const r of [apiRole, warmRole])
         r.addToPolicy(
           new iam.PolicyStatement({
-            actions: ["s3:PutObject", "s3:GetObject"],
+            actions: ["s3:PutObject", "s3:PutObjectRetention", "s3:GetObject"],
             resources: [locked.arnForObjects("locked/*")],
           }),
         );

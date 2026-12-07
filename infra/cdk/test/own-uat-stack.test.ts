@@ -399,7 +399,7 @@ describe("own UAT stack", () => {
             Effect: "Deny",
             Action: Match.arrayWith([
               "s3:PutBucketObjectLockConfiguration",
-              "s3:PutObjectRetention",
+              "s3:PutObjectLegalHold",
               "s3:BypassGovernanceRetention",
               "s3:DeleteObjectVersion",
             ]),
@@ -417,7 +417,10 @@ describe("own UAT stack", () => {
       )
       .flatMap((st) => [st.Action].flat())
       .filter((a) => a.startsWith("s3:"));
-    expect(new Set(actions)).toEqual(new Set(["s3:PutObject", "s3:GetObject"]));
+    // PutObjectRetention: each entry carries its own retain-until date (compliance mode: lengthen only).
+    expect(new Set(actions)).toEqual(
+      new Set(["s3:PutObject", "s3:PutObjectRetention", "s3:GetObject"]),
+    );
     const fns = Object.values(t.findResources("AWS::Lambda::Function"));
     for (const f of fns)
       expect(f.Properties.Environment.Variables.LOCKED_RECORD_BUCKET).toEqual({
