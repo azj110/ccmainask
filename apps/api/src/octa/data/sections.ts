@@ -1403,6 +1403,174 @@ export function overviewRatesSql(
   };
 }
 /**
+ * Command Center's doctor drill-down (owner request 2026-12-07): a table row opens its specialties,
+ * and a specialty its doctors. level.department unset: a row per department (care.doc bi_doc, the
+ * department tables' name); set: a row per doctor (care.doc department_bi) of that one department.
+ * Every row of the parent's statement gets exactly one key, "(unmapped)" included, so the rows add up
+ * to the parent's counts.
+ */
+export type OverviewDrillLevel = { department?: string };
+const drillLevel = (
+  bind: (value: unknown) => string,
+  level: OverviewDrillLevel,
+) => ({
+  key: level.department === undefined ? DEPARTMENT : DOCTOR,
+  narrow:
+    level.department === undefined
+      ? ""
+      : ` AND ${DEPARTMENT}=${bind(level.department)}::varchar`,
+});
+const drillWindows = (
+  bind: (value: unknown) => string,
+  windows: { key: string; from: string; to: string }[],
+) => ({
+  win: windows
+    .map(
+      (w) =>
+        `SELECT ${bind(w.key)}::varchar p,${bind(w.from)}::date f,${bind(w.to)}::date t`,
+    )
+    .join(" UNION ALL "),
+  lo: bind(windows.map((w) => w.from).sort()[0]),
+  hi: bind(
+    windows
+      .map((w) => w.to)
+      .sort()
+      .at(-1),
+  ),
+});
+/**
+ * overviewRatesSql by department or doctor (k): the same joins, start day and rules, one more group
+ * column. An admission's department and doctor are its admitting doctor's (care.doc op_doc, under the
+ * hospital's mapping, as headline_admissions keys it); an OPD bill's its billing doctor's; a lead's its
+ * consulting doctor's (octa_doc).
+ */
+export function overviewDrillRatesSql(
+  filter: DataFilter,
+  windows: { key: string; from: string; to: string }[],
+  level: OverviewDrillLevel,
+) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const { key, narrow } = drillLevel(bind, level);
+  const hospitals = filter.unitKeys
+    .map((unitKey) => {
+      const unit = UNIT_BY_KEY.get(unitKey)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : unitKey;
+      return `SELECT ${bind(unit.admission)}::varchar adm,${bind(fam)}::varchar fam`;
+    })
+    .join(" UNION ALL ");
+  const { win, lo, hi } = drillWindows(bind, windows);
+  const out = SHEET_NON_ADMITTING.map((x) => `${bind(x)}::varchar`).join(",");
+  const payor = filter.payor;
+  const hscope = filter.unitKeys
+    .map((unitKey) => {
+      const unit = UNIT_BY_KEY.get(unitKey)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : unitKey;
+      return `SELECT ${bind(fam)}::varchar unit_key,LOWER(${bind(UNIT_BY_KEY.get(fam)!.doc)}::varchar) doc_unit,LOWER(${bind(unit.captured)}::varchar) loc,LOWER(${bind(unit.admission)}::varchar) adm`;
+    })
+    .join(" UNION ALL ");
+  return {
+    values,
+    sql: `${ctes},
+ win AS (${win}),
+ hospital AS (${hospitals}),
+ op_start AS (SELECT s.fam,MIN(o.d) d FROM (SELECT unitname,MIN(date::date) d FROM care.opvisit GROUP BY 1) o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) GROUP BY 1),
+ adm_start AS (SELECT h.fam,MIN(x.d) d FROM (SELECT facility,MIN(admissiondate::date) d FROM care.admission_report GROUP BY 1) x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) GROUP BY 1),
+ live AS (SELECT p.fam,CASE WHEN q.d>p.d THEN q.d ELSE p.d END d FROM op_start p JOIN adm_start q ON q.fam=p.fam),${
+   payor === "All"
+     ? ""
+     : `
+ ${COMPANY_TYPE},`
+ }
+ b AS (SELECT s.fam,${key} k,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND LOWER(TRIM(${DEPARTMENT})) NOT IN (${out}) THEN o.registrationno END) admitting FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN live v ON v.fam=s.fam JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} WHERE o.date::date>=v.d AND o.date::date BETWEEN ${lo}::date AND ${hi}::date${payor === "All" ? "" : ` AND ${payorIs(payor, VISIT_PAYOR)}`}${narrow} GROUP BY 1,2,3),
+ hscope AS (${hscope}),
+ ${headlineCtes(`SELECT h.unit_key,h.doc_unit,w.p period_id,x.registrationno,x.admissiondate,x.facility,x.admission_from,x.doctorname,x.speciality,x.ernumber FROM care.admission_report x JOIN hscope h ON LOWER(TRIM(x.facility))=h.adm JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t${payor === "All" ? "" : " LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))"} WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS'${payor === "All" ? "" : ` AND ${payorIs(payor, "ct.t")}`}`, "hscope")},
+ a AS (SELECT x.unit_key fam,${key} k,x.period_id p,COUNT(*) his,COUNT(CASE WHEN x.eligible=1 THEN x.registrationno END) no_er,COUNT(CASE WHEN ${ADMITTING_ADMISSION} THEN x.registrationno END) admitting_er FROM headline_admissions x JOIN live v ON v.fam=x.unit_key LEFT JOIN visit_map m ON m.doc_unit=x.doc_unit AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date>=v.d${narrow} GROUP BY 1,2,3),
+ c AS (SELECT s.fam,${key} k,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date${narrow} GROUP BY 1,2,3),
+ u AS (SELECT fam,k,p,billed,admitting,NULL::bigint his,NULL::bigint no_er,NULL::bigint admitting_er,NULL::bigint captured,NULL::bigint advised,NULL::bigint admitted FROM b
+  UNION ALL SELECT fam,k,p,NULL,NULL,his,no_er,admitting_er,NULL,NULL,NULL FROM a
+  UNION ALL SELECT fam,k,p,NULL,NULL,NULL,NULL,NULL,captured,advised,admitted FROM c)
+ SELECT fam,k,p,SUM(billed) billed,SUM(admitting) admitting,SUM(his) his,SUM(no_er) no_er,SUM(admitting_er) admitting_er,SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+/**
+ * ownCaptureSql by department or doctor (k). A key with captures before the cut-over but no bill keeps
+ * its matched, so the rows add up to the hospital's matched and billed.
+ */
+export function overviewDrillCaptureSql(
+  filter: DataFilter,
+  unitKeys: string[],
+  windows: { key: string; from: string; to: string }[],
+  level: OverviewDrillLevel,
+) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes({ ...filter, payorBasis: "bill" }, values);
+  const { key, narrow } = drillLevel(bind, level);
+  const own = unitKeys
+    .map((unitKey) => {
+      const unit = UNIT_BY_KEY.get(unitKey)!;
+      return `SELECT ${bind(unitKey)}::varchar unit_key,${bind(unit.opvisit)}::varchar op`;
+    })
+    .join(" UNION ALL ");
+  const { win, lo, hi } = drillWindows(bind, windows);
+  return {
+    values,
+    sql: `${ctes},
+ own AS (${own}),
+ win AS (${win}),
+ ${MATCH_KEYS(lo, hi)},
+ b AS (SELECT n.unit_key,${key} k,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${matchedVisit()} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN own n ON n.op=s.op JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`}${narrow} GROUP BY 1,2,3),
+ c AS (SELECT n.unit_key,${key} k,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COUNT(CASE WHEN ${MAPPED_LEAD} AND ${capturedBeforeCutover("l.cons_date")} THEN l.uhid END) pre_matched FROM leads l JOIN own n ON n.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date${narrow} GROUP BY 1,2,3),
+ u AS (SELECT unit_key,k,p,billed,"matched",0 captured FROM b
+  UNION ALL SELECT unit_key,k,p,0,pre_matched,captured FROM c)
+ SELECT unit_key,k,p,SUM(billed) billed,SUM("matched") "matched",SUM(captured) captured FROM u GROUP BY 1,2,3 ORDER BY 1,2,3`,
+  };
+}
+/**
+ * overviewSql's specialty line by doctor: the same counts for one line's departments, a row per doctor,
+ * so a line's doctors add up to its row in the CONGO table.
+ */
+export function overviewDoctorSql(
+  filter: DataFilter,
+  windows: { key: string; from: string; to: string }[],
+  labels: readonly string[],
+) {
+  const values: unknown[] = [];
+  const { bind, ctes } = scopeCtes(filter, values);
+  const hospitals = filter.unitKeys
+    .map((unitKey) => {
+      const unit = UNIT_BY_KEY.get(unitKey)!;
+      const parent = unit.conversionInto;
+      const fam = parent && filter.unitKeys.includes(parent) ? parent : unitKey;
+      return `SELECT ${bind(unit.doc)}::varchar doc_unit,${bind(unit.admission)}::varchar adm,${bind(fam)}::varchar fam`;
+    })
+    .join(" UNION ALL ");
+  const { win, lo, hi } = drillWindows(bind, windows);
+  const wanted = labels.map((x) => `${bind(x)}::varchar`).join(",");
+  const on = `LOWER(TRIM(${DEPARTMENT})) IN (${wanted})`;
+  const admissions = filter.casemix === "All";
+  return {
+    values,
+    sql: `${ctes},
+ win AS (${win}),
+ hospital AS (${hospitals}),
+ ${MATCH_KEYS(lo, hi)},
+ b AS (SELECT s.fam,${DEPARTMENT} department,${DOCTOR} doctor,w.p,COUNT(CASE WHEN ${MAPPED_VISIT} THEN o.registrationno END) billed,COUNT(CASE WHEN ${MAPPED_VISIT} AND ${matchedVisit()} THEN o.registrationno END) "matched" FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=LOWER(s.op) JOIN win w ON o.date::date BETWEEN w.f AND w.t ${VISIT_JOIN} ${MATCH_JOIN} WHERE o.date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on}${filter.payor === "All" ? "" : ` AND ${payorIs(filter.payor, VISIT_PAYOR)}`} GROUP BY 1,2,3,4),
+ c AS (SELECT s.fam,${DEPARTMENT} department,${DOCTOR} doctor,w.p,COUNT(CASE WHEN ${MAPPED_LEAD} THEN l.uhid END) captured,COUNT(CASE WHEN ${MAPPED_LEAD} AND ${capturedBeforeCutover("l.cons_date")} THEN l.uhid END) pre_matched,COALESCE(SUM(l.admission),0) advised,COALESCE(SUM(CASE WHEN l.admission=1 THEN l."admission converted" ELSE 0 END),0) admitted FROM leads l JOIN scope s ON s.op=l.op JOIN win w ON l.cons_date::date BETWEEN w.f AND w.t ${LEAD_JOIN} WHERE l.cons_date::date BETWEEN ${lo}::date AND ${hi}::date AND ${on} GROUP BY 1,2,3,4),
+ a AS (${
+   admissions
+     ? `SELECT h.fam,${DEPARTMENT} department,${DOCTOR} doctor,w.p,COUNT(*) his_adm FROM care.admission_report x JOIN hospital h ON LOWER(TRIM(x.facility))=LOWER(h.adm) JOIN win w ON x.admissiondate::date BETWEEN w.f AND w.t LEFT JOIN visit_map m ON m.doc_unit=LOWER(TRIM(h.doc_unit)) AND m.k=LOWER(REGEXP_REPLACE(TRIM(x.doctorname),' +',' ')) WHERE x.admissiondate::date BETWEEN ${lo}::date AND ${hi}::date AND COALESCE(UPPER(TRIM(x.admission_from)),'')<>'DIALYSIS' AND ${on} GROUP BY 1,2,3,4`
+     : "SELECT NULL::varchar fam,NULL::varchar department,NULL::varchar doctor,NULL::varchar p,0 his_adm WHERE 1=0"
+ }),
+ u AS (SELECT fam,department,doctor,p,billed,"matched",0 captured,0 advised,0 admitted,0 his_adm FROM b
+  UNION ALL SELECT fam,department,doctor,p,0,pre_matched,captured,advised,admitted,0 FROM c
+  UNION ALL SELECT fam,department,doctor,p,0,0,0,0,0,his_adm FROM a)
+ SELECT fam,department,doctor,p,SUM(billed) billed,SUM("matched") "matched",SUM(captured) captured,SUM(advised) advised,SUM(admitted) admitted,${admissions ? "SUM(his_adm)" : "NULL::int"} his_adm FROM u GROUP BY 1,2,3,4 ORDER BY 1,2,3,4`,
+  };
+}
+/**
  * Insights, the organization's average advice: captured and advised by hospital and specialty, every
  * hospital, in the window. Only a specialty's pooled rate and the viewer's own hospitals' counts are
  * used; no other hospital's figure leaves the server.
@@ -1642,6 +1810,8 @@ export type SectionOptions = {
     advised?: number | null;
     advisedToIp?: number | null;
   };
+  /** Command Center's doctor drill-down: one table row's specialties or doctors (overview only). */
+  overviewDrill?: OverviewDrill;
 };
 /** Why a month-on-month column is blank on every row: no source, or a rule that withholds it. */
 export const MOM_NO_SOURCE = {
@@ -1793,6 +1963,147 @@ export function momGrid({
   return { momHeaders, momData, momNotes };
 }
 
+/**
+ * Command Center's doctor drill-down (owner request 2026-12-07). Read only when a row is opened.
+ * kpi: the Main KPIs table, one hospital row: part rates (advice, conversion, the three OP to IP rates)
+ * or capture (the hospital's own OPD bills, COPC apart). No department: the hospital's departments;
+ * a department: its doctors. congo: the CONGO table, one hospital's specialty line, by doctor.
+ */
+export type OverviewDrill = {
+  table: "kpi" | "congo";
+  hospital: string;
+  part?: "rates" | "capture";
+  line?: string;
+  department?: string;
+};
+/** The units behind one table row. own: capture's rows, where COPC is a row of its own. */
+export function overviewDrillUnits(
+  unitKeys: string[],
+  hospital: string,
+  own: boolean,
+) {
+  const pool = pooledUnitKey(unitKeys);
+  return unitKeys.filter((k) => {
+    const parent = UNIT_BY_KEY.get(k)?.conversionInto;
+    const fam = !own && parent && unitKeys.includes(parent) ? parent : k;
+    return pool(fam) === hospital;
+  });
+}
+const UNMAPPED_LAST = (a: { name: string; w: number }, b: { name: string; w: number }) =>
+  Number(a.name === "(unmapped)") - Number(b.name === "(unmapped)") ||
+  b.w - a.w ||
+  a.name.localeCompare(b.name);
+export async function overviewDrillPatch(
+  read: (query: { sql: string; values: unknown[] }) => Promise<Row[] | null>,
+  filter: DataFilter,
+  drill: OverviewDrill,
+  maskOpdVolume: boolean,
+): Promise<{ patch?: Record<string, unknown>; reason?: string }> {
+  const own = drill.table === "kpi" && drill.part === "capture";
+  const unitKeys = overviewDrillUnits(filter.unitKeys, drill.hospital, own);
+  if (!unitKeys.length)
+    return { reason: "Not available: that hospital is not in this selection" };
+  const scoped = { ...filter, unitKeys };
+  const pool = pooledUnitKey(unitKeys);
+  const head = { table: drill.table, hospital: drill.hospital };
+  if (drill.table === "congo") {
+    const line = OVERVIEW_LINES.find((l) => l.key === drill.line);
+    if (!line) return { reason: "Not available: no such specialty line" };
+    const gap = conversionGap(filter);
+    if (gap) return { reason: gap };
+    const windows = [
+      { key: "prev", ...overviewCompareWindow(filter) },
+      { key: "cur", from: filter.from, to: filter.to },
+    ];
+    const rows: Row[] = [];
+    // One statement per window, as the table's own reads, so a date's statement is shared.
+    for (const w of windows) {
+      const got = await read(overviewDoctorSql(scoped, [w], line.labels));
+      if (!got) return { reason: FAILED };
+      rows.push(...got);
+    }
+    // The same cells and the same COPC mask as the specialty row (sections overview).
+    const cells = (r: Row) => [
+      maskOpdVolume ? null : (num(r, "billed") ?? 0),
+      maskOpdVolume ? null : (num(r, "captured") ?? 0),
+      num(r, "advised") ?? 0,
+      num(r, "admitted") ?? 0,
+      num(r, "his_adm"),
+      maskOpdVolume ? null : (num(r, "matched") ?? 0),
+    ];
+    return {
+      patch: {
+        ...head,
+        line: line.key,
+        windows,
+        rows: poolRows(rows, ["fam", "doctor", "department", "p"], pool).map(
+          (r) => [
+            text(r, "doctor"),
+            text(r, "department"),
+            text(r, "p"),
+            ...cells(r),
+          ],
+        ),
+      },
+    };
+  }
+  const level: OverviewDrillLevel =
+    drill.department === undefined ? {} : { department: drill.department };
+  const trend = overviewTrendWindows(filter);
+  const parts = [trend.slice(0, 2), trend.slice(2)];
+  const rows: Row[] = [];
+  const copcKey = UNITS.find((u) => u.conversionInto)?.key;
+  if (own && maskOpdVolume && copcKey && unitKeys.includes(copcKey))
+    return { reason: "OPD volume is not shown for this selection" };
+  if (!own) {
+    const gap = conversionGap(filter);
+    if (gap) return { reason: gap };
+  }
+  for (const part of parts) {
+    const got = await read(
+      own
+        ? overviewDrillCaptureSql(scoped, unitKeys, part, level)
+        : overviewDrillRatesSql(scoped, part, level),
+    );
+    if (!got) return { reason: FAILED };
+    rows.push(...got);
+  }
+  // Counts added (Vizag's two hospitals, then each window), then divided: never a mean of rates.
+  const pooled = poolRows(rows, [own ? "unit_key" : "fam", "k", "p"], pool);
+  const out = new Map<
+    string,
+    { name: string; w: number; rates: Record<string, Record<string, number | null>> }
+  >();
+  for (const r of pooled) {
+    const name = text(r, "k"),
+      p = text(r, "p");
+    const row = out.get(name) ?? { name, w: 0, rates: {} };
+    out.set(name, row);
+    const put = (metric: string, v: number | null) =>
+      ((row.rates[metric] ??= {})[p] = v);
+    if (p === "cur") row.w = num(r, "billed") ?? 0;
+    if (own) put("compliance", pct(num(r, "matched"), num(r, "billed")));
+    else {
+      put("advice", pct(num(r, "advised"), num(r, "captured")));
+      put("conversion", pct(num(r, "admitted"), num(r, "advised")));
+      put("opipEr", pct(num(r, "his"), num(r, "billed")));
+      put("opipNoEr", pct(num(r, "no_er"), num(r, "admitting")));
+      put("opipAdmitting", pct(num(r, "admitting_er"), num(r, "admitting")));
+    }
+  }
+  // Rates only, as the table: no OPD volume leaves. Biggest OPD first, the unmapped row last.
+  return {
+    patch: {
+      ...head,
+      part: own ? "capture" : "rates",
+      ...(level.department === undefined ? {} : { department: level.department }),
+      rows: [...out.values()]
+        .sort(UNMAPPED_LAST)
+        .map(({ name, rates }) => ({ name, rates })),
+    },
+  };
+}
+
 export function createSectionLoader(source: AggregateSource) {
   return async (
     section: SectionPage,
@@ -1802,6 +2113,7 @@ export function createSectionLoader(source: AggregateSource) {
       targets = {},
       inputs,
       cardFilter,
+      overviewDrill,
     }: SectionOptions = {},
   ): Promise<SectionResult> => {
     // Statements group across units, so unit order changes nothing but the cache key.
@@ -1887,6 +2199,17 @@ export function createSectionLoader(source: AggregateSource) {
       };
     };
     const NO_TARGET = "No approved target";
+    if (section === "overview" && overviewDrill) {
+      const drilled = await overviewDrillPatch(
+        read,
+        filter,
+        overviewDrill,
+        maskOpdVolume,
+      );
+      if (drilled.reason) unavailable.overviewDrill = drilled.reason;
+      else available.push("overviewDrill");
+      return finish(drilled.patch ? { overviewDrill: drilled.patch } : {});
+    }
     if (section === "overview") {
       // Home › Overview's two tables (owner request 2026-11-23). Every read runs for the picked dates
       // first, then for the full months, whose statements every date in the month shares.
@@ -3242,6 +3565,9 @@ export const loadSection = async (
               : {}),
             ...(options.cardFilter ? { cardFilter: options.cardFilter } : {}),
             ...(options.targets ? { targets: options.targets } : {}),
+            ...(options.overviewDrill
+              ? { overviewDrill: options.overviewDrill }
+              : {}),
           },
         }),
     },
