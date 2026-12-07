@@ -19,6 +19,7 @@ import {
   type Notice,
   type NoticeKind,
   type Principal,
+  type ReminderInput, // am-ledger-tools
 } from "../contracts.js";
 import { istDay } from "../settings/calendar.js";
 import { FINISHED, isOpen } from "./keys.js";
@@ -1173,6 +1174,39 @@ export class Ledger {
   }
 
   // ------------------------------------------------------------------ reads
+
+  // --- am-ledger-tools --- contract addition: reminders go through the ledger's one write path
+  /**
+   * A reminder written to the action's thread (the escalation job, US-1.9, US-1.16). No status change
+   * and no notice: the job claims the rung once and sends the notice itself after this commits.
+   */
+  async recordReminder(
+    job: string,
+    actionId: string,
+    input: ReminderInput,
+  ): Promise<LedgerResult> {
+    const a = await this.load(actionId);
+    if ("ok" in a) return a;
+    const t = noteSchema.safeParse(input.text);
+    if (!t.success || !input.to || !input.rung)
+      return fail(
+        "refused",
+        "invalid_input",
+        "A reminder needs a recipient, a rung and text.",
+      );
+    return this.change(
+      { kind: "system", job },
+      a,
+      [
+        {
+          kind: "reminder_sent",
+          fields: { text: t.data, reason: input.rung, mentions: [input.to] },
+        },
+      ],
+      () => [],
+    );
+  }
+  // --- end am-ledger-tools ---
 
   async get(actionId: string) {
     return this.store.withThread(actionId);

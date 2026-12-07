@@ -17,10 +17,16 @@
       ? crypto.randomUUID()
       : "k-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 
+  // am-ledger-tools: the real definitions add list kinds (days, e-mail addresses), typed as text.
+  const isList = (a) => a.kind === "days" || a.kind === "emails";
   const allowedText = (a) =>
     a.kind === "enum"
       ? "One of " + a.values.join(", ")
-      : a.min + " to " + a.max + (a.kind === "hours" ? " hours" : "");
+      : a.kind === "days"
+        ? "Days as YYYY-MM-DD, comma separated"
+        : a.kind === "emails"
+          ? "Up to " + a.max + " e-mail addresses, comma separated"
+          : a.min + " to " + a.max + (a.kind === "hours" ? " hours" : "");
   const show = (v, def) =>
     v == null ? "—" : String(v) + (def.allowed.kind === "hours" ? " h" : "");
   const signed = (n) => (n > 0 ? "+" + n : String(n));
@@ -44,14 +50,20 @@
               def.allowed.values.map((v) => [v, v]),
               cur?.value,
             )
-          : h("input", {
-              type: "number",
-              class: "ws-input",
-              step: "1",
-              min: def.allowed.min,
-              max: def.allowed.max,
-              value: cur?.value ?? "",
-            });
+          : isList(def.allowed)
+            ? h("input", {
+                type: "text",
+                class: "ws-input",
+                value: cur?.value ?? "",
+              })
+            : h("input", {
+                type: "number",
+                class: "ws-input",
+                step: "1",
+                min: def.allowed.min,
+                max: def.allowed.max,
+                value: cur?.value ?? "",
+              });
       startInput = h("input", {
         type: "date",
         class: "ws-input",

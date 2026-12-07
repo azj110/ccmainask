@@ -1,0 +1,167 @@
+/**
+ * Production wiring for the ledger tools (lane am-ledger-tools): ToolsDeps on the platform config table,
+ * the email Notify of am-review (master switch notify.email_enabled, off by default), Command Center's
+ * user records as the people book, the feed gate on cc_ai and the masked warehouse. Built once per
+ * process and refreshed when the people list is older than PEOPLE_TTL_MS. Tests never load this file.
+ */
+import { randomBytes } from "node:crypto";
+import type { ActionTarget, Principal } from "../contracts.js";
+import { PROCESS_ADMIN_ROLES } from "../contracts.js";
+import { Ledger } from "../ledger/service.js";
+import { SettingsService } from "../settings/service.js";
+import {
+  checkScope,
+  loadPrincipal,
+  scopePolicyFrom,
+  toActionRole,
+} from "../scope.js";
+import { createFeedGate, readFeedSnapshot } from "../feed-gate.js";
+import { readFeedGateSettings } from "../feed-alarm.js";
+import { productionEmailNotify } from "../review/runtime.js";
+import { ccAiConfig, redshiftData } from "../../talk/cc-ai.js";
+import { deps as platform } from "../../octa/platform/store.js";
+import { listUsers, userUnits } from "../../octa/platform/users.js";
+import { UNIT_BY_KEY } from "../../octa/units.js";
+import { OVERVIEW_LINES } from "../../octa/data/overview.js";
+import { peopleBook, type PersonRecord, type ToolsDeps } from "./deps.js";
+
+/** How long the people list is reused; a role change shows within this time. */
+const PEOPLE_TTL_MS = 60_000;
+
+/** Short readable ids the pages can link to (ws-app.js matches [A-Za-z0-9-]). */
+export const newActionId = () =>
+  `A-${randomBytes(5).toString("hex").toUpperCase()}`;
+
+async function loadPeople(): Promise<PersonRecord[]> {
+  const out: PersonRecord[] = [];
+  for (const u of await listUsers()) {
+    if (u.disabled) continue;
+    out.push({
+      userId: u.userId,
+      name: u.displayName,
+      role: toActionRole(u.role),
+      unitKeys: await userUnits(u),
+      reportsTo: u.reportsTo ?? null,
+      channel: u.channel ?? "email",
+    });
+  }
+  return out;
+}
+
+function warehouse(): ToolsDeps["warehouse"] {
+  const c = ccAiConfig(process.env);
+  if (!c) return null;
+  const masked = redshiftData({
+    ...c,
+    dbUser: c.maskedDbUser ?? "cc_ai_reader_m",
+  });
+  return { run: masked.run, schema: "cc_ai_m" };
+}
+
+function dayStatus(): ToolsDeps["dayStatus"] {
+  const c = ccAiConfig(process.env);
+  if (!c) return async () => [];
+  const run = redshiftData(
+    { ...c, dbUser: c.maskedDbUser ?? "cc_ai_reader_m" },
+    undefined,
+    120_000,
+  ).run;
+  const gate = createFeedGate({
+    load: () => readFeedSnapshot(run, "cc_ai_m"),
+    settings: readFeedGateSettings,
+  });
+  return async (unitKeys, day) => {
+    const read = await gate.read();
+    return read.ok
+      ? read.evaluation.statuses.filter(
+          (s) => s.day === day && unitKeys.includes(s.unitKey),
+        )
+      : [];
+  };
+}
+
+const targets = async (p: Principal): Promise<ActionTarget[]> => [
+  ...p.unitKeys.map((k) => ({
+    kind: "unit" as const,
+    key: k,
+    label: UNIT_BY_KEY.get(k)?.label ?? k,
+  })),
+  ...OVERVIEW_LINES.filter((l) => l.group === "congo").map((l) => ({
+    kind: "specialty" as const,
+    key: l.key,
+    label: l.label,
+  })),
+];
+
+let cached: { at: number; deps: ToolsDeps } | null = null;
+
+/** The ledger tools' dependencies in production. */
+export async function productionToolsDeps(): Promise<ToolsDeps> {
+  const t = Date.now();
+  if (cached && t - cached.at < PEOPLE_TTL_MS) return cached.deps;
+  const list = await loadPeople();
+  const people = peopleBook(
+    list,
+    list.find((p) => p.role === "group-ceo")?.userId ?? null,
+  );
+  const db = platform.db;
+  const table = platform.tables.config;
+  const now = () => platform.now();
+  const notify = productionEmailNotify();
+  const settings = new SettingsService({
+    db,
+    table,
+    scopeCheck: checkScope,
+    notify,
+    processAdmins: async () =>
+      list
+        .filter((p) => PROCESS_ADMIN_ROLES.includes(p.role))
+        .map((p) => p.userId),
+    now,
+  });
+  const deps: ToolsDeps = {
+    ledger: new Ledger({
+      db,
+      table,
+      scopeCheck: checkScope,
+      notify,
+      directory: people,
+      now,
+      newId: newActionId,
+    }),
+    settings,
+    people,
+    db,
+    table,
+    now,
+    dayStatus: dayStatus(),
+    warehouse: warehouse(),
+    unitLabel: (k) => UNIT_BY_KEY.get(k)?.label ?? k,
+    targets,
+  };
+  cached = { at: t, deps };
+  return deps;
+}
+
+/**
+ * The scope policy (combined units read together or apart) from the settings store. Reads only, so it
+ * needs no people list: the connector and the routes call it once per request.
+ */
+export async function productionScopePolicy() {
+  const settings = new SettingsService({
+    db: platform.db,
+    table: platform.tables.config,
+    scopeCheck: checkScope,
+    notify: async () => ({ delivered: [], failed: [] }),
+    processAdmins: async () => [],
+  });
+  return scopePolicyFrom((k) => settings.get(k, null));
+}
+
+/** The caller's Principal with the scope policy read from settings. */
+export async function productionPrincipal(
+  userId: string,
+  opts: { sessionAdmin: boolean; analyst: boolean },
+): Promise<Principal | null> {
+  return loadPrincipal(userId, opts, await productionScopePolicy());
+}

@@ -37,6 +37,12 @@ import {
   type StoredToolCallRecord,
 } from "../action/tool-record.js";
 import { classifyToolError, scopeToolCall } from "./scope-guard.js";
+// --- am-ledger-tools ---
+import { LEDGER_TOOL_NAMES, listing, toolsFor } from "../action/tools/defs.js";
+import { callLedgerTool } from "../action/tools/dispatch.js";
+import type { ToolsDeps } from "../action/tools/deps.js";
+import { checkScope } from "../action/scope.js";
+// --- end am-ledger-tools ---
 // --- end am-scope ---
 
 /**
@@ -85,6 +91,10 @@ export type TalkOptions = {
   /** Where each tool call's record goes (tests swap it). Default: the platform config table. */
   recordToolCall?: (record: StoredToolCallRecord) => Promise<void>;
   // --- end am-scope ---
+  // --- am-ledger-tools ---
+  /** The ledger tools' dependencies (tests swap it). Default: action/tools/runtime.ts. */
+  ledgerTools?: () => Promise<ToolsDeps>;
+  // --- end am-ledger-tools ---
 };
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -428,7 +438,18 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
           admin,
           analyst,
           // am-scope: role and units from the user record, once per request; never from Claude.
-          principal: await (options.loadPrincipal ?? loadPrincipal)(p.userId, {
+          // am-ledger-tools: the default reads the combined-units policy from settings.
+          principal: await (
+            options.loadPrincipal ??
+            (async (id, o) =>
+              loadPrincipal(
+                id,
+                o,
+                await (
+                  await import("../action/tools/runtime.js")
+                ).productionScopePolicy(),
+              ))
+          )(p.userId, {
             sessionAdmin: admin,
             analyst,
           }),
@@ -486,6 +507,10 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                 RULES_TOOL,
                 // --- am-feedgate --- listed where cc_ai is configured
                 ...(options.ccAi?.masked ? [DATA_STATUS_TOOL] : []),
+                // --- am-ledger-tools --- the Action tools of the caller's role; none without a record
+                ...(me.principal
+                  ? toolsFor(me.principal.role).map(listing)
+                  : []),
               ],
             });
             break;
@@ -530,6 +555,32 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                 break;
               }
               // --- end am-feedgate ---
+              // --- am-ledger-tools --- Action tools: role, input and ScopeCheck, then the shared handler
+              if (LEDGER_TOOL_NAMES.has(name)) {
+                const deps = await (
+                  options.ledgerTools ??
+                  (async () =>
+                    (
+                      await import("../action/tools/runtime.js")
+                    ).productionToolsDeps())
+                )();
+                const done = await callLedgerTool(
+                  name,
+                  params.arguments,
+                  caller.principal,
+                  deps,
+                  checkScope,
+                );
+                record.setScope(done.scope);
+                await record.ok();
+                reply({
+                  content: [
+                    { type: "text", text: JSON.stringify(done.result) },
+                  ],
+                });
+                break;
+              }
+              // --- end am-ledger-tools ---
               const out = DATA_TOOL_NAMES.has(name)
                 ? await (async () => {
                     const me = await identify();

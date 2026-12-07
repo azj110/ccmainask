@@ -420,3 +420,154 @@ export interface ToolDefinition<A, D> {
  */
 export const ACTION_TOOL_BUDGET_BYTES = 8000;
 export const PER_TOOL_BUDGET_BYTES = 1500;
+
+// --- am-ledger-tools --- contract additions asked for by am-workspace, am-detection and am-review (integrator reviews)
+
+/** Operations a person can do on one action, as the workspace draws them. */
+export const ACTION_OPS = [
+  "accept",
+  "reject",
+  "edit",
+  "start",
+  "claim_done",
+  "add_child",
+  "confirm_done",
+  "reject_done",
+  "reopen",
+  "extend",
+  "close",
+  "escalate",
+  "comment",
+  "evidence",
+] as const;
+export type ActionOp = (typeof ACTION_OPS)[number];
+
+/** On every read: what this viewer may do now, and why an operation they would expect is blocked. */
+export interface ActionPermissions {
+  allowed: ActionOp[];
+  /** op -> plain reason, or null when nothing blocks it (e.g. claim_done while children are open). */
+  blocked: Partial<Record<ActionOp, string | null>>;
+}
+
+/** Who last changed an action: the actor of its latest thread event (derived; never stored apart). */
+export type ActionView = Action &
+  ActionPermissions & { updatedBy: string | null; childCount: number };
+
+/** A people-directory entry: enough to pick an owner or mention someone. Never a phone or e-mail. */
+export interface PersonEntry {
+  userId: string;
+  name: string;
+  role: ActionRole;
+  unitKeys: readonly string[];
+  reportsTo: string | null;
+}
+
+/** Fixed reasons offered when rejecting a proposal or a claim; free text is always allowed too. */
+export const REJECT_REASONS = [
+  ["already_in_hand", "Already in hand under another action"],
+  ["data_wrong", "The numbers behind it look wrong"],
+  ["not_our_lever", "Not something this unit can change"],
+  ["wrong_owner", "Wrong owner"],
+  ["not_now", "Right idea, wrong time"],
+  ["other", "Other"],
+] as const;
+export const CLAIM_REJECT_REASONS = [
+  ["no_evidence", "The evidence does not show it"],
+  ["partial", "Only part of it is done"],
+  ["other", "Other"],
+] as const;
+
+/** Measure -> label, unit and the Command Center page its number links to (am-detection owns the measures). */
+export interface MeasureEntry {
+  label: string;
+  unit: "%" | "";
+  view: string;
+}
+export const MEASURE_CATALOGUE: Record<string, MeasureEntry> = {
+  op_to_ip_pct: { label: "OP to IP conversion", unit: "%", view: "conversion" },
+  advice_capture_pct: {
+    label: "Advice capture",
+    unit: "%",
+    view: "compliance",
+  },
+  advised_to_ip_pct: { label: "Advised to IP", unit: "%", view: "conversion" },
+  compliance_pct: { label: "Compliance", unit: "%", view: "compliance" },
+  stale_leads: { label: "Leads open 14+ days", unit: "", view: "pipeline" },
+  touched_48h_pct: {
+    label: "Leads touched within 48 h",
+    unit: "%",
+    view: "slm",
+  },
+};
+
+/** My day: the five queues a person works from, with the data days behind them. */
+export interface MyDay {
+  today: string;
+  dataDays: UnitDayStatus[];
+  lastDetection: string | null;
+  nextRefresh: string | null;
+  sections: {
+    proposals: ActionView[];
+    due: ActionView[];
+    claims: ActionView[];
+    escalations: ActionView[];
+    other: ActionView[];
+  };
+  names: Record<string, string>;
+}
+
+/** The review pack as the workspace shows it; a unit with incomplete data is not available, never estimated. */
+export interface ReviewPackUnitView {
+  unitKey: string;
+  label: string;
+  available: boolean;
+  day?: string;
+  reason?: string;
+  bottleneck?: {
+    measure: string;
+    label: string;
+    value: number;
+    target: number;
+    previous: number | null;
+  };
+  causes?: { kind: ActionTarget["kind"]; label: string; text: string }[];
+  proposals: ActionView[];
+}
+export interface ReviewPackView {
+  weekFrom: string;
+  weekTo: string;
+  generatedAt: string | null;
+  meetingOn: string;
+  lastWeek: ActionView[];
+  units: ReviewPackUnitView[];
+  names: Record<string, string>;
+  today: string;
+}
+
+/** Quiet hours in a person's preferences (IST, HH:MM); notices wait until the window ends. */
+export interface QuietHours {
+  from: string;
+  to: string;
+}
+
+/** Changes since a cursor (epoch ms of the latest ledger event seen); 0 = the first poll. */
+export interface ChangesSince {
+  cursor: number;
+  changed: { actionId: string; version: number; updatedBy: string | null }[];
+}
+
+/** A saved board filter, per user. */
+export interface SavedView {
+  id: string;
+  name: string;
+  filter: Record<string, string | boolean>;
+  builtIn?: boolean;
+}
+
+/** Ledger.recordReminder(job, actionId, input): a reminder written to the thread (am-detection's escalation job). */
+export interface ReminderInput {
+  to: string;
+  rung: string;
+  text: string;
+}
+// --- end am-ledger-tools ---

@@ -1,0 +1,348 @@
+/**
+ * The Action MCP tools of the ledger (lane am-ledger-tools), as contract ToolDefinitions. Operations are
+ * grouped into ten tools so each role's list stays inside ACTION_TOOL_BUDGET_BYTES; each tool calls the
+ * same per-operation handlers as the REST routes. Every write tool only previews: nothing changes until
+ * confirm_write spends the preview's token.
+ */
+import { z } from "zod";
+import {
+  ACTION_TYPES,
+  PROCESS_ADMIN_ROLES,
+  VERIFICATION_KINDS,
+  type Action,
+  type ActionRole,
+  type ActionView,
+  type ToolDefinition,
+} from "../contracts.js";
+import type { ToolsDeps } from "./deps.js";
+import { LEADER_ROLES } from "./access.js";
+import { getAction, listActions, myDay, reviewPack, tree } from "./reads.js";
+import { payorArgsSchema, payorSplit } from "./payor.js";
+import {
+  compareSettings,
+  settingHistory,
+  settingsView,
+  simulate,
+} from "./settings-ops.js";
+import {
+  TRANSITION_OPS,
+  confirm,
+  previewEdit,
+  previewRaise,
+  previewRollback,
+  previewSetting,
+  previewTransition,
+} from "./writes.js";
+
+type Def = ToolDefinition<never, ToolsDeps>;
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const id = z.string().min(1).max(80);
+const unit = z.string().min(1).max(64);
+
+const SETTING_ROLES: readonly ActionRole[] = [
+  ...PROCESS_ADMIN_ROLES,
+  "unit-head",
+];
+const READ_SETTING_ROLES: readonly ActionRole[] = [...LEADER_ROLES, "analyst"];
+
+/** One line per action: what Claude needs to talk about it, without the whole record. */
+const brief = (a: ActionView | Action) => ({
+  id: a.actionId,
+  title: a.title,
+  status: a.status,
+  type: a.type,
+  unit: a.unitKey,
+  owner: a.ownerId,
+  raisedBy: a.raisedBy,
+  due: a.dueDate,
+  ...(a.parentId ? { parent: a.parentId } : {}),
+  ...("allowed" in a ? { can: a.allowed } : {}),
+});
+
+function def<S extends z.ZodType>(
+  d: Omit<ToolDefinition<z.infer<S>, ToolsDeps>, "input"> & { input: S },
+): Def {
+  return d as unknown as Def;
+}
+
+export const listActionsTool = def({
+  name: "list_actions",
+  description:
+    "Actions in your scope. view: day (your queues), mine, unit, proposals, tree (what you raised, with children).",
+  input: z
+    .object({
+      view: z
+        .enum(["day", "mine", "unit", "proposals", "tree"])
+        .default("mine"),
+      unit: unit.optional(),
+      status: z.string().max(20).optional(),
+    })
+    .strict(),
+  units: (a) => (a.unit ? [a.unit] : "all"),
+  kind: "read",
+  async handler(d, { principal: p }, a) {
+    if (a.view === "tree") return { tree: await tree(d, p) };
+    if (a.view === "day") {
+      const m = await myDay(d, p);
+      return {
+        today: m.today,
+        proposals: m.sections.proposals.map(brief),
+        due: m.sections.due.map(brief),
+        claims: m.sections.claims.map(brief),
+        escalations: m.sections.escalations.map(brief),
+        other: m.sections.other.map(brief),
+        incompleteData: m.dataDays
+          .filter((x) => !x.complete)
+          .map((x) => ({ unit: x.unitKey, day: x.day, reason: x.reason })),
+      };
+    }
+    const r = await listActions(d, p, {
+      ...(a.unit ? { unit: a.unit } : {}),
+      ...(a.view === "mine" ? { mine: true } : {}),
+      ...(a.view === "proposals" ? { status: "proposed" } : {}),
+      ...(a.status ? { status: a.status } : {}),
+    });
+    return { today: r.today, actions: r.actions.map(brief) };
+  },
+});
+
+export const actionThreadTool = def({
+  name: "action_thread",
+  description:
+    "One action with its thread, children, what you may do and its unit's data day.",
+  input: z.object({ actionId: id }).strict(),
+  kind: "read",
+  async handler(d, { principal: p }, a) {
+    const r = await getAction(d, p, a.actionId);
+    if (!r.ok) return r;
+    return {
+      action: r.action,
+      parents: r.parents,
+      children: r.children.map(brief),
+      thread: r.thread,
+      dataDay: r.dataDay,
+    };
+  },
+});
+
+export const raiseActionTool = def({
+  name: "raise_action",
+  description:
+    "Preview a new action (or a child, with parentId). Returns a token; nothing is saved until confirm_write.",
+  input: z
+    .object({
+      title: z.string().min(3).max(200),
+      expectedResult: z.string().min(3).max(1000),
+      type: z.enum(ACTION_TYPES),
+      unitKey: unit,
+      ownerId: id,
+      target: z
+        .object({
+          kind: z.enum([
+            "unit",
+            "specialty",
+            "doctor",
+            "slm",
+            "lead_list",
+            "department",
+          ]),
+          key: z.string().min(1).max(200),
+          label: z.string().min(1).max(200),
+        })
+        .strict(),
+      verification: z.enum(VERIFICATION_KINDS),
+      metric: z
+        .object({
+          measure: z.string().max(80),
+          baseline: z.number().nullable().optional(),
+          target: z.number().nullable().optional(),
+        })
+        .strict()
+        .optional(),
+      dueDate: day,
+      checkDate: day.optional(),
+      parentId: id.optional(),
+    })
+    .strict(),
+  units: (a) => [a.unitKey],
+  kind: "write",
+  handler: (d, { principal: p }, a) =>
+    previewRaise(d, p, a as Record<string, unknown>),
+});
+
+export const updateActionTool = def({
+  name: "update_action",
+  description:
+    "Preview a step on an action: accept, reject, start, comment, evidence, claim_done, confirm_done, reject_done, reopen, extend, close, escalate.",
+  input: z
+    .object({
+      actionId: id,
+      op: z.enum(TRANSITION_OPS),
+      text: z.string().max(2000).optional(),
+      reason: z.string().max(1000).optional(),
+      dueDate: day.optional(),
+      mentions: z.array(id).max(20).optional(),
+    })
+    .strict(),
+  kind: "write",
+  handler: (d, { principal: p }, { op, ...a }) =>
+    previewTransition(d, p, op, a),
+});
+
+export const editActionTool = def({
+  name: "edit_action",
+  description:
+    "Preview an edit (title, result, owner, dates, metric target). Earlier values stay in history.",
+  input: z
+    .object({
+      actionId: id,
+      title: z.string().min(3).max(200).optional(),
+      expectedResult: z.string().min(3).max(1000).optional(),
+      ownerId: id.optional(),
+      dueDate: day.optional(),
+      checkDate: day.optional(),
+      target: z.number().optional(),
+    })
+    .strict(),
+  kind: "write",
+  handler: (d, { principal: p }, { actionId, ...changes }) =>
+    previewEdit(d, p, actionId, changes),
+});
+
+export const confirmWriteTool = def({
+  name: "confirm_write",
+  description:
+    "Confirm a preview with its token, after the user says yes. Reuse the idempotencyKey on a retry.",
+  input: z
+    .object({
+      token: z.string().min(1).max(200),
+      idempotencyKey: z.string().min(1).max(100),
+    })
+    .strict(),
+  kind: "write",
+  handler: (d, { principal: p }, a) => confirm(d, p, a, "claude"),
+});
+
+export const reviewPackTool = def({
+  name: "review_pack",
+  description:
+    "The Tuesday review pack: last week's actions, each unit's bottleneck, cause and proposals.",
+  input: z.object({}).strict(),
+  roles: [...LEADER_ROLES, "analyst"],
+  kind: "read",
+  async handler(d, { principal: p }) {
+    const r = await reviewPack(d, p);
+    return {
+      week: { from: r.weekFrom, to: r.weekTo },
+      meetingOn: r.meetingOn,
+      lastWeek: r.lastWeek.map(brief),
+      units: r.units.map((u) => ({ ...u, proposals: u.proposals.map(brief) })),
+    };
+  },
+});
+
+export const payorSplitTool = def({
+  name: "payor_split",
+  description:
+    "OP to IP by payor type and CTI group for dates (Command Center's payor rules).",
+  input: payorArgsSchema,
+  units: (a) => a.units ?? "all",
+  kind: "read",
+  handler: (d, { principal: p, units }, a) => payorSplit(d, p, units, a),
+});
+
+export const listSettingsTool = def({
+  name: "list_settings",
+  description:
+    "Process settings. view: list (current values), compare (against best practice), history (one key).",
+  input: z
+    .object({
+      view: z.enum(["list", "compare", "history"]).default("compare"),
+      key: z.string().max(120).optional(),
+      unit: unit.optional(),
+    })
+    .strict(),
+  roles: READ_SETTING_ROLES,
+  units: (a) => (a.unit ? [a.unit] : "all"),
+  kind: "read",
+  async handler(d, { principal: p }, a) {
+    const u = a.unit ?? null;
+    if (a.view === "history")
+      return a.key
+        ? settingHistory(d, p, a.key, u)
+        : { ok: false, message: "Give the setting key." };
+    if (a.view === "compare") return compareSettings(d, p, u);
+    const v = await settingsView(d, p, u);
+    return v.items.map((i) => ({
+      key: i.definition.key,
+      level: i.definition.level,
+      value: i.current?.value ?? i.definition.bestPractice,
+      bestPractice: i.definition.bestPractice,
+      canChange: i.canChange.ok,
+    }));
+  },
+});
+
+export const changeSettingTool = def({
+  name: "change_setting",
+  description:
+    "op simulate (30-day replay), apply or rollback a setting. apply/rollback return a token for confirm_write.",
+  input: z
+    .object({
+      op: z.enum(["simulate", "apply", "rollback"]),
+      key: z.string().min(1).max(120),
+      unit: unit.optional(),
+      value: z.union([z.number(), z.string().max(2000)]).optional(),
+      startsOn: day.optional(),
+      note: z.string().max(300).optional(),
+    })
+    .strict(),
+  roles: SETTING_ROLES,
+  units: (a) => (a.unit ? [a.unit] : "all"),
+  kind: "write",
+  handler(d, { principal: p }, a) {
+    const u = a.unit ?? null;
+    if (a.op === "simulate") return simulate(d, p, a.key, u, a.value);
+    if (a.op === "rollback")
+      return previewRollback(d, p, {
+        key: a.key,
+        unitKey: u,
+        ...(a.note ? { note: a.note } : {}),
+      });
+    return previewSetting(d, p, {
+      key: a.key,
+      unitKey: u,
+      value: a.value,
+      startsOn: a.startsOn ?? "",
+      ...(a.note ? { note: a.note } : {}),
+    });
+  },
+});
+
+/** Every ledger tool, in listing order. */
+export const LEDGER_TOOLS: readonly Def[] = [
+  listActionsTool,
+  actionThreadTool,
+  raiseActionTool,
+  updateActionTool,
+  editActionTool,
+  confirmWriteTool,
+  reviewPackTool,
+  payorSplitTool,
+  listSettingsTool,
+  changeSettingTool,
+];
+export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
+
+/** The tools a role sees (and may call). */
+export const toolsFor = (role: ActionRole) =>
+  LEDGER_TOOLS.filter((t) => !t.roles || t.roles.includes(role));
+
+/** What tools/list shows for one tool: name, description and JSON schema. */
+export const listing = (t: Def) => {
+  const schema = z.toJSONSchema(t.input as z.ZodType, {
+    io: "input",
+  }) as Record<string, unknown>;
+  delete schema.$schema;
+  return { name: t.name, description: t.description, inputSchema: schema };
+};

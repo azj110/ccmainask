@@ -14,6 +14,9 @@ import { REVIEW_SETTING_DEFINITIONS } from "../review/settings-defs.js";
 // --- am-detection --- feed gate thresholds as settings (brief item 4)
 import { FEED_GATE_SETTING_DEFINITIONS } from "../feed-gate.js";
 // --- end am-detection ---
+// --- am-ledger-tools --- the front doors' settings (tokens, workspace switch, lists, quiet hours)
+import { TOOL_SETTING_DEFINITIONS } from "../tools/settings-defs.js";
+// --- end am-ledger-tools ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed: SettingDefinition["allowed"] | { kind: "days" };
@@ -232,6 +235,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
     bestPractice: 14,
   },
   // --- end am-detection ---
+  // --- am-ledger-tools ---
+  ...TOOL_SETTING_DEFINITIONS,
+  // --- end am-ledger-tools ---
 ];
 
 export const definitionFor = (key: string) =>

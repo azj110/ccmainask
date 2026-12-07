@@ -10,6 +10,7 @@
  *  - actions due for a check on a day pk ACTION#CHECK#<day>          sk <id>
  *  - actions due on a day             pk ACTION#DUE#<day>            sk <id>
  *  - audit                            pk ACTION#AUDIT#<IST day>      sk <iso>#<uuid>
+ *  - every action of a unit           pk ACTION#UNITALL#<unit>       sk <createdAt>#<id> (am-ledger-tools)
  * Index items are written and removed in the same transaction as the action they point at.
  */
 import type { Action, ActionStatus, ActionType } from "../contracts.js";
@@ -34,6 +35,9 @@ export const unitPk = (unitKey: string) => `ACTION#UNIT#${unitKey}`;
 export const checkPk = (day: string) => `ACTION#CHECK#${day}`;
 export const duePk = (day: string) => `ACTION#DUE#${day}`;
 export const auditPk = (istDay: string) => `ACTION#AUDIT#${istDay}`;
+// --- am-ledger-tools --- every action of a unit, open or finished (the board and lists read it)
+export const unitAllPk = (unitKey: string) => `ACTION#UNITALL#${unitKey}`;
+// --- end am-ledger-tools ---
 
 export const OPEN_PREFIX = "OPEN#";
 export const unitOpenPrefix = (type?: ActionType) =>
@@ -47,6 +51,9 @@ export const isOpen = (s: ActionStatus) => !FINISHED.includes(s);
 export function indexKeys(a: Action): Key[] {
   const keys: Key[] = [
     { pk: raiserPk(a.raisedBy), sk: `${a.createdAt}#${a.actionId}` },
+    // --- am-ledger-tools ---
+    { pk: unitAllPk(a.unitKey), sk: `${a.createdAt}#${a.actionId}` },
+    // --- end am-ledger-tools ---
   ];
   if (a.parentId) keys.push({ pk: childrenPk(a.parentId), sk: a.actionId });
   if (isOpen(a.status)) {
