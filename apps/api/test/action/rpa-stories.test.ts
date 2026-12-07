@@ -3,7 +3,7 @@
  * real Chromium against fake OCTA screens served on 127.0.0.1; the adapter, settings and ledger tools are
  * the real ones in the test host. Synthetic lead ids and SLM codes only.
  */
-import { afterAll, afterEach, expect } from "vitest";
+import { afterAll, afterEach, expect, vi } from "vitest";
 import { feature, story } from "../../../../tests/action-mcp/gwt.js";
 import { PRINCIPALS } from "../../../../tests/action-mcp/principals.js";
 import { CRM_KEYS } from "../../src/action/crm/settings-defs.js";
@@ -26,6 +26,10 @@ import {
   stopScreens,
   type FakeOctaScreens,
 } from "./rpa-fixtures.js";
+
+// Integrator: each story drives a real browser through several screens; under a full gate run that can pass
+// the 5 s default, so these get 30 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 afterEach(stopScreens);
 afterAll(closeBrowser);
