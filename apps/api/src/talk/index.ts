@@ -8,6 +8,9 @@ import {
   ToolInputError,
   callTool,
 } from "./tools.js";
+// --- am-admin-gaps --- data_status op run
+import { dataStatusRun, isDataStatusRun } from "../action/admin/detect-run.js";
+// --- end am-admin-gaps ---
 import type { AnalysisConfig } from "./analysis.js";
 import type { AskStore } from "./ask-route.js";
 import {
@@ -600,6 +603,29 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                   ? gateFor(feedRun, "cc_ai_m", readFeedGateSettings)
                   : null,
               });
+              // --- am-admin-gaps --- data_status op run: a leader's "Run detection now" preview (confirm_write runs it)
+              if (FEEDGATE_TOOL_NAMES.has(name) && isDataStatusRun(args)) {
+                const deps = await (
+                  options.ledgerTools ??
+                  (async () =>
+                    (
+                      await import("../action/tools/runtime.js")
+                    ).productionToolsDeps())
+                )();
+                const out = await dataStatusRun(deps, caller.principal, args);
+                const refused = ledgerRefusalCode(out);
+                if (refused)
+                  await record.fail(out, () => ({
+                    outcome: "refused",
+                    reason: refused,
+                  }));
+                else await record.ok();
+                reply({
+                  content: [{ type: "text", text: JSON.stringify(out) }],
+                });
+                break;
+              }
+              // --- end am-admin-gaps ---
               if (FEEDGATE_TOOL_NAMES.has(name)) {
                 const status = await callDataStatus(args, await feedCtx());
                 await record.ok(); // am-scope

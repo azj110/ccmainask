@@ -76,11 +76,22 @@ const byWorth = (a: Finding, b: Finding) =>
   a.department.localeCompare(b.department) ||
   a.rule.localeCompare(b.rule);
 
-export async function runDetect(d: JobDeps): Promise<DetectReport> {
-  const { today, dataDay } = days(d);
+// --- am-admin-gaps --- "Run detection now": the same run for some units and an earlier data day; counts are
+// still read for every unit, so a rule compares with the same peers as the daily job.
+export type DetectOnly = { unitKeys?: readonly string[]; dataDay?: string };
+// --- end am-admin-gaps ---
+
+export async function runDetect(
+  d: JobDeps,
+  only: DetectOnly = {}, // am-admin-gaps
+): Promise<DetectReport> {
+  const { today, dataDay: daily } = days(d);
+  const dataDay = only.dataDay ?? daily; // am-admin-gaps
   const report: DetectReport = { day: dataDay, units: {} };
   const units: string[] = [];
-  for (const unitKey of d.unitKeys) {
+  for (const unitKey of d.unitKeys.filter(
+    (u) => !only.unitKeys || only.unitKeys.includes(u), // am-admin-gaps
+  )) {
     if (await ranAlready(d, JOB, dataDay, unitKey))
       report.units[unitKey] = { status: "already_ran" };
     else if (await gate(d, JOB, unitKey, dataDay)) units.push(unitKey);

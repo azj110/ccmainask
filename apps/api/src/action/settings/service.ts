@@ -78,7 +78,34 @@ export type SimulationReplay = (args: {
   currentValue: number | string;
   from: string;
   to: string;
-}) => Promise<{ current: ReplayCounts; proposed: ReplayCounts }>;
+}) => Promise<{
+  current: ReplayCounts;
+  proposed: ReplayCounts;
+  // --- am-admin-gaps --- what else the replay counted (worklist items, incomplete unit-days), how, and
+  // "not available" with its reason for a setting it cannot replay (US-1.18)
+  details?: ReplayDetail[];
+  note?: string;
+  unavailable?: { code: string; message: string };
+  // --- end am-admin-gaps ---
+}>;
+
+// --- am-admin-gaps --- a count the replay made beside proposals, escalations and reminders
+export type ReplayDetail = {
+  label: string;
+  current: number | null;
+  proposed: number | null;
+};
+/** The simulation answer: the contract's report, with unknown deltas as null when the replay says why. */
+export type SimulationResult = Omit<SimulationReport, "deltas"> & {
+  deltas: {
+    proposals: number | null;
+    escalations: number | null;
+    reminders: number | null;
+  };
+  details?: ReplayDetail[];
+  note?: string;
+};
+// --- end am-admin-gaps ---
 
 export type SettingsDeps = {
   db: Db;
@@ -254,7 +281,7 @@ export class SettingsService {
   async simulate(
     p: Principal,
     change: SettingChange,
-  ): Promise<{ ok: true; report: SimulationReport } | SettingsFailure> {
+  ): Promise<{ ok: true; report: SimulationResult } | SettingsFailure> {
     const v = this.validate(p, change);
     if ("ok" in v) return v;
     if (!this.d.replay)
@@ -272,6 +299,10 @@ export class SettingsService {
       from,
       to,
     });
+    // --- am-admin-gaps --- a setting the replay cannot judge says why (never 0)
+    if (r.unavailable)
+      return no("unavailable", r.unavailable.code, r.unavailable.message);
+    // --- end am-admin-gaps ---
     const delta = (k: keyof ReplayCounts) => {
       const a = r.current[k];
       const b = r.proposed[k];
@@ -280,7 +311,11 @@ export class SettingsService {
     const proposals = delta("proposals");
     const escalations = delta("escalations");
     const reminders = delta("reminders");
-    if (proposals === null || escalations === null || reminders === null)
+    // am-admin-gaps: a replay that names what it counted instead (details) may leave a delta unknown.
+    if (
+      (proposals === null || escalations === null || reminders === null) &&
+      !r.details?.length
+    )
       return no(
         "unavailable",
         "replay_incomplete",
@@ -292,6 +327,10 @@ export class SettingsService {
         key: change.key,
         days: 30,
         deltas: { proposals, escalations, reminders },
+        // --- am-admin-gaps ---
+        ...(r.details?.length ? { details: r.details } : {}),
+        ...(r.note ? { note: r.note } : {}),
+        // --- end am-admin-gaps ---
       },
     };
   }
@@ -305,8 +344,8 @@ export class SettingsService {
       (u) => u !== actor,
     );
     const notices: Notice[] = admins.map((toUserId) => ({
-      // NOTICE_KINDS has no "setting_changed" yet (requested); "alarm" is the nearest.
-      kind: "alarm",
+      // am-admin-gaps (US-1.17): its own kind, so routing and wording are a setting change's, not an alarm's.
+      kind: "setting_changed",
       toUserId,
       link: `/octa/settings/${encodeURIComponent(key)}`,
       summary,

@@ -8,6 +8,10 @@ import type { StoredVersion } from "../settings/service.js";
 import type { ToolsDeps } from "./deps.js";
 import { me } from "./reads.js";
 import { mayChangeSetting } from "./writes.js";
+// --- am-admin-gaps --- an empty owner address says alarms are only logged; which settings can be simulated
+import { ownerAddressWarning } from "../admin/owner-addresses.js";
+import { notReplayableReason, replayable } from "../admin/settings-replay.js";
+// --- end am-admin-gaps ---
 
 type Shown = StoredVersion & { inherited?: boolean };
 
@@ -44,6 +48,12 @@ export async function settingsView(
         ...group.map((v): Shown => ({ ...v, inherited: true })),
       ],
       canChange: may ? { ok: false, reason: may } : { ok: true },
+      // --- am-admin-gaps ---
+      warning: ownerAddressWarning(def.key, resolved?.value),
+      simulation: replayable(def.key)
+        ? { available: true }
+        : { available: false, reason: notReplayableReason(def.key) },
+      // --- end am-admin-gaps ---
     });
   }
   return {

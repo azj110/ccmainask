@@ -26,6 +26,11 @@ import { peopleBook, type PersonRecord, type ToolsDeps } from "./deps.js";
 // --- am-optout-audience ---
 import { sqlAudienceSource } from "../journeys/audience-source.js";
 // --- end am-optout-audience ---
+// --- am-admin-gaps --- the settings simulation's replay, on the detection job's counts and the feed table
+import { createSettingsReplay } from "../admin/settings-replay.js";
+import { sqlCountSource } from "../detection/measures.js";
+import { UNITS } from "../../octa/units.js";
+// --- end am-admin-gaps ---
 
 /** How long the people list is reused; a role change shows within this time. */
 const PEOPLE_TTL_MS = 60_000;
@@ -92,6 +97,24 @@ function dayStatus(): ToolsDeps["dayStatus"] {
   };
 }
 
+// --- am-admin-gaps --- counts by unit, department and doctor on the server's cc_ai reader (the detection
+// job's own read, aggregates only), and the feed gate's table on the masked reader; null when not configured
+function countSource() {
+  const c = ccAiConfig(process.env);
+  return c ? sqlCountSource(redshiftData(c, undefined, 120_000).run) : null;
+}
+function feedSnapshotRead() {
+  const c = ccAiConfig(process.env);
+  if (!c) return null;
+  const run = redshiftData(
+    { ...c, dbUser: c.maskedDbUser ?? "cc_ai_reader_m" },
+    undefined,
+    120_000,
+  ).run;
+  return () => readFeedSnapshot(run, "cc_ai_m");
+}
+// --- end am-admin-gaps ---
+
 const targets = async (p: Principal): Promise<ActionTarget[]> => [
   ...p.unitKeys.map((k) => ({
     kind: "unit" as const,
@@ -120,6 +143,20 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
   const table = platform.tables.config;
   const now = () => platform.now();
   const notify = await (await import("../wiring.js")).productionNotify(); // integrator: email + WhatsApp
+  // --- am-admin-gaps --- US-1.18: the replay reads settings through the service it serves
+  const counts = countSource();
+  const snapshot = feedSnapshotRead();
+  let reader: SettingsService | null = null;
+  const replay = createSettingsReplay({
+    settings: { get: (k, u, day) => reader!.get(k, u, day) },
+    counts,
+    feedSnapshot: snapshot,
+    db,
+    table,
+    unitKeys: UNITS.map((u) => u.key),
+    now,
+  });
+  // --- end am-admin-gaps ---
   const settings = new SettingsService({
     db,
     table,
@@ -130,7 +167,9 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
         .filter((p) => PROCESS_ADMIN_ROLES.includes(p.role))
         .map((p) => p.userId),
     now,
+    replay, // am-admin-gaps
   });
+  reader = settings; // am-admin-gaps
   const deps: ToolsDeps = {
     ledger: new Ledger({
       db,
@@ -153,6 +192,10 @@ export async function productionToolsDeps(): Promise<ToolsDeps> {
     // --- am-optout-audience ---
     journeys: journeys(),
     // --- end am-optout-audience ---
+    // --- am-admin-gaps --- CARE rules simulate on the same counts; the replay's feed table
+    ...(counts ? { ruleCounts: counts } : {}),
+    ...(snapshot ? { feedSnapshot: snapshot } : {}),
+    // --- end am-admin-gaps ---
   };
   // --- am-journey-engine --- audiences leave out patients already in a live journey (US-3.2)
   deps.journeys = {

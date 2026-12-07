@@ -22,6 +22,10 @@ import type { JourneyAudienceDeps } from "../journeys/audience-tool.js";
 import type { LockedRecord } from "../contracts.js";
 import type { CountSource } from "../detection/measures.js";
 // --- end am-audit-rules ---
+// --- am-admin-gaps ---
+import type { JobDeps } from "../jobs/common.js";
+import type { FeedSnapshot } from "../feed-gate.js";
+// --- end am-admin-gaps ---
 
 /** A person in the directory: the PersonEntry the pages see, plus the channel notices go to. */
 export type PersonRecord = PersonEntry & { channel: ChannelPreference };
@@ -91,4 +95,9 @@ export interface ToolsDeps {
   ruleCounts?: CountSource;
   lockedRecord?: LockedRecord;
   // --- end am-audit-rules ---
+  // --- am-admin-gaps --- the detection job's own deps for "Run detection now" (absent: built from the
+  // environment as the scheduled job builds them; null: not configured), and the feed table for the replay
+  detectJob?: () => Promise<JobDeps | null>;
+  feedSnapshot?: () => Promise<FeedSnapshot>;
+  // --- end am-admin-gaps ---
 }

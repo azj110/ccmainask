@@ -40,6 +40,14 @@ export const BUTTONS_FOR: Partial<Record<NoticeKind, ButtonOp[]>> = {
   verify_request: ["confirm", "reject"],
 };
 
+// --- am-admin-gaps --- US-1.17: a setting change tells the other process admin what to do with it
+/** A closing line for a notice kind that has no buttons. */
+export const ASK_LINE: Partial<Record<NoticeKind, string>> = {
+  setting_changed:
+    "Open Settings in Command Center to review it, or roll it back there.",
+};
+// --- end am-admin-gaps ---
+
 /** The notice kind the email fallback uses for a staff message. */
 export function noticeKindFor(m: StaffMessage): NoticeKind {
   switch (m.template) {
@@ -88,7 +96,7 @@ export function noticeMessage(
       facts ? `Unit: ${facts.unit}. Due: ${facts.due}.` : "",
       ops.length
         ? `Tap ${ops.map((o) => BUTTONS[o]).join(" or ")}, or reply with an update.`
-        : "",
+        : (ASK_LINE[notice.kind] ?? ""), // am-admin-gaps
     ]
       .filter(Boolean)
       .join("\n"),

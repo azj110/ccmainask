@@ -86,63 +86,112 @@
         "Allowed: " + allowedText(def.allowed) + ".",
       );
       startField = ui.field("Starts on", startInput);
-      const simulate = ui.button(
-        "Simulate last 30 days",
-        async () => {
-          valueField.setError("");
-          sim.replaceChildren(ui.loading("Replaying the last 30 days…"));
-          const r = await api.simulate(def.key, item.unitKey, valueInput.value);
-          if (!r.ok) {
-            valueField.setError(r.message);
-            sim.replaceChildren();
-            return;
-          }
-          const d = r.report.deltas;
-          const none = !d.proposals && !d.escalations && !d.reminders;
-          sim.replaceChildren(
-            h(
-              "div",
-              { class: "ws-sim-out" },
-              h(
-                "p",
+      // --- am-admin-gaps --- a setting with no cheap replay says so, with the reason, instead of a button.
+      const simOff = item.simulation && item.simulation.available === false;
+      // --- end am-admin-gaps ---
+      const simulate = simOff
+        ? h(
+            "p",
+            { class: "ws-hint" },
+            "Simulation not available: " + item.simulation.reason,
+          )
+        : ui.button(
+            "Simulate last 30 days",
+            async () => {
+              valueField.setError("");
+              sim.replaceChildren(ui.loading("Replaying the last 30 days…"));
+              const r = await api.simulate(
+                def.key,
+                item.unitKey,
+                valueInput.value,
+              );
+              if (!r.ok) {
+                valueField.setError(r.message);
+                sim.replaceChildren();
+                return;
+              }
+              const d = r.report.deltas;
+              // --- am-admin-gaps --- a replay that does not count a kind says so (null), never 0; details and a
+              // note explain what was counted (detection findings, worklist rows, incomplete feed days).
+              const counted = (n) => n !== null && n !== undefined;
+              const none =
+                ![d.proposals, d.escalations, d.reminders].some(
+                  (n) => n !== 0 && n !== null && n !== undefined,
+                ) &&
+                !(r.report.details || []).some((x) => x.current !== x.proposed);
+              const extra = h(
+                "div",
                 null,
+                r.report.details?.length
+                  ? h(
+                      "ul",
+                      { class: "ws-sim-list" },
+                      r.report.details.map((x) =>
+                        h(
+                          "li",
+                          null,
+                          h("b", null, x.label + ": "),
+                          (x.current ?? "?") +
+                            " now, " +
+                            (x.proposed ?? "?") +
+                            " with " +
+                            show(valueInput.value, def),
+                        ),
+                      ),
+                    )
+                  : null,
+                r.report.note
+                  ? h("p", { class: "ws-hint" }, r.report.note)
+                  : null,
+              );
+              // --- end am-admin-gaps ---
+              sim.replaceChildren(
                 h(
-                  "b",
-                  null,
-                  "If " +
-                    show(valueInput.value, def) +
-                    " had applied for the last " +
-                    r.report.days +
-                    " days:",
-                ),
-              ),
-              none
-                ? h(
+                  "div",
+                  { class: "ws-sim-out" },
+                  h(
                     "p",
                     null,
-                    "No difference in proposals, escalations or reminders.",
-                  )
-                : h(
-                    "ul",
-                    { class: "ws-sim-list" },
-                    [
-                      ["proposals", d.proposals],
-                      ["escalations", d.escalations],
-                      ["reminders", d.reminders],
-                    ].map(([k, n]) =>
-                      h(
-                        "li",
-                        null,
-                        h("b", null, signed(n)),
-                        " " + k + (n ? "" : " (no change)"),
-                      ),
+                    h(
+                      "b",
+                      null,
+                      "If " +
+                        show(valueInput.value, def) +
+                        " had applied for the last " +
+                        r.report.days +
+                        " days:",
                     ),
                   ),
-            ),
+                  none
+                    ? h(
+                        "p",
+                        null,
+                        "No difference in proposals, escalations or reminders.",
+                      )
+                    : h(
+                        "ul",
+                        { class: "ws-sim-list" },
+                        [
+                          ["proposals", d.proposals],
+                          ["escalations", d.escalations],
+                          ["reminders", d.reminders],
+                        ].map(([k, n]) =>
+                          counted(n)
+                            ? h(
+                                "li",
+                                null,
+                                h("b", null, signed(n)),
+                                " " + k + (n ? "" : " (no change)"),
+                              )
+                            : h("li", null, k + ": not counted by this replay"),
+                        ),
+                      ),
+                  extra,
+                ),
+              );
+            },
+            { small: true },
           );
-        },
-        { small: true },
-      );
       const apply = ui.button(
         "Preview change",
         async () => {
@@ -370,6 +419,11 @@
         ),
       ),
       h("p", { class: "ws-key" }, def.key),
+      // --- am-admin-gaps --- an empty owner address: alarms and tickets are only logged until one is set.
+      item.warning
+        ? ui.banner({ tone: "amber", title: "Not set", text: item.warning })
+        : null,
+      // --- end am-admin-gaps ---
       h(
         "div",
         { class: "ws-set-cols" },

@@ -101,6 +101,10 @@ export interface TransferRun {
   batches: number;
   updatedAt: string;
   version: number;
+  // --- am-admin-gaps --- a running or paused transfer stopped by a person: unmoved leads stay where they are
+  cancelledBy?: string;
+  cancelledAt?: string;
+  // --- end am-admin-gaps ---
 }
 
 const strip = <T>(i: Item | undefined): T | null =>

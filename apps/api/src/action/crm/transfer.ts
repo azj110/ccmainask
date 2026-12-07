@@ -39,7 +39,7 @@ export type Progress = {
   unitKey: string;
   fromSlm: string;
   toSlm: string;
-  status: TransferRun["status"] | "manual";
+  status: TransferRun["status"] | "manual" | "cancelled"; // am-admin-gaps: cancelled
   total: number;
   moved: string[];
   unmoved: string[];
@@ -405,8 +405,9 @@ export class Transfers {
       unitKey: run.unitKey,
       fromSlm: run.fromSlmName,
       toSlm: run.toSlmName,
-      status:
-        run.status === "done" && run.leads.some((l) => l.state !== "moved")
+      status: run.cancelledBy // am-admin-gaps
+        ? "cancelled"
+        : run.status === "done" && run.leads.some((l) => l.state !== "moved")
           ? "manual"
           : run.status,
       total: run.leads.length,

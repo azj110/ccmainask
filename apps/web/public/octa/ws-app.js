@@ -39,6 +39,10 @@
     // --- am-journey-ui --- shown only to the roles the journeys page allows
     ["journeys", "Journeys"],
     // --- end am-journey-ui ---
+    // --- am-admin-gaps --- CRM change requests and the detection rules (leaders; Rules also process admins)
+    ["changes", "Changes"],
+    ["rules", "Rules"],
+    // --- end am-admin-gaps ---
     ["settings", "Settings"],
     ["prefs", "My preferences"],
     ["gallery", "Components"],
@@ -562,6 +566,19 @@
           "#ws/action/" +
           path[1],
       );
+    // --- am-admin-gaps --- a setting-change notice links to /octa/settings/<key>: open the Settings page.
+    const setting = location.pathname.match(
+      /\/settings\/([a-z0-9_.]{1,80})\/?$/,
+    );
+    if (setting && !location.hash)
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname.replace(/\/settings\/[^/]+\/?$/, "/") +
+          location.search +
+          "#ws/settings",
+      );
+    // --- end am-admin-gaps ---
     ensureSection();
     buildSubnav();
     addEntry();

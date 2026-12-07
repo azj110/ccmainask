@@ -4769,6 +4769,10 @@
           // --- am-journey-ui --- journeys, approval, results and conversations
           "ws-journey.js",
           // --- end am-journey-ui ---
+          // --- am-admin-gaps --- CRM changes and the rules page
+          "ws-changes.js",
+          "ws-rules.js",
+          // --- end am-admin-gaps ---
           "ws-gallery.js",
         ])
           await import(base + "/octa/" + name).catch(() => {});
