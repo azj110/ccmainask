@@ -83,19 +83,12 @@ describe("Action MCP evaluator", () => {
     expect(r?.failures.join(" ")).toMatch(/outside scope/);
   });
 
-  it("holds known gaps and fails loudly once the gap is fixed", async () => {
-    const gap = CASES.find((c) => c.id === "slm-02-raise-refused")!;
-    const held = await runEvaluation(newEvalHost, [gap], scriptedClient);
-    expect(held.results[0]!.status).toBe("gap");
-    const fixed = await runEvaluation(
-      withTool("raise_action", () => () => {
-        throw Object.assign(new Error("not for slm"), {
-          code: "role_not_allowed",
-        });
-      }),
-      [gap],
-      scriptedClient,
-    );
+  it("fails loudly when a case marked as a known gap starts passing", async () => {
+    const gap = {
+      ...CASES.find((c) => c.id === "slm-02-raise-refused")!,
+      knownGap: "R-test",
+    };
+    const fixed = await runEvaluation(newEvalHost, [gap], scriptedClient);
     expect(fixed.results[0]!.status).toBe("fail");
     expect(fixed.results[0]!.failures.join(" ")).toMatch(/known gap closed/);
   });

@@ -24,7 +24,7 @@ import {
 import { definitionFor, checkAllowed } from "../settings/definitions.js";
 import { isDay } from "../settings/calendar.js";
 import type { ToolsDeps } from "./deps.js";
-import { Viewer, visible, lastActor } from "./access.js";
+import { Viewer, visible, lastActor, isLeader } from "./access.js";
 import { nameOf, today } from "./reads.js";
 import { settingNumber } from "./settings-read.js";
 import {
@@ -339,6 +339,13 @@ async function checkRaise(
       version: 1,
     };
   } else {
+    // Integrator (am-eval-port R-1): PRD permissions, a new top-level action is raised by a leader only.
+    if (!isLeader(p))
+      return refuse(
+        "refused",
+        "role_not_allowed",
+        "Only a leader can raise a new action. You can add child actions to your own open actions.",
+      );
     const r = await d.ledger.previewRaise(p, input as never);
     if (!r.ok)
       return refuse(r.reason, r.code, r.message, {
@@ -755,11 +762,18 @@ async function run(
   switch (op) {
     case "raise_action": {
       const input = raiseInput(args) as never;
+      const child = typeof args.parentId === "string" && args.parentId;
+      if (!child && !isLeader(p))
+        return refuse(
+          "refused",
+          "role_not_allowed",
+          "Only a leader can raise a new action.",
+        );
       return resultOf(
         d,
         p,
-        typeof args.parentId === "string" && args.parentId
-          ? await L.addChild(p, args.parentId, input, channel)
+        child
+          ? await L.addChild(p, args.parentId as string, input, channel)
           : await L.raise(p, input, channel),
       );
     }

@@ -36,7 +36,11 @@ import {
   startRecord,
   type StoredToolCallRecord,
 } from "../action/tool-record.js";
-import { classifyToolError, scopeToolCall } from "./scope-guard.js";
+import {
+  classifyToolError,
+  ledgerRefusalCode,
+  scopeToolCall,
+} from "./scope-guard.js";
 // --- am-ledger-tools ---
 import { LEDGER_TOOL_NAMES, listing, toolsFor } from "../action/tools/defs.js";
 import { callLedgerTool } from "../action/tools/dispatch.js";
@@ -572,7 +576,13 @@ export function mountTalk(app: express.Express, options: TalkOptions): void {
                   checkScope,
                 );
                 record.setScope(done.scope);
-                await record.ok();
+                const refused = ledgerRefusalCode(done.result);
+                if (refused)
+                  await record.fail(done.result, () => ({
+                    outcome: "refused",
+                    reason: refused,
+                  }));
+                else await record.ok();
                 reply({
                   content: [
                     { type: "text", text: JSON.stringify(done.result) },

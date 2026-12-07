@@ -79,8 +79,8 @@ message).
 In the test, register it with `bindTool`, which supplies the dependencies from the host's synthetic data:
 `host.register(bindTool(myTool, (ctx) => syntheticDeps(ctx.data)))`. Do not cast to `HostTool<never>`:
 if `bindTool` does not type-check, the definition's shape is wrong.
-`registerReferenceTools(host)` then fills in any stand-in tools your tests also call; a real tool
-registered first replaces its stand-in.
+Start from `newLedgerHost()` (`tests/action-mcp/ledger-tools-host.ts`): a host with the ten real Action
+tools on a fresh synthetic ledger, so your tests can call them beside yours.
 
 ## 4. Writes: the security checklist
 
@@ -88,7 +88,7 @@ Add one call per write family in your test file:
 
 ```ts
 securityChecklist({
-  previewTool: "raise_action", confirmTool: "raise_action_confirm",
+  previewTool: "raise_action", confirmTool: "confirm_write",
   makeHost: () => newHostWithMyTools(),
   inScope: PRINCIPALS.unitHeadNorth, outOfScope: PRINCIPALS.unitHeadSouth, wrongRole: PRINCIPALS.slmB,
   validArgs, outOfScopeArgs: { ...validArgs, unit: "syn-south" },

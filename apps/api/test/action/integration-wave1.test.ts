@@ -81,3 +81,25 @@ describe("Action tool refusals keep their own code in the tool-call record (inte
     ).toEqual({ outcome: "refused", reason: "out_of_scope" });
   });
 });
+
+describe("Action tool answers that refuse are recorded as refused (integrator, am-eval-port R-4)", () => {
+  it("GIVEN tool answers WHEN classified THEN refusals get their code and successes none", async () => {
+    const { ledgerRefusalCode } = await import("../../src/talk/scope-guard.js");
+    expect(ledgerRefusalCode({ ok: true, result: {} })).toBeNull();
+    expect(ledgerRefusalCode({ preview: {}, token: "x" })).toBeNull();
+    expect(ledgerRefusalCode({ ok: false, reason: "token_mismatch" })).toBe(
+      "token_refused",
+    );
+    expect(ledgerRefusalCode({ ok: false, reason: "conflict" })).toBe(
+      "conflict",
+    );
+    expect(
+      ledgerRefusalCode({
+        ok: false,
+        reason: "refused",
+        code: "role_not_allowed",
+      }),
+    ).toBe("role_not_allowed");
+    expect(ledgerRefusalCode({ ok: false, reason: "refused" })).toBe("refused");
+  });
+});

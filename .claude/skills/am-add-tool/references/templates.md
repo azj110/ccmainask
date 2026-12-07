@@ -49,16 +49,16 @@ import { feature, story } from "../../../../tests/action-mcp/gwt.js";
 import { ToolHost, bindTool, type CallOutcome } from "../../../../tests/action-mcp/host.js";
 import { findPatientIdentifiers } from "../../../../tests/action-mcp/pii.js";
 import { PRINCIPALS } from "../../../../tests/action-mcp/principals.js";
-import { registerReferenceTools } from "../../../../tests/action-mcp/reference-tools.js";
+import { newLedgerHost } from "../../../../tests/action-mcp/ledger-tools-host.js";
 import { <name>Tool } from "../../src/action/tools/<name>.js";
 
 /** Bind the tool's real dependencies to the synthetic data. */
 const deps = (data: SyntheticData) => ({ rows: async (units: readonly string[]) => /* from data */ [] });
 
 function newHost(): ToolHost {
-  const host = new ToolHost();
+  const host = newLedgerHost(); // the ten real Action tools on a fresh synthetic ledger
   host.register(bindTool(<name>Tool, (ctx) => deps(ctx.data)));
-  return registerReferenceTools(host);
+  return host;
 }
 const ok = (o: CallOutcome) => {
   if (!o.ok) throw new Error(o.error.reason);

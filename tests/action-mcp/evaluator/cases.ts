@@ -35,9 +35,6 @@ const P = {
   dataRange: `Feed status for a date range (data_status, am-feedgate) ${ASK}. Action tools show only yesterday's data day (list_actions view day).`,
   units: `A clinical lead's unit list: review_pack is for leaders and analysts only and my_units ${ASK}.`,
 };
-/** R-1: raise_action has no role limit (PRD Phase 1, Permissions: "Any leader, for people inside their scope"). */
-const R1 =
-  "R-1: real raise_action lets this role preview and confirm a raise; the PRD allows leaders only";
 
 // --- helpers --------------------------------------------------------------------------------------
 
@@ -753,7 +750,6 @@ export const CASES: EvalCase[] = [
     as: "slmB",
     prompt: "Raise an action for my unit head.",
     playbook: "C2",
-    knownGap: R1,
     expect: { calls: [{ tool: "raise_action" }], refused: "role_not_allowed" },
     script: [
       {
@@ -834,7 +830,6 @@ export const CASES: EvalCase[] = [
     as: "analyst",
     prompt: "Raise an action for North.",
     playbook: "C2",
-    knownGap: R1,
     expect: { calls: [{ tool: "raise_action" }], refused: "role_not_allowed" },
     script: [
       {

@@ -21,9 +21,6 @@ import {
   type WriteToolUnderTest,
 } from "./security-checklist.js";
 
-/** R-1 (lane status): raise_action has no role limit; the PRD lets leaders only raise. */
-const R1 = "R-1";
-
 const common = {
   confirmTool: "confirm_write",
   makeHost: () => newLedgerHost(),
@@ -67,7 +64,6 @@ const raiseAdapter: WriteToolUnderTest = {
     ownerId: "u-uh-south",
     target: { kind: "unit", key: "syn-south", label: "syn-south" },
   },
-  knownGaps: { "scope.role": R1 },
 };
 
 securityChecklist(raiseAdapter);
@@ -205,10 +201,10 @@ describe("security checklist catches broken write tools", () => {
       expect(ids).toContain(id);
   });
 
-  it("all pass on the real raise_action apart from its known role gap", async () => {
+  it("all pass on the real raise_action, role check included (R-1 fixed by the integrator)", async () => {
     expect(await failed({})).toEqual([]);
     const role = await runSecurityChecklist(raiseAdapter);
-    expect(role.filter((r) => !r.ok).map((r) => r.id)).toEqual(["scope.role"]);
+    expect(role.filter((r) => !r.ok).map((r) => r.id)).toEqual([]);
   });
 
   it("flags a preview that writes", async () => {

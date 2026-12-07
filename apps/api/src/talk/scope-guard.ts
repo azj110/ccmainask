@@ -5,7 +5,7 @@
  * Open SQL is limited separately, inside the query itself (scope-sql.ts).
  */
 import { checkScope } from "../action/scope.js";
-import type { Principal } from "../action/contracts.js";
+import type { Principal, ToolOutcomeCode } from "../action/contracts.js";
 import type { Classified } from "../action/tool-record.js";
 import { CLUSTERS, UNIT_BY_KEY, UNITS } from "../octa/units.js";
 import { SessionExpired, ToolInputError } from "./tools.js";
@@ -138,6 +138,30 @@ export function scopeToolCall(
 }
 
 /** Outcome and reason code for the tool-call record; never the message itself. */
+/**
+ * Integrator (am-eval-port R-4): the outcome code of an Action tool answer that is a refusal ({ ok: false }),
+ * or null when the call did its work. Previews and reads that succeed carry no `ok: false`.
+ */
+export function ledgerRefusalCode(result: unknown): ToolOutcomeCode | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as { ok?: unknown; reason?: unknown; code?: unknown };
+  if (r.ok !== false) return null;
+  if (r.code === "role_not_allowed") return "role_not_allowed";
+  switch (r.reason) {
+    case "token_expired":
+    case "token_mismatch":
+      return "token_refused";
+    case "out_of_scope":
+    case "not_actionable_day":
+    case "conflict":
+    case "not_found":
+    case "invalid_transition":
+      return r.reason as ToolOutcomeCode;
+    default:
+      return r.code === "invalid_input" ? "invalid_input" : "refused";
+  }
+}
+
 export function classifyToolError(e: unknown): Classified {
   if (e instanceof ScopeRefused) return { outcome: "refused", reason: e.code };
   // --- am-ledger-tools --- Action tool refusals, each under its own code

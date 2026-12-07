@@ -343,6 +343,12 @@ export const TOOL_OUTCOME_CODES = [
   "not_actionable_day",
   "session_expired",
   "error",
+  // Integrator (am-eval-port R-4): a write the tool answers with ok:false is recorded as refused, by kind.
+  "token_refused",
+  "conflict",
+  "not_found",
+  "invalid_transition",
+  "refused",
 ] as const;
 export type ToolOutcomeCode = (typeof TOOL_OUTCOME_CODES)[number];
 
