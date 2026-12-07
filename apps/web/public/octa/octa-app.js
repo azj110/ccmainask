@@ -96,7 +96,10 @@ function octaAction(value) {
     : "";
 }
 function octaClearViews() {
-  document.querySelectorAll(".view").forEach((el) => el.replaceChildren());
+  // The Actions workspace's section (.ws-view) is its own: a redraw of the figures never empties it.
+  document
+    .querySelectorAll(".view:not(.ws-view)")
+    .forEach((el) => el.replaceChildren());
   const body = document.getElementById("m-body");
   if (body) body.replaceChildren();
   const modal = document.getElementById("modal");
@@ -555,6 +558,10 @@ function selectView(v, opts) {
   state.view = v;
   // CTI/Non-CTI work on Compliance only: leaving it puts Payor back to All and reads again.
   if (syncPayorAvailability() && !octaLoading) refreshForFilters();
+  // While the Actions workspace is open (body.ws-on) it owns the screen: figures that arrive late
+  // keep the dashboard's state but must not take back the page or its heading (seen 7 Dec 2026).
+  // A tab click leaves the workspace first (ws-app.js), so a user's own move is never held here.
+  if (document.body?.classList?.contains("ws-on")) return;
   document
     .querySelectorAll(".nav-btn")
     .forEach((b) =>
