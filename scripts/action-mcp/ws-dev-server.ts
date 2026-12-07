@@ -35,6 +35,9 @@ import {
   type PersonRecord,
   type ToolsDeps,
 } from "../../apps/api/src/action/tools/deps.js";
+// --- am-journey-ui --- seeded journeys on the real journey engine (dev only)
+import { seedJourneys } from "./ws-journey-seed.js";
+// --- end am-journey-ui ---
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.resolve(
@@ -151,6 +154,9 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
       } as ReviewPack;
       await storeReviewPack(db, table, pack);
     }
+    // --- am-journey-ui --- the journey pages read the real engine on these deps
+    await seedJourneys(deps);
+    // --- end am-journey-ui ---
   }
   await seed();
 

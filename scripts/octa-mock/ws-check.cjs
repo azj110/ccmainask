@@ -201,6 +201,15 @@ async function shot(page, name, viewportOnly) {
   });
 }
 
+// --- am-journey-ui --- a patient's ref as the engine makes it (optout.ts patientHash), from a SYN id
+function journeyRef(n) {
+  return require("crypto")
+    .createHash("sha256")
+    .update("optout|SYN" + String(n).padStart(6, "0"))
+    .digest("hex")
+    .slice(0, 40);
+}
+// --- end am-journey-ui ---
 const PAGES = [
   { name: "day-unit-head", as: "u-uh-ban", hash: "#ws/day" },
   { name: "day-cluster-head", as: "u-ch", hash: "#ws/day" },
@@ -218,6 +227,35 @@ const PAGES = [
   { name: "prefs", as: "u-slm-ap", hash: "#ws/prefs" },
   { name: "gallery", as: "u-admin", hash: "#ws/gallery" },
   { name: "not-found", as: "u-uh-hit", hash: "#ws/action/A-1002" },
+  // --- am-journey-ui --- journey pages on the dev server's seeded journeys (refs only)
+  { name: "journeys-unit-head", as: "u-uh-ban", hash: "#ws/journeys" },
+  { name: "journeys-marketing", as: "u-mkt", hash: "#ws/journeys" },
+  { name: "journeys-empty", as: "u-uh-nam", hash: "#ws/journeys" },
+  { name: "journey-live", as: "u-uh-ban", hash: "#ws/journey/J-0001" },
+  { name: "journey-invalid", as: "u-uh-ban", hash: "#ws/journey/J-0003" },
+  { name: "journey-paused", as: "u-uh-ban", hash: "#ws/journey/J-0005" },
+  { name: "journey-auto-paused", as: "u-uh-hit", hash: "#ws/journey/J-0004" },
+  {
+    name: "journey-approve",
+    as: "u-mkt",
+    hash: "#ws/journey/J-0002/approve",
+  },
+  {
+    name: "journey-results",
+    as: "u-uh-ban",
+    hash: "#ws/journey/J-0001/results",
+  },
+  {
+    name: "conversation",
+    as: "u-uh-ban",
+    hash: "#ws/conversation/" + journeyRef(1),
+  },
+  {
+    name: "conversation-opt-out",
+    as: "u-uh-ban",
+    hash: "#ws/conversation/" + journeyRef(13),
+  },
+  // --- end am-journey-ui ---
 ];
 
 (async () => {
@@ -319,6 +357,51 @@ const PAGES = [
         allErrors.push(...errors.map((e) => "present: " + e));
         await context.close();
       }
+      // --- am-journey-ui --- journey dialogs and the monitoring prompt panel
+      {
+        const { page, context, errors } = await open(browser, {
+          width,
+          as: "u-mkt",
+          hash: "#ws/journey/J-0002/approve",
+        });
+        await page.getByLabel(/I confirm that consent/).check();
+        await page.getByRole("button", { name: "Preview approval" }).click();
+        await page.locator("dialog[open] .ws-facts").waitFor();
+        await shot(page, "journey-approve-preview-" + width);
+        shots.push("journey-approve-preview-" + width);
+        await axe(page, "journey-approve-preview-" + width);
+        allErrors.push(...errors.map((e) => "journey-approve: " + e));
+        await context.close();
+      }
+      {
+        const { page, context, errors } = await open(browser, {
+          width,
+          as: "u-uh-ban",
+          hash: "#ws/journey/J-0001",
+        });
+        await page.locator('[data-ws-op="stop"]').click();
+        await page.locator("dialog[open] .ws-jeffect").waitFor();
+        assert.match(
+          await page.locator("dialog[open] .ws-jeffect").innerText(),
+          /^Stops \d+ patients?/,
+        );
+        await shot(page, "journey-stop-preview-" + width);
+        shots.push("journey-stop-preview-" + width);
+        await axe(page, "journey-stop-preview-" + width);
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "Overdue hand-offs" }).click();
+        await page
+          .locator(".ws-jprompt .ws-jprops, .ws-jprompt .ws-hint")
+          .first()
+          .waitFor();
+        await page.locator(".ws-jprompt").scrollIntoViewIfNeeded();
+        await shot(page, "journey-prompt-" + width);
+        shots.push("journey-prompt-" + width);
+        await axe(page, "journey-prompt-" + width);
+        allErrors.push(...errors.map((e) => "journey-controls: " + e));
+        await context.close();
+      }
+      // --- end am-journey-ui ---
     }
 
     // Interactions (desktop).
@@ -447,6 +530,93 @@ const PAGES = [
       await context.close();
     }
 
+    // --- am-journey-ui --- approve then launch; pause; raise from a monitoring prompt
+    {
+      const { page, context, errors } = await open(browser, {
+        width: 1440,
+        as: "u-mkt",
+        hash: "#ws/journey/J-0002/approve",
+      });
+      const preview = page.getByRole("button", { name: "Preview approval" });
+      assert(await preview.isDisabled(), "approval needs the consent box");
+      await page.getByLabel(/I confirm that consent/).check();
+      await preview.click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Approve" })
+        .click();
+      await page.locator(".ws-toast").filter({ hasText: "Approved" }).waitFor();
+      await ready(page);
+      await page
+        .getByText(/Approved by Priya Nair/)
+        .first()
+        .waitFor();
+      assert(
+        !(await page.locator('#view-ws [data-ws-op="launch"]').isDisabled()),
+        "launch is on once approved",
+      );
+      checks.push(
+        "Approval: consent box, preview, confirm; Launch turns on with a current approval",
+      );
+      allErrors.push(...errors.map((e) => "journey-approve-flow: " + e));
+      await context.close();
+    }
+    {
+      const { page, context, errors } = await open(browser, {
+        width: 1440,
+        as: "u-uh-ban",
+        hash: "#ws/journey/J-0002",
+      });
+      assert(
+        await page.locator('#view-ws [data-ws-op="launch"]').isDisabled(),
+        "no approval, no launch",
+      );
+      assert.match(
+        await page.locator("#ws-j-launch-why").innerText(),
+        /until marketing approves/,
+      );
+      await page.evaluate(() => {
+        location.hash = "#ws/journey/J-0001";
+      });
+      await ready(page);
+      await page.locator('[data-ws-op="pause"]').click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Pause" })
+        .click();
+      await page.locator(".ws-toast").filter({ hasText: "Paused" }).waitFor();
+      await ready(page);
+      await page.locator('.ws-jhead [data-status="paused"]').waitFor();
+      checks.push(
+        "Launch is off without approval; Pause previews, confirms and shows Paused",
+      );
+      await page.getByRole("button", { name: "Non-responders" }).click();
+      await page
+        .locator(".ws-jprops")
+        .getByRole("button", { name: "Raise as action" })
+        .first()
+        .click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Preview" })
+        .click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Raise action" })
+        .click();
+      await page
+        .locator(".ws-toast")
+        .filter({ hasText: /Raised A-2\d+/ })
+        .waitFor();
+      checks.push(
+        "A monitoring prompt's action is raised into the ledger by preview and confirm",
+      );
+      const text = await page.locator("#view-ws").innerText();
+      assert(!/SYN\d{6}/.test(text), "no patient id on the journey page");
+      allErrors.push(...errors.map((e) => "journey-flows: " + e));
+      await context.close();
+    }
+    // --- end am-journey-ui ---
     const violations = axeResults.filter((r) => r.violations.length);
     const report = {
       screenshots: shots.map((s) => path.join(out, s + ".png")),

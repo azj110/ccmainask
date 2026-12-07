@@ -152,6 +152,34 @@
     deleteView: (viewId) =>
       request("/views/" + id(viewId), { method: "DELETE" }),
     changes: (since = 0) => get("/changes", { since }),
+    // --- am-journey-ui --- the journey engine's routes (action/journeys/engine/routes.ts); writes preview
+    // here and are confirmed through confirm() with the preview's token, like every other write.
+    journeys: (unitKey) => get("/journeys", { unit: unitKey }),
+    journey: (journeyId) => get("/journeys/" + id(journeyId)),
+    journeyResults: (journeyId) =>
+      get("/journeys/" + id(journeyId) + "/results"),
+    conversation: (ref) => get("/journeys/conversation/" + id(ref)),
+    draftJourney: (spec) => post("/journeys", { spec }),
+    validateJourney: (journeyId) =>
+      post("/journeys/" + id(journeyId) + "/validate"),
+    /** op: test | approve | launch | pause | resume | edit | stop; opts: { spec?, consent? }. */
+    previewJourney: (journeyId, op, opts = {}) =>
+      post("/journeys/" + id(journeyId) + "/preview", {
+        op,
+        ...(opts.spec ? { spec: opts.spec } : {}),
+        ...(opts.consent !== undefined ? { consent: !!opts.consent } : {}),
+      }),
+    /** The engine's journey settings as they stand (group level): key -> value, best practice when unset. */
+    journeySettings: async () => {
+      const s = await get("/settings");
+      const out = {};
+      for (const it of s.items || [])
+        if (String(it.definition?.key).startsWith("journeys."))
+          out[it.definition.key] =
+            it.current?.value ?? it.definition.bestPractice;
+      return out;
+    },
+    // --- end am-journey-ui ---
     constants: {
       ACTION_STATUSES,
       ACTION_TRANSITIONS,
