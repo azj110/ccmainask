@@ -571,3 +571,103 @@ export interface ReminderInput {
   text: string;
 }
 // --- end am-ledger-tools ---
+
+// --- Wave 3 (integrator, 2026-12-07) --- shared by am-worklist and am-staff-wa, so neither imports the other.
+
+/** What an SLM's reply means. The words staff type for each are settings (`worklist.reply_words.*`). */
+export const WORKLIST_REPLY_CODES = [
+  "done",
+  "not_reachable",
+  "lost",
+  "call_back",
+] as const;
+export type WorklistReplyCode = (typeof WORKLIST_REPLY_CODES)[number];
+
+export const WORKLIST_ITEM_STATUSES = [
+  "queued",
+  "sent",
+  "replied",
+  "verified",
+  "not_verified",
+  "escalated",
+  "expired",
+] as const;
+export type WorklistItemStatus = (typeof WORKLIST_ITEM_STATUSES)[number];
+
+/** One lead on one SLM's list for one day. No patient name or phone: the CRM lead id is the handle. */
+export interface WorklistItem {
+  id: string;
+  slmId: string;
+  unitKey: string;
+  /** IST day the list was built for. */
+  day: string;
+  crmLeadId: string;
+  department: string;
+  doctor: string | null;
+  advisedService: string | null;
+  /** Null when the lead has never been contacted. */
+  daysSinceContact: number | null;
+  rank: number;
+  status: WorklistItemStatus;
+  code?: WorklistReplyCode;
+  reason?: string;
+  callbackOn?: string;
+  firstListedOn: string;
+  sentAt?: string;
+  verifiedOn?: string;
+  version: number;
+}
+
+/** The four approved staff templates (Meta). */
+export const STAFF_TEMPLATES = [
+  "new_action",
+  "reminder",
+  "verification_request",
+  "daily_worklist",
+] as const;
+export type StaffTemplate = (typeof STAFF_TEMPLATES)[number];
+
+/** A message to one staff member. A template opens the conversation; `text` is sent only inside the reply window. */
+export interface StaffMessage {
+  toUserId: string;
+  template?: StaffTemplate;
+  params?: readonly string[];
+  text?: string;
+  buttons?: readonly { id: string; label: string }[];
+  ref: { kind: "action" | "worklist"; id: string };
+}
+
+export type StaffSendStatus =
+  | "sent"
+  | "queued_quiet_hours"
+  | "fell_back_email"
+  | "held"
+  | "failed";
+
+export interface StaffSendResult {
+  status: StaffSendStatus;
+  reason?: string;
+}
+
+/** Implemented by am-staff-wa; am-worklist sends through it and tests with a fake. */
+export type StaffMessenger = (m: StaffMessage) => Promise<StaffSendResult>;
+
+/** A parsed SLM reply. am-staff-wa parses; am-worklist applies it. `rawText` is stored in the thread either way. */
+export interface WorklistReply {
+  fromUserId: string;
+  itemId: string;
+  code: WorklistReplyCode;
+  reason?: string;
+  callbackOn?: string;
+  rawText: string;
+  at: string;
+}
+
+/** Implemented by am-worklist; am-staff-wa calls it from the webhook. */
+export type WorklistReplySink = (
+  r: WorklistReply,
+) => Promise<WriteResult<WorklistItem>>;
+
+/** Open items for a person, so am-staff-wa can match a reply to an item when the reply names no number. */
+export type OpenWorklistItems = (slmId: string) => Promise<WorklistItem[]>;
+// --- end Wave 3 ---
