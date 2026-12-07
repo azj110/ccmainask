@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fake OCTA: Add note</title>
+  </head>
+  <body>
+    <h1>Add note</h1>
+    <form method="post" action="/octa/leads/{{leadId}}/note">
+      <label for="note">Note</label>
+      <input id="note" name="note" type="text" />
+      <label for="outcome">Call outcome</label>
+      <input id="outcome" name="outcome" type="text" />
+      <label for="ref">Reference</label>
+      <input id="ref" name="ref" type="text" />
+      <button type="submit">Save</button>
+    </form>
+  </body>
+</html>

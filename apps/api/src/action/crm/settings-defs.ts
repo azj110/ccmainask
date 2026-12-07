@@ -8,6 +8,9 @@ import {
   type CrmChangeType,
   type SettingDefinition,
 } from "../contracts.js";
+// --- am-rpa ---
+import { ROBOT_SETTING_DEFINITIONS } from "./rpa/settings-defs.js";
+// --- end am-rpa ---
 
 export const CRM_KEYS = {
   route: (t: CrmChangeType) => `crm.route.${t}`,
@@ -128,4 +131,7 @@ export const CRM_SETTING_DEFINITIONS: SettingDefinition[] = [
     allowed: { kind: "int", min: 10, max: 5000 },
     bestPractice: 1000,
   },
+  // --- am-rpa --- the OCTA robot: master switch, smoke test, timeouts, data lead, screen checks
+  ...ROBOT_SETTING_DEFINITIONS,
+  // --- end am-rpa ---
 ];

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fake OCTA: lead overview (new layout)</title>
+  </head>
+  <body>
+    <h1>Lead overview</h1>
+    <section>
+      <h2>Summary</h2>
+      <dl>
+        <dt>Ticket</dt>
+        <dd>{{leadId}}</dd>
+        <dt>Owner</dt>
+        <dd>{{slm}}</dd>
+        <dt>Next call</dt>
+        <dd>{{followUp}}</dd>
+      </dl>
+    </section>
+    <nav>
+      <a href="/octa/leads/{{leadId}}/reassign">Reassign</a>
+      <a href="/octa/leads/{{leadId}}/follow-up">Set follow up</a>
+      <a href="/octa/leads/{{leadId}}/note">Add note</a>
+      <a href="/octa/leads/{{leadId}}/call-task">Create call task</a>
+    </nav>
+    <h2>History</h2>
+    <ul aria-label="History">
+      {{activity}}
+    </ul>
+  </body>
+</html>

@@ -659,6 +659,21 @@ export class OwnUatStack extends Stack {
         ],
       });
       // --- end integrator ---
+      // --- am-rpa --- the OCTA robot's nightly smoke test (US-4.17): hourly on the IST hour (UTC :30); the
+      // job runs once a day at crm.robot.smoke_hour and reports "not configured" without a test lead.
+      new events.Rule(this, "ActionCrmRobotSmoke", {
+        schedule: events.Schedule.cron({ minute: "30" }),
+        targets: [
+          new targets.LambdaFunction(warmFn, {
+            event: events.RuleTargetInput.fromObject({
+              octaScheduled: true,
+              job: "crm-robot-smoke",
+            }),
+            retryAttempts: 0,
+          }),
+        ],
+      });
+      // --- end am-rpa ---
       const mismatch = new logs.MetricFilter(this, "CcAiParityMismatch", {
         logGroup: warmLogs,
         filterPattern: logs.FilterPattern.literal('"cc_ai_parity_mismatch"'),
