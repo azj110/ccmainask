@@ -30,6 +30,7 @@ import {
 } from "../../src/action/journeys/engine/engine.js";
 import { worklistHandOff } from "../../src/action/journeys/engine/handoff.js";
 import type { JourneySpec } from "../../src/action/journeys/engine/model.js";
+import type { JourneyTemplate } from "../../src/action/journeys/engine/library.js";
 import {
   attachJourneys,
   audiencePort,
@@ -157,6 +158,12 @@ export interface SetupOptions {
   channel?: (r: PatientSendRequest) => PatientSendOutcome;
   /** Units whose yesterday is a complete data day (default: both). */
   completeUnits?: string[];
+  // --- am-journey-gaps ---
+  /** The WhatsApp templates store as the engine reads it (absent: no store). */
+  templates?: () => Promise<JourneyTemplate[] | null>;
+  /** Template names approved for the patient number (default care_hello, care_reminder). */
+  approvedTemplates?: string[];
+  // --- end am-journey-gaps ---
 }
 
 export function setup(o: SetupOptions = {}) {
@@ -246,7 +253,8 @@ export function setup(o: SetupOptions = {}) {
     sender,
     register,
     templateApproved: async (name) =>
-      ["care_hello", "care_reminder"].includes(name),
+      (o.approvedTemplates ?? ["care_hello", "care_reminder"]).includes(name),
+    ...(o.templates ? { templates: o.templates } : {}), // am-journey-gaps
     audience: audiencePort(f, (ids) => engine!.liveJourneys(ids)),
     conversions: conversionPort(f),
     handOff: worklistHandOff({

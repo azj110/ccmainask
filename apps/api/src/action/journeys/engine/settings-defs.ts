@@ -44,6 +44,12 @@ export const ENGINE_KEYS = {
   templateCostPaise: "journeys.template_cost_paise",
   triggerEnrol: "journeys.trigger_enrolment",
   dailyHour: "journeys.daily_pass_hour",
+  // --- am-journey-gaps ---
+  resultsMinGroup: "journeys.results_min_group",
+  clinicalReview: "journeys.clinical_review",
+  templatePrefix: "journeys.patient_template_prefix",
+  weeklyDays: "journeys.weekly_review_days",
+  // --- end am-journey-gaps ---
 } as const;
 
 const int = (min: number, max: number) => ({ kind: "int", min, max }) as const;
@@ -325,4 +331,38 @@ export const ENGINE_SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     allowed: { kind: "hours", min: 6, max: 18 },
     bestPractice: 11,
   },
+  // --- am-journey-gaps --- monitoring, templates and the clinical lead's review (C-J5, Flow 3.6)
+  {
+    key: ENGINE_KEYS.resultsMinGroup,
+    level: "group",
+    description:
+      "Fewest patients a group (messaged or holdout) needs before results compare it; smaller groups show too few to compare.",
+    allowed: int(5, 5000),
+    bestPractice: 30,
+  },
+  {
+    key: ENGINE_KEYS.clinicalReview,
+    level: "group",
+    description:
+      "Whether a journey whose audience names specialties (a clinical cohort) needs a clinical lead or medical director to review its wording once before approval and launch.",
+    allowed: SWITCH,
+    bestPractice: "on",
+  },
+  {
+    key: ENGINE_KEYS.templatePrefix,
+    level: "group",
+    description:
+      "The word every template for the patient number starts its Meta name with, before an underscore (patient_reminder); the journey templates page lists these. Staff templates have their own.",
+    allowed: words(1),
+    bestPractice: "patient",
+  },
+  {
+    key: ENGINE_KEYS.weeklyDays,
+    level: "group",
+    description:
+      "Days the weekly journey review looks back over (reach, replies, opt-outs, hand-offs).",
+    allowed: int(1, 31),
+    bestPractice: 7,
+  },
+  // --- end am-journey-gaps ---
 ];

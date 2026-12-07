@@ -13,8 +13,11 @@ import { HOST, harness, loginPageText } from "./harness.js";
 
 // Re-pinned by lane am-wa-push: the only change is tools/list gaining send_staff_message and
 // send_patient_message (checked by filtering those two out, which gives the 1dcd669 hash again).
+// Re-pinned by lane am-journey-gaps: the only change is tools/list, where the journey tool gains its
+// monitoring, template, library, opt-out and review ops (per role) and a shorter description, and
+// build_audience gets a shorter description (to keep every role's tool list under 8,000 bytes).
 const LIVE_HASH =
-  "e471713928708dc294cbe5f29a98ae32cbd3cd9ef15727f1ea9a6d44f5e1fce2";
+  "fda35a7e79738b3c6f3c4dce737bd067f0fec3c3db42f82a1ac862cc81763078";
 
 const keys = UNITS.map((u) => u.key);
 const principals: Record<string, Principal> = {

@@ -33,6 +33,7 @@ import {
 import {
   onPatientInbound,
   patientHash,
+  recordCallOptOut,
   type OptOutRegister,
   type PatientInbound,
 } from "../optout.js";
@@ -61,6 +62,22 @@ import { cleanReply, sortReply } from "./replies.js";
 import { ENGINE_KEYS, HOLDING_LINES } from "./settings-defs.js";
 import { JourneyStore, type HandOffRecord } from "./store.js";
 import { validateSpec, type ValidationResult } from "./validate.js";
+// --- am-journey-gaps --- monitoring reads, templates, the clinical lead's review, call opt-outs
+import {
+  REVIEW_ROLES,
+  ReviewStore,
+  cohortKey,
+  isClinicalCohort,
+  reviewWordingHash,
+} from "./clinical-review.js";
+import type { JourneyTemplate } from "./library.js";
+import {
+  choiceAnalysis,
+  listStats,
+  nonResponders,
+  weeklyReview,
+} from "./monitor.js";
+// --- end am-journey-gaps ---
 
 // ---------------------------------------------------------------- ports
 
@@ -74,6 +91,8 @@ export type AudiencePort = (
       byUnit: { unitKey: string; members: string[] }[];
       from: string;
       to: string;
+      /** am-journey-gaps (C-J2): patients left out, by exclusion, summed over the units. */
+      excluded?: Record<string, number>;
     }
   | { ok: false; reason: string }
 >;
@@ -119,6 +138,10 @@ export interface EngineDeps {
   lockedRecord?: LockedRecord;
   newId?: () => string;
   log?: (e: Record<string, unknown>) => void;
+  // --- am-journey-gaps ---
+  /** Every template in the WhatsApp templates store (wording and status); null when it cannot be read. */
+  templates?: () => Promise<JourneyTemplate[] | null>;
+  // --- end am-journey-gaps ---
 }
 
 // ---------------------------------------------------------------- helpers
@@ -259,7 +282,7 @@ export function journeyEngine(d: EngineDeps) {
     const approved = new Set<string>();
     for (const n of names) if (await d.templateApproved(n)) approved.add(n);
     const w = (k: string) => journeyWords(d.settings, k, today());
-    return validateSpec(spec, {
+    const r = validateSpec(spec, {
       replyWindowHours: await num(ENGINE_KEYS.replyWindowHours),
       maxLengthDays: await num(ENGINE_KEYS.maxLengthDays),
       maxSteps: await num(ENGINE_KEYS.maxSteps),
@@ -267,7 +290,37 @@ export function journeyEngine(d: EngineDeps) {
       blockedAdvice: await w(ENGINE_KEYS.blockedAdvice),
       templateApproved: (n) => approved.has(n),
     });
+    // --- am-journey-gaps --- Flow 3.6: a clinical cohort's wording is reviewed once before approval
+    if ((await reviewNeeded(spec)) && !(await reviews.find(spec))) {
+      r.failures.push({
+        code: "clinical_review_required",
+        step: null,
+        message:
+          "This audience is a clinical cohort (it names specialties), so a clinical lead or the medical director must review the wording once before it can be approved or launched.",
+      });
+      r.ok = false;
+    }
+    // --- end am-journey-gaps ---
+    return r;
   }
+
+  // --- am-journey-gaps ---
+  const reviews = new ReviewStore(d.db, d.table);
+  async function reviewNeeded(spec: JourneySpec): Promise<boolean> {
+    return (
+      isClinicalCohort(spec) &&
+      (await journeyOn(d.settings, ENGINE_KEYS.clinicalReview, today()))
+    );
+  }
+  /** Validation for a test run or an edit: everything but the clinical review, which approval needs. */
+  async function validateForTest(spec: JourneySpec): Promise<ValidationResult> {
+    const v = await validate(spec);
+    const failures = v.failures.filter(
+      (f) => f.code !== "clinical_review_required",
+    );
+    return { ...v, failures, ok: failures.length === 0 };
+  }
+  // --- end am-journey-gaps ---
 
   async function current(
     journeyId: string,
@@ -337,7 +390,7 @@ export function journeyEngine(d: EngineDeps) {
       return no("conflict", "The journey changed since the preview.");
     if (c.j.status === "stopped")
       return no("stopped", "A stopped journey cannot be edited.");
-    const check = await validate(spec);
+    const check = await validateForTest(spec);
     if (!check.ok)
       return no("invalid", "The edit does not pass validation.", {
         failures: check.failures,
@@ -438,6 +491,7 @@ export function journeyEngine(d: EngineDeps) {
     const holdoutPct = await num(ENGINE_KEYS.holdoutPct);
     const spec = c.v.spec;
     const lang = spec.languages[0]!;
+    const review = (await reviewNeeded(spec)) ? await reviews.find(spec) : null;
     const byId = stepsById(spec);
     // Templates on the path of a patient who never replies: the most conversations one patient can cost.
     let templates = 0;
@@ -466,7 +520,25 @@ export function journeyEngine(d: EngineDeps) {
           text: s.text[lang],
           template: s.template?.name ?? null,
           buttons: (s.buttons ?? []).map((b) => b.label[lang]),
+          // --- am-journey-gaps --- C-J3: the wording in every language
+          byLanguage: Object.fromEntries(
+            spec.languages.map((l) => [
+              l,
+              {
+                text: s.text[l] ?? null,
+                buttons: (s.buttons ?? []).map((b) => b.label[l] ?? null),
+              },
+            ]),
+          ),
+          // --- end am-journey-gaps ---
         })),
+      // --- am-journey-gaps --- C-J2: who the audience leaves out; Flow 3.6: the clinical lead's review
+      languages: spec.languages,
+      excluded: a.excluded ?? null,
+      clinicalReview: review
+        ? { by: review.by, role: review.role, at: review.at }
+        : null,
+      // --- end am-journey-gaps ---
       schedule: spec.steps
         .filter((s) => s.kind === "wait" || s.kind === "choice")
         .map((s) => ({
@@ -599,6 +671,13 @@ export function journeyEngine(d: EngineDeps) {
         "not_approved",
         "The journey has no current approval, so it cannot be launched.",
       );
+    // --- am-journey-gaps --- Flow 3.6: never the first launch to a clinical cohort without the review
+    if ((await reviewNeeded(c.v.spec)) && !(await reviews.find(c.v.spec)))
+      return no(
+        "clinical_review_required",
+        "A clinical lead or the medical director must review this cohort's wording before launch.",
+      );
+    // --- end am-journey-gaps ---
     const a = await d.audience(c.j.unitKeys, c.v.spec.audience);
     if (!a.ok) return no("audience_unavailable", a.reason);
     const size = a.byUnit.reduce((n, u) => n + u.members.length, 0);
@@ -724,7 +803,7 @@ export function journeyEngine(d: EngineDeps) {
   async function applyTest(p: Principal, journeyId: string): Promise<Outcome> {
     const c = await current(journeyId);
     if (!c) return no("not_found", "No such journey.");
-    const check = await validate(c.v.spec);
+    const check = await validateForTest(c.v.spec);
     if (!check.ok)
       return no("invalid", "The journey does not pass validation.", {
         failures: check.failures,
@@ -1584,6 +1663,10 @@ export function journeyEngine(d: EngineDeps) {
       })),
       sharesToday: await d.sender.today(),
       validation: await validate(c.v.spec),
+      // --- am-journey-gaps --- C-J4: the current version's spec (for an edit); Flow 3.6: the review
+      spec: c.v.spec,
+      clinicalReview: await reviewState(c.v.spec),
+      // --- end am-journey-gaps ---
     };
   }
 
@@ -1611,10 +1694,16 @@ export function journeyEngine(d: EngineDeps) {
     };
     const messaged = group("messaged");
     const holdout = group("holdout");
+    // --- am-journey-gaps --- C-J5: groups under the minimum are too few to compare
+    const minGroup = await num(ENGINE_KEYS.resultsMinGroup);
+    const tooFew = messaged.patients < minGroup || holdout.patients < minGroup;
+    // --- end am-journey-gaps ---
     return {
       journey: summary(c.j),
       messaged,
       holdout,
+      minGroup,
+      tooFew,
       admittedPctDifference:
         messaged.admittedPct !== null && holdout.admittedPct !== null
           ? Math.round((messaged.admittedPct - holdout.admittedPct) * 10) / 10
@@ -1645,7 +1734,307 @@ export function journeyEngine(d: EngineDeps) {
     }));
   }
 
+  // ---------------------------------------------------------------- am-journey-gaps
+
+  /** Flow 3.6: whether this version needs the clinical lead's review, and the review that stands. */
+  async function reviewState(spec: JourneySpec) {
+    if (!(await reviewNeeded(spec))) return { required: false, review: null };
+    const r = await reviews.find(spec);
+    return {
+      required: true,
+      specialties: spec.audience.specialties ?? [],
+      review: r
+        ? { by: r.by, role: r.role, at: r.at, journeyId: r.journeyId }
+        : null,
+    };
+  }
+
+  /** What a reviewer is asked to confirm: the cohort and every message's wording. */
+  async function reviewFacts(journeyId: string): Promise<Outcome> {
+    const c = await current(journeyId);
+    if (!c) return no("not_found", "No such journey.");
+    if (!(await reviewNeeded(c.v.spec)))
+      return no(
+        "review_not_needed",
+        "This journey's audience is not a clinical cohort (or the review is switched off), so no review is needed.",
+      );
+    if (await reviews.find(c.v.spec))
+      return no(
+        "already_reviewed",
+        "This cohort's wording has already been reviewed.",
+      );
+    const spec = c.v.spec;
+    return {
+      ok: true,
+      journeyId,
+      version: c.j.version,
+      cohort: cohortKey(spec),
+      wordingHash: reviewWordingHash(spec),
+      units: spec.unitKeys,
+      specialties: spec.audience.specialties ?? [],
+      messages: spec.steps
+        .filter((s): s is MessageStep => s.kind === "message")
+        .map((s) => ({
+          step: s.id,
+          template: s.template?.name ?? null,
+          byLanguage: Object.fromEntries(
+            spec.languages.map((l) => [
+              l,
+              {
+                text: s.text[l] ?? null,
+                buttons: (s.buttons ?? []).map((b) => b.label[l] ?? null),
+              },
+            ]),
+          ),
+        })),
+    };
+  }
+
+  async function applyReview(
+    p: Principal,
+    journeyId: string,
+    expect: { version: number; wordingHash: string },
+    note: string | null,
+  ): Promise<Outcome> {
+    if (!REVIEW_ROLES.includes(p.role))
+      return no(
+        "role_not_allowed",
+        "Only a clinical lead or the medical director reviews the wording.",
+      );
+    const c = await current(journeyId);
+    if (!c) return no("not_found", "No such journey.");
+    if (
+      c.j.version !== expect.version ||
+      reviewWordingHash(c.v.spec) !== expect.wordingHash
+    )
+      return no("conflict", "The journey changed since the preview.");
+    const spec = c.v.spec;
+    const at = iso();
+    const written = await reviews.put({
+      cohortKey: cohortKey(spec),
+      wordingHash: expect.wordingHash,
+      by: p.userId,
+      role: p.role,
+      at,
+      journeyId,
+      version: c.j.version,
+      units: [...spec.unitKeys],
+      specialties: [...(spec.audience.specialties ?? [])],
+      note,
+    });
+    if (!written)
+      return no(
+        "already_reviewed",
+        "This cohort's wording has already been reviewed.",
+      );
+    await lock({
+      at,
+      kind: "approval",
+      actor: p.userId,
+      ref: `journey:${journeyId}`,
+      detail: {
+        op: "clinical_review",
+        version: c.j.version,
+        role: p.role,
+        wordingHash: expect.wordingHash,
+        specialties: (spec.audience.specialties ?? []).join(","),
+      },
+    });
+    log({ status: "clinical_reviewed", journeyId, version: c.j.version });
+    return { ok: true, journeyId, version: c.j.version, reviewedAt: at };
+  }
+
+  /** C-J1: list rows with counts and rates. */
+  async function listRows(js: readonly Journey[]) {
+    const out = [];
+    for (const j of js)
+      out.push({
+        ...summary(j),
+        ...listStats(await store.enrolments(j.journeyId)),
+      });
+    return out;
+  }
+
+  async function nonResponderRead(journeyId: string) {
+    const c = await current(journeyId);
+    if (!c) return null;
+    return {
+      journey: summary(c.j),
+      ...nonResponders(c.v.spec, await store.enrolments(journeyId)),
+    };
+  }
+
+  async function choiceRead(journeyId: string) {
+    const c = await current(journeyId);
+    if (!c) return null;
+    return {
+      journey: summary(c.j),
+      ...(await choiceAnalysis(
+        store,
+        journeyId,
+        c.v.spec,
+        await store.enrolments(journeyId),
+      )),
+    };
+  }
+
+  async function weekly(js: readonly Journey[]) {
+    return weeklyReview(store, js, {
+      now: d.now(),
+      days: await num(ENGINE_KEYS.weeklyDays),
+      handoffDueHours: await num(ENGINE_KEYS.handoffDueHours),
+    });
+  }
+
+  /** The templates store, or null when it cannot be read (never guessed). */
+  async function templates(): Promise<JourneyTemplate[] | null> {
+    if (!d.templates) return null;
+    try {
+      return await d.templates();
+    } catch {
+      log({ status: "templates_unreadable" });
+      return null;
+    }
+  }
+
+  /** The approved (and paused or rejected) patient templates with the journeys that use each (K5). */
+  async function templateStatus(js: readonly Journey[]) {
+    const prefix = String(
+      await journeySetting(d.settings, ENGINE_KEYS.templatePrefix, today()),
+    ).trim();
+    const all = await templates();
+    const uses = new Map<
+      string,
+      { journeyId: string; name: string; status: string }[]
+    >();
+    for (const j of js) {
+      const v = await store.version(j.journeyId, j.version);
+      for (const s of v?.spec.steps ?? [])
+        if (s.kind === "message" && s.template) {
+          const list = uses.get(s.template.name) ?? [];
+          if (!list.some((x) => x.journeyId === j.journeyId))
+            list.push({
+              journeyId: j.journeyId,
+              name: j.name,
+              status: j.status,
+            });
+          uses.set(s.template.name, list);
+        }
+    }
+    if (!all)
+      return {
+        available: false as const,
+        prefix,
+        reason: "The WhatsApp templates store could not be read.",
+        usedBy: Object.fromEntries(uses),
+      };
+    const ours = all.filter((t) => t.metaName.startsWith(`${prefix}_`));
+    const blocked = ours
+      .filter((t) => !t.sendable && uses.has(t.metaName))
+      .map((t) => t.metaName);
+    return {
+      available: true as const,
+      prefix,
+      templates: ours.map((t) => ({
+        ...t,
+        usedBy: uses.get(t.metaName) ?? [],
+      })),
+      /** K5: templates a journey uses that cannot be sent now: those journeys cannot launch or hold there. */
+      blocked,
+      missing: [...uses.keys()].filter(
+        (n) =>
+          n.startsWith(`${prefix}_`) && !ours.some((t) => t.metaName === n),
+      ),
+    };
+  }
+
+  /** Flow 3.3: an opt-out a patient gave on a call, by ref (the patient ID stays in the enrolment). */
+  async function enrolmentOf(ref: string, units: readonly string[]) {
+    for (const jid of await store.journeysOf(ref)) {
+      const e = await store.enrolment(jid, ref);
+      if (e && units.includes(e.unitKey)) return e;
+    }
+    return null;
+  }
+
+  async function applyCallOptOut(
+    p: Principal,
+    ref: string,
+    units: readonly string[],
+  ): Promise<Outcome> {
+    const e = await enrolmentOf(ref, units);
+    if (!e) return no("not_found", "No such patient in your units.");
+    const r = await recordCallOptOut(
+      { register: d.register, removeFromJourneys },
+      p,
+      { patientId: e.patientId, unitKey: e.unitKey },
+    );
+    if (!r.ok)
+      return no(
+        r.reason,
+        r.reason === "role_not_allowed"
+          ? "Only an SLM or a Unit Head records an opt-out given on a call."
+          : r.reason === "out_of_scope"
+            ? "That patient is outside your units."
+            : "The opt-out register changed at the same time; try again.",
+      );
+    const at = iso();
+    if (r.changed)
+      await store.log(ref, {
+        at,
+        dir: "in",
+        journeyId: "-",
+        stepId: null,
+        version: null,
+        number: "patient",
+        kind: "system",
+        status: "opt_out_on_call",
+        text: null,
+        choice: null,
+        intent: null,
+        optOut: "opt_out",
+      });
+    await lock({
+      at,
+      kind: "write",
+      actor: p.userId,
+      ref: `optout:${ref}`,
+      detail: {
+        op: "call_opt_out",
+        changed: r.changed,
+        removedFrom: r.removedFrom,
+      },
+    });
+    log({
+      status: "call_opt_out",
+      changed: r.changed,
+      removedFrom: r.removedFrom,
+    });
+    return {
+      ok: true,
+      patientRef: ref,
+      changed: r.changed,
+      removedFrom: r.removedFrom,
+    };
+  }
+
   return {
+    // --- am-journey-gaps ---
+    register: d.register,
+    applyCallOptOut,
+    reviews,
+    reviewState,
+    reviewFacts,
+    applyReview,
+    validateForTest,
+    listRows,
+    nonResponderRead,
+    choiceRead,
+    weekly,
+    templates,
+    templateStatus,
+    enrolmentOf,
+    // --- end am-journey-gaps ---
     store,
     validate,
     current,

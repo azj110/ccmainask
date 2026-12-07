@@ -37,6 +37,11 @@ import {
   type Outcome,
 } from "./engine.js";
 import { journeySpecSchema, type Journey, type JourneySpec } from "./model.js";
+// --- am-journey-gaps ---
+import { CALL_OPT_OUT_ROLES } from "../optout.js";
+import { REVIEW_ROLES } from "./clinical-review.js";
+import { libraryList } from "./library.js";
+// --- end am-journey-gaps ---
 
 // ---------------------------------------------------------------- the engine per ToolsDeps
 
@@ -64,6 +69,7 @@ export function audiencePort(d: ToolsDeps, live: LiveJourneys): AudiencePort {
     const byUnit: { unitKey: string; members: string[] }[] = [];
     let from = "";
     let to = "";
+    const excluded: Record<string, number> = {};
     for (const unitKey of unitKeys) {
       const r = await audienceFor(
         { ...d, journeys: { ...d.journeys, liveJourneys: live } },
@@ -74,8 +80,11 @@ export function audiencePort(d: ToolsDeps, live: LiveJourneys): AudiencePort {
       byUnit.push({ unitKey, members: r.members });
       from = r.answer.from;
       to = r.answer.to;
+      // am-journey-gaps (C-J2): the exclusion counts, summed over the units
+      for (const [k, n] of Object.entries(r.answer.excluded))
+        excluded[k] = (excluded[k] ?? 0) + n;
     }
-    return { ok: true, byUnit, from, to };
+    return { ok: true, byUnit, from, to, excluded };
   };
 }
 
@@ -137,6 +146,16 @@ export const JOURNEY_OPS = [
   "stop",
   "status",
   "results",
+  // --- am-journey-gaps --- monitoring reads (US-3.25), templates, library, opt-outs, the clinical review
+  "non_responders",
+  "choices",
+  "weekly",
+  "template_status",
+  "library",
+  "opt_out_status",
+  "call_opt_out",
+  "review",
+  // --- end am-journey-gaps ---
 ] as const;
 export type JourneyOp = (typeof JOURNEY_OPS)[number];
 export const JOURNEY_WRITE_OPS = [
@@ -147,7 +166,41 @@ export const JOURNEY_WRITE_OPS = [
   "resume",
   "edit",
   "stop",
+  // --- am-journey-gaps ---
+  "call_opt_out",
+  "review",
+  // --- end am-journey-gaps ---
 ] as const;
+
+// --- am-journey-gaps --- who may use which op (the tool is listed for SLMs and clinical reviewers too)
+/** Everyone the `journey` tool is listed for. */
+export const JOURNEY_TOOL_ROLES: readonly ActionRole[] = [
+  ...JOURNEY_ROLES,
+  ...CALL_OPT_OUT_ROLES.filter((r) => !JOURNEY_ROLES.includes(r)),
+  ...REVIEW_ROLES.filter((r) => !JOURNEY_ROLES.includes(r)),
+];
+const REVIEWER_OPS: readonly JourneyOp[] = [
+  "format",
+  "list",
+  "status",
+  "validate",
+  "template_status",
+  "library",
+  "review",
+];
+/** The ops a role may call; everything else is refused with role_not_allowed. */
+export function opsFor(role: ActionRole): readonly JourneyOp[] {
+  const mine: JourneyOp[] = [];
+  if (JOURNEY_ROLES.includes(role))
+    mine.push(
+      ...JOURNEY_OPS.filter((o) => o !== "review" && o !== "call_opt_out"),
+    );
+  if (CALL_OPT_OUT_ROLES.includes(role))
+    mine.push("opt_out_status", "call_opt_out");
+  if (REVIEW_ROLES.includes(role)) mine.push(...REVIEWER_OPS);
+  return [...new Set(mine)];
+}
+// --- end am-journey-gaps ---
 type JourneyWriteOp = (typeof JOURNEY_WRITE_OPS)[number];
 
 export const JOURNEY_TOKEN_PREFIX = "journey_";
@@ -206,6 +259,10 @@ export const journeyArgsSchema = z
     spec: z.record(z.string(), z.unknown()).optional(),
     consent: z.boolean().optional(),
     unit: z.string().min(1).max(64).optional(),
+    // --- am-journey-gaps --- one patient, by the hashed ref pages and answers carry
+    // (checked in the op, not here: a pattern would cost the tool list 34 bytes)
+    patientRef: z.string().max(40).optional(),
+    // --- end am-journey-gaps ---
   })
   .strict();
 export type JourneyArgs = z.infer<typeof journeyArgsSchema>;
@@ -287,6 +344,18 @@ export async function journeyOp(
   units: readonly string[],
   a: JourneyArgs,
 ): Promise<unknown> {
+  // --- am-journey-gaps ---
+  if (a.patientRef !== undefined && !/^[a-f0-9]{40}$/.test(a.patientRef))
+    return refuse("refused", "invalid_ref", "Not a patient ref.");
+  if (!opsFor(p.role).includes(a.op))
+    return refuse(
+      "refused",
+      "role_not_allowed",
+      JOURNEY_ROLES.includes(p.role)
+        ? "Your role cannot do that with journeys."
+        : "Your role cannot see journeys.",
+    );
+  // --- end am-journey-gaps ---
   const e = await journeysFor(d);
   if (a.op === "format")
     return {
@@ -300,10 +369,15 @@ export async function journeyOp(
     };
   if (a.op === "list")
     return {
-      journeys: (await e.store.journeys())
-        .filter((j) => sees(units, j))
-        .map(e.summary),
+      // am-journey-gaps (C-J1): each row with its counts and rates
+      journeys: await e.listRows(
+        (await e.store.journeys()).filter((j) => sees(units, j)),
+      ),
     };
+  // --- am-journey-gaps ---
+  const gap = await gapOp(d, e, p, units, a);
+  if (gap !== undefined) return gap;
+  // --- end am-journey-gaps ---
   if (a.op === "draft") {
     if (!AUTHOR_ROLES.includes(p.role))
       return refuse(
@@ -343,7 +417,11 @@ export async function journeyOp(
       validation: await e.validate(v.spec),
       flow: (await e.status(j.journeyId, 0))!.flow,
     };
-  if (a.op === "status") return { ok: true, ...(await e.status(j.journeyId)) };
+  if (a.op === "status") {
+    const st = (await e.status(j.journeyId))!;
+    // am-journey-gaps (C-J8): what this caller may do with the journey now
+    return { ok: true, ...st, allowed: allowedOps(p, units, j, st) };
+  }
   if (a.op === "results")
     return { ok: true, ...(await e.results(j.journeyId)) };
 
@@ -392,7 +470,7 @@ export async function journeyOp(
         "out_of_scope",
         "That is outside your units.",
       );
-    const check = await e.validate(s.spec);
+    const check = await e.validateForTest(s.spec);
     if (!check.ok)
       return refuse(
         "refused",
@@ -431,7 +509,7 @@ export async function journeyOp(
     );
   }
   if (a.op === "test") {
-    const check = await e.validate(v.spec);
+    const check = await e.validateForTest(v.spec);
     if (!check.ok)
       return refuse(
         "refused",
@@ -463,6 +541,221 @@ export async function journeyOp(
   );
 }
 
+// --- am-journey-gaps ---------------------------------------------------------------- the gap ops
+
+type Engine = Awaited<ReturnType<typeof journeysFor>>;
+
+/** An SLM records an opt-out only for a patient handed to them (as they read only those conversations). */
+async function slmMayRecord(
+  e: Engine,
+  p: Principal,
+  ref: string,
+  units: readonly string[],
+): Promise<Refusal | null> {
+  if (p.role !== "slm") return null;
+  const jids = await e.store.journeysOf(ref);
+  for (const jid of jids) {
+    const x = await e.store.enrolment(jid, ref);
+    if (!x || !units.includes(x.unitKey)) continue;
+    if (
+      (await e.store.handOffs(baseJourneyId(jid))).some(
+        (h) => h.ref === ref && h.slmId === p.userId,
+      )
+    )
+      return null;
+  }
+  return refuse(
+    "refused",
+    "not_your_lead",
+    "An SLM records opt-outs for patients handed to them.",
+  );
+}
+
+/** C-J8: the writes this caller may preview on the journey now (the server checks again at confirm). */
+export function allowedOps(
+  p: Principal,
+  units: readonly string[],
+  j: Journey,
+  st: {
+    approvedNow: boolean;
+    clinicalReview: { required: boolean; review: unknown };
+  },
+): string[] {
+  const out: string[] = [];
+  const may = mayAct(p, j) && covers(units, j);
+  const s = j.status;
+  if (may && s === "draft") out.push("test");
+  if (APPROVER_ROLES.includes(p.role) && s === "draft") out.push("approve");
+  if (may && s === "draft" && st.approvedNow) out.push("launch");
+  if (may && s === "live") out.push("pause");
+  if (may && s === "paused") out.push("resume");
+  if (may && s !== "stopped") out.push("edit");
+  if (may && (s === "live" || s === "paused")) out.push("stop");
+  if (
+    REVIEW_ROLES.includes(p.role) &&
+    covers(units, j) &&
+    st.clinicalReview.required &&
+    !st.clinicalReview.review &&
+    s !== "stopped"
+  )
+    out.push("review");
+  return out;
+}
+
+/** The ops this lane added; undefined for any other op. */
+async function gapOp(
+  d: ToolsDeps,
+  e: Engine,
+  p: Principal,
+  units: readonly string[],
+  a: JourneyArgs,
+): Promise<unknown> {
+  const inScope = async () =>
+    (await e.store.journeys()).filter((j) => sees(units, j));
+  switch (a.op) {
+    case "weekly":
+      return { ok: true, ...(await e.weekly(await inScope())) };
+    case "template_status":
+      return { ok: true, ...(await e.templateStatus(await inScope())) };
+    case "library":
+      return {
+        ok: true,
+        library: libraryList(a.unit ?? null, await e.templates()),
+        how: "Fill the <...> placeholders (unit key, unit name, date, specialties), then draft with the spec. The templates' params follow their fields in order.",
+      };
+    case "opt_out_status": {
+      if (!a.patientRef) {
+        const js = await inScope();
+        const byJourney = [];
+        for (const j of js) {
+          const n = (await e.store.enrolments(j.journeyId)).filter(
+            (x) => x.closure === "opted_out" && x.group !== "test",
+          ).length;
+          byJourney.push({ journeyId: j.journeyId, name: j.name, optedOut: n });
+        }
+        return {
+          ok: true,
+          register: await e.register.counts(),
+          byJourney,
+          notes: [
+            "The register is one list across every journey and unit (counts only); byJourney is your units' journeys.",
+          ],
+        };
+      }
+      if (!(await e.enrolmentOf(a.patientRef, units)))
+        return refuse(
+          "not_found",
+          "not_found",
+          "No such patient in your units.",
+        );
+      const st = await e.register.stateByRef(a.patientRef);
+      return {
+        ok: true,
+        patientRef: a.patientRef,
+        optedOut: st?.optedOut ?? false,
+        since: st?.optedOut ? st.since : null,
+        source: st?.optedOut ? st.source : null,
+      };
+    }
+    case "call_opt_out": {
+      if (!a.patientRef)
+        return refuse(
+          "refused",
+          "patient_required",
+          "Give the patientRef (from the journey or conversation page).",
+        );
+      const x = await e.enrolmentOf(a.patientRef, units);
+      if (!x)
+        return refuse(
+          "not_found",
+          "not_found",
+          "No such patient in your units.",
+        );
+      const slm = await slmMayRecord(e, p, a.patientRef, units);
+      if (slm) return slm;
+      const st = await e.register.stateByRef(a.patientRef);
+      if (st?.optedOut)
+        return refuse(
+          "refused",
+          "already_opted_out",
+          "This patient is already opted out of every journey.",
+        );
+      let open = 0;
+      for (const jid of await e.store.journeysOf(a.patientRef)) {
+        const en = await e.store.enrolment(jid, a.patientRef);
+        if (en && !en.closure && en.group !== "holdout") open++;
+      }
+      return preview(
+        d,
+        p,
+        "call_opt_out",
+        { patientRef: a.patientRef },
+        { optedOut: false },
+        { optedOut: true, source: "call", closesJourneys: open },
+        [
+          "Only the patient's own message can opt them back in.",
+          "No WhatsApp confirmation is sent: the patient said it on the call.",
+        ],
+      );
+    }
+    case "review": {
+      if (!a.journeyId)
+        return refuse("refused", "journey_required", "Give the journeyId.");
+      const c = await e.current(baseJourneyId(a.journeyId));
+      if (!c || !sees(units, c.j))
+        return refuse(
+          "not_found",
+          "not_found",
+          "No such journey in your units.",
+        );
+      if (!covers(units, c.j))
+        return refuse(
+          "out_of_scope",
+          "out_of_scope",
+          "The journey reaches units outside yours.",
+        );
+      const f = await e.reviewFacts(c.j.journeyId);
+      if (!f.ok) return fromOutcome(f);
+      return preview(
+        d,
+        p,
+        "review",
+        {
+          journeyId: c.j.journeyId,
+          version: f.version,
+          wordingHash: f.wordingHash,
+        },
+        { reviewed: false },
+        f,
+        [
+          "You confirm the wording names no diagnosis or procedure, gives no medical advice and suits this cohort. It is recorded once for the cohort and this wording.",
+        ],
+      );
+    }
+    case "non_responders":
+    case "choices": {
+      if (!a.journeyId)
+        return refuse("refused", "journey_required", "Give the journeyId.");
+      const c = await e.current(baseJourneyId(a.journeyId));
+      if (!c || !sees(units, c.j))
+        return refuse(
+          "not_found",
+          "not_found",
+          "No such journey in your units.",
+        );
+      return {
+        ok: true,
+        ...(a.op === "non_responders"
+          ? await e.nonResponderRead(c.j.journeyId)
+          : await e.choiceRead(c.j.journeyId)),
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+// --- end am-journey-gaps ---
+
 /** confirm_write's hand-off for `journey_*` tokens: checked again, then applied. */
 export async function confirmJourney(
   d: ToolsDeps,
@@ -473,6 +766,21 @@ export async function confirmJourney(
   const args = b.args as Record<string, unknown>;
   const journeyId = String(args.journeyId ?? "");
   const e = await journeysFor(d);
+  // --- am-journey-gaps --- an opt-out given on a call: no journey, checked by ref in the caller's units
+  if (op === "call_opt_out") {
+    const s = checkScope(p, "all");
+    if (!s.ok || !CALL_OPT_OUT_ROLES.includes(p.role))
+      return refuse("refused", "role_not_allowed", "Your role cannot do that.");
+    const ref = String(args.patientRef ?? "");
+    const slm = await slmMayRecord(e, p, ref, s.unitKeys);
+    if (slm) return slm;
+    const o = await e.applyCallOptOut(p, ref, s.unitKeys);
+    if (!o.ok) return fromOutcome(o);
+    const { ok: _ok, ...result } = o;
+    void _ok;
+    return { ok: true, result, auditId: `optout:${ref}:call` };
+  }
+  // --- end am-journey-gaps ---
   const c = await e.current(journeyId);
   const s = checkScope(p, c ? c.j.unitKeys : "all");
   if (!c || !s.ok)
@@ -481,7 +789,13 @@ export async function confirmJourney(
       "out_of_scope",
       "That journey is not in your units.",
     );
-  if (op === "approve" ? !APPROVER_ROLES.includes(p.role) : !mayAct(p, c.j))
+  if (
+    op === "approve"
+      ? !APPROVER_ROLES.includes(p.role)
+      : op === "review"
+        ? !REVIEW_ROLES.includes(p.role) || !covers(s.unitKeys, c.j)
+        : !mayAct(p, c.j)
+  )
     return refuse("refused", "role_not_allowed", "Your role cannot do that.");
   let o: Outcome;
   switch (op) {
@@ -532,6 +846,19 @@ export async function confirmJourney(
     case "stop":
       o = await e.setStatus(p.userId, journeyId, "stopped", "owner");
       break;
+    // --- am-journey-gaps ---
+    case "review":
+      o = await e.applyReview(
+        p,
+        journeyId,
+        {
+          version: Number(args.version),
+          wordingHash: String(args.wordingHash),
+        },
+        null,
+      );
+      break;
+    // --- end am-journey-gaps ---
     default:
       return refuse("refused", "unknown_operation", "Unknown operation.");
   }
@@ -593,9 +920,9 @@ type Def = ToolDefinition<never, ToolsDeps>;
 export const journeyTool = {
   name: "journey",
   description:
-    "Patient journeys. op: format (the spec), list, draft (spec), validate, test, approve (marketing; consent), launch, pause, resume, edit (spec), stop, status, results. Writes return a token for confirm_write.",
+    "Patient journeys. library: ready-made specs. approve: marketing+consent; review: clinical lead. Writes give a token for confirm_write.",
   input: journeyArgsSchema,
-  roles: JOURNEY_ROLES,
+  roles: JOURNEY_TOOL_ROLES,
   units: (a: JourneyArgs) => {
     const u = (a.spec as { unitKeys?: unknown } | undefined)?.unitKeys;
     return Array.isArray(u) && u.every((x) => typeof x === "string")
