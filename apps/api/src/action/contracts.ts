@@ -679,3 +679,86 @@ export type WorklistReplySink = (
 /** Open items for a person, so am-staff-wa can match a reply to an item when the reply names no number. */
 export type OpenWorklistItems = (slmId: string) => Promise<WorklistItem[]>;
 // --- end Wave 3 ---
+
+// --- Waves 4-5 (integrator, 2026-12-07) --- the CRM change interface, shared by am-crm-adapter (implements it),
+// am-audit-rules (automatic writes) and am-journey-engine (hand-offs). No phone or name ever crosses it.
+
+/** The five change types (PRD Phase 4). */
+export const CRM_CHANGE_TYPES = [
+  "reassign_lead",
+  "set_follow_up",
+  "add_note",
+  "create_call_task",
+  "transfer_pipeline",
+] as const;
+export type CrmChangeType = (typeof CRM_CHANGE_TYPES)[number];
+
+/** How a change type is made; a versioned setting per type (`crm.route.<type>`). */
+export type CrmRoute = "api" | "robot" | "manual" | "off";
+
+/** Who asked: a person (preview → confirm) or an automatic source the rules allow (US-4.15). */
+export type CrmRequester =
+  | { kind: "person"; userId: string }
+  | {
+      kind: "automatic";
+      source: "journey" | "slm_reply";
+      /** The approved journey id, or the worklist item the SLM replied to. */
+      ref: string;
+    };
+
+export interface CrmChangeRequest {
+  type: CrmChangeType;
+  unitKey: string;
+  /** The CRM lead (ticket) id; for transfer_pipeline, null and the SLMs carry the scope. */
+  crmLeadId: string | null;
+  /** Fields by type: toSlm, followUpOn (YYYY-MM-DD), note, outcome, fromSlm, task due. Never free patient data. */
+  fields: Record<string, string>;
+  requester: CrmRequester;
+  /** Same key, same change: a retry never repeats it (US-4.4). */
+  retryKey: string;
+}
+
+export interface CrmChangePreview {
+  current: Record<string, string | null>;
+  proposed: Record<string, string>;
+  route: CrmRoute;
+  /** Present for person requests: confirm_write takes it. */
+  token?: string;
+  expiresAt?: string;
+}
+
+export type CrmChangeStatus =
+  | "done"
+  | "pending_read_back"
+  | "mismatch"
+  | "failed"
+  | "refused";
+
+export interface CrmChangeResult {
+  status: CrmChangeStatus;
+  route: CrmRoute | null;
+  /** Set when a ticket went to Prodigy CRM support (US-4.5, 4.7). */
+  ticketId?: string;
+  reason?: string;
+}
+
+/** Implemented by am-crm-adapter. Automatic requests skip the token but pass the US-4.15 limits. */
+export interface CrmAdapter {
+  preview(r: CrmChangeRequest): Promise<CrmChangePreview | WriteResult<never>>;
+  /** Person requests: by token. Automatic requests: the request itself. */
+  apply(
+    r: { token: string; userId: string } | CrmChangeRequest,
+  ): Promise<CrmChangeResult>;
+}
+
+/** One entry of the locked, append-only record (US-4.19). Implemented by am-audit-rules. */
+export interface LockedRecordEntry {
+  at: string;
+  kind: "write" | "send" | "approval";
+  actor: string;
+  /** What it was about: an action, a CRM change, a journey or a setting. Ids only. */
+  ref: string;
+  detail: Record<string, string | number | boolean | null>;
+}
+export type LockedRecord = (e: LockedRecordEntry) => Promise<void>;
+// --- end Waves 4-5 ---
