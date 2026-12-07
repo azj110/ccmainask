@@ -4731,6 +4731,34 @@
         document.querySelector("#brand-name").hidden = true;
       }
       mountUserMenu();
+      // --- am-workspace --- Actions workspace (docs/action-mcp/lanes/am-workspace.md): its own
+      // ws-*.js files and ws.css; ws-app.js adds the nav entry and the #ws/… routes. Loaded in
+      // the background after boot, as modules (each sets its window.OCTA_WS_* global), so the
+      // app's own script order is unchanged; a missing file leaves the workspace out and never
+      // holds up or stops the app.
+      element("link", null, document.head, {
+        rel: "stylesheet",
+        href: base + "/octa/ws.css",
+      });
+      void (async () => {
+        for (const name of [
+          "ws-api.js",
+          "ws-ui.js",
+          "ws-app.js",
+          "ws-ops.js",
+          "ws-day.js",
+          "ws-board.js",
+          "ws-action.js",
+          "ws-raise.js",
+          "ws-review.js",
+          "ws-settings.js",
+          "ws-prefs.js",
+          "ws-gallery.js",
+        ])
+          await import(base + "/octa/" + name).catch(() => {});
+        await window.OCTA_WS?.mount?.();
+      })().catch(() => {});
+      // --- end am-workspace ---
       document.body?.classList?.remove?.("octa-booting");
       show("");
     } catch (e) {
