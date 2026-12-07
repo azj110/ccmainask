@@ -22,6 +22,168 @@
     );
   }
 
+  // --- am-journey-ui --- journey states from ws-journey.js's parts, on invented numbers (no patient data)
+  function journeyStates(ctx) {
+    const jp = ws.journeyParts;
+    if (!jp) return null;
+    const body = h("div", null, ui.loading());
+    const journey = (o) => ({
+      journeyId: "J-9001",
+      name: "Gallery journey",
+      status: "live",
+      pausedFor: null,
+      owner: "u-uh-ban",
+      units: ["banjara"],
+      version: 2,
+      approvedBy: "u-mkt",
+      approvedVersion: 2,
+      stuck: { day: api.today(), count: 0 },
+      ...o,
+    });
+    const rates = {
+      messaged: 30,
+      optedOut: 4,
+      tried: 52,
+      failed: 1,
+      optOutPct: 13.3,
+      failurePct: 1.9,
+    };
+    const group = (patients, replied, admitted) => ({
+      patients,
+      messaged: patients,
+      replied,
+      booked: 0,
+      admitted,
+      admittedPct: patients
+        ? Math.round((admitted * 1000) / patients) / 10
+        : null,
+      optedOut: 0,
+    });
+    const flow = {
+      start: "hello",
+      nodes: [
+        {
+          id: "hello",
+          kind: "message",
+          label: "Hello from CARE Hospitals. Would you like help?",
+          template: "care_hello",
+          buttons: ["yes", "no"],
+        },
+        { id: "ask", kind: "choice", label: "48 h", hours: 48 },
+        { id: "call", kind: "handoff", label: "Hand off to the SLM" },
+        {
+          id: "done",
+          kind: "closure",
+          label: "handed_off",
+          outcome: "handed_off",
+        },
+        { id: "bye", kind: "closure", label: "declined", outcome: "declined" },
+      ],
+      edges: [
+        { from: "hello", to: "ask", kind: "next" },
+        { from: "ask", to: "call", kind: "button", label: "yes" },
+        { from: "ask", to: "bye", kind: "button", label: "no" },
+        { from: "ask", to: "bye", kind: "no_reply" },
+        { from: "call", to: "done", kind: "next" },
+      ],
+    };
+    void api
+      .journeySettings()
+      .catch(() => ({}))
+      .then((lim) => {
+        if (!ctx.live()) return;
+        const minSends = lim[jp.KEYS.minSends];
+        body.replaceChildren(
+          h("h3", { class: "ws-flow-sub" }, "States"),
+          h(
+            "div",
+            { class: "ws-chips" },
+            ["draft", "approved", "live", "paused", "stopped"].map(
+              jp.stateChip,
+            ),
+          ),
+          h("h3", { class: "ws-flow-sub" }, "Empty"),
+          jp.emptyList(),
+          h("h3", { class: "ws-flow-sub" }, "Loading and error"),
+          ui.loading("Loading journeys…"),
+          ui.errorState("The journey engine did not answer."),
+          h("h3", { class: "ws-flow-sub" }, "Paused by its owner"),
+          ui.banner({
+            tone: "amber",
+            title: "Paused by its owner.",
+            text: "Nothing is sent until it is resumed; 23 patients wait where they are.",
+          }),
+          h("h3", { class: "ws-flow-sub" }, "Auto-paused"),
+          jp.autoPauseBanner(
+            journey({ status: "paused", pausedFor: "auto_opt_out" }),
+            rates,
+            lim,
+          ),
+          h("h3", { class: "ws-flow-sub" }, "Rates against their limits"),
+          h(
+            "div",
+            { class: "ws-chips" },
+            jp.rateCell(
+              rates.optOutPct,
+              lim[jp.KEYS.optOut],
+              rates.messaged,
+              minSends,
+              "Opt-out rate",
+            ),
+            jp.rateCell(2.5, lim[jp.KEYS.optOut], 8, minSends, "Opt-out rate"),
+            jp.rateCell(
+              null,
+              lim[jp.KEYS.failure],
+              0,
+              minSends,
+              "Failure rate",
+            ),
+          ),
+          h("h3", { class: "ws-flow-sub" }, "Flow with a validation failure"),
+          jp.renderFlow(flow, {
+            launched: true,
+            atStep: { ask: 12 },
+            closures: { handed_off: 5, declined: 3 },
+            failures: [
+              {
+                code: "template_not_approved",
+                step: "hello",
+                message:
+                  "Message “hello” uses a template that is not approved.",
+              },
+            ],
+          }),
+          h(
+            "h3",
+            { class: "ws-flow-sub" },
+            "Results: too few, then enough to compare",
+          ),
+          jp.resultsTable(
+            {
+              messaged: group(40, 9, 4),
+              holdout: group(4, 0, 0),
+              admittedPctDifference: 10,
+            },
+            lim,
+          ),
+          jp.resultsTable(
+            {
+              messaged: group(400, 90, 40),
+              holdout: group(44, 0, 2),
+              admittedPctDifference: 5.5,
+            },
+            lim,
+          ),
+        );
+      });
+    return block(
+      "Journeys",
+      "Journey parts and their states: empty, loading, error, paused, auto-paused, a failing step and small groups.",
+      body,
+    );
+  }
+  // --- end am-journey-ui ---
+
   async function render(ctx) {
     const list = await api.listActions({});
     const one = await api.getAction("A-1002");
@@ -207,6 +369,9 @@
           text: "Measured 88.1% against a target of 85%.",
         }),
       ),
+      // --- am-journey-ui ---
+      journeyStates(ctx),
+      // --- end am-journey-ui ---
       block(
         "Save state",
         "Every write shows one of these.",

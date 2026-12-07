@@ -36,6 +36,9 @@
     ["day", "My day"],
     ["board", "Action board"],
     ["review", "Review pack"],
+    // --- am-journey-ui --- shown only to the roles the journeys page allows
+    ["journeys", "Journeys"],
+    // --- end am-journey-ui ---
     ["settings", "Settings"],
     ["prefs", "My preferences"],
     ["gallery", "Components"],

@@ -8,6 +8,10 @@ import { createContext, runInContext } from "node:vm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ACTION_TRANSITIONS } from "../src/action/contracts.js";
 import { createWsDevApp } from "../../../scripts/action-mcp/ws-dev-server.js";
+// --- am-journey-ui ---
+import { createHash } from "node:crypto";
+import { findPatientIdentifiers } from "../../../tests/action-mcp/pii.js";
+// --- end am-journey-ui ---
 
 const dir = new URL("../../web/public/octa/", import.meta.url);
 const source = readFileSync(new URL("ws-api.js", dir), "utf8");
@@ -196,6 +200,249 @@ describe("ws-api over the ledger routes", () => {
     ]);
   });
 });
+
+// --- am-journey-ui --- the journey pages' methods, pinned against the engine's real routes on the dev
+// server's seeded journeys (scripts/action-mcp/ws-journey-seed.ts). Refs only; no patient id or phone.
+describe("ws-api journeys over the engine routes", () => {
+  const ref = (n: number) =>
+    createHash("sha256")
+      .update(`optout|SYN${String(n).padStart(6, "0")}`)
+      .digest("hex")
+      .slice(0, 40);
+  const clean = (v: unknown) => expect(findPatientIdentifiers(v)).toEqual([]);
+  beforeEach(async () => {
+    await devPost("/__dev/reset");
+  });
+
+  it("lists the journeys in the viewer's units", async () => {
+    const ban = await load().journeys();
+    expect(ban.journeys.map((j: any) => j.journeyId)).toEqual([
+      "J-0001",
+      "J-0002",
+      "J-0003",
+      "J-0005",
+    ]);
+    expect(ban.journeys[0]).toMatchObject({
+      status: "live",
+      owner: "u-uh-ban",
+      units: ["banjara"],
+      stuck: { count: expect.any(Number) },
+    });
+    const hit = await load("u-uh-hit").journeys();
+    expect(hit.journeys.map((j: any) => j.journeyId)).toEqual(["J-0004"]);
+    expect(hit.journeys[0].pausedFor).toBe("auto_opt_out");
+    const slm = await load("u-slm-dr").journeys();
+    expect(slm).toMatchObject({ ok: false, code: "role_not_allowed" });
+  });
+
+  it("reads a journey: flow, counts per step, patients by ref, hand-offs and versions", async () => {
+    const s = await load().journey("J-0001");
+    expect(s.ok).toBe(true);
+    expect(s.flow.start).toBe("hello");
+    expect(s.flow.nodes.find((n: any) => n.id === "hello")).toMatchObject({
+      kind: "message",
+      template: "care_hello",
+      buttons: ["yes", "no"],
+    });
+    expect(s.flow.edges).toContainEqual({
+      from: "ask",
+      to: "remind",
+      kind: "no_reply",
+    });
+    expect(s.flow.edges).toContainEqual({
+      from: "ask",
+      to: "thanks",
+      kind: "button",
+      label: "yes",
+    });
+    expect(s.atStep.wait2).toBeGreaterThan(0);
+    expect(s.counts).toEqual({
+      messaged: expect.any(Number),
+      holdout: expect.any(Number),
+      open: expect.any(Number),
+    });
+    expect(s.approvedNow).toBe(true);
+    expect(s.versions[0]).toMatchObject({
+      version: 1,
+      changed: expect.any(Array),
+    });
+    expect(s.handOffs[0]).toMatchObject({
+      patientRef: expect.stringMatching(/^[a-f0-9]{40}$/),
+      worklistItemId: expect.stringMatching(/^W-/),
+      crmStatus: expect.any(String),
+    });
+    for (const p of s.patients) expect(p.patientRef).toMatch(/^[a-f0-9]{40}$/);
+    clean(s);
+    const other = await load("u-uh-hit").journey("J-0001");
+    expect(other).toMatchObject({ ok: false, reason: "not_found" });
+  });
+
+  it("names each validation failure's step", async () => {
+    const v = await load().validateJourney("J-0003");
+    expect(v.validation.ok).toBe(false);
+    expect(v.validation.failures).toContainEqual(
+      expect.objectContaining({ code: "template_not_approved", step: "hello" }),
+    );
+    expect(v.validation.failures).toContainEqual(
+      expect.objectContaining({ code: "clinical_wording", phrase: "surgery" }),
+    );
+    expect(v.flow.nodes.length).toBeGreaterThan(0);
+  });
+
+  it("reads results for the messaged group and the holdout", async () => {
+    const r = await load().journeyResults("J-0001");
+    for (const g of ["messaged", "holdout"])
+      expect(r[g]).toEqual({
+        patients: expect.any(Number),
+        messaged: expect.any(Number),
+        replied: expect.any(Number),
+        booked: expect.any(Number),
+        admitted: expect.any(Number),
+        admittedPct: expect.any(Number),
+        optedOut: expect.any(Number),
+      });
+    expect(r.messaged.admitted).toBeGreaterThan(0);
+    expect(typeof r.admittedPctDifference).toBe("number");
+    expect(r.rates).toMatchObject({
+      optOutPct: expect.any(Number),
+      failurePct: expect.any(Number),
+      tried: expect.any(Number),
+    });
+  });
+
+  it("reads one conversation by ref, both directions, with no phone", async () => {
+    const c = await load().conversation(ref(9));
+    expect(c.ok).toBe(true);
+    expect(c.messages.map((m: any) => m.direction)).toEqual(["out", "in"]);
+    expect(c.messages[1]).toMatchObject({ kind: "button", choice: "no" });
+    expect(c.messages[0]).toMatchObject({
+      step: "hello",
+      number: "patient",
+      status: expect.any(String),
+    });
+    clean(c);
+    const opted = await load().conversation(ref(13));
+    expect(opted.messages.some((m: any) => m.optOut === "opt_out")).toBe(true);
+    // An SLM sees only patients handed to them; marketing never reads conversations.
+    expect(await load("u-mkt").conversation(ref(9))).toMatchObject({
+      ok: false,
+    });
+    expect(await load().conversation("not-a-ref")).toMatchObject({
+      ok: false,
+      code: "invalid_ref",
+    });
+  });
+
+  it("approves only as marketing, with consent, by preview then confirm", async () => {
+    const uh = await load().previewJourney("J-0002", "approve", {
+      consent: true,
+    });
+    expect(uh).toMatchObject({ ok: false, code: "role_not_allowed" });
+    const mkt = load("u-mkt");
+    const noConsent = await mkt.previewJourney("J-0002", "approve", {});
+    expect(noConsent).toMatchObject({ ok: false, code: "consent_required" });
+    const p = await mkt.previewJourney("J-0002", "approve", { consent: true });
+    expect(p.ok).toBe(true);
+    expect(p.proposed).toMatchObject({
+      audienceSize: expect.any(Number),
+      messaged: expect.any(Number),
+      holdoutPct: expect.any(Number),
+      consentConfirmed: true,
+      cost: {
+        templatesPerPatientAtMost: expect.any(Number),
+        rupeesAtMost: expect.any(Number),
+      },
+    });
+    expect(p.proposed.samples[0]).toMatchObject({
+      step: "hello",
+      text: expect.any(String),
+    });
+    expect(p.proposed.schedule).toContainEqual({ step: "ask", hours: 72 });
+    clean(p);
+    // No approval, no launch.
+    const early = await load().previewJourney("J-0002", "launch");
+    expect(early).toMatchObject({ ok: false, code: "not_approved" });
+    const done = await mkt.confirm({ token: p.token, idempotencyKey: "j-a1" });
+    expect(done.ok).toBe(true);
+    expect((await load().journey("J-0002")).approvedNow).toBe(true);
+    const launch = await load().previewJourney("J-0002", "launch");
+    expect(launch).toMatchObject({
+      ok: true,
+      proposed: { status: "live", audienceSize: expect.any(Number) },
+    });
+  });
+
+  it("pauses, resumes and stops by preview then confirm", async () => {
+    const api = load();
+    const p = await api.previewJourney("J-0001", "pause");
+    expect(p).toMatchObject({
+      ok: true,
+      operation: "journey_pause",
+      current: { status: "live" },
+      proposed: { status: "paused" },
+    });
+    expect((await api.journey("J-0001")).journey.status).toBe("live");
+    const r = await api.confirm({ token: p.token, idempotencyKey: "j-p1" });
+    expect(r.ok).toBe(true);
+    expect((await api.journey("J-0001")).journey).toMatchObject({
+      status: "paused",
+      pausedFor: "owner",
+    });
+    const stop = await api.previewJourney("J-0001", "stop");
+    expect(stop.warnings.join(" ")).toMatch(/closes every patient/);
+    // Only the owner, the approver or a process admin acts on a journey.
+    const ch = await load("u-uh-hit").previewJourney("J-0004", "resume");
+    expect(ch.ok).toBe(true);
+    expect(await load("u-an").previewJourney("J-0001", "resume")).toMatchObject(
+      { ok: false, code: "not_owner" },
+    );
+  });
+
+  it("drafts a journey and previews an edit as a new version", async () => {
+    const api = load();
+    const s = await api.journey("J-0005");
+    const spec = {
+      name: "Neuro check-in",
+      unitKeys: ["banjara"],
+      audience: { kind: "cohort", segmentBy: "case_mix" },
+      languages: ["en"],
+      start: "a",
+      steps: [
+        {
+          id: "a",
+          kind: "message",
+          text: { en: "Hello from CARE Hospitals." },
+          template: { name: "care_hello", params: [] },
+          next: "b",
+        },
+        { id: "b", kind: "closure", outcome: "completed" },
+      ],
+    };
+    const d = await api.draftJourney(spec);
+    expect(d).toMatchObject({ ok: true, status: "draft", version: 1 });
+    expect(d.journeyId).toMatch(/^J-/);
+    const e = await api.previewJourney("J-0005", "edit", { spec });
+    expect(e).toMatchObject({
+      ok: true,
+      current: { version: s.journey.version },
+      proposed: { version: s.journey.version + 1, needsApproval: true },
+    });
+    const bad = await api.previewJourney("J-0005", "edit", {
+      spec: { ...spec, steps: spec.steps.slice(0, 1) },
+    });
+    expect(bad.ok).toBe(false);
+  });
+
+  it("reads the journey thresholds from the engine's settings", async () => {
+    const t = await load().journeySettings();
+    expect(t["journeys.auto_pause_opt_out_pct"]).toBe(5);
+    expect(t["journeys.auto_pause_failure_pct"]).toBe(15);
+    expect(t["journeys.auto_pause_min_sends"]).toBe(20);
+    expect(t["journeys.handoff_due_hours"]).toBe(24);
+    expect(Object.keys(t).every((k) => k.startsWith("journeys."))).toBe(true);
+  });
+});
+// --- end am-journey-ui ---
 
 describe("workspace scripts", () => {
   const files = readdirSync(dir).filter((f) => /^ws-.*\.js$/.test(f));
