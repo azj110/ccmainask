@@ -7,22 +7,33 @@ import {
   bindTool,
   referenceScopeCheck,
 } from "./host.js";
+import { ACTION_ROLES } from "../../apps/api/src/action/contracts.js";
 import { PRINCIPALS } from "./principals.js";
 import { newEvalHost } from "./evaluator/host-setup.js";
-import { LEDGER_TOOL_NAMES } from "../../apps/api/src/action/tools/defs.js";
+import {
+  LEDGER_TOOL_NAMES,
+  listing,
+  toolsFor,
+} from "../../apps/api/src/action/tools/defs.js";
 
 const host = () => newEvalHost();
 
 describe("in-process tool host", () => {
-  it("lists the ten real Action tools with JSON schemas inside the size budget", () => {
+  it("lists the real Action tools, and each role's list as Claude sees it fits the budget", () => {
     const h = newEvalHost();
     const list = h.listTools();
     expect(new Set(list.map((t) => t.name))).toEqual(LEDGER_TOOL_NAMES);
-    expect(h.toolListBytes()).toBeLessThan(ACTION_TOOL_BUDGET_BYTES);
-    for (const t of list)
-      expect(JSON.stringify(t).length, t.name).toBeLessThan(
-        PER_TOOL_BUDGET_BYTES,
+    // Integrator 2026-12-07: the budget is per role (tools/list shows a role's own tools), on the lean listing.
+    for (const role of ACTION_ROLES) {
+      const tools = toolsFor(role).map(listing);
+      expect(JSON.stringify(tools).length, role).toBeLessThan(
+        ACTION_TOOL_BUDGET_BYTES,
       );
+      for (const t of tools)
+        expect(JSON.stringify(t).length, t.name).toBeLessThan(
+          PER_TOOL_BUDGET_BYTES,
+        );
+    }
   });
 
   it("refuses an unknown tool, bad input and a wrong role, and records each", async () => {

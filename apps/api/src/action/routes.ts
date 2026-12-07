@@ -56,6 +56,10 @@ import {
   simulateRule,
 } from "./audit/rules-ops.js";
 // --- end am-audit-rules ---
+// --- am-crm-adapter --- the changes page: CRM previews, status, the digest's untouched leads, transfers
+import { crmFor } from "./crm/tools.js";
+import { LEAD_CHANGE_TYPES } from "./crm/adapter.js";
+// --- end am-crm-adapter ---
 
 export type ActionRoutesOptions = {
   /** Any throw becomes 503 (ctx.guarded). */
@@ -284,6 +288,70 @@ export function mountActionRoutes(
     return b && previewRule(d, p, JSON.parse(JSON.stringify(b)));
   });
   // --- end am-audit-rules ---
+  // --- am-crm-adapter --- GET /crm/changes?unit=, GET /crm/changes/:id, POST /crm/preview, GET /crm/untouched?unit=,
+  // POST /crm/transfer/preview, GET /crm/transfer/:id, POST /crm/transfer/:id/resume; confirm is POST /confirm
+  const crmUnit = z.object({ unit: z.string().min(1).max(64) }).strict();
+  get("/crm/changes", async (d, p, req, res) => {
+    const q = parse(crmUnit, req.query, res);
+    return q && (await crmFor(d)).adapter.changes(p, q.unit);
+  });
+  get("/crm/changes/:id", async (d, p, req) =>
+    (await crmFor(d)).adapter.status(p, param(req, "id")),
+  );
+  get("/crm/untouched", async (d, p, req, res) => {
+    const q = parse(crmUnit, req.query, res);
+    return q && (await crmFor(d)).adapter.untouched(p, q.unit);
+  });
+  post("/crm/preview", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          type: z.enum(LEAD_CHANGE_TYPES),
+          unitKey: z.string().min(1).max(64),
+          crmLeadId: z.string().min(1).max(80),
+          toSlm: z.string().max(80).optional(),
+          followUpOn: z.string().max(10).optional(),
+          note: z.string().max(1000).optional(),
+          outcome: z.string().max(60).optional(),
+          due: z.string().max(10).optional(),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    if (!b) return undefined;
+    const { type, unitKey, crmLeadId, ...rest } = b;
+    const fields: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rest))
+      if (v !== undefined) fields[k] = v;
+    return (await crmFor(d)).adapter.previewFor(p, {
+      type,
+      unitKey,
+      crmLeadId,
+      fields,
+    });
+  });
+  post("/crm/transfer/preview", async (d, p, req, res) => {
+    const b = parse(
+      z
+        .object({
+          unitKey: z.string().min(1).max(64),
+          fromSlm: z.string().min(1).max(120),
+          toSlm: z.string().min(1).max(80),
+        })
+        .strict(),
+      req.body,
+      res,
+    );
+    return b && (await crmFor(d)).transfers.preview(p, b);
+  });
+  get("/crm/transfer/:id", async (d, p, req) =>
+    (await crmFor(d)).transfers.progress(p, param(req, "id")),
+  );
+  post("/crm/transfer/:id/resume", async (d, p, req) =>
+    (await crmFor(d)).transfers.resume(p, param(req, "id")),
+  );
+  // --- end am-crm-adapter ---
   // ---------------------------------------------------------------- writes on actions
   post("/actions/:id/transition", async (d, p, req, res) => {
     const b = parse(

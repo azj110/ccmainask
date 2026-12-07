@@ -33,6 +33,9 @@ import { JOURNEY_SETTING_DEFINITIONS } from "../journeys/settings-defs.js";
 // --- am-audit-rules --- locked record retention, automatic CRM writes, CARE rules and their catalogue
 import { AUDIT_SETTING_DEFINITIONS } from "../audit/settings-defs.js";
 // --- end am-audit-rules ---
+// --- am-crm-adapter --- CRM routes per change type (default manual), transfer batches and hours, support addresses
+import { CRM_SETTING_DEFINITIONS } from "../crm/settings-defs.js";
+// --- end am-crm-adapter ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed:
@@ -271,6 +274,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-audit-rules ---
   ...AUDIT_SETTING_DEFINITIONS,
   // --- end am-audit-rules ---
+  // --- am-crm-adapter ---
+  ...CRM_SETTING_DEFINITIONS,
+  // --- end am-crm-adapter ---
 ];
 
 export const definitionFor = (key: string) =>

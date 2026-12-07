@@ -39,6 +39,9 @@ import { buildAudienceTool } from "../journeys/audience-tool.js";
 // --- am-audit-rules ---
 import { careRulesTool } from "../audit/rules-ops.js";
 // --- end am-audit-rules ---
+// --- am-crm-adapter --- crm_change and crm_transfer (leaders; confirm_write makes the change)
+import { CRM_TOOLS } from "../crm/tools.js";
+// --- end am-crm-adapter ---
 
 type Def = ToolDefinition<never, ToolsDeps>;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -343,6 +346,9 @@ export const LEDGER_TOOLS: readonly Def[] = [
   // --- am-audit-rules --- CARE's rules, process admins only (US-4.20, 4.21)
   careRulesTool as unknown as Def,
   // --- end am-audit-rules ---
+  // --- am-crm-adapter ---
+  ...CRM_TOOLS,
+  // --- end am-crm-adapter ---
 ];
 export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
 
@@ -350,11 +356,48 @@ export const LEDGER_TOOL_NAMES = new Set(LEDGER_TOOLS.map((t) => t.name));
 export const toolsFor = (role: ActionRole) =>
   LEDGER_TOOLS.filter((t) => !t.roles || t.roles.includes(role));
 
+/** Validation-only JSON Schema keys: the server still checks them with zod, Claude does not need them. */
+const VALIDATION_ONLY = new Set([
+  "$schema",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+  "propertyNames",
+  "additionalProperties",
+]);
+const DAY_PATTERN = String.raw`^\d{4}-\d{2}-\d{2}$`;
+
+/**
+ * The schema Claude sees (integrator 2026-12-07): types, enums, required, defaults and descriptions; the
+ * length and count limits, safe-integer bounds and closed-object flags are left to the server's zod check,
+ * so every role's list stays inside ACTION_TOOL_BUDGET_BYTES as tools are added. A YYYY-MM-DD pattern is
+ * shown as format "date".
+ */
+function lean(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(lean);
+  if (!v || typeof v !== "object") return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (VALIDATION_ONLY.has(k)) continue;
+    if (
+      (k === "maximum" || k === "minimum") &&
+      Math.abs(Number(x)) >= 2 ** 53 - 1
+    )
+      continue;
+    if (k === "pattern" && x === DAY_PATTERN) {
+      out.format = "date";
+      continue;
+    }
+    out[k] = lean(x);
+  }
+  return out;
+}
+
 /** What tools/list shows for one tool: name, description and JSON schema. */
 export const listing = (t: Def) => {
-  const schema = z.toJSONSchema(t.input as z.ZodType, {
-    io: "input",
-  }) as Record<string, unknown>;
-  delete schema.$schema;
+  const schema = lean(
+    z.toJSONSchema(t.input as z.ZodType, { io: "input" }),
+  ) as Record<string, unknown>;
   return { name: t.name, description: t.description, inputSchema: schema };
 };

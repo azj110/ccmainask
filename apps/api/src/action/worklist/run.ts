@@ -22,6 +22,10 @@ import { runWorklist, type SlmPerson, type WorklistReport } from "./jobs.js";
 import { createOpenItems, createReplySink } from "./reply.js";
 import { sqlLeadSource } from "./source.js";
 import { WorklistStore } from "./store.js";
+// --- am-crm-adapter --- confirmed CRM writes (reassign, follow-up) count at once: a moved lead is on the new SLM's next list
+import { knownWriteDays, withKnownWrites } from "../crm/known.js";
+import { CrmStore } from "../crm/store.js";
+// --- end am-crm-adapter ---
 
 /** Stand-in until am-staff-wa: logs the template and reference kind, sends nothing. */
 export const loggingMessenger: StaffMessenger = async (m) => {
@@ -80,7 +84,14 @@ export async function runWorklistJob(
     store: new WorklistStore(d.db, d.table),
     settings: d.settings,
     isActionable: d.isActionable,
-    leads: sqlLeadSource(run),
+    // --- am-crm-adapter ---
+    leads: withKnownWrites(
+      sqlLeadSource(run),
+      new CrmStore(d.db, d.table),
+      d.now,
+      () => knownWriteDays(d.settings),
+    ),
+    // --- end am-crm-adapter ---
     slms: loadSlms,
     ledger: d.ledger,
     ownerFor: (unitKey, roles) => d.people.ownerFor(unitKey, roles),
