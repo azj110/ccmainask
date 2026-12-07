@@ -12,6 +12,13 @@ import { mountAsk, platformAskStore } from "./talk/ask-route.js";
 import { analysisConfig } from "./talk/analysis.js";
 import { cachedRunner, ccAiConfig, redshiftData } from "./talk/cc-ai.js";
 import { platformMemoryStore } from "./talk/memory.js";
+// --- am-demo-mcp ---
+import { demoConfig } from "./demo/config.js";
+import { demoCcAi } from "./demo/data.js";
+import { installedDemo } from "./demo/install.js";
+import { demoMemory } from "./demo/memory.js";
+import { demoTalk } from "./demo/talk.js";
+// --- end am-demo-mcp ---
 import type { OctaContext } from "./octa/context.js";
 import { z } from "zod";
 import {
@@ -712,24 +719,34 @@ export function createNonclinicalApp(
     allowedHost: config.allowedHost,
     cookieName,
   });
+  // --- am-demo-mcp --- demo mode is read once here; off (unset) leaves every option as before
+  const demo = demoConfig(process.env);
+  if (demo && installedDemo() === null)
+    throw new Error(
+      "Demo mode needs the demo catalogue installed first (import ./demo/install.js before the app).",
+    );
+  // --- end am-demo-mcp ---
   mountTalk(app, {
     askStore: platformAskStore(),
-    analysis: analysisConfig(process.env),
-    memory: platformMemoryStore(),
+    analysis: demo ? null : analysisConfig(process.env), // am-demo-mcp
+    memory: demo ? demoMemory(platformMemoryStore()) : platformMemoryStore(), // am-demo-mcp
     publicBase: process.env.CONNECTOR_PUBLIC_URL,
-    ccAi: (() => {
-      const c = ccAiConfig(process.env);
-      if (!c) return null;
-      const full = redshiftData(c);
-      const masked = redshiftData({
-        ...c,
-        dbUser: c.maskedDbUser ?? "cc_ai_reader_m",
-      });
-      return {
-        full: { run: cachedRunner(full.run), resume: full.resume },
-        masked: { run: cachedRunner(masked.run), resume: masked.resume },
-      };
-    })(),
+    ...(demo ? { demo: demoTalk(demo) } : {}), // am-demo-mcp
+    ccAi: demo // am-demo-mcp: cc_demo as the demo user
+      ? demoCcAi(process.env)
+      : (() => {
+          const c = ccAiConfig(process.env);
+          if (!c) return null;
+          const full = redshiftData(c);
+          const masked = redshiftData({
+            ...c,
+            dbUser: c.maskedDbUser ?? "cc_ai_reader_m",
+          });
+          return {
+            full: { run: cachedRunner(full.run), resume: full.resume },
+            masked: { run: cachedRunner(masked.run), resume: masked.resume },
+          };
+        })(),
     allowedOrigin: config.allowedOrigin,
     allowedHost: config.allowedHost,
     sessionSecret: auth.sessionSecret,

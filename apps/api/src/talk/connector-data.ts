@@ -323,7 +323,11 @@ export type DataContext = {
    * "cc_ai" for analysts (real UHIDs); "cc_ai_m" for everyone else: the same objects with hashed
    * UHIDs and no line-level billing (owner, 4 Dec 2026).
    */
-  schema?: "cc_ai" | "cc_ai_m";
+  schema?: "cc_ai" | "cc_ai_m" | "cc_demo"; // am-demo-mcp: cc_demo in demo mode
+  // --- am-demo-mcp ---
+  /** Demo mode: the rulebook after the alias pass (demo/text.ts). Undefined: the live TOPICS. */
+  topics?: Record<string, string>;
+  // --- end am-demo-mcp ---
   // --- am-scope ---
   /**
    * The caller (US-0.1, US-0.2). Every SQL this runs is limited to the principal's units in the
@@ -352,6 +356,9 @@ function scopeFor(ctx: DataContext, sql: string): string {
 
 /** Points SQL written for cc_ai at the user's schema. */
 export function forSchema(sql: string, schema: string | undefined): string {
+  // --- am-demo-mcp ---
+  if (schema === "cc_demo") return sql.replace(/\bcc_ai\./g, "cc_demo.");
+  // --- end am-demo-mcp ---
   return schema === "cc_ai_m" ? sql.replace(/\bcc_ai\./g, "cc_ai_m.") : sql;
 }
 
@@ -622,7 +629,8 @@ async function aboutYou(ctx: DataContext): Promise<string> {
   const notes = mine.filter((e) => e.kind === "personal").slice(0, 5);
   const asked = mine.filter((e) => e.kind === "query").slice(0, 5);
   const lines = [
-    `About you: ${ctx.displayName ?? ctx.userId} (${ctx.userId}). ${ctx.schema === "cc_ai_m" ? "UHIDs are shown hashed (the same patient always has the same code); line-level billing needs Analyst access." : "Analyst access: real UHIDs and billing lines."}`,
+    // am-demo-mcp: the demo sentence when schema is cc_demo
+    `About you: ${ctx.displayName ?? ctx.userId} (${ctx.userId}). ${ctx.schema === "cc_demo" ? "Demo data: patient IDs are invented and every figure is altered." : ctx.schema === "cc_ai_m" ? "UHIDs are shown hashed (the same patient always has the same code); line-level billing needs Analyst access." : "Analyst access: real UHIDs and billing lines."}`,
     profile && Object.keys(profile).length
       ? `Profile: ${Object.entries(profile)
           .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
@@ -681,7 +689,7 @@ export async function callDataTool(
           ? team.map(show).join("\n")
           : "No team notes yet. Use remember(scope team) to add one.";
       }
-      const text = TOPICS[topic];
+      const text = (ctx.topics ?? TOPICS)[topic]; // am-demo-mcp: demo topics in demo mode
       if (!text) throw new ToolInputError(`Unknown topic ${topic}.`);
       if (topic !== "start") return text;
       return `${text}

@@ -61,6 +61,14 @@ export type OwnUatInputs = {
      * (cc_ai_reader, cc_ai_reader_m, cc_ai_refresher). Production passes its own.
      */
     dbUsers?: ConnectorDbUsers;
+    // --- am-demo-mcp ---
+    /**
+     * The demo MCP (docs/action-mcp/05-demo-mcp.md): no scheduled jobs, no Redshift grant on the
+     * warm Lambda and no read of the shared Redshift login, so this copy holds no credential for real
+     * data. Its database user (dbUsers) reads schema cc_demo only.
+     */
+    demo?: true;
+    // --- end am-demo-mcp ---
   };
 };
 
@@ -287,6 +295,9 @@ export class OwnUatStack extends Stack {
       APP_RELEASE_ID: i.artifactSha256,
       NODE_ENV: "production",
     };
+    // --- am-demo-mcp ---
+    const demo = !!i.connector?.demo;
+    // --- end am-demo-mcp ---
     const role = (logical: string) => {
       const r = new iam.Role(this, logical, {
         assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com"),
@@ -301,7 +312,13 @@ export class OwnUatStack extends Stack {
           actions: ["ssm:GetParameter"],
           resources: [
             `arn:aws:ssm:${REGION}:${account}:parameter${names.parameterPath}/*`,
-            `arn:aws:ssm:${REGION}:${account}:parameter${SHARED_REDSHIFT_PARAMETER}`,
+            // --- am-demo-mcp --- the demo copy never reads the shared Redshift login
+            ...(demo
+              ? []
+              : [
+                  `arn:aws:ssm:${REGION}:${account}:parameter${SHARED_REDSHIFT_PARAMETER}`,
+                ]),
+            // --- end am-demo-mcp ---
             `arn:aws:ssm:${REGION}:${account}:parameter${SHARED_SMTP_PARAMETER}`,
           ],
         }),
@@ -384,7 +401,9 @@ export class OwnUatStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
     });
     this.warmLogs = warmLogs;
-    if (i.connector) {
+    // --- am-demo-mcp --- no job runs in the demo copy, so its warm Lambda gets no Redshift grant
+    if (i.connector && !demo) {
+      // --- end am-demo-mcp ---
       // The daily D-1 rebuild: start CALL cc_ai.refresh_daily() as cc_ai_refresher (it may run that only).
       const cluster = `arn:aws:redshift:${REGION}:${account}`;
       warmRole.addToPolicy(
@@ -404,7 +423,9 @@ export class OwnUatStack extends Stack {
         }),
       );
     }
-    if (i.connector)
+    // --- am-demo-mcp ---
+    if (i.connector && !demo)
+      // --- end am-demo-mcp ---
       warmRole.addToPolicy(
         new iam.PolicyStatement({
           actions: [
@@ -532,7 +553,9 @@ export class OwnUatStack extends Stack {
     // The patient lists' table at 9 am, noon, 3 pm, 6 pm and 9 pm IST (UTC+5:30): 03:30 to 15:30 UTC.
     // The connector copy's D-1 tables, daily at 09:45 IST (04:15 UTC), after ccmain's 9 am rebuild
     // of care.octa_list_leads and the overnight HIS and OCTA loads.
-    if (i.connector)
+    // --- am-demo-mcp --- the demo copy has no scheduled jobs (its snapshot is rebuilt on demand)
+    if (i.connector && !demo)
+      // --- end am-demo-mcp ---
       new events.Rule(this, "CcAiDailyRefresh", {
         schedule: events.Schedule.cron({ minute: "15", hour: "4" }),
         targets: [
@@ -547,7 +570,9 @@ export class OwnUatStack extends Stack {
       });
     // Nightly parity at 10:30 IST, after the refresh: cc_ai against Command Center's own engine for
     // last month, per unit; a gap or a stale refresh logs cc_ai_parity_mismatch, which raises the alarm.
-    if (i.connector) {
+    // --- am-demo-mcp ---
+    if (i.connector && !demo) {
+      // --- end am-demo-mcp ---
       new events.Rule(this, "CcAiParity", {
         schedule: events.Schedule.cron({ minute: "0", hour: "5" }),
         targets: [
