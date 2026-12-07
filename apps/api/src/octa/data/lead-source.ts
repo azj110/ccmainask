@@ -8,6 +8,12 @@ import {
   CAPTURE_KEYS_STAMP_SQL,
   swapCaptureKeys,
 } from "./capture-keys.js";
+import {
+  COMPANY_TYPE,
+  COMPANY_TYPE_STORED,
+  COMPANY_TYPE_TABLE,
+} from "./cohort.js";
+import { d1Day } from "./d1.js";
 
 export const LIVE_LEADS = "care.opd_captured_ultimate";
 export const SUMMARY_LEADS = "care.captured_leads_summary";
@@ -57,6 +63,17 @@ export const CONSULT_FEE_REFRESH_SQL = "CALL care.refresh_octa_consult_fee()";
 export const CENSUS_PAYOR_PROCEDURE_SQL = `SELECT 1 present FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='care' AND p.proname='refresh_octa_census_payor'`;
 export const CENSUS_PAYOR_EXISTS_SQL = `SELECT 1 present FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='octa_census_payor'`;
 export const CENSUS_PAYOR_REFRESH_SQL = "CALL care.refresh_octa_census_payor()";
+/**
+ * The admissions' company payor types (docs/sql/octa-company-type.sql), rebuilt with the census payor
+ * types and whenever its upto is not the current D-1 day (d1.ts), which it is built up to.
+ */
+export const COMPANY_TYPE_PROCEDURE_SQL = `SELECT 1 present FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='care' AND p.proname='refresh_octa_company_type'`;
+export const COMPANY_TYPE_EXISTS_SQL = `SELECT 1 present FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='care' AND c.relname='octa_company_type'`;
+export const COMPANY_TYPE_UPTO_SQL = `SELECT TO_CHAR(MAX(upto),'YYYY-MM-DD') upto FROM ${COMPANY_TYPE_TABLE}`;
+export const companyTypeRefreshSql = (day: string) => {
+  if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error("bad D-1 day");
+  return `CALL care.refresh_octa_company_type('${day}')`;
+};
 /**
  * When the lists' table is rebuilt: at the update times every KPI follows (owner decision 2026-12-07,
  * snapshot.ts; before, 9 am, noon, 3 pm, 6 pm and 9 pm). The warm-up runs at each and rebuilds a copy
@@ -194,21 +211,52 @@ export function withLeadSource(
       return source(await liveSql(sql), values);
     }
   };
+  // The company payor types: the stored table while it is built up to today's D-1 day, the day every
+  // statement's care.master stops at (d1.ts), so both forms give each name the same type.
+  let companyReady: Promise<boolean> | undefined;
+  const storedCompany = () =>
+    (companyReady ??= (async () => {
+      try {
+        if (!(await source(COMPANY_TYPE_EXISTS_SQL, []))[0]) return false;
+        const upto = (await source(COMPANY_TYPE_UPTO_SQL, []))[0]?.upto;
+        return String(upto ?? "") === d1Day();
+      } catch (error) {
+        if (isTimeout(error)) throw error;
+        return false;
+      }
+    })());
+  const keysQuery: AggregateSource = async (sql, values) => {
+    if (!sql.includes(CAPTURE_KEYS_MARK)) return leadQuery(sql, values);
+    if (await storedKeys())
+      try {
+        return await leadQuery(swapCaptureKeys(sql, true), values);
+      } catch (error) {
+        if (isTimeout(error)) throw error;
+        console.error(
+          JSON.stringify({ event: "octa_capture_keys_fell_back_to_inline" }),
+        );
+        keysReady = Promise.resolve(false);
+      }
+    return leadQuery(swapCaptureKeys(sql, false), values);
+  };
   return {
     info,
     query: async (sql, values) => {
-      if (!sql.includes(CAPTURE_KEYS_MARK)) return leadQuery(sql, values);
-      if (await storedKeys())
+      if (!sql.includes(COMPANY_TYPE)) return keysQuery(sql, values);
+      if (await storedCompany())
         try {
-          return await leadQuery(swapCaptureKeys(sql, true), values);
+          return await keysQuery(
+            sql.replaceAll(COMPANY_TYPE, COMPANY_TYPE_STORED),
+            values,
+          );
         } catch (error) {
           if (isTimeout(error)) throw error;
           console.error(
-            JSON.stringify({ event: "octa_capture_keys_fell_back_to_inline" }),
+            JSON.stringify({ event: "octa_company_type_fell_back_to_inline" }),
           );
-          keysReady = Promise.resolve(false);
+          companyReady = Promise.resolve(false);
         }
-      return leadQuery(swapCaptureKeys(sql, false), values);
+      return keysQuery(sql, values);
     },
   };
 }

@@ -656,14 +656,18 @@ function octaGoCore(v, opts = {}) {
     refreshForFilters();
     return;
   }
-  const unavailable =
-    P.meta.sourceStatus === "source_unavailable" ||
-    P.meta.unavailable?.[
-      { slm: "slm", advised: "advised", reports: "reports" }[v]
-    ];
+  const coreFailed = P.meta.sourceStatus === "source_unavailable";
+  const section = { slm: "slm", advised: "advised", reports: "reports" }[v];
+  const unavailable = coreFailed || P.meta.unavailable?.[section];
   if (unavailable && v !== "settings") {
-    document.getElementById("view-" + v).textContent =
-      "Not available for this selection.";
+    // A read that ran out of time is being asked again (runtime.js fillCore, section fill): the
+    // loader stays up and the page says so. "Not available" only once those asks have stopped.
+    const filling = window.OCTA?.filling?.(
+      coreFailed ? "core" : "section:" + section,
+    );
+    document.getElementById("view-" + v).textContent = filling
+      ? "Still loading figures for this selection…"
+      : "Not available for this selection.";
     clearPageFilters();
     syncBackBtn();
     return;
@@ -7186,6 +7190,9 @@ async function resetFilters() {
   SLM_DOCS = [];
   if (typeof clearCompDepts === "function") clearCompDepts();
   if (typeof clearCompDocs === "function") clearCompDocs();
+  // A combined unit's sub-filter back to Both.
+  gstate.member = "";
+  if (typeof syncMemberFilter === "function") syncMemberFilter();
   const click = (sel) => document.querySelector(sel);
   for (const [group, val] of [
     ["casemix", "All"],
@@ -13810,36 +13817,53 @@ function ovDrillFresh() {
   OV_DRILL = new Map();
   OV_DRILL_OPEN = new Set();
 }
+/* A drill read that ran out of time is handed to the backfill on the server, so asking again a little
+   later finds more of it: asked again this many times, this far apart, as a page's own tables are
+   (runtime.js fillUntil), saying "still loading" meanwhile; "did not load" only after the last. */
+const ovDrillTries = () =>
+  typeof window.OCTA_FILL_TRIES === "number" ? window.OCTA_FILL_TRIES : 18;
+const ovDrillWait = () =>
+  typeof window.OCTA_FILL_MS === "number" ? window.OCTA_FILL_MS : 10000;
 /* One read per row and level, kept for the payload on screen. */
 function ovDrillRead(params) {
   ovDrillFresh();
   const key = JSON.stringify(params);
   const seen = OV_DRILL.get(key);
   if (seen) return seen;
-  const e = { key, loading: true };
+  const e = { key, loading: true, tries: 0 };
   OV_DRILL.set(key, e);
   const p = P;
-  Promise.resolve()
-    .then(() => window.OCTA.overviewDrill(params))
-    .then(
-      (res) => {
-        e.loading = false;
-        const d = res?.patch?.overviewDrill;
-        const why = res?.unavailable?.overviewDrill;
-        if (d) e.data = d;
-        else if (why && why !== "Not available") e.reason = why;
-        else e.retry = true;
-      },
-      () => {
-        e.loading = false;
-        e.retry = true;
-      },
-    )
-    .then(() => {
-      if (p !== P || OV_DRILL.get(key) !== e) return;
-      if (document.querySelector("[data-ovd]")) redrawHome();
-      else for (const k of Object.keys(rendered)) rendered[k] = false;
-    });
+  const mine = () => p === P && OV_DRILL.get(key) === e;
+  const ask = () =>
+    Promise.resolve()
+      .then(() => window.OCTA.overviewDrill(params))
+      .then(
+        (res) => {
+          const d = res?.patch?.overviewDrill;
+          const why = res?.unavailable?.overviewDrill;
+          // Rows of the first part (the picked dates, last month) show; the months are asked again.
+          if (d) e.data = d;
+          if (d && !d.partial) return "done";
+          if (!d && why && why !== "Not available") {
+            e.reason = why;
+            return "done";
+          }
+          return "again";
+        },
+        () => "again",
+      )
+      .then((next) => {
+        if (!mine()) return;
+        e.tries++;
+        const more = next === "again" && e.tries <= ovDrillTries();
+        e.loading = more && !e.data;
+        e.still = more;
+        e.retry = next === "again" && !more && !e.data;
+        if (more) setTimeout(() => mine() && ask(), ovDrillWait());
+        if (document.querySelector("[data-ovd]")) redrawHome();
+        else for (const k of Object.keys(rendered)) rendered[k] = false;
+      });
+  ask();
   return e;
 }
 function ovDrillToggle(i) {
@@ -13875,7 +13899,8 @@ function ovDrillButton(id, what) {
 /* A row in place of figures: loading, the reason, or a retry. */
 function ovDrillNote(e, depth, cols, what) {
   let text;
-  if (e.loading) text = "Loading " + what + "…";
+  if (e.loading)
+    text = (e.still ? "Still loading " : "Loading ") + what + "…";
   else if (e.retry) {
     OV_DRILL_IDS.push(e.key);
     text =
@@ -14744,6 +14769,8 @@ renderPayload.refetch = async function () {
     to: gstate.dateTo,
     payor: gstate.payor,
     specialty: gstate.specialty,
+    // A combined unit's sub-filter (Banjara Hills, Vizag): the hero cards read the member picked.
+    member: gstate.member,
     casemix: ["conversion", "advised", "pipeline", "slm"].includes(state.view)
       ? gstate.casemix
       : "All",

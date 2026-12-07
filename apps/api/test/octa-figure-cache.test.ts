@@ -46,6 +46,7 @@ import {
   LIST_LEADS_SQL,
   CENSUS_PAYOR_EXISTS_SQL,
   CENSUS_PAYOR_PROCEDURE_SQL,
+  COMPANY_TYPE_PROCEDURE_SQL,
   CENSUS_PAYOR_REFRESH_SQL,
   CONSULT_FEE_EXISTS_SQL,
   CONSULT_FEE_PROCEDURE_SQL,
@@ -1523,7 +1524,9 @@ describe("the warmer", () => {
     expect(sent).toContain(CONSULT_FEE_REFRESH_SQL);
     // The census payor table follows the same rule.
     expect(sent).toContain(CENSUS_PAYOR_EXISTS_SQL);
-    expect(sent.at(-1)).toBe(CENSUS_PAYOR_REFRESH_SQL);
+    expect(sent).toContain(CENSUS_PAYOR_REFRESH_SQL);
+    // Then the company payor types (lane filter-fix), absent here: nothing to run.
+    expect(sent.at(-1)).toBe(COMPANY_TYPE_PROCEDURE_SQL);
   });
 
   it("the list-leads job rebuilds the lists' table and its stored fees, nothing else", async () => {
@@ -1544,6 +1547,7 @@ describe("the warmer", () => {
         LIST_LEADS_REFRESH_SQL,
         CONSULT_FEE_PROCEDURE_SQL,
         CENSUS_PAYOR_PROCEDURE_SQL,
+        COMPANY_TYPE_PROCEDURE_SQL,
       ]);
     } finally {
       h.query = real;
