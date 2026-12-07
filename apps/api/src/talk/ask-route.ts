@@ -13,6 +13,7 @@ import {
   type Converse,
 } from "./ask.js";
 import { internalGet } from "./dispatch.js";
+import { inAppAsk } from "./in-app-ask.js";
 import { SessionExpired } from "./tools.js";
 
 const WINDOW_MS = 10 * 60_000;
@@ -147,7 +148,7 @@ export function mountAsk(
       if (!session) return;
       const p = session.principal;
       res.json({
-        available: !!converse,
+        available: !!converse && (await inAppAsk.enabled()),
         modes: ["command-center", ...((await analyst(p)) ? ["analyst"] : [])],
         warehouseConnected: !!analysis,
         canManageAnalysts: isAdmin(p),
@@ -280,6 +281,11 @@ export function mountAsk(
     ctx.guarded(async (req, res) => {
       const session = await ctx.session(req, res);
       if (!session || !mutation(req, res)) return;
+      if (!(await inAppAsk.enabled()))
+        return void res.status(403).json({
+          error: "ask_off",
+          message: "Ask is turned off in the website. Use Claude through the Command Center connector.",
+        });
       const body = (req.body ?? {}) as Record<string, unknown>;
       const question =
         typeof body.question === "string" ? body.question.trim() : "";

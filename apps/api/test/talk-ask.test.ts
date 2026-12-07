@@ -1,6 +1,6 @@
 import express from "express";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OctaContext, OctaPrincipal } from "../src/octa/context.js";
 import {
   READ_BUDGET,
@@ -10,6 +10,7 @@ import {
 } from "../src/talk/analysis.js";
 import { mountAsk, type AskStore } from "../src/talk/ask-route.js";
 import { ask, type Block, type Converse } from "../src/talk/ask.js";
+import { inAppAsk } from "../src/talk/in-app-ask.js";
 
 describe("analyst SQL guard", () => {
   it("passes a read-only query on ttd_raw or ttd_rules through unchanged, with no row cap", () => {
@@ -162,6 +163,13 @@ describe("Ask loop", () => {
 });
 
 describe("Ask routes: analyst permission and rules", () => {
+  const realEnabled = inAppAsk.enabled;
+  beforeEach(() => {
+    inAppAsk.enabled = async () => true;
+  });
+  afterEach(() => {
+    inAppAsk.enabled = realEnabled;
+  });
   const principal = (userId: string, admin = false): OctaPrincipal => ({
     userId,
     displayName: userId,
@@ -303,5 +311,18 @@ describe("Ask routes: analyst permission and rules", () => {
       .send({ question: "How many leads?", mode: "analyst" })
       .expect(200);
     expect(res.body.needsRules.suggested).toContain("Banjara");
+  });
+
+  it("GIVEN ask.in_app off WHEN the website asks THEN Ask is unavailable and a question is refused (owner decision 7 Dec 2026)", async () => {
+    inAppAsk.enabled = async () => false;
+    const { app } = setup();
+    const info = await request(app).get("/api/octa/ask").set(as("boss")).expect(200);
+    expect(info.body.available).toBe(false);
+    const res = await request(app)
+      .post("/api/octa/ask")
+      .set(as("boss"))
+      .send({ question: "How many leads?", mode: "command-center" })
+      .expect(403);
+    expect(res.body.error).toBe("ask_off");
   });
 });

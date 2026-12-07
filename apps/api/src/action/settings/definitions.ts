@@ -43,6 +43,9 @@ import {
   type PairsAllowed,
 } from "../notify/wa-push-settings.js";
 // --- end am-wa-push ---
+// --- in-app Ask switch (owner decision 2026-12-07: off) ---
+import { ASK_SETTING_DEFINITIONS } from "../../talk/in-app-ask.js";
+// --- end in-app Ask ---
 
 export type LedgerSettingDefinition = Omit<SettingDefinition, "allowed"> & {
   allowed:
@@ -290,6 +293,9 @@ export const SETTING_DEFINITIONS: readonly LedgerSettingDefinition[] = [
   // --- am-wa-push ---
   ...WA_PUSH_SETTING_DEFINITIONS,
   // --- end am-wa-push ---
+  // --- in-app Ask ---
+  ...ASK_SETTING_DEFINITIONS,
+  // --- end in-app Ask ---
 ];
 
 export const definitionFor = (key: string) =>

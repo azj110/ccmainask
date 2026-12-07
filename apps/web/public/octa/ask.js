@@ -381,7 +381,8 @@
   function init() {
     call("/api/octa/ask")
       .then(function (r) {
-        if (r.ok && r.body) {
+        // Off (setting ask.in_app) or no model: no button at all.
+        if (r.ok && r.body && r.body.available) {
           info = r.body;
           start();
         }
