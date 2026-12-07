@@ -75,3 +75,8 @@
 - Deployed 03f3723 to aster-own-uat-ask (release b1dfb096…); smoke passed.
 - `workspace.enabled` = on, version 1, by ayush, through SettingsService (no raw table edit).
 - Not switched on: staff WhatsApp (needs DEPLOY.md steps 1–4: Meta business account, number, token in SSM: owner), patient journeys (need OCTA's patient channel). Off by owner's choice: email, robot, CRM routes, demo.
+
+## 2026-12-07: UAT ask gets its own WhatsApp secret
+
+- Owner: "for testing purposes lets setup whatsapp for now". 74b244c: a suffixed copy reads `/aster/stage1/nonclinical/rest-<suffix>/whatsapp` (UAT ask: `rest-ask`), never the live app's shared parameter; the role already reads that path. Gates 11/11; deployed (release e2a6276b…), smoke passed; webhook answers 501 (not configured) until the owner stores the secret.
+- Owner steps (Meta app with test number, the SecureString, webhook, connection, template, Sending on) are listed in the reply; the token never passes through Claude.
