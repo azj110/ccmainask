@@ -51,3 +51,10 @@
 - Patient-share guard and patient inbound chain installed in `wireActionChannels`; real `isApproved` in `automatic()`. Hand-off SQL validates the unit key and patient id before use.
 - Open for the owner: clinical-lead wording review (Flow 3.6) not built; OCTA patient channel and number-to-patient lookup not connected (patient sends refused, replies not routed); the stricter template rule (template wherever the 24-hour window may be shut on any path); test patient ids and the per-unit emergency number (default 108).
 - Brief `am-journey-ui.md`; lane launched from the commit below.
+
+## 2026-12-07: am-journey-ui merged; every phase lane in; am-demo-mcp launched
+
+- 1152694 merge lane/am-journey-ui (89849c0), no conflicts. Gates 11/11 (base 2b2068e); ws-check on the integrated branch: no errors, axe 0, journey interactions pass.
+- Contract requests C-J1..C-J8 (list rates, excluded counts, all-language samples, spec in status, `journeys.results_min_group`, journeyId on actions, non-responder/choice/weekly reads, allowed ops) deferred to a follow-up; screens show "not available yet".
+- Owner questions: results minimum group borrows `auto_pause_min_sends`; conversation log hides patients' free text; edit by pasted JSON until C-J4; `lead_list` target as the journey link.
+- Every phase lane is merged. Brief `am-demo-mcp.md`: build and prove on synthetic data only; no DDL, masking run or deploy.
