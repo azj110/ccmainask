@@ -46,3 +46,7 @@ Requests in each lane's `decisions.md` are collected. They're applied to `contra
 - Push.
 - Merge into ccmain, or prepare that merge, without the owner's yes in chat.
 - Start the demo MCP before every phase lane is merged.
+
+## Ignored files (added 2026-12-07)
+
+`.gitignore` refuses `*patient*`, `*PHI*` and `*UHID*` to keep patient data out of git, so a source file with those words in its name never commits, while the lane's own gates still pass because the file exists in the worktree. Before finishing, lanes run `git status --ignored --short -- apps tests scripts infra` and rename any source file it lists (am-optout-audience's `patient-send.ts` became `journey-send.ts`). The integrator runs the same check before every merge.

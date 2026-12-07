@@ -14,7 +14,7 @@ import {
   fakePatientChannel,
   patientSender,
   type PatientChannel,
-} from "../../src/action/journeys/patient-send.js";
+} from "../../src/action/journeys/journey-send.js";
 import { StaffStore } from "../../src/action/notify/staff-store.js";
 import { JOURNEY_KEYS } from "../../src/action/journeys/settings-defs.js";
 

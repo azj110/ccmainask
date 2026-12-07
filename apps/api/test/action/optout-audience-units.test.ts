@@ -13,7 +13,7 @@ import {
   definitionFor,
 } from "../../src/action/settings/definitions.js";
 import { OptOutRegister } from "../../src/action/journeys/optout.js";
-import { fakePatientChannel } from "../../src/action/journeys/patient-send.js";
+import { fakePatientChannel } from "../../src/action/journeys/journey-send.js";
 import {
   TABLE,
   UNIT_A,

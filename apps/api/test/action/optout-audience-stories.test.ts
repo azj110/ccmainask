@@ -25,7 +25,7 @@ import {
 import {
   fakePatientChannel,
   type PatientMessage,
-} from "../../src/action/journeys/patient-send.js";
+} from "../../src/action/journeys/journey-send.js";
 import type { AudienceLead } from "../../src/action/journeys/audience.js";
 import { JOURNEY_KEYS } from "../../src/action/journeys/settings-defs.js";
 import {
