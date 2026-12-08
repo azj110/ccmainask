@@ -5151,7 +5151,8 @@ function pfListHtml(v) {
 function renderPipeline() {
   const root = document.getElementById("view-pipeline");
   const v = pfView();
-  const head = `<div class="pf-top"><span class="asof-note" style="margin-left:0">${octaText(pipelineAsOn())}</span><span class="pf-tip">Click on the cards to see the detailed analysis</span></div>`;
+  // Owner 2026-12-08: no dates line (the filters already say it); the hint sits at the right, over Under work.
+  const head = `<div class="pf-top"><span class="pf-tip">Click on the cards to see the detailed analysis</span></div>`;
   const missing = P.meta.unavailable?.pipelineFocus;
   if (!v) {
     root.innerHTML =
@@ -5259,7 +5260,7 @@ function renderPipeline() {
           slmRow("Total", allSum, null).replace("<tr>", '<tr class="total-row">')
         : '<tr><td colspan="6">No records for this selection</td></tr>'
     }</tbody></table></div></div>`;
-  root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost in the source data, whatever their age. Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, case mix, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
+  root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost in the source data, whatever their age. Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
 }
 /** The Stale & valuable total: leads and value add up, the age is lead-weighted. */
 function staleHotTotal(rows) {
@@ -5294,6 +5295,7 @@ function pipelineSnapshotHtml() {
     <div class="tbl-wrap" style="border:none;box-shadow:none"><table style="min-width:0"><thead><tr><th>SLM</th><th>Doctor</th><th>Department</th><th>Leads</th><th>Value ₹L</th><th>Avg Age</th></tr></thead><tbody>
     ${p.staleHot.length ? p.staleHot.map((r) => `<tr><td><span class="slm-name">${r[0]}</span></td><td>${octaDoctorLink(r[1])}</td><td class="wrap">${r[2]}</td><td>${fmtIN(r[3])}</td><td>${octaFixed(r[4], 2)}</td><td><span class="pill neutral">${octaDays(r[5], " days")}</span></td></tr>`).join("") + staleHotTotal(p.staleHot) : '<tr><td colspan="6">No records for this selection</td></tr>'}
     </tbody></table></div>
+    <div class="pf-foot pf-def stale-how"><b>How this table counts leads.</b> Stale = an open lead (advised, not yet converted or lost) advised 14 days or more before today. Valuable = the value of those stale leads, each priced at its department's ARPD; leads in a department with no ARPD are counted but carry no value. Stale leads are grouped by SLM, doctor and department, and the 5 groups with the highest value are shown (equal value: more leads first). Avg Age = average days since the patient was advised. Work now sends every stale group, not only these 5.</div>
   </div>
 
   ${pageInsightBlock("Insights & priority actions", ["stale", "estimates", "tagging", "neverCalled"])}`;

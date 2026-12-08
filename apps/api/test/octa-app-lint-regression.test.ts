@@ -102,7 +102,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // Re-pinned 2026-12-07: Command Center's doctor drill-down, a ▸ before each Main KPIs hospital row and
   // each CONGO specialty row, and both tables' notes on it. Re-pinned 2026-12-07: the Payor filter on
   // Pipeline only, and the Payor Wise Conversion page with its button on Command Center and Conversion.
+  // Re-pinned 2026-12-08: Pipeline's dates line under the filters gone (the header has it), the cards
+  // hint at the right, and how Stale & valuable counts under its table.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("a3be393fdef681ce81ceacb5e23fa0c63d5c41086ee6dbd1a6df50ec63ef48b4");
+  ).toBe("cfec7c6354346311f3be44741ca77d079cfdc979ee0b0e7da60f051a669537cc");
 });

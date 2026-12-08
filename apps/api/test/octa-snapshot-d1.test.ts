@@ -32,6 +32,23 @@ describe("update times", () => {
       "2026-12-08T01:00:00.000Z",
     );
   });
+  it("updates at 08:30 too (owner decision 2026-12-08), with admissions and revenue still D-1", () => {
+    // 08:00 IST: the 06:30 update stands, next is 08:30.
+    expect(snapshotAt(at("2026-12-08T02:30:00Z")).toISOString()).toBe(
+      "2026-12-08T01:00:00.000Z",
+    );
+    expect(nextSnapshotAt(at("2026-12-08T02:30:00Z")).toISOString()).toBe(
+      "2026-12-08T03:00:00.000Z",
+    );
+    // 09:00 IST: 08:30 stands, next is 12:30; yesterday is the same day as at 06:30.
+    expect(snapshotAt(at("2026-12-08T03:30:00Z")).toISOString()).toBe(
+      "2026-12-08T03:00:00.000Z",
+    );
+    expect(nextSnapshotAt(at("2026-12-08T03:30:00Z")).toISOString()).toBe(
+      "2026-12-08T07:00:00.000Z",
+    );
+    expect(d1Day(at("2026-12-08T03:30:00Z"))).toBe(d1Day(at("2026-12-08T01:30:00Z")));
+  });
   it("words the line at the top of the page", () => {
     const line = updateLine(at("2026-12-07T07:30:00Z"));
     expect(line.text).toBe(

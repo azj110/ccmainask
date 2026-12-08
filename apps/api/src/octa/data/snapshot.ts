@@ -1,11 +1,13 @@
 /**
  * Owner decision 2026-12-07: every KPI updates at the same moments, half an hour after each OPD bill
  * load (care.opvisit loads at 06:00, 12:00, 14:00, 16:00 and 19:00 IST, captures at :15), and holds
- * still in between. Before 06:30 the evening's 19:30 figures stand. Admissions and revenue are up to
+ * still in between. Owner decision 2026-12-08: one more update at 08:30 for every KPI; admissions and
+ * revenue stay D-1, so it leaves them as they were at 06:30. Before 06:30 the evening's 19:30 figures stand. Admissions and revenue are up to
  * yesterday (no-dialysis.ts and the D-1 rule beside it).
  */
 export const UPDATE_TIMES: readonly [number, number][] = [
   [6, 30],
+  [8, 30],
   [12, 30],
   [14, 30],
   [16, 30],

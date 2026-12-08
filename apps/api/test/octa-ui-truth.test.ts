@@ -246,12 +246,15 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     expect(dateControl.style.display).toBe("");
   });
 
-  it("states the advice dates and the as-on date inside the Pipeline view", () => {
+  // Owner 2026-12-08: the dates line under the filters repeated the header and went; the cards hint
+  // stays, at the right; Stale & valuable says how it counts.
+  it("keeps the dates in the header only and explains Stale & valuable", () => {
     const { node, run } = boot();
     run("renderPipeline()");
-    expect(node("view-pipeline").innerHTML).toContain(
-      " · open as on Mon, 2 Nov 2026</span>",
-    );
+    const html = node("view-pipeline").innerHTML;
+    expect(html).not.toContain("open as on");
+    expect(html).toContain('<div class="pf-top"><span class="pf-tip">Click on the cards');
+    expect(html).toContain("How this table counts leads.</b> Stale = an open lead");
     expect(node("view-pipeline").innerHTML).toContain(
       "every lead since go-live that is neither won nor lost, whatever its advice date",
     );
