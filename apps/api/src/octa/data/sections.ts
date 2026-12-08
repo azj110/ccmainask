@@ -3962,6 +3962,8 @@ export const loadSection = async (
             ...(options.overviewDrill
               ? { overviewDrill: options.overviewDrill }
               : {}),
+            // The trendline's month-by-month read is a different statement: hand it over as asked.
+            ...(options.byMonth ? { byMonth: true } : {}),
           },
         }),
     },

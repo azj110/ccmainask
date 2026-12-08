@@ -258,4 +258,12 @@ describe("payor wise month windows", () => {
     expect(values).toEqual(expect.arrayContaining(["2026-09", "2026-10", "2026-11"]));
     expect(sql).toContain("::varchar p,");
   });
+  it("hands the month-by-month read to the backfill as asked, so a slow read is filled for the trendline", () => {
+    const sections = readFileSync("apps/api/src/octa/data/sections.ts", "utf8");
+    expect(sections).toContain("...(options.byMonth ? { byMonth: true } : {}),");
+    const warm = readFileSync("apps/api/src/octa/data/figure-warm.ts", "utf8");
+    expect(warm).toContain(
+      "sectionRead(task.section, task.filter, {\n        ...(task.options ?? {}),",
+    );
+  });
 });
