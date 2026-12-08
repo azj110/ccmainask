@@ -12,6 +12,7 @@ import {
 } from "../src/octa/data/figure-cache.js";
 import {
   firstLook,
+  PAYOR_RELEASED,
   runWarm,
   WARM_WORKERS,
   warmPlan,
@@ -136,7 +137,8 @@ describe("warm plan: the same tasks, landing pages first", () => {
     expect(firstRank.length).toBeLessThan(plan.length / 5);
   });
 
-  it("reads the group's landing page with CTI and Non-CTI next, each hospital's later", () => {
+  // Owner 2026-12-08: payor reads are not warmed while the page and filter are hidden (PAYOR_RELEASED).
+  it.skipIf(!PAYOR_RELEASED)("reads the group's landing page with CTI and Non-CTI next, each hospital's later", () => {
     const payor = plan.filter(
       (t) => t.filter.payor !== "All" && firstLook(t, from) === 1,
     );

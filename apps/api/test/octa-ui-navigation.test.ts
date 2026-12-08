@@ -91,7 +91,8 @@ it("date preset and comparison override one another; reversed range is disabled 
 it("Back closes a dialog first, then restores every filter and view at each depth", async () => {
   const { node, run } = boot();
   run(
-    "state.view='pipeline'; NAV_STACK=[]; gstate.payor='CTI'; selectView('command'); gstate.payor='All'; selectView('conversion'); gstate.casemix='Surgical'; selectView('doctor'); gstate.casemix='All';",
+    // The Payor filter as released on Pipeline (hidden until then, owner 2026-12-08).
+    "PAYOR_FILTER_VIEWS.push('pipeline'); state.view='pipeline'; NAV_STACK=[]; gstate.payor='CTI'; selectView('command'); gstate.payor='All'; selectView('conversion'); gstate.casemix='Surgical'; selectView('doctor'); gstate.casemix='All';",
   );
   expect(run("NAV_STACK.length")).toBe(3);
   node("modal-veil").classList.contains.mockReturnValueOnce(true);
@@ -114,7 +115,8 @@ it("Back closes a dialog first, then restores every filter and view at each dept
 
 it("Payor is on Pipeline only: other pages hide it and read All, and leaving Pipeline drops CTI", () => {
   const { node, run } = boot();
-  run("state.view='pipeline'; gstate.payor='CTI'; syncPayorAvailability();");
+  // As released on Pipeline (hidden until then, owner 2026-12-08).
+  run("PAYOR_FILTER_VIEWS.push('pipeline'); state.view='pipeline'; gstate.payor='CTI'; syncPayorAvailability();");
   expect(node("gf-payor").style.display).toBe("");
   expect(run("gstate.payor")).toBe("CTI");
   for (const v of ["command", "conversion", "compliance", "reports", "advised", "slm", "insights"]) {

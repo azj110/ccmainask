@@ -510,7 +510,11 @@
     settings: "Settings",
     doctor: "Doctor",
   };
+  // Owner 2026-12-08: Payor Wise Conversion is hidden for everyone until management agrees its payor
+  // logic (next release): no tab, no button on Command Center or Conversion, and its address is refused.
+  const PAYORWISE_RELEASED = false;
   function permitted(v) {
+    if (v === "payorwise" && !PAYORWISE_RELEASED) return false;
     return (
       me?.pages?.map(viewName).includes(v) ||
       // Insights reads the Command Center's hospitals.

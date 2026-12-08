@@ -315,7 +315,8 @@ describe("OCTA v21 PRD navigation behaviour", () => {
   it("Back survives tab switches one step at a time", async () => {
     const { run } = boot();
     // CTI/Non-CTI is a Pipeline-only choice (owner, 2026-12-07), so the trail starts there.
-    run("octaGoCore=(v,o)=>selectView(v,o); state.view='pipeline';");
+    // As released on Pipeline (hidden until then, owner 2026-12-08).
+    run("PAYOR_FILTER_VIEWS.push('pipeline'); octaGoCore=(v,o)=>selectView(v,o); state.view='pipeline';");
     run("gstate.payor='CTI'; navTo('command'); gstate.payor='All';");
     run("navTo('conversion')");
     expect(run("NAV_STACK.length")).toBe(2);

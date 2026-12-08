@@ -141,6 +141,12 @@ function selections(): string[][] {
   ];
 }
 
+/**
+ * Owner 2026-12-08: Payor Wise Conversion and the Payor filter are hidden until management agrees the
+ * payor logic (next release), so no page asks for CTI / Non-CTI or the page's section: the warm job
+ * leaves those slow reads out. Back to true with the release.
+ */
+export const PAYOR_RELEASED = false;
 /** No page reads Command's old section any more (review 2026-11-25): the next two replace it. */
 const WARM_SECTIONS = SECTION_PAGES.filter((s) => s !== "command");
 /** Read for this month; last month's are read when someone picks it. */
@@ -195,7 +201,10 @@ function tasksFor(
   // Sections' statements do not read the base. Payor Wise Conversion reads every payor group at once,
   // and is warmed for its landing filters only (Specialty All).
   for (const section of sections)
-    if (section !== "payorwise" || (payor === "All" && !specialty))
+    if (
+      section !== "payorwise" ||
+      (PAYOR_RELEASED && payor === "All" && !specialty)
+    )
       tasks.push({
       name: `${tag} ${section}`,
       filter: filter("advised"),
@@ -396,7 +405,7 @@ export function warmPlanByScope(
     ),
     // CTI and Non-CTI are on every page (owner decision 2026-12-03): this month's for every hospital,
     // so the first payor view of the day is not a cold read. After every page's All.
-    ...(lists[0]
+    ...(lists[0] && PAYOR_RELEASED
       ? (["CTI", "Non-CTI"] as const).flatMap((payor) =>
           tasksFor(lists[0]!, current, WARM_SECTIONS, payor),
         )
@@ -406,7 +415,7 @@ export function warmPlanByScope(
     // every hospital and each one, this month. Cold, these reads ran past the page's time limit
     // (filter audit 2026-12-07). A run that stops at its limit leaves them to the next run.
     ...lists
-      .slice(1)
+      .slice(PAYOR_RELEASED ? 1 : lists.length)
       .flatMap((list) =>
         (["CTI", "Non-CTI"] as const).flatMap((payor) =>
           tasksFor(list, current, WARM_SECTIONS, payor),

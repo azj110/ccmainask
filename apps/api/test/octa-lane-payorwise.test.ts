@@ -9,7 +9,7 @@ import {
   payorwiseSql,
   SECTION_PAGES,
 } from "../src/octa/data/sections.js";
-import { firstLook, warmPlanByScope } from "../src/octa/data/figure-warm.js";
+import { firstLook, PAYOR_RELEASED, warmPlan, warmPlanByScope } from "../src/octa/data/figure-warm.js";
 
 // Payor Wise Conversion (owner decision 2026-12-07, CTI_NONCTI workbook): All, CTI and Non-CTI side by
 // side, each count by its own payor, one statement grouped by payor group. No live database here.
@@ -198,7 +198,8 @@ describe("payorwise section", () => {
 });
 
 describe("payorwise warm reads", () => {
-  it("reads this month's page for each unit list with every payor at once, after the landing reads", () => {
+  // Owner 2026-12-08: payor reads are not warmed while the page and filter are hidden (PAYOR_RELEASED).
+  it.skipIf(!PAYOR_RELEASED)("reads this month's page for each unit list with every payor at once, after the landing reads", () => {
     const now = new Date("2026-12-07T07:00:00Z");
     const plan = warmPlanByScope(now, [], [], []);
     const pw = plan.filter((t) => t.section === "payorwise");
@@ -265,5 +266,27 @@ describe("payor wise month windows", () => {
     expect(warm).toContain(
       "sectionRead(task.section, task.filter, {\n        ...(task.options ?? {}),",
     );
+  });
+});
+
+// Owner 2026-12-08: the page and the Payor filter are hidden until management agrees the payor logic.
+describe("payor hidden until the next release", () => {
+  it("no tab, button or address for the page, and no Payor filter on any page", () => {
+    const runtime = readFileSync("apps/web/public/octa/runtime.js", "utf8");
+    expect(runtime).toContain("const PAYORWISE_RELEASED = false;");
+    expect(runtime).toContain('if (v === "payorwise" && !PAYORWISE_RELEASED) return false;');
+    const app = readFileSync("apps/web/public/octa/octa-app.js", "utf8");
+    expect(app).toContain("const PAYOR_FILTER_VIEWS = [];");
+    expect(app).toContain('window.OCTA?.permitted?.("payorwise") === false');
+  });
+  it("the warm job reads no CTI, Non-CTI or Payor Wise, and still reads CONGO for every hospital", () => {
+    expect(PAYOR_RELEASED).toBe(false);
+    const plan = warmPlan(new Date("2026-12-07T06:00:00Z"));
+    expect(plan.filter((t) => t.filter.payor !== "All")).toEqual([]);
+    expect(plan.filter((t) => t.section === "payorwise")).toEqual([]);
+    const congo = new Set(
+      plan.filter((t) => t.filter.specialty === "CONGO").map((t) => t.filter.unitKeys.join()),
+    );
+    expect(congo.size).toBeGreaterThan(5);
   });
 });

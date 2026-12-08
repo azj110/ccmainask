@@ -7180,8 +7180,10 @@ const PAYOR_GROUPS_READY = true;
    as OPD billed, so CTI and Non-CTI work there. Every other page keeps the lock. */
 const PAYOR_GROUP_VIEWS = ["compliance"];
 /* The Payor filter is on Pipeline only (owner, 2026-12-07): every other page hides it and reads All,
-   saved views and Reports included. Payor Wise Conversion shows All, CTI and Non-CTI side by side. */
-const PAYOR_FILTER_VIEWS = ["pipeline"];
+   saved views and Reports included. Payor Wise Conversion shows All, CTI and Non-CTI side by side.
+   Owner 2026-12-08: hidden on every page until management agrees the payor logic (next release);
+   put "pipeline" back here then. */
+const PAYOR_FILTER_VIEWS = [];
 const payorGroupsOn = (v = state.view) =>
   PAYOR_FILTER_VIEWS.includes(v) &&
   (PAYOR_GROUPS_READY || PAYOR_GROUP_VIEWS.includes(v));

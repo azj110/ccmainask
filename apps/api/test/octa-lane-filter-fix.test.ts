@@ -15,6 +15,7 @@ import {
 } from "../src/octa/data/engine.js";
 import { figureCache, readFigures } from "../src/octa/data/figure-cache.js";
 import {
+  PAYOR_RELEASED,
   refreshCompanyType,
   warmPlan,
   warmSource,
@@ -257,7 +258,8 @@ describe("a2: company payor types stored", () => {
 });
 
 describe("a3: the warm list", () => {
-  it("adds each hospital's CTI and Non-CTI and Specialty CONGO, this month, after All", () => {
+  // Owner 2026-12-08: payor reads are not warmed while the page and filter are hidden (PAYOR_RELEASED).
+  it.skipIf(!PAYOR_RELEASED)("adds each hospital's CTI and Non-CTI and Specialty CONGO, this month, after All", () => {
     const now = new Date("2026-12-07T06:00:00Z");
     const plan = warmPlan(now);
     const month = (t: (typeof plan)[number]) => t.filter.from === "2026-12-01";

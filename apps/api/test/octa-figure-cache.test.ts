@@ -35,6 +35,7 @@ import {
 } from "../src/octa/data/list-summary.js";
 import { listRequest } from "../src/octa/data/drill-filter.js";
 import {
+  PAYOR_RELEASED,
   refreshListLeads,
   runWarm,
   warmPlan,
@@ -1262,8 +1263,11 @@ describe("the warmer", () => {
       "service",
       "leads",
       "headline",
-      // Command's old section has no page left to read it (review 2026-11-25).
-      ...SECTION_PAGES.filter((x) => x !== "command"),
+      // Command's old section has no page left to read it (review 2026-11-25). Payor Wise Conversion is
+      // hidden, so not warmed, until its release (owner 2026-12-08).
+      ...SECTION_PAGES.filter(
+        (x) => x !== "command" && (PAYOR_RELEASED || x !== "payorwise"),
+      ),
     ])
       expect(parts.has(part as never)).toBe(true);
     expect(parts.has("command" as never)).toBe(false);
@@ -1310,7 +1314,7 @@ describe("the warmer", () => {
                 `payload?detail=history&part=headline&${query}&base=${base}&${thisMonth}`,
               ]
             : []),
-          ...SECTION_PAGES.map(
+          ...SECTION_PAGES.filter((s) => PAYOR_RELEASED || s !== "payorwise").map(
             (s) => `section/${s}?${query}&base=${base}&${thisMonth}`,
           ),
         ]) {
