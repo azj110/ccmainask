@@ -14702,9 +14702,9 @@ function pwRow(name, cells, depth, control) {
     "</th>" +
     PW_MEASURES.map((m) =>
       PW_SHOW.map(
-        (i, j) =>
-          '<td class="num' +
-          (j === 0 && PW_SHOW.length > 1 ? " ov-now" : "") +
+        (i) =>
+          '<td class="num pw-s' +
+          i +
           '">' +
           pwCell(m, cells?.[m[0]]?.[i]) +
           "</td>",
@@ -14775,30 +14775,135 @@ function pwChildren(params, depth, what, childOf) {
     })
     .join("");
 }
+/* The hero cards' trendline (owner 2026-12-08), as Command Center's (kpiTrend): MoM the last three
+   completed months, QoQ the last three calendar quarters (the one in progress by its completed months),
+   YoY the last twelve completed months; none without a Period. One line per payor group shown, each
+   on its own scale, from one month-by-month read of whole past months (kept for the day). */
+const PW_RATE_PARTS = {
+  opipEr: ["his", "billed"],
+  opipAdmitting: ["admitting_er", "admitting"],
+  opipNoEr: ["no_er", "admitting"],
+  advice: ["advised", "billed"],
+  conversion: ["admitted", "advised"],
+};
+const PW_SIDE_COLORS = ["#0b3d91", "#0566ff", "#3fa3ff"];
+const PW_MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+function pwTrendSpan() {
+  const period = typeof gstate !== "undefined" ? gstate.period : "MoM";
+  if (!["MoM", "QoQ", "YoY"].includes(period)) return null;
+  const d = dpParse(P.meta.window?.to || P.meta.today);
+  // The month the dates end in counts once it is over; a running month is no point (kpiTrend).
+  const last = new Date(d.getFullYear(), d.getMonth() - (monthRunning() ? 1 : 0), 1);
+  const back =
+    period === "YoY" ? 11 : period === "QoQ" ? (last.getMonth() % 3) + 6 : 2;
+  const first = new Date(last.getFullYear(), last.getMonth() - back, 1);
+  const iso = (x) =>
+    x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+  return {
+    period,
+    from: iso(first),
+    to: iso(new Date(last.getFullYear(), last.getMonth() + 1, 0)),
+  };
+}
+function pwTrendRead() {
+  const span = pwTrendSpan();
+  if (!span) return null;
+  return pwRead({ ...pwNarrow(), byMonth: "1", from: span.from, to: span.to });
+}
+/* One measure's points and labels for one payor group (side i), from the months read. */
+function pwTrend(months, key, i, period) {
+  const parts = PW_RATE_PARTS[key];
+  const list = (k) =>
+    months.map((m) => {
+      const v = m.cells?.[k]?.[i];
+      return typeof v === "number" && Number.isFinite(v) ? v : null;
+    });
+  const counts = parts ? { n: list(parts[0]), d: list(parts[1]) } : { n: list(key) };
+  const label = (m) => {
+    const [y, mo] = m.key.split("-");
+    return { mon: PW_MON[Number(mo) - 1], y, q: Math.floor((Number(mo) - 1) / 3) + 1 };
+  };
+  let points, labels;
+  if (period === "QoQ") {
+    const quarters = new Map();
+    months.forEach((m, j) => {
+      const l = label(m);
+      const k = "Q" + l.q + " " + l.y;
+      quarters.set(k, [...(quarters.get(k) || []), j]);
+    });
+    const named = [...quarters.entries()].map(([k, idx]) => {
+      const used = trendMonthsWith(idx, counts);
+      const name =
+        used.length === 3 || !used.length
+          ? k
+          : k.split(" ")[0] + " (" + label(months[used[0]]).mon + (used.length > 1 ? "–" + label(months[used.at(-1)]).mon : "") + ")";
+      return [name, trendRollup(idx, counts)];
+    });
+    points = named.map(([, v]) => v);
+    labels = named.map(([n]) => n);
+  } else {
+    points = months.map((_, j) => trendRollup([j], counts));
+    labels = months.map((m) => label(m).mon);
+  }
+  // Periods before the data begins are no points.
+  while (points.length > 2 && points[0] == null) {
+    points = points.slice(1);
+    labels = labels.slice(1);
+  }
+  return { points, labels };
+}
 function pwHero(total) {
+  const t = pwTrendRead();
+  const span = pwTrendSpan();
+  const months = t?.data?.months || null;
+  const trendNote = !span
+    ? ""
+    : t?.data
+      ? ""
+      : t?.loading
+        ? "Loading the trendline…"
+        : "Trendline not available";
+  const many = PW_SHOW.length > 1;
   return (
-    '<div class="pw-hero" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin:4px 0 16px">' +
+    '<div class="pw-hero">' +
     PW_HERO.map(([key, label, how]) => {
       const m = PW_MEASURES.find((x) => x[0] === key);
       return (
-        '<div class="ucard"><div class="u-lbl">' +
+        '<div class="kcard pw-card"><div class="k-top"><div class="k-lbl">' +
         octaText(label) +
-        '</div><div style="display:grid;grid-template-columns:repeat(' +
+        '</div></div><div class="pw-sides" style="grid-template-columns:repeat(' +
         PW_SHOW.length +
-        ',1fr);gap:6px;margin-top:6px">' +
-        PW_SHOW.map(
-          (i) =>
-            '<div><div class="hsub">' +
-            PW_SIDES[i] +
-            '</div><div class="u-val" style="font-size:' +
-            (PW_SHOW.length > 1 ? 18 : 24) +
-            'px">' +
+        ',minmax(0,1fr))">' +
+        PW_SHOW.map((i) => {
+          const tr = months ? pwTrend(months, key, i, span.period) : null;
+          const ok = tr && tr.points.length > 1 && tr.points.every((v) => v != null);
+          return (
+            '<div class="pw-side pw-side-' +
+            i +
+            '">' +
+            (many ? '<div class="pw-side-lbl">' + PW_SIDES[i] + "</div>" : "") +
+            '<div class="k-val">' +
             (total ? pwCell(m, total[key]?.[i]) : "…") +
-            "</div></div>",
-        ).join("") +
-        '</div><div class="u-sub">' +
+            "</div>" +
+            (ok
+              ? sparkline(tr.points, {
+                  color: PW_SIDE_COLORS[i],
+                  labels: tr.labels,
+                  suffix: m[2] === "p" ? "%" : "",
+                  labelPoints: !many,
+                }) +
+                '<div class="k-months">' +
+                tr.labels.map((l, j) => "<span>" + (tr.labels.length <= 6 || j === 0 || j === tr.labels.length - 1 ? octaText(l) : "") + "</span>").join("") +
+                "</div>"
+              : trendNote
+                ? '<div class="hsub">' + octaText(trendNote) + "</div>"
+                : "") +
+            "</div>"
+          );
+        }).join("") +
+        '</div><div class="k-foot"><div class="hsub">' +
         octaText(how) +
-        "</div></div>"
+        "</div></div></div>"
       );
     }).join("") +
     "</div>"
@@ -14847,8 +14952,8 @@ function renderPayorwise() {
     PW_MEASURES.map(
       (m) =>
         (many
-          ? '<th scope="colgroup" colspan="' + PW_SHOW.length + '" class="num">'
-          : '<th scope="col" class="num">') +
+          ? '<th scope="colgroup" colspan="' + PW_SHOW.length + '" class="num pw-grp">'
+          : '<th scope="col" class="num pw-s' + PW_SHOW[0] + '">') +
         octaText(m[1]) +
         (many ? "" : " · " + PW_SIDES[PW_SHOW[0]]) +
         "</th>",
@@ -14857,7 +14962,8 @@ function renderPayorwise() {
       ? "</tr><tr>" +
         PW_MEASURES.map(() =>
           PW_SHOW.map(
-            (i) => '<th scope="col" class="num">' + PW_SIDES[i] + "</th>",
+            (i) =>
+              '<th scope="col" class="num pw-s' + i + '">' + PW_SIDES[i] + "</th>",
           ).join(""),
         ).join("")
       : "") +

@@ -1562,6 +1562,24 @@ export function overviewDrillRatesSql(
  *   company's type (COMPANY_TYPE), its department and doctor its admitting doctor's.
  * narrowTo: the page's Department and Doctor filters, by the same names, one or several of each.
  */
+/** Each calendar month the dates touch, as windows keyed YYYY-MM, the first and last cut to the dates. */
+export function monthWindows(from: string, to: string) {
+  const out: { key: string; from: string; to: string }[] = [];
+  let y = Number(from.slice(0, 4)),
+    m = Number(from.slice(5, 7));
+  for (let i = 0; i < 40; i++) {
+    const key = `${y}-${String(m).padStart(2, "0")}`;
+    if (key > to.slice(0, 7)) break;
+    const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    out.push({
+      key,
+      from: key + "-01" < from ? from : key + "-01",
+      to: last > to ? to : last,
+    });
+    m === 12 ? ((m = 1), y++) : m++;
+  }
+  return out;
+}
 export type PayorwiseLevel = { department?: string; byDepartment?: boolean };
 export const PAYOR_GROUP_OF = (type: string) =>
   `CASE WHEN ${payorIs("CTI", type)} THEN 'CTI' ELSE 'Non-CTI' END`;
@@ -1697,9 +1715,12 @@ export function payorwiseRows(
         number | null,
       ];
     const cells: PayorwiseCells = {};
-    for (const c of PAYORWISE_COUNTS)
+    // Every count the rates are made of, so a trendline can add months up before dividing (QoQ).
+    for (const c of PAYORWISE_SUMS)
       cells[c] = triple((s) =>
-        c === "billed" && maskOpdVolume ? null : (s[c] ?? 0),
+        (c === "billed" || c === "admitting") && maskOpdVolume
+          ? null
+          : (s[c] ?? 0),
       );
     for (const [name, n, d] of PAYORWISE_RATES)
       cells[name] = triple((s) => pct(s[n] ?? 0, s[d] ?? 0));
@@ -2036,6 +2057,8 @@ export type SectionOptions = {
   };
   /** Command Center's doctor drill-down: one table row's specialties or doctors (overview only). */
   overviewDrill?: OverviewDrill;
+  /** Payor Wise Conversion: the dates' figures month by month, for its hero cards' trendline. */
+  byMonth?: boolean;
 };
 /** Why a month-on-month column is blank on every row: no source, or a rule that withholds it. */
 export const MOM_NO_SOURCE = {
@@ -2361,6 +2384,7 @@ export function createSectionLoader(source: AggregateSource) {
       inputs,
       cardFilter,
       overviewDrill,
+      byMonth,
     }: SectionOptions = {},
   ): Promise<SectionResult> => {
     // Statements group across units, so unit order changes nothing but the cache key.
@@ -2613,10 +2637,17 @@ export function createSectionLoader(source: AggregateSource) {
           ? { byDepartment: true }
           : { department: drill.department }
         : {};
+      // The hero cards' trendline (owner 2026-12-08): one window per calendar month of the dates, the
+      // first and last cut to them; the client asks for whole past months, so they are read once a day.
+      const windows = byMonth
+        ? monthWindows(filter.from, filter.to)
+        : [{ key: "cur", from: filter.from, to: filter.to }];
+      if (byMonth && (windows.length > 13 || drill))
+        return blocked(["payorwise"], "Not available: too many months");
       const rows = await read(
         payorwiseSql(
           scoped,
-          [{ key: "cur", from: filter.from, to: filter.to }],
+          windows,
           level,
           {
             departments: cardFilter?.departments?.length
@@ -2648,6 +2679,24 @@ export function createSectionLoader(source: AggregateSource) {
         ),
       ];
       const labelOf = new Map(units);
+      if (byMonth) {
+        const byKey = new Map(
+          payorwiseRows(rows, (r) => text(r, "p"), maskOpdVolume).map((m) => [
+            m.key,
+            m.cells,
+          ]),
+        );
+        return finish({
+          payorwise: {
+            level: "month",
+            // A month with no row (before the hospital's feeds begin) has no figure, never 0.
+            months: windows.map((w) => ({
+              key: w.key,
+              cells: byKey.get(w.key) ?? null,
+            })),
+          },
+        });
+      }
       const table = payorwiseRows(
         rows,
         (r) => (drill ? text(r, "k") : pool(text(r, "fam"))),

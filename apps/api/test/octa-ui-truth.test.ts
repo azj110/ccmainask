@@ -280,6 +280,32 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     expect(run("pwNarrow()")).toEqual({});
   });
 
+  // Owner 2026-12-08: the hero cards' trendline follows Period as Command Center's does.
+  it("Payor Wise Conversion trendline: last three months, quarters added up before dividing", () => {
+    const { run } = boot();
+    const month = (key: string, billed: number, his: number) => ({
+      key,
+      cells: { billed: [billed, billed / 2, billed / 2], his: [his, his / 2, his / 2] },
+    });
+    const months = [
+      month("2026-07", 100, 10),
+      month("2026-08", 100, 20),
+      month("2026-09", 200, 20),
+      month("2026-10", 100, 30),
+      month("2026-11", 300, 30),
+    ];
+    const mom = run(`pwTrend(${JSON.stringify(months.slice(-3))}, "opipEr", 0, "MoM")`);
+    expect(mom).toEqual({ points: [10, 30, 10], labels: ["Sep", "Oct", "Nov"] });
+    expect(run(`pwTrend(${JSON.stringify(months.slice(-3))}, "billed", 1, "MoM")`).points).toEqual([100, 50, 150]);
+    // Q3 is (10+20+20)/(100+100+200), Q4 so far (Oct–Nov) is 60/400.
+    const qoq = run(`pwTrend(${JSON.stringify(months)}, "opipEr", 0, "QoQ")`);
+    expect(qoq.labels).toEqual(["Q3 2026", "Q4 (Oct–Nov)"]);
+    expect(qoq.points).toEqual([12.5, 15]);
+    // No Period, no trendline.
+    expect(run("gstate.period='off'; pwTrendSpan()")).toBeNull();
+    expect(run("gstate.period='MoM'; pwTrendSpan().period")).toBe("MoM");
+  });
+
   it("does not tag Pipeline or the Conversion report as month-to-date", () => {
     expect(source).toContain(
       '!["reports", "settings", "pipeline", "conversion"].includes(v)',

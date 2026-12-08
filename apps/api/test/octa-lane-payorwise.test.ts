@@ -5,6 +5,7 @@ import {
   createSectionLoader,
   PAYOR_GROUP_OF,
   payorwiseRows,
+  monthWindows,
   payorwiseSql,
   SECTION_PAGES,
 } from "../src/octa/data/sections.js";
@@ -163,6 +164,30 @@ describe("payorwise section", () => {
     });
     expect(away.unavailable.payorwise).toMatch(/not in this selection/);
   });
+  // Owner 2026-12-08: the hero cards' trendline, month by month; a month with no row has no figure.
+  it("reads the dates month by month for the trendline", async () => {
+    const s = fake([
+      { ...row("hitech", "", "CTI", [100, 80, 10, 6, 8, 12, 4, 6]), p: "2026-10" },
+      { ...row("hitech", "", "Non-CTI", [300, 200, 20, 10, 15, 25, 30, 9]), p: "2026-10" },
+      { ...row("banjara", "", "CTI", [50, 50, 5, 5, 5, 5, 5, 5]), p: "2026-11" },
+    ]);
+    const r = await createSectionLoader(s.query)(
+      "payorwise",
+      { ...filter, from: "2026-09-01", to: "2026-11-30" },
+      { byMonth: true },
+    );
+    const d = r.patch.payorwise as {
+      level: string;
+      months: { key: string; cells: Record<string, unknown[]> | null }[];
+    };
+    expect(d.level).toBe("month");
+    expect(d.months.map((m) => m.key)).toEqual(["2026-09", "2026-10", "2026-11"]);
+    expect(d.months[0]!.cells).toBeNull();
+    expect(d.months[1]!.cells!.billed).toEqual([400, 100, 300]);
+    // The rates' parts travel too, so months can be added up before dividing.
+    expect(d.months[1]!.cells!.admitting).toEqual([280, 80, 200]);
+    expect(d.months[2]!.cells!.billed).toEqual([50, 50, 0]);
+  });
   it("says Not available when the read fails, never zeros", async () => {
     const r = await createSectionLoader(async () => {
       throw new Error("timeout");
@@ -212,5 +237,25 @@ describe("payorwise page", () => {
     expect(rules).toContain("filterNotes");
     for (const scheme of ["Aarogyasri", "PMJAY", "Ayushman", "CGHS", "ECHS", "ESIC"])
       expect(app.slice(app.indexOf("PAYOR WISE CONVERSION"), start + page.length)).not.toContain(scheme);
+  });
+});
+
+// Owner 2026-12-08: the hero cards' trendline reads the dates month by month.
+describe("payor wise month windows", () => {
+  it("cuts the dates into calendar months, the ends cut to the dates", () => {
+    expect(monthWindows("2026-09-01", "2026-11-30")).toEqual([
+      { key: "2026-09", from: "2026-09-01", to: "2026-09-30" },
+      { key: "2026-10", from: "2026-10-01", to: "2026-10-31" },
+      { key: "2026-11", from: "2026-11-01", to: "2026-11-30" },
+    ]);
+    expect(monthWindows("2025-12-15", "2026-01-10")).toEqual([
+      { key: "2025-12", from: "2025-12-15", to: "2025-12-31" },
+      { key: "2026-01", from: "2026-01-01", to: "2026-01-10" },
+    ]);
+  });
+  it("groups the statement by month window", () => {
+    const { sql, values } = payorwiseSql(filter, monthWindows("2026-09-01", "2026-11-30"), {});
+    expect(values).toEqual(expect.arrayContaining(["2026-09", "2026-10", "2026-11"]));
+    expect(sql).toContain("::varchar p,");
   });
 });

@@ -8217,3 +8217,87 @@ button.pf-card:hover {
   margin-left: 8px;
   white-space: nowrap;
 }
+/* Payor Wise Conversion in blue (owner 2026-12-08): All in navy, CTI in blue, Non-CTI in light blue,
+   on the hero cards, their trendlines and the table's columns. */
+#view-payorwise .sec-title h2 {
+  color: #0b3d91;
+}
+#view-payorwise .pw-hero {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 4px 0 16px;
+}
+#view-payorwise .pw-card {
+  background: linear-gradient(180deg, #f2f7ff 0%, #ffffff 70%);
+  border-color: #c9daf8;
+  border-top: 3px solid #0566ff;
+}
+#view-payorwise .pw-card .k-lbl {
+  color: #0b3d91;
+}
+#view-payorwise .pw-sides {
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+}
+#view-payorwise .pw-side {
+  min-width: 0;
+}
+#view-payorwise .pw-side .k-val {
+  font-size: 22px;
+}
+#view-payorwise .pw-side-0 .k-val {
+  color: #0b3d91;
+}
+#view-payorwise .pw-side-1 .k-val {
+  color: #0566ff;
+}
+#view-payorwise .pw-side-2 .k-val {
+  color: #1b7fd6;
+}
+#view-payorwise .pw-side-lbl {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #fff;
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+#view-payorwise .pw-side-0 .pw-side-lbl {
+  background: #0b3d91;
+}
+#view-payorwise .pw-side-1 .pw-side-lbl {
+  background: #0566ff;
+}
+#view-payorwise .pw-side-2 .pw-side-lbl {
+  background: #3fa3ff;
+}
+#view-payorwise .pw-tbl thead th {
+  background: #eaf1ff;
+  color: #0b3d91;
+}
+#view-payorwise .pw-tbl thead th.pw-s1 {
+  background: #dbe8ff;
+}
+#view-payorwise .pw-tbl thead th.pw-s2 {
+  background: #e3f2ff;
+}
+#view-payorwise .pw-tbl td.pw-s0 {
+  background: #f7faff;
+}
+#view-payorwise .pw-tbl td.pw-s1 {
+  background: #f2f7ff;
+}
+#view-payorwise .pw-tbl td.pw-s2 {
+  background: #f4fbff;
+}
+#pw-sides button.on {
+  background: #0566ff;
+  border-color: #0566ff;
+  color: #fff;
+}
+#view-payorwise .pw-sides > .pw-side:only-child .k-val {
+  font-size: 28px;
+}

@@ -118,6 +118,8 @@ const sectionQuery = common
       .regex(/^[a-z-]{1,40}$/)
       .optional(),
     drillDepartment: labelSchema.optional(),
+    // Payor Wise Conversion's hero-card trendline: the dates' figures month by month (owner 2026-12-08).
+    byMonth: z.literal("1").optional(),
   })
   .strict();
 const doctorQuery = common
@@ -554,6 +556,16 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           res.status(400).json({ error: "invalid_query" });
           return;
         }
+        // A month-by-month read is Payor Wise Conversion's alone, for its hero cards, never with a drill.
+        if (
+          mode === "section" &&
+          "byMonth" in q &&
+          q.byMonth !== undefined &&
+          (section !== "payorwise" || overviewDrill)
+        ) {
+          res.status(400).json({ error: "invalid_query" });
+          return;
+        }
         if (mode === "section" && profile.role === "doctor") {
           res.status(403).json({ error: "page_scope_denied" });
           return;
@@ -786,6 +798,9 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                   targets: sectionTargets,
                   ...(cardFilter ? { cardFilter } : {}),
                   ...(overviewDrill ? { overviewDrill } : {}),
+                  ...("byMonth" in q && q.byMonth === "1"
+                    ? { byMonth: true }
+                    : {}),
                 },
               ),
             );
