@@ -260,6 +260,26 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     );
   });
 
+  // Owner 2026-12-08: Payor Wise Conversion shows the payor groups picked (All to start, one at least,
+  // several side by side) and narrows to several departments and doctors at once.
+  it("Payor Wise Conversion picks payor groups and several departments and doctors", () => {
+    const { run } = boot();
+    expect(run("PW_SHOW")).toEqual([0]);
+    run("pwSide(0)");
+    expect(run("PW_SHOW")).toEqual([0]);
+    run("pwSide(2); pwSide(1)");
+    expect(run("PW_SHOW")).toEqual([0, 1, 2]);
+    run("pwSide(0)");
+    expect(run("PW_SHOW")).toEqual([1, 2]);
+    run("PW_DEPTS=['Cardiology','Neurology']; PW_DOCS=['Dr A']");
+    expect(run("pwNarrow()")).toEqual({
+      departments: JSON.stringify(["Cardiology", "Neurology"]),
+      doctors: JSON.stringify(["Dr A"]),
+    });
+    run("PW_DEPTS=[]; PW_DOCS=[]");
+    expect(run("pwNarrow()")).toEqual({});
+  });
+
   it("does not tag Pipeline or the Conversion report as month-to-date", () => {
     expect(source).toContain(
       '!["reports", "settings", "pipeline", "conversion"].includes(v)',

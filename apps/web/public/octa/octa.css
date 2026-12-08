@@ -8210,3 +8210,10 @@ button.pf-card:hover {
   margin-right: 8px;
   white-space: nowrap;
 }
+/* Payor Wise Conversion's button on Command Center and Conversion: a full-size button (owner 2026-12-08). */
+.btn-primary.pw-open {
+  font-size: 13px;
+  padding: 9px 16px;
+  margin-left: 8px;
+  white-space: nowrap;
+}

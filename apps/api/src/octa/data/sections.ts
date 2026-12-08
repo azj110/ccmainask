@@ -1560,7 +1560,7 @@ export function overviewDrillRatesSql(
  * - his_all: every HIS admission (dialysis kept); his, no_er, admitting_er: the app's admission base
  *   (dialysis out) and its two OP to IP numerators, as the overview's. An admission's group is its
  *   company's type (COMPANY_TYPE), its department and doctor its admitting doctor's.
- * narrow: the page's Department and Doctor filters, by the same names.
+ * narrowTo: the page's Department and Doctor filters, by the same names, one or several of each.
  */
 export type PayorwiseLevel = { department?: string; byDepartment?: boolean };
 export const PAYOR_GROUP_OF = (type: string) =>
@@ -1569,7 +1569,7 @@ export function payorwiseSql(
   filter: DataFilter,
   windows: { key: string; from: string; to: string }[],
   level: PayorwiseLevel,
-  narrowTo: { department?: string; doctor?: string } = {},
+  narrowTo: { departments?: string[]; doctors?: string[] } = {},
 ) {
   const values: unknown[] = [];
   const { bind, ctes } = scopeCtes({ ...filter, payor: "All" }, values, {
@@ -1589,10 +1589,13 @@ export function payorwiseSql(
     level.department !== undefined
       ? ` AND ${DEPARTMENT}=${bind(level.department)}::varchar`
       : "",
-    narrowTo.department
-      ? ` AND ${DEPARTMENT}=${bind(narrowTo.department)}::varchar`
+    // Several departments or doctors at once (owner 2026-12-08, as on the other pages).
+    narrowTo.departments?.length
+      ? ` AND ${DEPARTMENT} IN (${narrowTo.departments.map((d) => `${bind(d)}::varchar`).join(",")})`
       : "",
-    narrowTo.doctor ? ` AND ${DOCTOR}=${bind(narrowTo.doctor)}::varchar` : "",
+    narrowTo.doctors?.length
+      ? ` AND ${DOCTOR} IN (${narrowTo.doctors.map((d) => `${bind(d)}::varchar`).join(",")})`
+      : "",
   ].join("");
   const hospitals = filter.unitKeys
     .map((unitKey) => {
@@ -2616,8 +2619,16 @@ export function createSectionLoader(source: AggregateSource) {
           [{ key: "cur", from: filter.from, to: filter.to }],
           level,
           {
-            ...(cardFilter?.department ? { department: cardFilter.department } : {}),
-            ...(cardFilter?.doctor ? { doctor: cardFilter.doctor } : {}),
+            departments: cardFilter?.departments?.length
+              ? cardFilter.departments
+              : cardFilter?.department
+                ? [cardFilter.department]
+                : [],
+            doctors: cardFilter?.doctors?.length
+              ? cardFilter.doctors
+              : cardFilter?.doctor
+                ? [cardFilter.doctor]
+                : [],
           },
         ),
       );

@@ -103,8 +103,9 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // each CONGO specialty row, and both tables' notes on it. Re-pinned 2026-12-07: the Payor filter on
   // Pipeline only, and the Payor Wise Conversion page with its button on Command Center and Conversion.
   // Re-pinned 2026-12-08: Pipeline's dates line under the filters gone (the header has it), the cards
-  // hint at the right, and how Stale & valuable counts under its table.
+  // hint at the right, and how Stale & valuable counts under its table. Re-pinned 2026-12-08: the Payor Wise
+  // Conversion button full size, its page's All / CTI / Non-CTI picker and several departments and doctors.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("cfec7c6354346311f3be44741ca77d079cfdc979ee0b0e7da60f051a669537cc");
+  ).toBe("c8e6a3598650a9055a69e582ed20cdd80eea2343832e6cf3f1cc39b6e8ae8cad");
 });

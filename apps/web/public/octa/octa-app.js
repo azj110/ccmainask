@@ -2318,6 +2318,16 @@ function toggleSlmDocs(force) {
   msToggle("slm-docs", force);
 }
 const MS_FILTERS = {
+  "pw-depts": {
+    names: () => pwDeptNames(),
+    chosen: () => listOr(PW_DEPTS, "pw-dept"),
+    set: (list) => setPwList("dept", list),
+  },
+  "pw-docs": {
+    names: pwDoctorNames,
+    chosen: () => listOr(PW_DOCS, "pw-doctor"),
+    set: (list) => setPwList("doctor", list),
+  },
   "conv-docs": {
     names: convDoctorNames,
     chosen: convDocsChosen,
@@ -6476,9 +6486,10 @@ const PAGE_FILTERS = {
     '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><select id="conv-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="conv-docs-btn" class="gf-sel" onclick="toggleConvDocs()" aria-expanded="false">All ▾</button><div id="conv-docs-panel" class="dept-panel" style="display:none"></div></div>',
   // The Pipeline page slices by its own cards, bands and challenges (owner-approved mockup, 2026-12-02).
   pipeline: "",
-  // Payor Wise Conversion (owner 2026-12-07): one department and one doctor, each counted on the server.
+  // Payor Wise Conversion (owner 2026-12-08): All, CTI and Non-CTI to pick, one or more (more than one
+  // shows side by side), and several departments and doctors, as on the other pages.
   payorwise:
-    '<div class="gfilter"><span class="gf-lbl">Department</span><select id="pw-dept" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div><div class="gfilter"><span class="gf-lbl">Doctor</span><select id="pw-doctor" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
+    '<div class="gfilter"><span class="gf-lbl">Payor</span><div class="seg" id="pw-sides" role="group" aria-label="Payor groups shown"></div></div><select id="pw-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="PW_DEPTS=[];applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="pw-depts-btn" class="gf-sel" onclick="msToggle(\'pw-depts\')" aria-expanded="false">All ▾</button><div id="pw-depts-panel" class="dept-panel" style="display:none"></div></div><select id="pw-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="PW_DOCS=[];applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="pw-docs-btn" class="gf-sel" onclick="msToggle(\'pw-docs\')" aria-expanded="false">All ▾</button><div id="pw-docs-panel" class="dept-panel" style="display:none"></div></div>',
   slm: '<select id="slm-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearSlmDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="slm-depts-btn" class="gf-sel" onclick="toggleSlmDepts()" aria-expanded="false">All ▾</button><div id="slm-depts-panel" class="dept-panel" style="display:none"></div></div><select id="slm-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearSlmDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="slm-docs-btn" class="gf-sel" onclick="toggleSlmDocs()" aria-expanded="false">All ▾</button><div id="slm-docs-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">SLM</span><select id="slm-slm" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
 };
 function mountFiltersFor(v) {
@@ -6497,6 +6508,7 @@ function mountFiltersFor(v) {
   syncConvDeptsButton();
   syncCompDeptsButton();
   syncSlmButtons();
+  syncPwFilters();
   renderFilterChips();
   // These two pages count pipeline from the Pipeline table, read only once a filter needs it.
   const multi =
@@ -7209,6 +7221,9 @@ async function resetFilters() {
   CONV_DOCS = [];
   SLM_DEPTS = [];
   SLM_DOCS = [];
+  PW_DEPTS = [];
+  PW_DOCS = [];
+  PW_SHOW = [0];
   if (typeof clearCompDepts === "function") clearCompDepts();
   if (typeof clearCompDocs === "function") clearCompDocs();
   // A combined unit's sub-filter back to Both.
@@ -13904,8 +13919,9 @@ function ovExcel(btn) {
     document.getElementById("dp-trigger")?.textContent?.trim(),
     "Unit: " + (document.getElementById("f-unit")?.selectedOptions?.[0]?.textContent?.trim() || "All units"),
     payorGroupsOn(state.view) ? "Payor: " + (gstate.payor || "All") : "",
-    state.view === "payorwise" && pf("pw-dept") ? "Department: " + pf("pw-dept") : "",
-    state.view === "payorwise" && pf("pw-doctor") ? "Doctor: " + pf("pw-doctor") : "",
+    state.view === "payorwise" ? "Payor: " + PW_SHOW.map((i) => PW_SIDES[i]).join(", ") : "",
+    state.view === "payorwise" && pwDepts().length ? "Department: " + pwDepts().join(", ") : "",
+    state.view === "payorwise" && pwDocs().length ? "Doctor: " + pwDocs().join(", ") : "",
     "Specialty: " + (CONV_SPEC.congo ? "CONGO" : "All"),
     CONV_SPEC.adm && CONV_SPEC.adm !== "All" ? CONV_SPEC.adm : "",
   ]
@@ -14471,7 +14487,8 @@ function renderInsights() {
    The conversion funnel with All, CTI and Non-CTI side by side, every count by its own payor (the rules
    are the server's, shown collapsed on the page from filter notes). Hero cards are the total of the unit
    rows; the table's unit rows open their departments, and a department its doctors, each read when
-   opened, as Command Center's drill-down. The page has no Payor filter: it shows all three groups. */
+   opened, as Command Center's drill-down. The page has no Payor filter; its own picker shows All, CTI
+   or Non-CTI, or several side by side (owner 2026-12-08). */
 const PW_MEASURES = [
   ["billed", "OPD billed", "n"],
   ["advised", "Advised", "n"],
@@ -14511,9 +14528,69 @@ function pwCell(m, v) {
   if (v == null || !Number.isFinite(v)) return "—";
   return m[2] === "p" ? octaPctText(v) : fmtIN(v);
 }
-/* The page's Department and Doctor filters, as the server's page filter keys. */
+/* The page's Department and Doctor filters, one or several of each, as the server's page filter keys. */
+let PW_DEPTS = [];
+let PW_DOCS = [];
+const pwDepts = () => listOr(PW_DEPTS, "pw-dept");
+const pwDocs = () => listOr(PW_DOCS, "pw-doctor");
 function pwNarrow() {
-  return onlySet({ department: pf("pw-dept"), doctor: pf("pw-doctor") });
+  return onlySet({
+    departments: pwDepts().length ? JSON.stringify(pwDepts()) : "",
+    doctors: pwDocs().length ? JSON.stringify(pwDocs()) : "",
+  });
+}
+const pwDeptNames = () =>
+  [...new Set((DB.conversion.depts || []).map((d) => d[0]))].sort();
+/* The doctor list follows the departments chosen. */
+function pwDoctorNames() {
+  const depts = pwDepts();
+  const names = new Set();
+  Object.entries(DB.conversion.deptDoctors || {}).forEach(([d, rows]) => {
+    if (depts.length && !depts.includes(d)) return;
+    rows.forEach((x) => names.add(x[0]));
+  });
+  return [...names].sort();
+}
+function setPwList(which, list) {
+  if (which === "dept") {
+    PW_DEPTS = [...new Set(list)];
+    setMultiList("pw-dept", PW_DEPTS);
+    // A doctor outside the departments now chosen no longer applies.
+    const keep = new Set(pwDoctorNames());
+    PW_DOCS = pwDocs().filter((n) => keep.has(n));
+  } else PW_DOCS = [...new Set(list)];
+  setMultiList("pw-doctor", PW_DOCS);
+  syncPwFilters();
+  applyFilters();
+}
+/* Which of All, CTI and Non-CTI the page shows (indexes into PW_SIDES); one at least, All to start. */
+let PW_SHOW = [0];
+function pwSide(i) {
+  const on = PW_SHOW.includes(i);
+  if (on && PW_SHOW.length === 1) return;
+  PW_SHOW = (on ? PW_SHOW.filter((x) => x !== i) : [...PW_SHOW, i]).sort();
+  syncPwFilters();
+  redrawHome();
+}
+function syncPwFilters() {
+  const seg = document.getElementById("pw-sides");
+  if (seg)
+    seg.innerHTML = PW_SIDES.map(
+      (s, i) =>
+        '<button type="button" class="' +
+        (PW_SHOW.includes(i) ? "on" : "") +
+        '" aria-pressed="' +
+        PW_SHOW.includes(i) +
+        '" onclick="pwSide(' +
+        i +
+        ')">' +
+        s +
+        "</button>",
+    ).join("");
+  const d = document.getElementById("pw-depts-btn");
+  if (d) d.textContent = msButtonText(PW_DEPTS, pf("pw-dept"), "departments");
+  const o = document.getElementById("pw-docs-btn");
+  if (o) o.textContent = msButtonText(PW_DOCS, pf("pw-doctor"), "doctors");
 }
 /* The unit rows with no page filter are the section read (warmed); anything else is read when asked. */
 function pwState() {
@@ -14624,10 +14701,10 @@ function pwRow(name, cells, depth, control) {
     octaText(name) +
     "</th>" +
     PW_MEASURES.map((m) =>
-      PW_SIDES.map(
-        (s, i) =>
+      PW_SHOW.map(
+        (i, j) =>
           '<td class="num' +
-          (i === 0 ? " ov-now" : "") +
+          (j === 0 && PW_SHOW.length > 1 ? " ov-now" : "") +
           '">' +
           pwCell(m, cells?.[m[0]]?.[i]) +
           "</td>",
@@ -14671,7 +14748,7 @@ function pwNote(e, depth, what) {
     'px;font-weight:400"><span class="hsub">' +
     text +
     '</span></th><td colspan="' +
-    PW_MEASURES.length * 3 +
+    PW_MEASURES.length * PW_SHOW.length +
     '"></td></tr>'
   );
 }
@@ -14706,12 +14783,16 @@ function pwHero(total) {
       return (
         '<div class="ucard"><div class="u-lbl">' +
         octaText(label) +
-        '</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px">' +
-        PW_SIDES.map(
-          (s, i) =>
+        '</div><div style="display:grid;grid-template-columns:repeat(' +
+        PW_SHOW.length +
+        ',1fr);gap:6px;margin-top:6px">' +
+        PW_SHOW.map(
+          (i) =>
             '<div><div class="hsub">' +
-            s +
-            '</div><div class="u-val" style="font-size:18px">' +
+            PW_SIDES[i] +
+            '</div><div class="u-val" style="font-size:' +
+            (PW_SHOW.length > 1 ? 18 : 24) +
+            'px">' +
             (total ? pwCell(m, total[key]?.[i]) : "…") +
             "</div></div>",
         ).join("") +
@@ -14740,7 +14821,7 @@ function pwRulesNote() {
 function payorwiseLink() {
   return window.OCTA?.permitted?.("payorwise") === false
     ? ""
-    : '<button type="button" class="mx-action pw-open" onclick="go(\'payorwise\')">Payor Wise Conversion →</button>';
+    : '<button type="button" class="btn-primary pw-open" onclick="go(\'payorwise\')">Payor Wise Conversion →</button>';
 }
 function renderPayorwise() {
   PW_IDS = [];
@@ -14757,16 +14838,29 @@ function renderPayorwise() {
       : st.retry
         ? '<div class="hm-empty">The figures did not load. <button type="button" class="lnk" onclick="pwRetryUnits()">Retry</button></div>'
         : '<div class="hm-empty">' + octaText(st.reason || "Not available") + "</div>";
+  // One payor group: a column per measure. More than one: each measure's groups side by side.
+  const many = PW_SHOW.length > 1;
   const head =
-    '<thead><tr><th scope="col" rowspan="2">Unit / Department / Doctor</th>' +
+    '<thead><tr><th scope="col"' +
+    (many ? ' rowspan="2"' : "") +
+    ">Unit / Department / Doctor</th>" +
     PW_MEASURES.map(
       (m) =>
-        '<th scope="colgroup" colspan="3" class="num">' + octaText(m[1]) + "</th>",
+        (many
+          ? '<th scope="colgroup" colspan="' + PW_SHOW.length + '" class="num">'
+          : '<th scope="col" class="num">') +
+        octaText(m[1]) +
+        (many ? "" : " · " + PW_SIDES[PW_SHOW[0]]) +
+        "</th>",
     ).join("") +
-    "</tr><tr>" +
-    PW_MEASURES.map(() =>
-      PW_SIDES.map((s) => '<th scope="col" class="num">' + s + "</th>").join(""),
-    ).join("") +
+    (many
+      ? "</tr><tr>" +
+        PW_MEASURES.map(() =>
+          PW_SHOW.map(
+            (i) => '<th scope="col" class="num">' + PW_SIDES[i] + "</th>",
+          ).join(""),
+        ).join("")
+      : "") +
     "</tr></thead>";
   const body = rows
     .map((r) => {
@@ -14788,7 +14882,10 @@ function renderPayorwise() {
   const total =
     d && rows.length > 1 && d.total ? pwRow("Total", d.total, 1, "") : "";
   document.getElementById("view-payorwise").innerHTML =
-    '<div class="sec-title"><h2>Payor Wise Conversion</h2><div class="rule"></div><span class="note">All · CTI · Non-CTI, side by side</span></div>' +
+    '<div class="sec-title"><h2>Payor Wise Conversion</h2><div class="rule"></div><span class="note">' +
+    octaText(PW_SHOW.map((i) => PW_SIDES[i]).join(" · ")) +
+    (PW_SHOW.length > 1 ? ", side by side" : "") +
+    " · pick All, CTI or Non-CTI in the filters</span></div>" +
     pwRulesNote() +
     pwHero(d ? d.total : null) +
     '<div class="home-tables">' +
@@ -15628,6 +15725,7 @@ Object.assign(window, {
   setInsightTab,
   insightsRetry,
   pwToggle,
+  pwSide,
   pwRetry,
   pwRetryRead,
   pwRetryUnits,

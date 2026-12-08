@@ -55,11 +55,20 @@ describe("payorwise statement", () => {
   it("drills by department, then by doctor of one department, and narrows by the page filters", () => {
     const dept = payorwiseSql(filter, cur, { byDepartment: true });
     expect(dept.sql).toContain("COALESCE(m.department,'(unmapped)') k");
-    const docs = payorwiseSql(filter, cur, { department: "Cardiology" }, { doctor: "Dr A" });
+    const docs = payorwiseSql(filter, cur, { department: "Cardiology" }, { doctors: ["Dr A"] });
     expect(docs.sql).toContain("COALESCE(m.doctor,'(unmapped)') k");
     expect(docs.values).toContain("Cardiology");
     expect(docs.values).toContain("Dr A");
-    expect(docs.sql.match(/AND COALESCE\(m\.doctor,'\(unmapped\)'\)=\$\d+::varchar/g)).toHaveLength(4);
+    expect(docs.sql.match(/AND COALESCE\(m\.doctor,'\(unmapped\)'\) IN \(\$\d+::varchar\)/g)).toHaveLength(4);
+  });
+  // Owner 2026-12-08: several departments and doctors at once, as on the other pages.
+  it("narrows to several departments and doctors at once", () => {
+    const many = payorwiseSql(filter, cur, {}, { departments: ["Cardiology", "Neurology"], doctors: ["Dr A", "Dr B"] });
+    expect(many.sql.match(/AND COALESCE\(m\.department,'\(unmapped\)'\) IN \(\$\d+::varchar,\$\d+::varchar\)/g)).toHaveLength(4);
+    expect(many.sql.match(/AND COALESCE\(m\.doctor,'\(unmapped\)'\) IN \(\$\d+::varchar,\$\d+::varchar\)/g)).toHaveLength(4);
+    expect(many.values).toEqual(expect.arrayContaining(["Cardiology", "Neurology", "Dr A", "Dr B"]));
+    // None chosen narrows nothing.
+    expect(payorwiseSql(filter, cur, {}, { departments: [], doctors: [] }).sql).toBe(payorwiseSql(filter, cur, {}).sql);
   });
 });
 
