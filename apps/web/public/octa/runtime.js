@@ -535,7 +535,7 @@
       ? (me?.unitGroups || []).find((g) => g.label === name || g.key === name)
       : undefined;
   }
-  // The pair granted as one unit (owner 2026-12-09: Banjara Hills with COPC) that this unit belongs to.
+  // The pair granted as one unit (owner 2026-12-09: Banjara Hills with COPC, Vizag) that this unit belongs to.
   function togetherGroup(key) {
     return (me?.unitGroups || []).find(
       (g) => g.together && g.members.some((m) => m.key === key),
@@ -5326,7 +5326,7 @@
         ];
       });
     };
-    // Owner 2026-12-09: a `together` pair (Banjara Hills with COPC) is one choice here and saves as both.
+    // Owner 2026-12-09: a `together` pair (Banjara Hills with COPC, Vizag) is one choice here and saves as both.
     const held = record.unitKeys || [];
     const unitEntries = [];
     me.units.forEach((u) => {

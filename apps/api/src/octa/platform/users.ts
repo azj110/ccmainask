@@ -99,7 +99,7 @@ export const OctaUserSchema = z
     if (u.role === "doctor" && !u.doctorName)
       c.addIssue({ code: "custom", message: "doctorName required" });
   })
-  // Owner 2026-12-09: Banjara Hills and COPC are one unit for access. Every read and save of a user
+  // Owner 2026-12-09: Banjara Hills with COPC, and Vizag's two hospitals, are each one unit for access. Every read and save of a user
   // goes through this schema, so an account given either one (even one saved before) holds both.
   .transform((u) =>
     u.unitKeys ? { ...u, unitKeys: withLinkedUnits(u.unitKeys) } : u,

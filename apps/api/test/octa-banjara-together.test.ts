@@ -3,12 +3,13 @@ import { describe, expect, it } from "vitest";
 import { OctaUserSchema, userUnits } from "../src/octa/platform/users.js";
 import { UNIT_GROUPS, withLinkedUnits } from "../src/octa/units.js";
 
-// Owner 2026-12-09: whenever a user is given Banjara Hills they have COPC too, and Settings does not
-// show the two as separate units. No live data here.
-describe("Banjara Hills and COPC are one unit for access", () => {
-  it("only the Banjara Hills pair is granted together; Vizag stays two units", () => {
+// Owner 2026-12-09: whenever a user is given Banjara Hills they have COPC too, and the same for Vizag's
+// two hospitals; Settings does not show either pair as separate units. No live data here.
+describe("Banjara Hills and Vizag are each one unit for access", () => {
+  it("both pairs are granted together", () => {
     expect(UNIT_GROUPS.filter((g) => g.together).map((g) => g.key)).toEqual([
       "banjara-hills",
+      "vizag",
     ]);
   });
 
@@ -20,7 +21,10 @@ describe("Banjara Hills and COPC are one unit for access", () => {
       "banjara",
       "copc",
     ]);
-    expect(withLinkedUnits(["vizag-ramnagar"])).toEqual(["vizag-ramnagar"]);
+    expect(withLinkedUnits(["vizag-ramnagar"])).toEqual([
+      "vizag-ramnagar",
+      "vizag-healthcity",
+    ]);
     expect(withLinkedUnits(["hitech"])).toEqual(["hitech"]);
     expect(withLinkedUnits([])).toEqual([]);
   });
@@ -38,7 +42,7 @@ describe("Banjara Hills and COPC are one unit for access", () => {
       displayName: "Vizag unit head",
       unitKeys: ["vizag-healthcity"],
     });
-    expect(vizag.unitKeys).toEqual(["vizag-healthcity"]);
+    expect(vizag.unitKeys).toEqual(["vizag-ramnagar", "vizag-healthcity"]);
   });
 
   it("Settings offers the pair as one choice and saves both members", () => {
