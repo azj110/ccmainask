@@ -683,6 +683,25 @@ describe("authorization stays per request, after the cache", () => {
     expect(warehouse.statements).toEqual([]);
   });
 
+  it("a Banjara team member opens on Banjara Hills (Both), not All units, so the sub-filter shows", async () => {
+    as({ role: "unit-head", unitKeys: ["banjara"] });
+    const own = await get(`payload?detail=core&${q}`);
+    expect(own.status).toBe(200);
+    expect(own.body.scope.homeUnit).toBe("Banjara Hills");
+    expect(Object.keys(own.body.units)).not.toContain("All units");
+    // The same figures an admin gets by picking Banjara Hills.
+    as({ role: "admin" });
+    const picked = await get(`payload?detail=core&unit=banjara-hills&${q}`);
+    expect(own.body.db.conversion.cards).toEqual(
+      picked.body.db.conversion.cards,
+    );
+    // Vizag was already named for its pair; it stays so.
+    as({ role: "unit-head", unitKeys: ["vizag-ramnagar"] });
+    expect((await get(`payload?detail=core&${q}`)).body.scope.homeUnit).toBe(
+      "Vizag",
+    );
+  });
+
   it("doctor: bound to their own name, never another doctor's entry, and no page tables", async () => {
     as({ role: "doctor", unitKeys: ["hitech"], doctorName: "Dr One" });
     const denied = await get(

@@ -10,7 +10,7 @@ import {
 } from "./platform-routes.js";
 import type { Item } from "./platform/store.js";
 import type { EffectiveConfiguration } from "./platform/configuration.js";
-import { UNIT_BY_KEY, UNIT_GROUP_BY_KEY, UNITS } from "./units.js";
+import { UNIT_BY_KEY, UNIT_GROUP_BY_KEY, UNIT_GROUPS, UNITS } from "./units.js";
 import {
   loadMetrics,
   METRIC_IDS,
@@ -390,12 +390,22 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           : [];
         const split =
           !!group?.split && !!q.member && held.length === group.members.length;
+        // A viewer whose units are exactly one split pair (owner 2026-12-09: Banjara Hills holds COPC)
+        // opens on that pair's Both, named Banjara Hills with its sub-filter, as an admin picking it does.
+        const ownPair = UNIT_GROUPS.find(
+          (g) =>
+            g.split &&
+            new Set(allowed).size === g.members.length &&
+            g.members.every((m) => allowed.includes(m.key)),
+        );
         const selected = !group
           ? q.member
             ? []
             : q.unit
               ? [q.unit]
-              : [...new Set(allowed)]
+              : ownPair
+                ? [ownPair.members[0]!.key]
+                : [...new Set(allowed)]
           : q.member
             ? held.includes(q.member)
               ? [q.member]
