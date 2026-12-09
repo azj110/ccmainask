@@ -239,7 +239,7 @@ const VIEWMETA = {
   },
   group: {
     t: "Group Command Center",
-    c: "All Units · CEO View",
+    c: "All Units · CXO View",
     w: "",
     toggle: false,
   },

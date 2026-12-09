@@ -45,8 +45,7 @@ export const userIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
  * between digits; anything else is not a phone number.
  */
 export const normalizePhone = (value: string): string | null =>
-  /^(?:\+91|91|0)?([6-9]\d{9})$/.exec(value.replace(/[\s-]/g, ""))?.[1] ??
-  null;
+  /^(?:\+91|91|0)?([6-9]\d{9})$/.exec(value.replace(/[\s-]/g, ""))?.[1] ?? null;
 const phoneSchema = z.preprocess(
   (v) => (typeof v === "string" ? (normalizePhone(v) ?? v) : v),
   z.string().regex(/^[6-9]\d{9}$/),
@@ -68,7 +67,7 @@ export const OctaUserSchema = z
      * (the data lane fails closed), so an existing account keeps signing in until an admin sets it.
      */
     slmName: z.string().trim().min(1).max(128).optional(),
-    /** Per-page ticks: may only narrow the role default (PRD). Absent = role default. */
+    /** Per-page ticks: the account's pages, whatever its role (owner 2026-12-09). Absent = role default. */
     pages: z
       .array(
         z.enum([

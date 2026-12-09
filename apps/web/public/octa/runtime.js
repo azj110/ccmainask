@@ -3472,7 +3472,9 @@
   const xmlText = (s) =>
     String(s)
       .split("")
-      .filter((ch) => ch.charCodeAt(0) > 31 || [9, 10, 13].includes(ch.charCodeAt(0)))
+      .filter(
+        (ch) => ch.charCodeAt(0) > 31 || [9, 10, 13].includes(ch.charCodeAt(0)),
+      )
       .join("")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -4778,7 +4780,7 @@
   }
   const ROLE_LABELS = {
     admin: "Administrator",
-    cxo: "Group CEO",
+    cxo: "Group CXO",
     "cluster-head": "Cluster Head",
     "unit-head": "Unit Head",
     "ops-head": "Operations Head",
@@ -5057,7 +5059,10 @@
     },
     // Command Center's doctor drill-down: one table row's specialties or doctors, read when opened.
     overviewDrill: async (params) => {
-      const q = filterQuery({ ...window.OCTA_RENDER.filters(), casemix: "All" });
+      const q = filterQuery({
+        ...window.OCTA_RENDER.filters(),
+        casemix: "All",
+      });
       Object.entries(params).forEach(([key, value]) => {
         if (value != null) q.set(key, String(value));
       });
@@ -5353,12 +5358,29 @@
       "doctor",
       "settings",
     ];
+    // Owner 2026-12-09: the ticked pages are the account's pages, whatever its role. With none saved
+    // yet, the boxes show what the role gives today, so saving changes nothing unless a box is changed.
+    const roleDefault = (r) =>
+      r === "doctor"
+        ? ["doctor"]
+        : pageKeys.filter(
+            (p) =>
+              (p !== "command-center" ||
+                [
+                  "admin",
+                  "cxo",
+                  "cluster-head",
+                  "unit-head",
+                  "ops-head",
+                ].includes(r)) &&
+              (p !== "settings" || r === "admin"),
+          );
     const pages = checks(
-      "Pages (ticks only narrow role access)",
+      "Pages (the ticked pages are what this user sees)",
       pageKeys
         .filter((p) => p !== "settings" || record.role === "admin")
         .map((p) => [p, p]),
-      record.pages || pageKeys,
+      record.pages || roleDefault(record.role),
     );
     const disabled = field("Disabled", "", "checkbox");
     disabled.checked = !!record.disabled;
@@ -5383,9 +5405,7 @@
       }
       const chosenUnits = units
         .filter(([, input]) => input.checked)
-        .flatMap(
-          ([key]) => unitEntries.find(([k]) => k === key)?.[2] || [key],
-        );
+        .flatMap(([key]) => unitEntries.find(([k]) => k === key)?.[2] || [key]);
       if (chosenUnits.length) user.unitKeys = chosenUnits;
       if (cluster.value) user.clusterKey = cluster.value;
       if (doctor.value.trim()) user.doctorName = doctor.value.trim();

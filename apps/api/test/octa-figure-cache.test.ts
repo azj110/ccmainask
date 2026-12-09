@@ -702,6 +702,26 @@ describe("authorization stays per request, after the cache", () => {
     );
   });
 
+  it("page access follows the ticks, not the role: an OPD manager ticked for Command Center reads it (owner 2026-12-09)", async () => {
+    const opd = (pages?: string[]) =>
+      as({
+        role: "opd-manager",
+        unitKeys: ["musheerabad"],
+        ...(pages ? { pages } : {}),
+      });
+    opd(["command-center", "compliance"]);
+    expect((await get(`section/overview?${q}`)).status).not.toBe(403);
+    expect((await get(`section/conversion?${q}`)).status).toBe(403);
+    // No ticks saved: the role's pages, which leave Command Center out.
+    opd();
+    expect((await get(`section/overview?${q}`)).status).toBe(403);
+    // Ticks never reach another unit or Settings.
+    opd(["command-center", "settings"]);
+    expect(
+      (await get(`payload?detail=core&unit=hitech&${q}`)).status,
+    ).toBe(403);
+  });
+
   it("doctor: bound to their own name, never another doctor's entry, and no page tables", async () => {
     as({ role: "doctor", unitKeys: ["hitech"], doctorName: "Dr One" });
     const denied = await get(

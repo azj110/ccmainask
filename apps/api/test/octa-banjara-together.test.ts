@@ -55,7 +55,7 @@ describe("Banjara Hills and Vizag are each one unit for access", () => {
       "unitEntries.push([pair.key, pair.label, pair.members.map((m) => m.key)]);",
     );
     expect(src).toContain(
-      "([key]) => unitEntries.find(([k]) => k === key)?.[2] || [key],",
+      "([key]) => unitEntries.find(([k]) => k === key)?.[2] || [key]",
     );
     expect(src).toContain("(k) => togetherGroup(k)?.label || unitName(k),");
   });
