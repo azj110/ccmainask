@@ -235,6 +235,11 @@ export type UnitGroup = {
   label: string;
   members: { key: string; label: string }[];
   split?: true;
+  /**
+   * One unit for access (owner 2026-12-09): a user given either member has both, and Settings offers
+   * the pair as one choice. See withLinkedUnits.
+   */
+  together?: true;
 };
 export const UNIT_GROUPS: UnitGroup[] = [
   {
@@ -245,6 +250,7 @@ export const UNIT_GROUPS: UnitGroup[] = [
       { key: "copc", label: "COPC" },
     ],
     split: true,
+    together: true,
   },
   {
     key: "vizag",
@@ -258,3 +264,16 @@ export const UNIT_GROUPS: UnitGroup[] = [
 export const UNIT_GROUP_BY_KEY = new Map(UNIT_GROUPS.map((g) => [g.key, g]));
 export const groupOfUnit = (key: string) =>
   UNIT_GROUPS.find((g) => g.members.some((m) => m.key === key));
+
+/**
+ * A user's units with every `together` pair made whole (owner 2026-12-09: giving Banjara Hills gives
+ * COPC too). Order follows UNITS; keys that are not units are kept as they were, at the end.
+ */
+export function withLinkedUnits(keys: readonly string[]): string[] {
+  const held = new Set(keys);
+  for (const g of UNIT_GROUPS)
+    if (g.together && g.members.some((m) => held.has(m.key)))
+      for (const m of g.members) held.add(m.key);
+  const known = UNITS.map((u) => u.key).filter((k) => held.has(k));
+  return [...known, ...keys.filter((k) => !UNIT_BY_KEY.has(k))];
+}

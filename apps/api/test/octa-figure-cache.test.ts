@@ -644,58 +644,43 @@ describe("authorization stays per request, after the cache", () => {
     expect(JSON.stringify(r.body)).not.toContain("Nampally");
   });
 
-  it("Banjara-only: a warm entry shared with a COPC holder is masked for this user alone", async () => {
+  // Owner 2026-12-09: an account given Banjara Hills holds COPC too (units.ts withLinkedUnits), so a
+  // "Banjara-only" account no longer exists: it reads exactly as a holder of both, from the same warm rows.
+  it("Banjara given alone reads as Banjara with COPC: same warm entry, nothing masked", async () => {
     const path = `payload?detail=core&unit=banjara&${q}`;
     as({ role: "unit-head", unitKeys: ["banjara", "copc"] });
     const both = await get(path);
     expect(warehouse.statements).toEqual([]);
     expect(both.body.db.conversion.cards.billed).not.toBeNull();
-    expect(
-      both.body.units.Banjara ?? both.body.units["Banjara Hills"],
-    ).toBeDefined();
 
     as({ role: "unit-head", unitKeys: ["banjara"] });
     const only = await get(path);
-    // The same warm rows answered: no statement ran for either.
     expect(warehouse.statements).toEqual([]);
     expect(only.status).toBe(200);
-    expect(only.body.db.conversion.cards.billed).toBeNull();
-    expect(only.body.db.compliance.coordTotal.billed).toBeNull();
-    for (const card of only.body.cmdKpis ?? []) {
-      expect(card.numerator).toBeNull();
-      expect(card.denominator).toBeNull();
-    }
-    expect(Object.keys(only.body.units).join()).not.toContain("COPC");
-    // Rates are the same; the masked count is not.
-    expect(
-      only.body.db.conversion.trend.billed.every((v: unknown) => v === null),
-    ).toBe(true);
-    const late = await get(`payload?detail=service&unit=banjara&${q}`);
-    expect(JSON.stringify(late.body)).not.toContain("copc");
+    expect(only.body.db.conversion.cards.billed).toBe(
+      both.body.db.conversion.cards.billed,
+    );
+    expect(only.body.db.compliance.coordTotal.billed).toBe(
+      both.body.db.compliance.coordTotal.billed,
+    );
+    expect(Object.keys(only.body.units).sort()).toEqual(
+      Object.keys(both.body.units).sort(),
+    );
   });
 
-  it("Banjara-only: masked sections from warm rows, compliance from Banjara's own", async () => {
+  it("Banjara given alone: sections match a holder of both", async () => {
     const statementsFor = async (user: Record<string, unknown>, s: string) => {
       as(user);
       return get(`section/${s}?unit=banjara&${q}`);
     };
     const holder = { role: "unit-head", unitKeys: ["banjara", "copc"] };
     const only = { role: "unit-head", unitKeys: ["banjara"] };
-    const flashBoth = await statementsFor(holder, "reports");
-    const flashOnly = await statementsFor(only, "reports");
+    for (const s of ["reports", "conversion", "compliance"]) {
+      const a = await statementsFor(holder, s);
+      const b = await statementsFor(only, s);
+      expect(b.body.patch).toEqual(a.body.patch);
+    }
     expect(warehouse.statements).toEqual([]);
-    expect(flashBoth.body.patch.reports.flash[0][2]).not.toBeNull();
-    expect(flashOnly.body.patch.reports.flash[0][2]).toBeNull();
-    const conversionOnly = await statementsFor(only, "conversion");
-    for (const dept of conversionOnly.body.patch.db.conversion.depts)
-      expect(dept[1]).toBeNull();
-    // Compliance's OPD by doctor is for Banjara alone here: fewer units in scope, smaller count.
-    const complianceBoth = await statementsFor(holder, "compliance");
-    const complianceOnly = await statementsFor(only, "compliance");
-    expect(warehouse.statements).toEqual([]);
-    expect(complianceOnly.body.patch.db.compliance.depts[0][1]).toBeLessThan(
-      complianceBoth.body.patch.db.compliance.depts[0][1],
-    );
   });
 
   it("doctor: bound to their own name, never another doctor's entry, and no page tables", async () => {
@@ -1672,8 +1657,8 @@ describe("page filters on a section", () => {
       `section/conversion?unit=banjara&base=op&from=${FROM}&to=${TO}&department=Cardiology`,
     );
     expect(r.status).toBe(200);
-    // COPC's OPD stays hidden on a filtered tile too.
-    expect(r.body.cards.billed).toBeNull();
+    // Banjara holds COPC too (owner 2026-12-09), so the filtered tile shows the OPD count.
+    expect(r.body.cards.billed).not.toBeNull();
     expect(r.body.cards.captured).toBe(800);
     expect(
       (

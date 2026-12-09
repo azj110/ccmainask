@@ -535,6 +535,12 @@
       ? (me?.unitGroups || []).find((g) => g.label === name || g.key === name)
       : undefined;
   }
+  // The pair granted as one unit (owner 2026-12-09: Banjara Hills with COPC) that this unit belongs to.
+  function togetherGroup(key) {
+    return (me?.unitGroups || []).find(
+      (g) => g.together && g.members.some((m) => m.key === key),
+    );
+  }
   function unitKey() {
     const f = window.OCTA_RENDER?.filters() || {};
     const name = f.unit;
@@ -5138,7 +5144,13 @@
         [
           record.displayName + " (" + record.userId + ")",
           friendlyRole(record.role),
-          record.unitKeys?.map(unitName).join(", ") ||
+          [
+            ...new Set(
+              (record.unitKeys || []).map(
+                (k) => togetherGroup(k)?.label || unitName(k),
+              ),
+            ),
+          ].join(", ") ||
             record.clusterKey ||
             "All units",
           record.pages?.join(", ") || "Role default",
@@ -5314,10 +5326,21 @@
         ];
       });
     };
+    // Owner 2026-12-09: a `together` pair (Banjara Hills with COPC) is one choice here and saves as both.
+    const held = record.unitKeys || [];
+    const unitEntries = [];
+    me.units.forEach((u) => {
+      const pair = togetherGroup(u.key);
+      if (!pair) return unitEntries.push([u.key, u.label, [u.key]]);
+      if (unitEntries.some(([key]) => key === pair.key)) return;
+      unitEntries.push([pair.key, pair.label, pair.members.map((m) => m.key)]);
+    });
     const units = checks(
       "Units",
-      me.units.map((u) => [u.key, u.label]),
-      record.unitKeys || [],
+      unitEntries.map(([key, label]) => [key, label]),
+      unitEntries
+        .filter(([, , members]) => members.some((k) => held.includes(k)))
+        .map(([key]) => key),
     );
     const pageKeys = [
       "command-center",
@@ -5360,7 +5383,9 @@
       }
       const chosenUnits = units
         .filter(([, input]) => input.checked)
-        .map(([key]) => key);
+        .flatMap(
+          ([key]) => unitEntries.find(([k]) => k === key)?.[2] || [key],
+        );
       if (chosenUnits.length) user.unitKeys = chosenUnits;
       if (cluster.value) user.clusterKey = cluster.value;
       if (doctor.value.trim()) user.doctorName = doctor.value.trim();

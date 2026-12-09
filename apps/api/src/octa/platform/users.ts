@@ -6,7 +6,12 @@ import {
   NONCLINICAL_SCOPE,
 } from "@aster/runtime";
 import { z } from "zod";
-import { CLUSTERS, UNITS, canonicalCluster } from "../units.js";
+import {
+  CLUSTERS,
+  UNITS,
+  canonicalCluster,
+  withLinkedUnits,
+} from "../units.js";
 import { deps, type Item, type Put } from "./store.js";
 
 export const ROLES = [
@@ -93,7 +98,12 @@ export const OctaUserSchema = z
       c.addIssue({ code: "custom", message: "unitKeys required" });
     if (u.role === "doctor" && !u.doctorName)
       c.addIssue({ code: "custom", message: "doctorName required" });
-  });
+  })
+  // Owner 2026-12-09: Banjara Hills and COPC are one unit for access. Every read and save of a user
+  // goes through this schema, so an account given either one (even one saved before) holds both.
+  .transform((u) =>
+    u.unitKeys ? { ...u, unitKeys: withLinkedUnits(u.unitKeys) } : u,
+  );
 export type OctaUser = z.infer<typeof OctaUserSchema>;
 
 export const USERS_PK = "OCTA#USERS";
