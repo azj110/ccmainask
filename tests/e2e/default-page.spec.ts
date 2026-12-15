@@ -305,7 +305,7 @@ test("v21 is the default page at /uat/ through the real REST adapter and auth", 
   expect(first?.status()).toBe(200);
   expect(first?.headers()["cache-control"]).toBe("no-store");
   expect(first?.headers()["x-content-type-options"]).toBe("nosniff");
-  await expect(page).toHaveTitle(/OCTA Command Center/);
+  await expect(page).toHaveTitle(/CarePro Command Center/);
   await expect(form).toBeVisible();
   await expect(page.locator("#root")).toHaveCount(0);
   await expect(page.locator(".page")).toBeHidden();
