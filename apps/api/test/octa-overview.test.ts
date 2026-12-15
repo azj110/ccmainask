@@ -241,6 +241,53 @@ describe("overview section", () => {
     { unit_key: "copc", p: "m0", billed: 0, matched: 0, captured: 0 },
   ];
 
+  it("shows Vizag's two hospitals as one row, counts added before the rate", async () => {
+    const vizag = {
+      ...filter,
+      unitKeys: ["vizag-healthcity", "vizag-ramnagar", "indore"],
+    };
+    const vRates = [
+      rate("vizag-healthcity", "cur", [1000, 800, 60, 40, 900, 90, 30, 50]),
+      rate("vizag-ramnagar", "cur", [500, 400, 30, 20, 100, 10, 10, 25]),
+      rate("indore", "cur", [200, 100, 10, 5, 100, 10, 5, 6]),
+    ];
+    const vOwn = [
+      { unit_key: "vizag-healthcity", p: "cur", billed: 1000, matched: 700, captured: 900 },
+      { unit_key: "vizag-ramnagar", p: "cur", billed: 500, matched: 200, captured: 100 },
+    ];
+    const vSpec = [
+      row("vizag-healthcity", "Cardiology", "cur", [100, 90, 9, 3, 4, 80]),
+      row("vizag-ramnagar", "Cardiology", "cur", [50, 10, 1, 1, null as unknown as number, 5]),
+      row("vizag-healthcity", "Cardiology", "prev", [80, 70, 7, 2, 3, 60]),
+    ];
+    const query = vi.fn(async (sql: string, values: unknown[]) => {
+      const all = sql.includes(" no_er")
+        ? vRates
+        : sql.includes("own AS (")
+          ? vOwn
+          : vSpec;
+      return all.filter((r) => values.includes(r.p));
+    });
+    const r = await createSectionLoader(query)("overview", vizag, {});
+    const o = r.patch.overview as {
+      specialties: { units: { key: string; label: string }[]; rows: unknown[][] };
+      rates: Record<string, Record<string, Record<string, number | null>>>;
+    };
+    expect(Object.keys(o.rates.advice!).sort()).toEqual(["indore", "vizag"]);
+    // (90 + 10) / (900 + 100), not the average of 10% and 10%.
+    expect(o.rates.advice!.vizag!.cur).toBeCloseTo(10, 2);
+    expect(o.rates.opipEr!.vizag!.cur).toBeCloseTo(6, 2);
+    // (700 + 200) / (1000 + 500).
+    expect(o.rates.compliance!.vizag!.cur).toBeCloseTo(60, 2);
+    expect(o.specialties.units).toEqual([
+      { key: "vizag", label: "Vizag" },
+      { key: "indore", label: "Indore" },
+    ]);
+    expect(
+      o.specialties.rows.find((x) => x[0] === "vizag" && x[3] === "cur"),
+    ).toEqual(["vizag", "cardiology", "Cardiology", "cur", 150, 100, 10, 4, 4, 85]);
+  });
+
   it("is a section page and returns the lines' rows by hospital", async () => {
     expect(SECTION_PAGES).toContain("overview");
     const s = source(rows, own);
@@ -624,13 +671,17 @@ describe("Command Center tables", () => {
     const [capture, ...rest] = mom.split('<tr class="ov-first">').slice(1);
     expect(capture).toContain("81.90%");
     expect(capture).toContain("85.70%");
-    expect(rest.join("")).not.toContain("COPC Banjara");
-    expect(rest[0]).toContain("& COPC");
+    // Capture alone is split, both names blue links to Banjara Hills (owner 2026-12-07).
+    expect(capture).toMatch(/drillUnit\('Banjara Hills'\)">Banjara IP</);
+    expect(capture).toMatch(/drillUnit\('Banjara Hills'\)">Banjara COPC</);
+    expect(rest.join("")).not.toContain("COPC");
+    expect(rest[0]).toMatch(/">Banjara Hills<\/button><\/th>/);
     // Banjara Hills' own page still shows COPC beside it.
     const own = tab(
       page("unit-head", ["Banjara Hills", "COPC Banjara"]).html("command"),
     );
-    expect(own).toContain("COPC Banjara");
+    expect(own).toContain("Banjara COPC");
+    expect(own).toContain("Banjara IP");
   });
 
   it("adds each specialty up across hospitals, and divides the totals", () => {

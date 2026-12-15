@@ -204,6 +204,12 @@ const VIEWMETA = {
     w: "",
     toggle: false,
   },
+  payorwise: {
+    t: "Payor Wise Conversion",
+    c: "All · CTI · Non-CTI side by side",
+    w: "",
+    toggle: false,
+  },
   compliance: {
     t: "Prescription Capture Compliance",
     c: "Vision AI and EMR · OPD digitisation",
@@ -236,7 +242,7 @@ const VIEWMETA = {
   },
   group: {
     t: "Group Command Center",
-    c: "All Units · CEO View",
+    c: "All Units · CXO View",
     w: "",
     toggle: false,
   },
@@ -556,7 +562,7 @@ function selectView(v, opts) {
     if (t) svcTab(t, "Admission");
   }
   state.view = v;
-  // CTI/Non-CTI work on Compliance only: leaving it puts Payor back to All and reads again.
+  // Payor is on Pipeline only: leaving it puts Payor back to All and reads again.
   if (syncPayorAvailability() && !octaLoading) refreshForFilters();
   // While the Actions workspace is open (body.ws-on) it owns the screen: figures that arrive late
   // keep the dashboard's state but must not take back the page or its heading (seen 7 Dec 2026).
@@ -636,10 +642,26 @@ function octaDay(value) {
   return Number.isNaN(date.getTime()) ? value : OCTA_DAY.format(date);
 }
 window.octaDay = octaDay;
+/* Every page but Settings opens on when its figures were updated, and, in italics, which are a day
+   behind (owner decision 2026-12-07). The words come from the server (snapshot.ts). */
+function renderDataUpdated(v) {
+  const el = document.getElementById("data-updated");
+  const u = P.meta?.updates;
+  if (!el) return;
+  if (!u?.text || v === "settings") {
+    el.hidden = true;
+    return;
+  }
+  el.innerHTML = octaText(u.text) + "<i>" + octaText(u.d1 || "") + "</i>";
+  el.hidden = false;
+}
 function octaGoCore(v, opts = {}) {
   if (octaLoading) return;
   if (!Object.hasOwn(VIEWMETA, v) || typeof RENDER[v] !== "function") return;
   selectView(v, opts);
+  renderDataUpdated(v);
+  // Insights: Date alone; a hidden narrowing filter goes back to All and the figures are read again.
+  if (syncInsightsFilters(v, document.getElementById("gfilters"))) return;
   const mix = ["conversion", "advised", "pipeline", "slm"].includes(v)
     ? gstate.casemix
     : "All";
@@ -647,14 +669,18 @@ function octaGoCore(v, opts = {}) {
     refreshForFilters();
     return;
   }
-  const unavailable =
-    P.meta.sourceStatus === "source_unavailable" ||
-    P.meta.unavailable?.[
-      { slm: "slm", advised: "advised", reports: "reports" }[v]
-    ];
+  const coreFailed = P.meta.sourceStatus === "source_unavailable";
+  const section = { slm: "slm", advised: "advised", reports: "reports" }[v];
+  const unavailable = coreFailed || P.meta.unavailable?.[section];
   if (unavailable && v !== "settings") {
-    document.getElementById("view-" + v).textContent =
-      "Not available for this selection.";
+    // A read that ran out of time is being asked again (runtime.js fillCore, section fill): the
+    // loader stays up and the page says so. "Not available" only once those asks have stopped.
+    const filling = window.OCTA?.filling?.(
+      coreFailed ? "core" : "section:" + section,
+    );
+    document.getElementById("view-" + v).textContent = filling
+      ? "Still loading figures for this selection…"
+      : "Not available for this selection.";
     clearPageFilters();
     syncBackBtn();
     return;
@@ -673,15 +699,13 @@ function octaGoCore(v, opts = {}) {
   }
   const gf = document.getElementById("gfilters");
   if (gf) gf.style.display = v === "settings" ? "none" : "flex";
-  // Case Mix is never applied to pages that do not expose it.
+  // Case Mix is off on every page (owner, 2026-12-07): hidden, and held at All so it never applies.
   const cm = document.getElementById("gf-casemix");
-  if (cm)
-    cm.style.display = ["conversion", "advised", "pipeline", "slm"].includes(v)
-      ? ""
-      : "none";
+  if (cm) cm.style.display = "none";
+  gstate.casemix = "All";
   if (typeof syncPersonaFilters === "function") syncPersonaFilters();
   if (typeof syncDecNote === "function") syncDecNote(v);
-  // Reports shows Payor, Period and Base, which its exports apply; its Unit and Range are its own.
+  // Reports shows Period and Base, which its exports apply (Payor is All there); its Unit and Range are its own.
   if (gf) {
     const dp = gf.querySelector(".dp-wrap");
     if (dp) dp.style.display = v === "reports" ? "none" : "";
@@ -699,7 +723,10 @@ function octaGoCore(v, opts = {}) {
     // Conversion always reads the captured / advised base (review 2026-12-02): no Base there.
     if (basis)
       basis.style.display =
-        compliance || v === "conversion" || HOME_PERIOD_VIEWS.includes(v)
+        compliance ||
+        v === "conversion" ||
+        v === "payorwise" ||
+        HOME_PERIOD_VIEWS.includes(v)
           ? "none"
           : "";
     syncConvSpecialty(v);
@@ -710,7 +737,7 @@ function octaGoCore(v, opts = {}) {
     const gm = document.getElementById("gf-member");
     if (gm && v === "reports") gm.style.display = "none";
   }
-  if (["compliance", "conversion", "pipeline", "slm"].includes(v))
+  if (["compliance", "conversion", "pipeline", "slm", "payorwise"].includes(v))
     mountFiltersFor(v);
   else clearPageFilters();
   syncTrendPanels();
@@ -1190,12 +1217,29 @@ function fmtOppCr(v) {
 function approvedRuleConfig(unitName, scoped) {
   const listed = scoped ?? P.scope.units.filter((u) => u.name === unitName);
   const units = listed.length ? listed : P.scope.units;
-  const read = (u) =>
-    P.config.effective?.[u.unitId]?.["command-center"]?.targets || {};
+  // Every page's projection holds the same saved targets, each showing those that page may read:
+  // a viewer without Command Center still has Compliance's and Conversion's (Command Center's first).
+  const targetsOf = (unitId) => {
+    const pages = P.config.effective?.[unitId] || {};
+    return Object.assign(
+      {},
+      ...Object.keys(pages)
+        .filter((page) => page !== "command-center")
+        .map((page) => pages[page]?.targets || {}),
+      pages["command-center"]?.targets || {},
+    );
+  };
+  // A combined unit (Vizag) is listed under its pair's key; its targets are its members' (unitKeys).
+  const reads = units.flatMap((u) =>
+    (Array.isArray(u.unitKeys) && u.unitKeys.length
+      ? u.unitKeys
+      : [u.unitId]
+    ).map(targetsOf),
+  );
   const cfg = { approvedOnly: true };
-  const keys = new Set(units.flatMap((u) => Object.keys(read(u))));
+  const keys = new Set(reads.flatMap((r) => Object.keys(r)));
   keys.forEach((key) => {
-    const values = units.map((u) => read(u)[key]);
+    const values = reads.map((r) => r[key]);
     if (
       values.every(
         (v) =>
@@ -1328,6 +1372,7 @@ const PAGE_FILTER_IDS = {
   conversion: ["conv-dept", "conv-doctor"],
   pipeline: ["pipe-dept", "pipe-doctor", "pipe-age", "pipe-chal"],
   slm: ["slm-dept", "slm-doctor", "slm-slm"],
+  payorwise: ["pw-dept", "pw-doctor"],
 };
 const PAGE_FILTER_STATE = {};
 function pf(id) {
@@ -1908,14 +1953,32 @@ function fillComplianceTables() {
         .map((x) => {
           const open = !!coordExpanded[x.name];
           let out = `<tr class="matrix-row" onclick="toggleCoord('${octaText(octaArg(x.name))}')"><td style="text-align:left"><span class="mx-caret">${open ? "▾" : "▸"}</span> ${octaText(x.name)}</td><td>${fmtIN(x.depts)}</td><td>${fmtIN(x.doctors)}</td><td>${fmtIN(x.captured)}</td><td>${octaPctText(x.volume)}</td></tr>`;
-          if (open)
-            out += [...x.list]
-              .sort((a, b) => (b[4] ?? 0) - (a[4] ?? 0))
+          // Opened: a department → doctor matrix under the coordinator's name, as the Reports tables
+          // are (owner 2026-12-07). Names stay in the first column; the figure columns hold figures.
+          if (open) {
+            const byDept = new Map();
+            x.list.forEach((row) =>
+              byDept.set(row[1], [...(byDept.get(row[1]) || []), row]),
+            );
+            out += [...byDept.entries()]
+              .map(([d, rows]) => ({
+                d,
+                rows: [...rows].sort((a, b) => (b[4] ?? 0) - (a[4] ?? 0)),
+                captured: sumOf(rows, (row) => row[4]),
+              }))
+              .sort((a, b) => (b.captured ?? 0) - (a.captured ?? 0))
               .map(
-                ([, d, doc, , c]) =>
-                  `<tr class="drill-row comp-drill"><td></td><td style="text-align:left">${octaText(d)}</td><td style="text-align:left">${octaText(doc)}</td><td>${octaCell(c)}</td><td>${octaPctText(volume(c))}</td></tr>`,
+                (g) =>
+                  `<tr class="drill-row comp-drill coord-dept"><td style="text-align:left;padding-left:34px">${octaText(g.d)}</td><td></td><td>${fmtIN(new Set(g.rows.map((row) => row[2])).size)}</td><td>${octaCell(g.captured)}</td><td>${octaPctText(volume(g.captured))}</td></tr>` +
+                  g.rows
+                    .map(
+                      ([, , doc, , c]) =>
+                        `<tr class="drill-row comp-drill coord-doc"><td style="text-align:left;padding-left:56px">${octaText(doc)}</td><td></td><td></td><td>${octaCell(c)}</td><td>${octaPctText(volume(c))}</td></tr>`,
+                    )
+                    .join(""),
               )
               .join("");
+          }
           return out;
         })
         .join("") +
@@ -2262,6 +2325,16 @@ function toggleSlmDocs(force) {
   msToggle("slm-docs", force);
 }
 const MS_FILTERS = {
+  "pw-depts": {
+    names: () => pwDeptNames(),
+    chosen: () => listOr(PW_DEPTS, "pw-dept"),
+    set: (list) => setPwList("dept", list),
+  },
+  "pw-docs": {
+    names: pwDoctorNames,
+    chosen: () => listOr(PW_DOCS, "pw-doctor"),
+    set: (list) => setPwList("doctor", list),
+  },
   "conv-docs": {
     names: convDoctorNames,
     chosen: convDocsChosen,
@@ -2733,15 +2806,25 @@ function convTone(curr, target, prev, goodDir) {
 const CONV_TREND_ICON =
   '<svg class="fs-trend" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><polyline points="1,12 6,7 9,10 15,3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 /* One funnel card: the number opens its patients, the rest of the card its trend (review 2026-12-02). */
+/* A Conversion hero card (owner 2026-12-07): the same four slots in every card, so each card's
+   footer line sits at the same height and nothing leaves an empty band. Title; the count, with its
+   value in brackets where it has one; the share line; the footer. */
 function convStage(o) {
   return `<div class="fstep conv-stage" role="button" tabindex="0" title="Click for the ${octaText(o.label)} trend" onclick="openConvTrend('${o.trend}')" onkeydown="if(event.key==='Enter'&&event.target===this)openConvTrend('${o.trend}')">
     <div class="fs-lbl">${o.label}${CONV_TREND_ICON}</div>
-    <button type="button" class="fs-val fs-num" title="Open the patients behind this number" onclick="event.stopPropagation();${o.list}">${o.value}</button>
-    <div class="fs-val2">${o.value2 || ""}</div>
-    <div class="fs-pct${o.tone ? " " + o.tone : ""}">${o.pct || ""}</div>
-    <div class="fs-sub">${o.sub || ""}</div>
-    ${o.foot || ""}
+    <div class="fs-valrow"><button type="button" class="fs-val fs-num" title="Open the patients behind this number" onclick="event.stopPropagation();${o.list}">${o.value}</button>${o.value2 ? `<span class="fs-val2">${o.value2}</span>` : ""}</div>
+    <div class="fs-pct${o.tone ? " " + o.tone : ""}">${o.pct || o.sub || ""}</div>
+    ${o.foot || '<div class="fs-foot"></div>'}
   </div>`;
+}
+/* "(₹1,620.20 L)" beside a count; nothing when the value is not known. */
+function convValueInBrackets(lakhs) {
+  return Number.isFinite(lakhs) ? "(" + fmtIN(lakhs, " L", "₹") + ")" : "";
+}
+/* A footer row whose figure goes on the line under its name: "Overall pipeline" / "4,120 (₹8,120.40 L)".
+   Always drawn, so Pipeline and Lost carry the same lines; a figure not read says so. */
+function convOverallRow(label, value) {
+  return `<div class="fs-foot"><div class="fs-fl fs-stack"><span class="ffk">${label}</span><span class="ffv">${value || "Not available"}</span></div></div>`;
 }
 /* The pipeline and lost cards' figures for the dates: the unfiltered page's from its own reads, a
    filtered page's from the server's tiles for those filters. */
@@ -2814,7 +2897,7 @@ function renderConversion() {
   const prev = (s) => (cv.filtered ? null : lastMonthOf(s));
   const variants = cv.filtered ? null : DB.conversion.opipVariants;
   document.getElementById("view-conversion").innerHTML = `
-  <div class="svc-tabs" id="svc-tabs">
+  <div class="svc-tabs" id="svc-tabs" role="group" aria-label="Conversion by service">
     ${[
       "Admission",
       "PET-CT",
@@ -2828,13 +2911,13 @@ function renderConversion() {
     ]
       .map(
         (s) =>
-          `<button class="${s === "Admission" ? "on" : ""}" onclick="svcTab(this,'${s}')">Conversion – ${s}</button>`,
+          `<button class="${s === "Admission" ? "on" : ""}" onclick="svcTab(this,'${s}')">${s}</button>`,
       )
       .join("")}
   </div>
   <div id="svc-admission">
     ${diagPanel("opip")}
-    <div class="conv-hint">${CONV_TREND_ICON} Click any card to see its trend · click a number to open its patients</div>
+    <div class="conv-hint">${CONV_TREND_ICON} Click any card to see its trend · click a number to open its patients ${payorwiseLink()}</div>
     <div class="funnel-wrap">
       <div class="funnel-row conv-funnel">
         ${convStage({
@@ -2907,34 +2990,27 @@ function renderConversion() {
           }),
         })}
         ${convStage({
-          label:
-            "Pipeline" + (convRangeLabel() ? ` (${convRangeLabel()})` : ""),
+          // The pipeline is the chosen dates' own: the title does not repeat them (owner 2026-12-07).
+          label: "Pipeline",
           trend: "pipeline",
           value: fmtIN(per.leads),
           list: "convPeriodList()",
-          value2:
-            fmtIN(per.valueL, " L", "₹") +
-            (per.valueNote ? octaCaveatShort(per.valueNote) : ""),
+          value2: convValueInBrackets(per.valueL),
           pct: ofAdvised(octaPctText(ratioPct(per.leads, k.advised))),
-          foot: fstepFoot({
-            extra: [
-              [
-                "Overall pipeline (since go-live)",
-                `<button type="button" class="lnk" onclick="event.stopPropagation();funnelStage('pipeline','Pipeline, as on today')">${fmtIN(per.today)}</button>${Number.isFinite(per.todayValueL) ? " · " + fmtIN(per.todayValueL, " L", "₹") : ""}`,
-              ],
-            ],
-          }),
+          foot: convOverallRow(
+            "Overall pipeline",
+            Number.isFinite(per.today)
+              ? `<button type="button" class="lnk" onclick="event.stopPropagation();funnelStage('pipeline','Pipeline, as on today')">${fmtIN(per.today)}</button> ${convValueInBrackets(per.todayValueL)}`
+              : "",
+          ),
         })}
         ${convStage({
+          // The same lines as Pipeline, with the lost figures (owner 2026-12-07).
           label: "Lost",
           trend: "lost",
           value: fmtIN(cv.leadLost.vol),
           list: "funnelStage('lost','Lost')",
-          // Every lost lead in a department with no ARPD: no ₹ figure, and the card says why.
-          value2:
-            per.lostValueL == null && cv.leadLost.vol > 0
-              ? '<span class="octa-noarpd">No ARPD</span>'
-              : fmtIN(per.lostValueL, " L", "₹"),
+          value2: convValueInBrackets(per.lostValueL),
           pct: ofAdvised(octaPctText(cv.leadLost.pct)),
           tone: convTone(
             cv.leadLost.pct,
@@ -2942,25 +3018,15 @@ function renderConversion() {
             prev(cv.trend?.lostPct),
             "down",
           ),
-          foot: fstepFoot({
-            curr: cv.leadLost.pct,
-            prev: prev(cv.trend?.lostPct),
-            goodDir: "down",
-            extra: [
-              [
-                "Lost till date",
-                (() => {
-                  const t = convLostToDate();
-                  return t
-                    ? fmtIN(t[0]) +
-                        (Number.isFinite(t[1])
-                          ? " · " + fmtIN(t[1], " L", "₹")
-                          : "")
-                    : "";
-                })(),
-              ],
-            ],
-          }),
+          foot: convOverallRow(
+            "Overall lost",
+            (() => {
+              const t = convLostToDate();
+              return t && Number.isFinite(t[0])
+                ? fmtIN(t[0]) + " " + convValueInBrackets(t[1])
+                : "";
+            })(),
+          ),
         })}
       </div>
       ${
@@ -3094,7 +3160,7 @@ function renderConversion() {
   refreshConvTemplateSel();
   if (CONV_TAB !== "Admission") {
     const t = [...document.querySelectorAll("#svc-tabs button")].find(
-      (b) => b.textContent === "Conversion – " + CONV_TAB,
+      (b) => b.textContent === CONV_TAB,
     );
     if (t) svcTab(t, CONV_TAB);
   }
@@ -5102,7 +5168,8 @@ function pfListHtml(v) {
 function renderPipeline() {
   const root = document.getElementById("view-pipeline");
   const v = pfView();
-  const head = `<div class="pf-top"><span class="asof-note" style="margin-left:0">${octaText(pipelineAsOn())}</span><span class="pf-tip">Click on the cards to see the detailed analysis</span></div>`;
+  // Owner 2026-12-08: no dates line (the filters already say it); the hint sits at the right, over Under work.
+  const head = `<div class="pf-top"><span class="pf-tip">Click on the cards to see the detailed analysis</span></div>`;
   const missing = P.meta.unavailable?.pipelineFocus;
   if (!v) {
     root.innerHTML =
@@ -5210,7 +5277,7 @@ function renderPipeline() {
           slmRow("Total", allSum, null).replace("<tr>", '<tr class="total-row">')
         : '<tr><td colspan="6">No records for this selection</td></tr>'
     }</tbody></table></div></div>`;
-  root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost in the source data, whatever their age. Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, case mix, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
+  root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost in the source data, whatever their age. Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
 }
 /** The Stale & valuable total: leads and value add up, the age is lead-weighted. */
 function staleHotTotal(rows) {
@@ -5245,6 +5312,7 @@ function pipelineSnapshotHtml() {
     <div class="tbl-wrap" style="border:none;box-shadow:none"><table style="min-width:0"><thead><tr><th>SLM</th><th>Doctor</th><th>Department</th><th>Leads</th><th>Value ₹L</th><th>Avg Age</th></tr></thead><tbody>
     ${p.staleHot.length ? p.staleHot.map((r) => `<tr><td><span class="slm-name">${r[0]}</span></td><td>${octaDoctorLink(r[1])}</td><td class="wrap">${r[2]}</td><td>${fmtIN(r[3])}</td><td>${octaFixed(r[4], 2)}</td><td><span class="pill neutral">${octaDays(r[5], " days")}</span></td></tr>`).join("") + staleHotTotal(p.staleHot) : '<tr><td colspan="6">No records for this selection</td></tr>'}
     </tbody></table></div>
+    <div class="pf-foot pf-def stale-how"><b>How this table counts leads.</b> Stale = an open lead (advised, not yet converted or lost) advised 14 days or more before today. Valuable = the value of those stale leads, each priced at its department's ARPD; leads in a department with no ARPD are counted but carry no value. Stale leads are grouped by SLM, doctor and department, and the 5 groups with the highest value are shown (equal value: more leads first). Avg Age = average days since the patient was advised. Work now sends every stale group, not only these 5.</div>
   </div>
 
   ${pageInsightBlock("Insights & priority actions", ["stale", "estimates", "tagging", "neverCalled"])}`;
@@ -6425,6 +6493,10 @@ const PAGE_FILTERS = {
     '<select id="conv-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="conv-depts-btn" class="gf-sel" onclick="toggleConvDepts()" aria-expanded="false">All ▾</button><div id="conv-depts-panel" class="dept-panel" style="display:none"></div></div><select id="conv-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearConvDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="conv-docs-btn" class="gf-sel" onclick="toggleConvDocs()" aria-expanded="false">All ▾</button><div id="conv-docs-panel" class="dept-panel" style="display:none"></div></div>',
   // The Pipeline page slices by its own cards, bands and challenges (owner-approved mockup, 2026-12-02).
   pipeline: "",
+  // Payor Wise Conversion (owner 2026-12-08): All, CTI and Non-CTI to pick, one or more (more than one
+  // shows side by side), and several departments and doctors, as on the other pages.
+  payorwise:
+    '<div class="gfilter"><span class="gf-lbl">Payor</span><div class="seg" id="pw-sides" role="group" aria-label="Payor groups shown"></div></div><select id="pw-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="PW_DEPTS=[];applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="pw-depts-btn" class="gf-sel" onclick="msToggle(\'pw-depts\')" aria-expanded="false">All ▾</button><div id="pw-depts-panel" class="dept-panel" style="display:none"></div></div><select id="pw-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="PW_DOCS=[];applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="pw-docs-btn" class="gf-sel" onclick="msToggle(\'pw-docs\')" aria-expanded="false">All ▾</button><div id="pw-docs-panel" class="dept-panel" style="display:none"></div></div>',
   slm: '<select id="slm-dept" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearSlmDepts();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Department</span><button type="button" id="slm-depts-btn" class="gf-sel" onclick="toggleSlmDepts()" aria-expanded="false">All ▾</button><div id="slm-depts-panel" class="dept-panel" style="display:none"></div></div><select id="slm-doctor" class="gf-sel" hidden aria-hidden="true" tabindex="-1" onchange="clearSlmDocs();applyFilters()"><option value="">All</option></select><div class="gfilter dept-multi"><span class="gf-lbl">Doctor</span><button type="button" id="slm-docs-btn" class="gf-sel" onclick="toggleSlmDocs()" aria-expanded="false">All ▾</button><div id="slm-docs-panel" class="dept-panel" style="display:none"></div></div><div class="gfilter"><span class="gf-lbl">SLM</span><select id="slm-slm" class="gf-sel" onchange="applyFilters()"><option value="">All</option></select></div>',
 };
 function mountFiltersFor(v) {
@@ -6443,6 +6515,7 @@ function mountFiltersFor(v) {
   syncConvDeptsButton();
   syncCompDeptsButton();
   syncSlmButtons();
+  syncPwFilters();
   renderFilterChips();
   // These two pages count pipeline from the Pipeline table, read only once a filter needs it.
   const multi =
@@ -6488,10 +6561,12 @@ function populatePageFilterOptions(v) {
     );
     add("cf-doctor", [...docs].sort());
   }
-  if (v === "conversion") {
-    add("conv-dept", DB.conversion.depts.map((d) => d[0]).sort());
+  // Payor Wise Conversion offers the Conversion page's departments and doctors (doctor master names).
+  if (v === "conversion" || v === "payorwise") {
+    const p = v === "conversion" ? "conv" : "pw";
+    add(p + "-dept", DB.conversion.depts.map((d) => d[0]).sort());
     add(
-      "conv-doctor",
+      p + "-doctor",
       [
         ...new Set(
           Object.values(DB.conversion.deptDoctors || {}).flatMap((rows) =>
@@ -6776,36 +6851,12 @@ function statusTipOf(key, curr, target, unit, att) {
     ? "No target configured for this KPI, so it shows no status."
     : statusLabelOf(key) + ": " + curr + unit + " against " + target + unit;
 }
-// A warning that belongs beside the number, in the reader's sight rather than a footer.
-/* A pooled service figure leaves out units with no billing feed, and says which, from the data. */
-function octaExcludesNote(cell) {
-  return cell?.excludes?.length
-    ? ' <span class="note" style="font-weight:400">excludes ' +
-        octaText(cell.excludes.join(", ")) +
-        "</span>"
-    : "";
-}
 function octaCaveat(note) {
   return note
     ? '<span class="octa-caveat" style="display:block;margin-top:3px;font-size:11px;font-weight:400;line-height:1.3;color:#92400e">⚠ ' +
         octaText(note) +
         "</span>"
     : "";
-}
-/* A card's caveat as one short line; the full note shows on hover and to screen readers. */
-function octaCaveatShort(note) {
-  if (!note) return "";
-  const n = /Excludes (\d+) open lead/.exec(note);
-  const short = n ? n[1] + " without ARPD" : "see note";
-  return (
-    '<span class="octa-caveat" tabindex="0" title="' +
-    octaText(note) +
-    '" aria-label="' +
-    octaText(note) +
-    '" style="display:block;margin-top:3px;font-size:11px;font-weight:400;line-height:1.3;color:#92400e;cursor:help">⚠ ' +
-    short +
-    "</span>"
-  );
 }
 function opipNoteOf(unitName) {
   return (
@@ -7135,8 +7186,14 @@ const PAYOR_GROUPS_READY = true;
 /* Owner decision (approved build): Compliance counts captures by their bill's payor, the same basis
    as OPD billed, so CTI and Non-CTI work there. Every other page keeps the lock. */
 const PAYOR_GROUP_VIEWS = ["compliance"];
+/* The Payor filter is on Pipeline only (owner, 2026-12-07): every other page hides it and reads All,
+   saved views and Reports included. Payor Wise Conversion shows All, CTI and Non-CTI side by side.
+   Owner 2026-12-08: hidden on every page until management agrees the payor logic (next release);
+   put "pipeline" back here then. */
+const PAYOR_FILTER_VIEWS = [];
 const payorGroupsOn = (v = state.view) =>
-  PAYOR_GROUPS_READY || PAYOR_GROUP_VIEWS.includes(v);
+  PAYOR_FILTER_VIEWS.includes(v) &&
+  (PAYOR_GROUPS_READY || PAYOR_GROUP_VIEWS.includes(v));
 const PAYOR_GROUPS_WAIT =
   "CTI and Non-CTI are off until payor data and mapping are in place";
 function payorLock(payor) {
@@ -7151,6 +7208,8 @@ function syncPayorAvailability() {
   window.OCTA_PAYOR_GROUPS_READY = on;
   const reset = !on && gstate.payor !== "All";
   if (reset) gstate.payor = "All";
+  const box = document.getElementById("gf-payor");
+  if (box?.style) box.style.display = on ? "" : "none";
   document.querySelectorAll("#seg-payor button").forEach((b) => {
     const label = b.textContent.trim();
     const all = label === "All";
@@ -7171,8 +7230,14 @@ async function resetFilters() {
   CONV_DOCS = [];
   SLM_DEPTS = [];
   SLM_DOCS = [];
+  PW_DEPTS = [];
+  PW_DOCS = [];
+  PW_SHOW = [0];
   if (typeof clearCompDepts === "function") clearCompDepts();
   if (typeof clearCompDocs === "function") clearCompDocs();
+  // A combined unit's sub-filter back to Both.
+  gstate.member = "";
+  if (typeof syncMemberFilter === "function") syncMemberFilter();
   const click = (sel) => document.querySelector(sel);
   for (const [group, val] of [
     ["casemix", "All"],
@@ -10152,141 +10217,9 @@ function pctStr(x) {
     ? "Not available"
     : octaFixed(x * 100, 2) + "%";
 }
-function shortfallCell(actual, budget, goodDir) {
-  if (actual == null || budget == null)
-    return '<span class="note">Not available</span>';
-  const gap = actual - budget;
-  const good = goodDir === "down" ? gap <= 0 : gap >= 0;
-  return (
-    '<span class="' +
-    (good ? "delta-good" : "delta-bad") +
-    '">' +
-    (gap >= 0 ? "▲" : "▼") +
-    " " +
-    octaPpText(Math.abs(gap * 100)) +
-    "</span>"
-  );
-}
 /* Opened rows survive a re-render with the new numbers (D-43). */
 const MX_OPEN = {};
 const MX_CLUSTER_OPEN = {};
-/* Budget, YTD and Landing come from one place, config.matrixPlan (see matrixPlan in payload.ts). */
-function planOf(scopeName, key) {
-  return P.config.matrixPlan?.[scopeName]?.[key]?.[BASIS] ?? {};
-}
-const mxRanked = (rows, kpi) => {
-  const dir = kpi.goodDir === "down" ? -1 : 1;
-  const known = rows.filter((r) => Number.isFinite(r.v));
-  return [
-    ...known.sort((a, b) => dir * (a.v - b.v)),
-    ...rows.filter((r) => !Number.isFinite(r.v)),
-  ];
-};
-function mxUnitTable(kpi, unitList) {
-  const ranked = mxRanked(
-    unitList.map((u) => ({ u, v: matrixActual(u, kpi.key) })),
-    kpi,
-  );
-  const known = ranked.filter((r) => Number.isFinite(r.v));
-  const best = known[known.length - 1];
-  return (
-    '<table class="mx-unit-tbl"><thead><tr><th style="text-align:left">Unit</th><th>Budget</th><th>Actual MTD</th><th>Landing</th><th>Shortfall</th><th>Action</th></tr></thead><tbody>' +
-    ranked
-      .map((rk) => {
-        const plan = planOf(rk.u.name, kpi.key);
-        const budget = plan.budgetMtd ?? kpi.budget;
-        const uLanding = plan.landing ?? null;
-        const insight = kpiInsight(kpi, rk.v);
-        return (
-          '<tr class="mx-unit-row" onclick="' +
-          ("drillUnitMetric('" +
-            octaArg(rk.u.name) +
-            "','" +
-            octaArg(kpi.key) +
-            "',event)") +
-          '" title="' +
-          octaText("Open " + rk.u.name + " · " + kpi.label) +
-          '">' +
-          '<td style="text-align:left"><span class="unit-link">' +
-          rk.u.name +
-          "</span>" +
-          (rk === best ? ' <span class="mx-tag-best">best</span>' : "") +
-          "</td><td>" +
-          pctStr(budget) +
-          '</td><td class="mx-metric">' +
-          pctStr(rk.v) +
-          (kpi.key === "opip" ? octaCaveat(opipNoteOf(rk.u.name)) : "") +
-          "</td><td>" +
-          pctStr(uLanding) +
-          "</td><td>" +
-          shortfallCell(uLanding, budget, kpi.goodDir) +
-          "</td><td>" +
-          emailHco(rk.u.name, kpi.label, insight) +
-          "</td></tr>"
-        );
-      })
-      .join("") +
-    "</tbody></table>"
-  );
-}
-/* Group vitals tile: clusters ranked for that metric; opening one ranks its units. */
-function mxClusterTable(kpi, unitList) {
-  const ranked = mxRanked(
-    CLUSTER_DEFS.filter((c) =>
-      unitList.some((u) => c.units.includes(u.name)),
-    ).map((c) => ({
-      c,
-      v: P.scopes[c.name]?.matrix?.[kpi.key]?.[BASIS] ?? null,
-    })),
-    kpi,
-  );
-  return (
-    '<table class="mx-unit-tbl"><thead><tr><th style="text-align:left">Cluster</th><th>Budget</th><th>Actual MTD</th><th>Landing</th><th>Shortfall</th></tr></thead><tbody>' +
-    ranked
-      .map((rk, i) => {
-        const plan = planOf(rk.c.name, kpi.key);
-        const budget = plan.budgetMtd ?? kpi.budget;
-        const id = "mxcu-" + kpi.key + "-" + i;
-        const open = !!MX_CLUSTER_OPEN[kpi.key + "|" + rk.c.name];
-        return (
-          '<tr class="mx-unit-row rank-row" onclick="toggleMxCluster(\'' +
-          octaArg(kpi.key) +
-          "','" +
-          octaArg(rk.c.name) +
-          "'," +
-          i +
-          ',event)"><td style="text-align:left"><span class="mx-caret" id="' +
-          id +
-          '-cx">' +
-          (open ? "▾" : "▸") +
-          '</span> <span class="unit-link">' +
-          rk.c.name +
-          "</span>" +
-          octaExcludesNote(P.scopes[rk.c.name]?.matrix?.[kpi.key]) +
-          "</td><td>" +
-          pctStr(budget) +
-          '</td><td class="mx-metric">' +
-          pctStr(rk.v) +
-          "</td><td>" +
-          pctStr(plan.landing ?? null) +
-          "</td><td>" +
-          shortfallCell(plan.landing ?? null, budget, kpi.goodDir) +
-          '</td></tr><tr class="matrix-drill" id="' +
-          id +
-          '" style="display:' +
-          (open ? "" : "none") +
-          '"><td colspan="5" style="padding:0"><div class="mx-drill-inner">' +
-          mxUnitTable(
-            kpi,
-            unitList.filter((u) => rk.c.units.includes(u.name)),
-          ) +
-          "</div></td></tr>"
-        );
-      })
-      .join("") +
-    "</tbody></table>"
-  );
-}
 function toggleMxCluster(key, name, i, ev) {
   ev?.stopPropagation();
   const id = "mxcu-" + key + "-" + i;
@@ -10297,100 +10230,6 @@ function toggleMxCluster(key, name, i, ev) {
   MX_CLUSTER_OPEN[key + "|" + name] = open;
   const cx = document.getElementById(id + "-cx");
   if (cx) cx.textContent = open ? "▾" : "▸";
-}
-// Build a cluster/group-level KPI matrix with unit drill-down (worst→best on landing gap), + email-to-HCO action
-function buildKpiMatrix(unitList, scopeLabel) {
-  if (!unitList.length) return '<div class="note">No units in scope</div>';
-  const runsPet = P.scope.units.some(
-    (d) =>
-      unitList.some((u) => u.name === d.name) &&
-      (d.services || []).includes("PET-CT"),
-  );
-  let h =
-    '<div class="kpi-matrix-wrap"><table class="matrix-tbl"><thead>' +
-    '<tr><th rowspan="2" style="text-align:left">KPI</th><th colspan="2">Budget</th><th colspan="2">Actuals</th><th rowspan="2">Landing</th><th rowspan="2">Shortfall</th><th rowspan="2">BIC</th><th rowspan="2">Lowest performing</th></tr>' +
-    "<tr><th>MTD</th><th>YTD</th><th>MTD</th><th>YTD</th></tr></thead><tbody>";
-  MATRIX_KPIS.filter((kpi) => kpi.key !== "oppet" || runsPet).forEach((kpi) => {
-    // The server pools eligible numerator/denominator facts for this scope.
-    const actMTD = P.scopes[scopeLabel]?.matrix?.[kpi.key]?.[BASIS] ?? null;
-    const plan = planOf(scopeLabel, kpi.key);
-    const budgetMTD = plan.budgetMtd ?? kpi.budget;
-    const budgetYTD = plan.budgetYtd ?? kpi.budget;
-    const actYTD = plan.actualYtd ?? null;
-    const landing = plan.landing ?? null;
-    const known = mxRanked(
-      unitList.map((u) => ({ u, v: matrixActual(u, kpi.key) })),
-      kpi,
-    ).filter((r) => Number.isFinite(r.v));
-    const worst = known[0]; // largest shortfall vs budget
-    const best = known[known.length - 1]; // best performer on this KPI
-    const mxCell = (r, cls) =>
-      '<td class="' +
-      (r ? cls : "mx-value") +
-      '">' +
-      (r
-        ? r.u.name + ' <span class="sub-pct">(' + pctStr(r.v) + ")</span>"
-        : "Not available") +
-      "</td>";
-    const view = MX_OPEN[kpi.key];
-    h +=
-      '<tr class="matrix-row" onclick="toggleMatrixDrill(\'' +
-      kpi.key +
-      "')\">" +
-      '<td style="text-align:left"><span class="mx-caret" id="cx-' +
-      kpi.key +
-      '">' +
-      (view ? "▾" : "▸") +
-      "</span> " +
-      kpi.label +
-      octaExcludesNote(P.scopes[scopeLabel]?.matrix?.[kpi.key]) +
-      "</td>" +
-      "<td>" +
-      pctStr(budgetMTD) +
-      "</td><td>" +
-      pctStr(budgetYTD) +
-      "</td>" +
-      "<td>" +
-      pctStr(actMTD) +
-      "</td><td>" +
-      pctStr(actYTD) +
-      "</td>" +
-      "<td>" +
-      pctStr(landing) +
-      "</td>" +
-      "<td>" +
-      shortfallCell(actYTD, budgetYTD, kpi.goodDir) +
-      "</td>" +
-      mxCell(best, "mx-best") +
-      mxCell(worst, "mx-worst") +
-      "</tr>";
-    // hidden drill row: units worst→best with email-to-HCO
-    h +=
-      '<tr class="matrix-drill" id="mrow-' +
-      kpi.key +
-      '" style="display:' +
-      (view ? "" : "none") +
-      '"><td colspan="9" style="padding:0">' +
-      '<div class="mx-drill-inner" id="mxu-' +
-      kpi.key +
-      '" style="display:' +
-      (view === "clusters" ? "none" : "") +
-      '">' +
-      mxUnitTable(kpi, unitList) +
-      "</div>" +
-      (scopeLabel === "Group"
-        ? '<div class="mx-drill-inner" id="mxc-' +
-          kpi.key +
-          '" style="display:' +
-          (view === "clusters" ? "" : "none") +
-          '">' +
-          mxClusterTable(kpi, unitList) +
-          "</div>"
-        : "") +
-      "</td></tr>";
-  });
-  h += "</tbody></table></div>";
-  return h;
 }
 function toggleMatrixDrill(key, wanted = "units") {
   const row = document.getElementById("mrow-" + key);
@@ -10405,35 +10244,6 @@ function toggleMatrixDrill(key, wanted = "units") {
   if (units) units.style.display = wanted === "clusters" ? "none" : "";
   if (clusters) clusters.style.display = wanted === "clusters" ? "" : "none";
 }
-function kpiInsight(kpi, actual) {
-  if (kpi.budget == null || actual == null)
-    return "No target configured for this KPI";
-  const gap = actual - kpi.budget;
-  if (gap >= 0) return "At/above budget — hold gains, share playbook.";
-  const sev = gap < -kpi.budget * 0.4 ? "critical" : "below target";
-  const map = {
-    compliance:
-      "Capture " +
-      sev +
-      "; coordinator roster & OPD-desk marking need attention.",
-    advised:
-      "Advisory marking " + sev + "; advice given but under-logged at desk.",
-    opip:
-      "OP→IP " + sev + "; fix capture & advisory upstream, then SLM follow-up.",
-    oppharm:
-      "In-house pharmacy pull " +
-      sev +
-      "; scripts leaking to outside chemists.",
-  };
-  return map[kpi.key] || kpi.label + " " + sev + " — review upstream drivers.";
-}
-/* email-to-HCO using rule-engine insight */
-// falls back to SPOC map
-
-function emailHco(unit, kpiLabel, insight) {
-  return hcoButton("✉ HCO", unit, kpiLabel + ": " + insight);
-}
-
 /* ================= SHARED: LEAGUE MATRIX with SERVICE TABS + STALE DRILL ================= */
 const LEAGUE_SERVICES = [
   "Admission",
@@ -10452,25 +10262,6 @@ function staleLeadsFor(u, service) {
   return (P.units[u.name]?.staleLeads || []).filter(
     (r) => !r.service || r.service === service,
   );
-}
-function buildLeagueMatrix(unitList, scopeLabel) {
-  ACTIVE_LEAGUE_SCOPE = { units: unitList, label: scopeLabel };
-  // service tabs
-  let h =
-    '<div class="league-tabs">' +
-    LEAGUE_SERVICES.map(
-      (s) =>
-        '<button class="' +
-        (s === ACTIVE_LEAGUE_SERVICE ? "on" : "") +
-        '" onclick="setLeagueService(\'' +
-        s +
-        "')\">" +
-        s +
-        "</button>",
-    ).join("") +
-    "</div>";
-  h += '<div id="league-body">' + leagueBody(unitList, scopeLabel) + "</div>";
-  return h;
 }
 function setLeagueService(s) {
   ACTIVE_LEAGUE_SERVICE = s;
@@ -12795,15 +12586,18 @@ function syncFilterExplain(view) {
   };
   const notes = window.OCTA?.filterNotes?.() || {};
   const lines = [];
-  if (v !== "settings" && gstate.payor && gstate.payor !== "All")
-    lines.push(notes[gstate.payor]);
+  // The payor rules sit collapsed under one line (owner 2026-12-07); the other notes show as they are.
+  const payorNote =
+    payorGroupsOn(v) && gstate.payor && gstate.payor !== "All"
+      ? notes[gstate.payor] || ""
+      : "";
   if (v !== "settings" && shown("gf-specialty")) {
     if (CONV_SPEC.congo) lines.push(notes.CONGO);
     if (CONV_SPEC.adm !== "All") lines.push(notes[CONV_SPEC.adm]);
   }
   let box = document.getElementById("filter-explain");
   const text = lines.filter(Boolean);
-  if (!text.length) {
+  if (!text.length && !payorNote) {
     if (box) box.hidden = true;
     return;
   }
@@ -12815,9 +12609,21 @@ function syncFilterExplain(view) {
     gf.parentNode.insertBefore(box, gf.nextSibling);
   }
   box.hidden = false;
-  box.innerHTML = text
-    .map((t) => "<div>" + octaText(t) + "</div>")
-    .join("");
+  // A note may hold several lines: one row each.
+  const rows = (t) =>
+    String(t)
+      .split("\n")
+      .map((l) => "<div>" + octaText(l) + "</div>")
+      .join("");
+  const wasOpen = !!box.querySelector?.("details.payor-how[open]");
+  box.innerHTML =
+    (payorNote
+      ? '<details class="payor-how"' +
+        (wasOpen ? " open" : "") +
+        "><summary>See how CTI &amp; Non-CTI is classified</summary>" +
+        rows(payorNote) +
+        "</details>"
+      : "") + text.map(rows).join("");
 }
 function syncDecNote(view) {
   const gf = document.getElementById("gfilters");
@@ -13402,22 +13208,33 @@ const OV_READS = {
 function ovState(key) {
   const u = P.meta.unavailable || {};
   const why = u[OV_READS[key]];
-  if (P.overview && !why && (key !== "specialties" || P.overview.specialties))
+  // The whole read ran out of time: the route answers under "overview" (data-routes.ts), and the
+  // tables are not ready however much of an older answer is held (CTI showed dashes, 2026-12-07).
+  const whole = u.overview || u["section:overview"];
+  if (
+    P.overview &&
+    !why &&
+    !whole &&
+    (key !== "specialties" || P.overview.specialties)
+  )
     return { ready: true };
   if (P.meta.sourceStatus === "source_unavailable")
     return { reason: "The figures could not be read." };
   if (why?.reason && why.reason !== "Not available")
     return { reason: why.reason };
-  if (
-    why ||
-    u["section:overview"] ||
-    window.OCTA?.hasProblem?.("section:overview")
-  )
+  // Being asked again while the server reads it in the background (runtime.js fillUntil): loading.
+  if ((why || whole) && window.OCTA?.filling?.("section:overview"))
+    return { loading: true };
+  if (why || whole || window.OCTA?.hasProblem?.("section:overview"))
     return { reason: "did not load", retry: true };
   return { loading: true };
 }
 function ovRetry() {
-  for (const key of ["section:overview", ...Object.values(OV_READS)])
+  for (const key of [
+    "overview",
+    "section:overview",
+    ...Object.values(OV_READS),
+  ])
     if (P.meta.unavailable) delete P.meta.unavailable[key];
   if (!window.OCTA?.retryProblem?.("section:overview"))
     window.OCTA?.loadSection?.("overview");
@@ -13454,9 +13271,21 @@ function ovUnitName(unit, many) {
     ? '<button type="button" class="lnk" onclick="drillUnit(\'' +
         octaText(octaArg(unit.name)) +
         "')\">" +
-        octaText(unit.name) +
+        octaText(unit.label || unit.name) +
         "</button>"
-    : octaText(unit.name);
+    : octaText(unit.label || unit.name);
+}
+/* A capture row's name: Banjara IP and Banjara COPC where both rows show, else the hospital's own. */
+const OV_SPLIT_NAMES = { banjara: "Banjara IP", copc: "Banjara COPC" };
+function ovCaptureName(unit, rows, link) {
+  const parent = OV_PARENT[unit.unitId] || unit.unitId;
+  const split =
+    OV_SPLIT_NAMES[unit.unitId] &&
+    rows.some((r) => r.unitId === parent) &&
+    rows.some((r) => OV_PARENT[r.unitId] === parent);
+  if (!split) return ovUnitName(unit, link);
+  const home = P.scope.units.find((x) => x.unitId === parent) || unit;
+  return ovUnitName({ ...home, label: OV_SPLIT_NAMES[unit.unitId] }, link);
 }
 /* Table 1: each main KPI by hospital, month on month. */
 function homeMomCard(view) {
@@ -13486,16 +13315,20 @@ function homeMomCard(view) {
           ? ovCaptureUnits(units, keys)
           : units.filter((u) => !ovRolled(u, keys));
       const t = m.benchmark == null ? { value: null } : ovTarget(m, units);
+      // Each hospital row opens its specialties, each specialty its doctors (owner 2026-12-07).
+      const drills = rows.map((u) => ovKpiDrill(m, u, t));
+      const span = drills.reduce((n, d) => n + d.rows.length, rows.length);
       return rows
         .map((u, i) => {
           const r = m.key.startsWith("svc")
             ? ovServiceRates(u, m, service)
             : ovRates(u, m);
+          // Banjara Hills is one name, COPC in it; capture alone is split, as Banjara IP and
+          // Banjara COPC, both opening Banjara Hills (owner 2026-12-07).
           const name =
-            m.key !== "compliance" &&
-            Object.values(OV_PARENT).includes(u.unitId)
-              ? ovUnitName(u, link) + " & COPC"
-              : ovUnitName(u, link && keys.has(u.unitId));
+            m.key === "compliance"
+              ? ovCaptureName(u, rows, link)
+              : ovUnitName(u, link);
           const cell = (v, cls) =>
             '<td class="num' +
             (cls || "") +
@@ -13509,7 +13342,7 @@ function homeMomCard(view) {
             ">" +
             (i === 0
               ? '<th scope="rowgroup" class="ov-m" rowspan="' +
-                rows.length +
+                span +
                 '"><button type="button" class="lnk" onclick="navTo(\'' +
                 m.page +
                 "')\">" +
@@ -13526,12 +13359,14 @@ function homeMomCard(view) {
                 "</span></th>"
               : "") +
             '<th scope="row" class="ov-u">' +
+            drills[i].button +
             name +
             "</th>" +
             cell(r.now, " ov-now") +
             cell(r.lm, " ov-lm") +
             r.months.map((v) => cell(v)).join("") +
-            "</tr>"
+            "</tr>" +
+            drills[i].rows.join("")
           );
         })
         .join("");
@@ -13586,16 +13421,19 @@ function homeMomCard(view) {
       waiting,
     {
       cls: "ov-card",
-      right: ovClusterPick(view),
+      right: ovExcelButton() + ovClusterPick(view),
       how:
         (service === "admission"
           ? ""
           : "A service's advice and conversion are patients advised it on a captured prescription, and billed for it inside the saved window. ") +
         "The first column is the dates picked at the top; the second the same dates a month before; then each full month. Rates are counted as on today, so a recent month's conversion still rises as advised patients are admitted. A target approved in Settings is used; until one is, the benchmark on the CARE sheet." +
         (hasPair
-          ? " COPC's admissions are counted at Banjara Hills, so COPC has its own row for capture only."
+          ? " Banjara Hills includes COPC, whose admissions are Banjara's: only prescription capture is split, as Banjara IP and Banjara COPC."
           : "") +
-        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. The non-admitting specialties are anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry: their OPD bills and admissions are left out of both rates below OP to IP with ER. Without ER also leaves out an ER admission (one with an ER number, whatever its admission type) unless the same patient was advised admission in OPD by a doctor of the same department in the 45 days before, as on the Conversion page and in Power BI.",
+        " A dash means the hospital has no captured or HIS data for those dates, and a hospital's first month is part of a month: OP to IP counts it from the first day it has both OPD bills and admissions. The non-admitting specialties are anaesthesiology, clinical psychology, dental, dermatology, dietetics, endocrinology, interventional radiology, nuclear medicine, physiotherapy and psychiatry: their OPD bills and admissions are left out of both rates below OP to IP with ER. Without ER also leaves out an ER admission (one with an ER number, whatever its admission type) unless the same patient was advised admission in OPD by a doctor of the same department in the 45 days before, as on the Conversion page and in Power BI." +
+        (service === "admission"
+          ? " ▸ before a hospital opens its specialties, and ▸ before a specialty its doctors, each read when opened. Specialty and doctor are the doctor master's (care.doc), as on the department tables: an OPD bill counts under its billing doctor, a capture and its advice under the consulting doctor, an admission under the admitting doctor; doctors the master does not map are on (unmapped). Each row's rate is its own counts divided, so the counts of the rows under a hospital add up to the hospital's, never the rates. A dash on a specialty or doctor means there is nothing to divide by there: a doctor who admits but has no OPD bills of his own has no OP to IP, and one with no captures has no advice. Every metric splits this way; the ER rule of OP to IP without ER is the hospital's (same patient and department), applied before the admission is put under its doctor."
+          : ""),
     },
   );
 }
@@ -13863,6 +13701,11 @@ function ovBlock(name, rows, totalLabel, peers) {
     { prev: ovBlank(), cur: ovBlank() },
   );
   const avg = peers && rows.length > 1 ? total.cur : null;
+  // A hospital's specialty row opens its doctors (owner 2026-12-07); they sit inside the block.
+  const drills = rows.map((r) =>
+    r.drill ? ovSpecDrill(r) : { button: "", rows: [] },
+  );
+  const span = drills.reduce((n, d) => n + d.rows.length, rows.length);
   return (
     rows
       .map(
@@ -13872,16 +13715,18 @@ function ovBlock(name, rows, totalLabel, peers) {
           ">" +
           (i === 0
             ? '<th scope="rowgroup" class="ov-m" rowspan="' +
-              rows.length +
+              span +
               '">' +
               name +
               "</th>"
             : "") +
           '<th scope="row" class="ov-u">' +
+          drills[i].button +
           r.name +
           "</th>" +
           ovCells(r.v, r.scope, { avg }) +
-          "</tr>",
+          "</tr>" +
+          drills[i].rows.join(""),
       )
       .join("") +
     (rows.length > 1
@@ -13930,7 +13775,12 @@ function homeSpecialtyCards(view) {
     // A list narrows by one source department: a line holding two names opens none.
     return d.length === 1 ? { unit: u.name, deptLabel: d[0] } : null;
   };
-  const row = (u, l, name) => ({ name, v: of(u, l), scope: scopeOf(u, l) });
+  const row = (u, l, name) => ({
+    name,
+    v: of(u, l),
+    scope: scopeOf(u, l),
+    drill: { hospital: u.key, line: l.key, unit: u.name },
+  });
   const congo = sp.lines.filter((l) => l.group === "congo");
   const other = sp.lines.filter((l) => l.group === "other");
   const byUnit = (lines) =>
@@ -13973,7 +13823,7 @@ function homeSpecialtyCards(view) {
       })
       .join("");
   const how =
-    "OP billed, captured and admitted in HIS count each doctor's department from the doctor master (care.doc), as the department tables do; dialysis admissions are left out. Capture % = billed visits with a capture for the same patient, date and doctor ÷ billed, so it never passes 100%. Advice % = advised ÷ captured. Converted % = admitted out of advice ÷ advised. OP to IP % = admitted in HIS ÷ OP billed. OP to IP % can pass 100% when a patient is admitted without an OPD bill in that department and window. Click a count for its patients; admitted in HIS has no patient list." +
+    "OP billed, captured and admitted in HIS count each doctor's department from the doctor master (care.doc), as the department tables do; dialysis admissions are left out. Capture % = billed visits with a capture for the same patient, date and doctor ÷ billed, so it never passes 100%. Advice % = advised ÷ captured. Converted % = admitted out of advice ÷ advised. OP to IP % = admitted in HIS ÷ OP billed. OP to IP % can pass 100% when a patient is admitted without an OPD bill in that department and window. Click a count for its patients; admitted in HIS has no patient list. ▸ before a hospital's specialty opens its doctors, read when opened: the same counts by doctor (care.doc names), so they add up to the specialty's row; (unmapped) holds the doctors the master does not name." +
     (units.some((u) => Object.values(OV_PARENT).includes(u.key))
       ? " COPC is counted with Banjara Hills."
       : "");
@@ -13989,7 +13839,7 @@ function homeSpecialtyCards(view) {
               ? " · OP billed and captured are not shown: they include COPC, which isn't among your units"
               : ""),
           ovTable(first, second, body),
-          { cls: "ov-card", right, how: how + bands },
+          { cls: "ov-card", right: ovExcelButton() + right, how: how + bands },
         )
       : "";
   const click = "click a count for its patients";
@@ -14021,11 +13871,335 @@ function homeSpecialtyCards(view) {
           "",
         );
 }
+/* ---- Excel download of a Command Center table (owner request 2026-12-07: Main KPI and CONGO tables).
+   The file holds what the table shows, with the page's filters on top: the rows open on screen (a
+   hospital's specialties or a specialty's doctors only when opened), numbers as numbers, per cents as
+   per cents. Made in the browser by runtime.js; aggregate figures only, no patient rows. */
+function ovExcelButton() {
+  return window.OCTA?.canExport?.()
+    ? '<button type="button" class="mx-action ov-xls" onclick="ovExcel(this)" title="Download this table as an Excel file">⬇ Excel</button>'
+    : "";
+}
+function ovExcelValue(text) {
+  const t = String(text || "")
+    .split("\n")
+    .map((l) => l.replace(/^[\s▸▾►▼]+/, "").trim())
+    .filter(Boolean)
+    .join(" · ");
+  if (t === "" || t === "—" || t === "-") return null;
+  let m = t.match(/^(-?[\d,]+(?:\.\d+)?)\s?%$/);
+  if (m) return { pct: Number(m[1].replace(/,/g, "")) / 100 };
+  m = t.match(/^₹?\s?(-?[\d,]+(?:\.\d+)?)$/);
+  if (m) return Number(m[1].replace(/,/g, ""));
+  return t;
+}
+/* A table's rows as a grid, a header cell spanning rows or columns written once and merged. */
+function ovExcelGrid(table) {
+  const grid = [],
+    merges = [];
+  const taken = new Set();
+  const trs = [...table.querySelectorAll("tr")].filter(
+    (tr) => tr.offsetParent !== null || !tr.closest("tbody"),
+  );
+  trs.forEach((tr, r) => {
+    grid[r] = grid[r] || [];
+    let c = 0;
+    for (const cell of tr.cells) {
+      while (taken.has(r + ":" + c)) c++;
+      const rs = Math.max(1, cell.rowSpan || 1),
+        cs = Math.max(1, cell.colSpan || 1);
+      grid[r][c] = ovExcelValue(cell.innerText);
+      if (rs > 1 || cs > 1) merges.push([r, c, r + rs - 1, c + cs - 1]);
+      for (let i = 0; i < rs; i++)
+        for (let j = 0; j < cs; j++) taken.add(r + i + ":" + (c + j));
+      c += cs;
+    }
+  });
+  const headRows = table.tHead ? table.tHead.rows.length : 1;
+  return { grid, merges, headRows };
+}
+function ovExcel(btn) {
+  const card = btn?.closest?.(".hcard");
+  const table = card?.querySelector("table");
+  if (!table) return;
+  const title = card.querySelector("h3")?.textContent?.trim() || "Table";
+  const { grid, merges, headRows } = ovExcelGrid(table);
+  const filters = [
+    document.getElementById("dp-trigger")?.textContent?.trim(),
+    "Unit: " + (document.getElementById("f-unit")?.selectedOptions?.[0]?.textContent?.trim() || "All units"),
+    payorGroupsOn(state.view) ? "Payor: " + (gstate.payor || "All") : "",
+    state.view === "payorwise" ? "Payor: " + PW_SHOW.map((i) => PW_SIDES[i]).join(", ") : "",
+    state.view === "payorwise" && pwDepts().length ? "Department: " + pwDepts().join(", ") : "",
+    state.view === "payorwise" && pwDocs().length ? "Doctor: " + pwDocs().join(", ") : "",
+    "Specialty: " + (CONV_SPEC.congo ? "CONGO" : "All"),
+    CONV_SPEC.adm && CONV_SPEC.adm !== "All" ? CONV_SPEC.adm : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const top = [[title], [filters], []];
+  const today = new Date().toLocaleDateString("en-CA", {
+    timeZone: "Asia/Kolkata",
+  });
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  try {
+    window.OCTA.saveTableXlsx("octa-" + slug + "-" + today + ".xlsx", {
+      sheet: title,
+      rows: [...top, ...grid],
+      headRows: top.length + headRows,
+      merges: merges.map(([r0, c0, r1, c1]) => [
+        r0 + top.length,
+        c0,
+        r1 + top.length,
+        c1,
+      ]),
+    });
+  } catch (e) {
+    btn.textContent = "⬇ Excel (failed)";
+    btn.title = String(e?.message || e);
+  }
+}
+/* ---- Doctor drill-down (owner request 2026-12-07). A Main KPIs hospital row opens its specialties,
+   and a specialty its doctors; a CONGO table row opens its doctors. Each level is read only when it is
+   opened, with the page's filters, for a hospital the page already shows (the server checks the
+   viewer's hospitals). Doctor and specialty names are the doctor master's (care.doc), as on the
+   department tables. A rate is its counts added, then divided, never an average of rates. */
+let OV_DRILL_P = null;
+let OV_DRILL = new Map();
+let OV_DRILL_OPEN = new Set();
+let OV_DRILL_IDS = [];
+function ovDrillFresh() {
+  if (OV_DRILL_P === P) return;
+  OV_DRILL_P = P;
+  OV_DRILL = new Map();
+  OV_DRILL_OPEN = new Set();
+}
+/* A drill read that ran out of time is handed to the backfill on the server, so asking again a little
+   later finds more of it: asked again this many times, this far apart, as a page's own tables are
+   (runtime.js fillUntil), saying "still loading" meanwhile; "did not load" only after the last. */
+const ovDrillTries = () =>
+  typeof window.OCTA_FILL_TRIES === "number" ? window.OCTA_FILL_TRIES : 18;
+const ovDrillWait = () =>
+  typeof window.OCTA_FILL_MS === "number" ? window.OCTA_FILL_MS : 10000;
+/* One read per row and level, kept for the payload on screen. */
+function ovDrillRead(params) {
+  ovDrillFresh();
+  const key = JSON.stringify(params);
+  const seen = OV_DRILL.get(key);
+  if (seen) return seen;
+  const e = { key, loading: true, tries: 0 };
+  OV_DRILL.set(key, e);
+  const p = P;
+  const mine = () => p === P && OV_DRILL.get(key) === e;
+  const ask = () =>
+    Promise.resolve()
+      .then(() => window.OCTA.overviewDrill(params))
+      .then(
+        (res) => {
+          const d = res?.patch?.overviewDrill;
+          const why = res?.unavailable?.overviewDrill;
+          // Rows of the first part (the picked dates, last month) show; the months are asked again.
+          if (d) e.data = d;
+          if (d && !d.partial) return "done";
+          if (!d && why && why !== "Not available") {
+            e.reason = why;
+            return "done";
+          }
+          return "again";
+        },
+        () => "again",
+      )
+      .then((next) => {
+        if (!mine()) return;
+        e.tries++;
+        const more = next === "again" && e.tries <= ovDrillTries();
+        e.loading = more && !e.data;
+        e.still = more;
+        e.retry = next === "again" && !more && !e.data;
+        if (more) setTimeout(() => mine() && ask(), ovDrillWait());
+        if (document.querySelector("[data-ovd]")) redrawHome();
+        else for (const k of Object.keys(rendered)) rendered[k] = false;
+      });
+  ask();
+  return e;
+}
+function ovDrillToggle(i) {
+  const id = OV_DRILL_IDS[i];
+  if (!id) return;
+  ovDrillFresh();
+  if (OV_DRILL_OPEN.has(id)) OV_DRILL_OPEN.delete(id);
+  else OV_DRILL_OPEN.add(id);
+  redrawHome();
+}
+function ovDrillRetry(i) {
+  const key = OV_DRILL_IDS[i];
+  if (key) OV_DRILL.delete(key);
+  redrawHome();
+}
+/* The expand control before a row's name. */
+function ovDrillButton(id, what) {
+  OV_DRILL_IDS.push(id);
+  const open = OV_DRILL_OPEN.has(id);
+  return (
+    '<button type="button" class="lnk ov-x" data-ovd="1" aria-expanded="' +
+    open +
+    '" title="' +
+    (open ? "Hide " : "Show ") +
+    what +
+    '" onclick="ovDrillToggle(' +
+    (OV_DRILL_IDS.length - 1) +
+    ')">' +
+    (open ? "▾" : "▸") +
+    "</button> "
+  );
+}
+/* A row in place of figures: loading, the reason, or a retry. */
+function ovDrillNote(e, depth, cols, what) {
+  let text;
+  if (e.loading)
+    text = (e.still ? "Still loading " : "Loading ") + what + "…";
+  else if (e.retry) {
+    OV_DRILL_IDS.push(e.key);
+    text =
+      octaText(what[0].toUpperCase() + what.slice(1)) +
+      ' did not load. <button type="button" class="lnk" onclick="ovDrillRetry(' +
+      (OV_DRILL_IDS.length - 1) +
+      ')">Retry</button>';
+  } else text = octaText(e.reason || "No " + what + " for these dates");
+  return (
+    '<tr class="ov-d' +
+    depth +
+    '"><th scope="row" class="ov-u" style="padding-left:' +
+    depth * 14 +
+    'px;font-weight:400"><span class="hsub">' +
+    text +
+    '</span></th><td colspan="' +
+    cols +
+    '"></td></tr>'
+  );
+}
+/* Main KPIs: a hospital row's control and the rows under it, for one metric. */
+function ovKpiDrill(m, u, t) {
+  if (!OV_METRICS.includes(m)) return { button: "", rows: [] };
+  const part = m.key === "compliance" ? "capture" : "rates";
+  const base = { drill: "kpi", hospital: u.unitId, drillPart: part };
+  const id = "kpi|" + m.key + "|" + u.unitId;
+  const button = ovDrillButton(id, "specialties");
+  if (!OV_DRILL_OPEN.has(id)) return { button, rows: [] };
+  const cols = 14;
+  const cell = (v) =>
+    '<td class="num' + ovBand(v, t.value) + '">' + OV_PCT(v) + "</td>";
+  const line = (name, r, depth, control) => {
+    const x = r || {};
+    return (
+      '<tr class="ov-d' +
+      depth +
+      '"><th scope="row" class="ov-u" style="padding-left:' +
+      depth * 14 +
+      'px;font-weight:' +
+      (depth > 1 ? 400 : 600) +
+      '">' +
+      (control || "") +
+      octaText(name) +
+      "</th>" +
+      cell(x.cur ?? null).replace('class="num', 'class="num ov-now') +
+      cell(x.lm ?? null).replace('class="num', 'class="num ov-lm') +
+      Array.from({ length: 12 }, (_, i) => cell(x["m" + i] ?? null)).join("") +
+      "</tr>"
+    );
+  };
+  // A row with no figure in any column for this metric says nothing: left out.
+  const shown = (rows) =>
+    rows.filter((r) =>
+      Object.values(r.rates?.[m.key] || {}).some((v) => v != null),
+    );
+  const e = ovDrillRead(base);
+  if (!e.data) return { button, rows: [ovDrillNote(e, 1, cols, "specialties")] };
+  const specs = shown(e.data.rows || []);
+  if (!specs.length)
+    return { button, rows: [ovDrillNote({}, 1, cols, "specialties")] };
+  const rows = [];
+  for (const s of specs) {
+    const sid = id + "|" + s.name;
+    rows.push(
+      line(s.name, s.rates[m.key], 1, ovDrillButton(sid, "doctors")),
+    );
+    if (!OV_DRILL_OPEN.has(sid)) continue;
+    const d = ovDrillRead({ ...base, drillDepartment: s.name });
+    const docs = d.data ? shown(d.data.rows || []) : [];
+    if (!d.data || !docs.length) rows.push(ovDrillNote(d, 2, cols, "doctors"));
+    else for (const doc of docs) rows.push(line(doc.name, doc.rates[m.key], 2));
+  }
+  return { button, rows };
+}
+/* CONGO table: a hospital's specialty row's control and its doctors, the row's own columns. */
+function ovSpecDrill(r) {
+  const id = "congo|" + r.drill.hospital + "|" + r.drill.line;
+  const button = ovDrillButton(id, "doctors");
+  if (!OV_DRILL_OPEN.has(id)) return { button, rows: [] };
+  const e = ovDrillRead({
+    drill: "congo",
+    hospital: r.drill.hospital,
+    line: r.drill.line,
+  });
+  const cols = OV_HEADS.length * 2;
+  if (!e.data) return { button, rows: [ovDrillNote(e, 1, cols, "doctors")] };
+  // Doctor → {prev, cur} counts, added as the specialty row adds its departments.
+  const masked = (e.data.rows || []).some((x) => x[3] === null);
+  const blank = () => {
+    const b = ovBlank();
+    if (masked) b.billed = b.captured = b.matched = null;
+    return b;
+  };
+  const docs = new Map();
+  for (const x of e.data.rows || []) {
+    const [doctor, department, p, billed, captured, advised, admitted, his, matched] = x;
+    const k = doctor + "|" + department;
+    const d =
+      docs.get(k) ||
+      docs.set(k, { doctor, department, v: { prev: blank(), cur: blank() } }).get(k);
+    if (d.v[p])
+      ovAdd(d.v[p], { billed, captured, advised, admitted, his, matched: matched ?? null });
+  }
+  const list = [...docs.values()].sort(
+    (a, b) =>
+      (a.doctor === "(unmapped)") - (b.doctor === "(unmapped)") ||
+      (b.v.cur.billed ?? 0) - (a.v.cur.billed ?? 0) ||
+      (b.v.cur.captured ?? 0) - (a.v.cur.captured ?? 0) ||
+      a.doctor.localeCompare(b.doctor),
+  );
+  if (!list.length) return { button, rows: [ovDrillNote({}, 1, cols, "doctors")] };
+  const several = new Set(list.map((d) => d.department)).size > 1;
+  return {
+    button,
+    rows: list.map(
+      (d) =>
+        '<tr class="ov-d1"><th scope="row" class="ov-u" style="padding-left:14px;font-weight:400">' +
+        octaText(d.doctor) +
+        (several ? '<span class="hsub">' + octaText(d.department) + "</span>" : "") +
+        "</th>" +
+        ovCells(
+          d.v,
+          d.doctor === "(unmapped)" || !r.drill.unit
+            ? null
+            : { unit: r.drill.unit, deptLabel: d.department, doctorLabel: d.doctor },
+        ) +
+        "</tr>",
+    ),
+  };
+}
 /* The tables under the cards, the same on every level. */
 function homeOverviewTables(view) {
   OV_SCOPES = [];
+  OV_DRILL_IDS = [];
+  ovDrillFresh();
   return (
     '<div class="home-tables">' +
+    '<div class="pw-link" style="display:flex;justify-content:flex-end">' +
+    payorwiseLink() +
+    "</div>" +
     ovServiceTabs() +
     homeMomCard(view) +
     homeSpecialtyCards(view) +
@@ -14239,13 +14413,18 @@ function insightsTop() {
       : '<div class="tbl-wrap"><table class="no-sort ins-tbl"><thead><tr><th>#</th><th>Specialty</th><th class="num">Now</th><th class="num">Unit impact</th><th>Revenue opportunity</th><th>Top 2 doctors</th><th>Take action</th></tr></thead><tbody>' +
         t.rows.map((x, i) => insightRow(x, i, t)).join("") +
         "</tbody></table></div>";
+  const picked = insightsPickedUnit();
   return homeCard(
     "Top 3 specialties to focus on",
     t
-      ? "now " +
+      ? (picked ? octaText(picked) + " · " : "") +
+          "now " +
           octaPctText(t.now) +
           (t.target == null
-            ? " · against the organization's average, specialty by specialty"
+            ? // A unit picked is held against every hospital's average, never its own (owner 2026-12-07).
+              picked
+              ? " · against the organization's average over every hospital, specialty by specialty"
+              : " · against the organization's average, specialty by specialty"
             : " · " +
               (t.approved ? "target " : "benchmark ") +
               octaPctText(t.target))
@@ -14253,6 +14432,44 @@ function insightsTop() {
     tabs + body,
     { cls: "ins-top", how: INS_TEXT[INS_TAB].how },
   );
+}
+/* Insights shows Date and Unit (owner 2026-12-07), with a combined unit's Both / member sub-filter.
+   Its figures follow the level the user's Command Center shows, narrowed to the unit picked, which is
+   only ever one of the user's own (the list and the server both hold to the role's units). A Payor or
+   Specialty picked on another page, no longer on screen, is put back to All here rather than
+   narrowing the figures out of sight; the Unit is kept, as it is shown. Leaving Insights shows the bar
+   as before. */
+function syncInsightsFilters(v, gf) {
+  const on = v === "insights";
+  gf?.classList?.toggle?.("dates-only", on);
+  if (!on) return false;
+  const narrowed =
+    gstate.payor !== "All" ||
+    (gstate.specialty || "All") !== "All" ||
+    CONV_SPEC.congo ||
+    CONV_SPEC.adm !== "All";
+  if (!narrowed) return false;
+  gstate.payor = "All";
+  gstate.specialty = "All";
+  CONV_SPEC.congo = false;
+  CONV_SPEC.adm = "All";
+  document
+    .querySelectorAll("#seg-payor button, #seg-specialty button")
+    .forEach((b) => b.classList.toggle("on", b.textContent.trim() === "All"));
+  syncConvSpecialty(v);
+  syncFilterExplain(v);
+  refreshForFilters();
+  return true;
+}
+/* The unit picked in the Unit filter, with a combined unit's member, in words; "" for All units. */
+function insightsPickedUnit() {
+  const name = renderPayload.selectedUnit;
+  if (!name || ["All", "All units"].includes(name)) return "";
+  const group = (window.OCTA?.unitGroups?.() || []).find(
+    (g) => g.label === name,
+  );
+  const member = group?.members?.find((m) => m.key === gstate.member);
+  return member ? name + " · " + member.label : name;
 }
 function renderInsights() {
   clearPageFilters();
@@ -14263,7 +14480,6 @@ function renderInsights() {
       : level === "cluster"
         ? clusterUnits(ACTIVE_CLUSTER)
         : [];
-  const label = level === "group" ? "Group" : ACTIVE_CLUSTER;
   document.getElementById("view-insights").innerHTML =
     // WhatsApp in-app alerts (trg-alerts): a strip for the units on screen, filled by wa-alerts.js.
     (window.OCTA_WA_ALERTS?.strip?.(
@@ -14272,14 +14488,540 @@ function renderInsights() {
     ) ?? "") +
     '<div class="home-tables">' +
     insightsTop() +
-    '<div class="hcard ins-next"><h3>More insights are on the way</h3><div class="hsub">Doctor impact, follow-up effort, and what hospitals doing better do differently.</div></div></div>' +
-    (units.length
-      ? '<div class="sec-title" style="margin-top:22px"><h2>Performance Matrix</h2><div class="rule"></div><span class="note">▸ click any metric row to drill to unit level</span></div>' +
-        buildKpiMatrix(units, label) +
-        '<div class="sec-title" style="margin-top:22px"><h2>Unit wise performance</h2><div class="rule"></div></div>' +
-        buildLeagueMatrix(units, label)
-      : "");
+    // The Performance Matrix and Unit wise performance tables are gone from Insights (owner 2026-12-07).
+    '<div class="hcard ins-next"><h3>More insights are on the way</h3><div class="hsub">Doctor impact, follow-up effort, and what hospitals doing better do differently.</div></div></div>';
   window.OCTA_WA_ALERTS?.afterRender?.("insights");
+}
+/* ===================== PAYOR WISE CONVERSION (owner decision 2026-12-07) =====================
+   The conversion funnel with All, CTI and Non-CTI side by side, every count by its own payor (the rules
+   are the server's, shown collapsed on the page from filter notes). Hero cards are the total of the unit
+   rows; the table's unit rows open their departments, and a department its doctors, each read when
+   opened, as Command Center's drill-down. The page has no Payor filter; its own picker shows All, CTI
+   or Non-CTI, or several side by side (owner 2026-12-08). */
+const PW_MEASURES = [
+  ["billed", "OPD billed", "n"],
+  ["advised", "Advised", "n"],
+  ["admitted", "Admitted from advised", "n"],
+  ["his_all", "HIS admissions (as per HIS)", "n"],
+  ["his", "HIS admissions (our logic)", "n"],
+  ["opipEr", "OP to IP %", "p"],
+  ["opipAdmitting", "OP to IP % without non-admitting", "p"],
+  ["opipNoEr", "OP to IP % without ER and non-admitting", "p"],
+  ["advice", "Advised ratio %", "p"],
+  ["conversion", "Advised → admitted %", "p"],
+];
+/* The hero cards: HIS admissions are the app's admission base (dialysis excluded). */
+const PW_HERO = [
+  ["billed", "OPD billed", "OPD bills, by the bill's payor"],
+  ["advised", "Advised", "advised leads, by the OPD bill's payor"],
+  ["admitted", "Admitted from advised", "by the admission payor on the lead"],
+  ["his", "HIS admissions", "dialysis excluded, by the admission's company"],
+  ["opipEr", "OP to IP %", "HIS admissions ÷ OPD billed, ER included"],
+  ["opipAdmitting", "OP to IP % without non-admitting", "admitting specialties' admissions ÷ their OPD billed"],
+  ["opipNoEr", "OP to IP % without ER and non-admitting", "as above, ER-only admissions left out"],
+  ["advice", "Advised ratio %", "advised ÷ OPD billed"],
+  ["conversion", "Advised → admitted %", "admitted from advised ÷ advised"],
+];
+const PW_SIDES = ["All", "CTI", "Non-CTI"];
+let PW_P = null;
+let PW_READS = new Map();
+let PW_OPEN = new Set();
+let PW_IDS = [];
+function pwFresh() {
+  if (PW_P === P) return;
+  PW_P = P;
+  PW_READS = new Map();
+  PW_OPEN = new Set();
+}
+function pwCell(m, v) {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return m[2] === "p" ? octaPctText(v) : fmtIN(v);
+}
+/* The page's Department and Doctor filters, one or several of each, as the server's page filter keys. */
+let PW_DEPTS = [];
+let PW_DOCS = [];
+const pwDepts = () => listOr(PW_DEPTS, "pw-dept");
+const pwDocs = () => listOr(PW_DOCS, "pw-doctor");
+function pwNarrow() {
+  return onlySet({
+    departments: pwDepts().length ? JSON.stringify(pwDepts()) : "",
+    doctors: pwDocs().length ? JSON.stringify(pwDocs()) : "",
+  });
+}
+const pwDeptNames = () =>
+  [...new Set((DB.conversion.depts || []).map((d) => d[0]))].sort();
+/* The doctor list follows the departments chosen. */
+function pwDoctorNames() {
+  const depts = pwDepts();
+  const names = new Set();
+  Object.entries(DB.conversion.deptDoctors || {}).forEach(([d, rows]) => {
+    if (depts.length && !depts.includes(d)) return;
+    rows.forEach((x) => names.add(x[0]));
+  });
+  return [...names].sort();
+}
+function setPwList(which, list) {
+  if (which === "dept") {
+    PW_DEPTS = [...new Set(list)];
+    setMultiList("pw-dept", PW_DEPTS);
+    // A doctor outside the departments now chosen no longer applies.
+    const keep = new Set(pwDoctorNames());
+    PW_DOCS = pwDocs().filter((n) => keep.has(n));
+  } else PW_DOCS = [...new Set(list)];
+  setMultiList("pw-doctor", PW_DOCS);
+  syncPwFilters();
+  applyFilters();
+}
+/* Which of All, CTI and Non-CTI the page shows (indexes into PW_SIDES); one at least, All to start. */
+let PW_SHOW = [0];
+function pwSide(i) {
+  const on = PW_SHOW.includes(i);
+  if (on && PW_SHOW.length === 1) return;
+  PW_SHOW = (on ? PW_SHOW.filter((x) => x !== i) : [...PW_SHOW, i]).sort();
+  syncPwFilters();
+  redrawHome();
+}
+function syncPwFilters() {
+  const seg = document.getElementById("pw-sides");
+  if (seg)
+    seg.innerHTML = PW_SIDES.map(
+      (s, i) =>
+        '<button type="button" class="' +
+        (PW_SHOW.includes(i) ? "on" : "") +
+        '" aria-pressed="' +
+        PW_SHOW.includes(i) +
+        '" onclick="pwSide(' +
+        i +
+        ')">' +
+        s +
+        "</button>",
+    ).join("");
+  const d = document.getElementById("pw-depts-btn");
+  if (d) d.textContent = msButtonText(PW_DEPTS, pf("pw-dept"), "departments");
+  const o = document.getElementById("pw-docs-btn");
+  if (o) o.textContent = msButtonText(PW_DOCS, pf("pw-doctor"), "doctors");
+}
+/* The unit rows with no page filter are the section read (warmed); anything else is read when asked. */
+function pwState() {
+  const u = P.meta.unavailable || {};
+  const why = u.payorwise;
+  const whole = u["section:payorwise"];
+  if (P.payorwise && !why && !whole) return { ready: true, data: P.payorwise };
+  if (P.meta.sourceStatus === "source_unavailable")
+    return { reason: "The figures could not be read." };
+  if (why?.reason && why.reason !== "Not available") return { reason: why.reason };
+  if ((why || whole) && window.OCTA?.filling?.("section:payorwise"))
+    return { loading: true };
+  if (why || whole || window.OCTA?.hasProblem?.("section:payorwise"))
+    return { retry: true };
+  return { loading: true };
+}
+function pwRetry() {
+  for (const key of ["payorwise", "section:payorwise"])
+    if (P.meta.unavailable) delete P.meta.unavailable[key];
+  if (!window.OCTA?.retryProblem?.("section:payorwise"))
+    window.OCTA?.loadSection?.("payorwise");
+  redrawHome();
+}
+/* One read per row, level and page filter, kept for the payload on screen; asked again while the
+   server fills it in the background, as the overview drill-down is (ovDrillTries, ovDrillWait). */
+function pwRead(params) {
+  pwFresh();
+  const key = JSON.stringify(params);
+  const seen = PW_READS.get(key);
+  if (seen) return seen;
+  const e = { key, loading: true, tries: 0 };
+  PW_READS.set(key, e);
+  const p = P;
+  const mine = () => p === P && PW_READS.get(key) === e;
+  const ask = () =>
+    Promise.resolve()
+      .then(() => window.OCTA.payorwise(params))
+      .then(
+        (res) => {
+          const d = res?.patch?.payorwise;
+          const why = res?.unavailable?.payorwise;
+          if (d) {
+            e.data = d;
+            return "done";
+          }
+          if (why && why !== "Not available") {
+            e.reason = why;
+            return "done";
+          }
+          return "again";
+        },
+        () => "again",
+      )
+      .then((next) => {
+        if (!mine()) return;
+        e.tries++;
+        const more = next === "again" && e.tries <= ovDrillTries();
+        e.loading = more;
+        e.still = more && e.tries > 0;
+        e.retry = next === "again" && !more;
+        if (more) setTimeout(() => mine() && ask(), ovDrillWait());
+        if (state.view === "payorwise") redrawHome();
+        else rendered.payorwise = false;
+      });
+  ask();
+  return e;
+}
+function pwRetryRead(i) {
+  const key = PW_IDS[i];
+  if (key) PW_READS.delete(key);
+  redrawHome();
+}
+function pwToggle(i) {
+  const id = PW_IDS[i];
+  if (!id) return;
+  pwFresh();
+  if (PW_OPEN.has(id)) PW_OPEN.delete(id);
+  else PW_OPEN.add(id);
+  redrawHome();
+}
+/* The unit rows: the section's, or a read with the page's Department or Doctor filter. */
+function pwUnits() {
+  const narrow = pwNarrow();
+  if (!Object.keys(narrow).length) return pwState();
+  const e = pwRead(narrow);
+  if (e.data) return { ready: true, data: e.data };
+  if (e.loading) return { loading: true };
+  if (e.retry) return { retry: true, read: e.key };
+  return { reason: e.reason || "Not available" };
+}
+function pwRetryUnits() {
+  const narrow = pwNarrow();
+  if (Object.keys(narrow).length) {
+    PW_READS.delete(JSON.stringify(narrow));
+    redrawHome();
+  } else pwRetry();
+}
+function pwRow(name, cells, depth, control) {
+  return (
+    '<tr class="ov-d' +
+    depth +
+    '"><th scope="row" class="ov-u" style="padding-left:' +
+    (depth * 14 + 4) +
+    "px;font-weight:" +
+    (depth > 1 ? 400 : 600) +
+    '">' +
+    (control || "") +
+    octaText(name) +
+    "</th>" +
+    PW_MEASURES.map((m) =>
+      PW_SHOW.map(
+        (i) =>
+          '<td class="num pw-s' +
+          i +
+          '">' +
+          pwCell(m, cells?.[m[0]]?.[i]) +
+          "</td>",
+      ).join(""),
+    ).join("") +
+    "</tr>"
+  );
+}
+function pwControl(id, what) {
+  PW_IDS.push(id);
+  const open = PW_OPEN.has(id);
+  return (
+    '<button type="button" class="lnk ov-x" aria-expanded="' +
+    open +
+    '" title="' +
+    (open ? "Hide " : "Show ") +
+    what +
+    '" onclick="pwToggle(' +
+    (PW_IDS.length - 1) +
+    ')">' +
+    (open ? "▾" : "▸") +
+    "</button> "
+  );
+}
+function pwNote(e, depth, what) {
+  let text;
+  if (e.loading) text = (e.still ? "Still loading " : "Loading ") + what + "…";
+  else if (e.retry) {
+    PW_IDS.push(e.key);
+    text =
+      octaText(what[0].toUpperCase() + what.slice(1)) +
+      ' did not load. <button type="button" class="lnk" onclick="pwRetryRead(' +
+      (PW_IDS.length - 1) +
+      ')">Retry</button>';
+  } else text = octaText(e.reason || "No " + what + " for these dates");
+  return (
+    '<tr class="ov-d' +
+    depth +
+    '"><th scope="row" class="ov-u" style="padding-left:' +
+    (depth * 14 + 4) +
+    'px;font-weight:400"><span class="hsub">' +
+    text +
+    '</span></th><td colspan="' +
+    PW_MEASURES.length * PW_SHOW.length +
+    '"></td></tr>'
+  );
+}
+/* A level's rows under a parent row: departments of a hospital, doctors of a department. */
+function pwChildren(params, depth, what, childOf) {
+  const e = pwRead({ ...pwNarrow(), ...params });
+  if (!e.data) return pwNote(e, depth, what);
+  const rows = e.data.rows || [];
+  if (!rows.length) return pwNote({ reason: "No " + what + " for these dates" }, depth, what);
+  return rows
+    .map((r) => {
+      const id = childOf ? childOf(r) : null;
+      return (
+        pwRow(r.name, r.cells, depth, id ? pwControl(id, "doctors") : "") +
+        (id && PW_OPEN.has(id)
+          ? pwChildren(
+              { ...params, drillDepartment: r.key },
+              depth + 1,
+              "doctors",
+              null,
+            )
+          : "")
+      );
+    })
+    .join("");
+}
+/* The hero cards' trendline (owner 2026-12-08), as Command Center's (kpiTrend): MoM the last three
+   completed months, QoQ the last three calendar quarters (the one in progress by its completed months),
+   YoY the last twelve completed months; none without a Period. One line per payor group shown, each
+   on its own scale, from one month-by-month read of whole past months (kept for the day). */
+const PW_RATE_PARTS = {
+  opipEr: ["his", "billed"],
+  opipAdmitting: ["admitting_er", "admitting"],
+  opipNoEr: ["no_er", "admitting"],
+  advice: ["advised", "billed"],
+  conversion: ["admitted", "advised"],
+};
+const PW_SIDE_COLORS = ["#0b3d91", "#0566ff", "#3fa3ff"];
+const PW_MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+function pwTrendSpan() {
+  const period = typeof gstate !== "undefined" ? gstate.period : "MoM";
+  if (!["MoM", "QoQ", "YoY"].includes(period)) return null;
+  const d = dpParse(P.meta.window?.to || P.meta.today);
+  // The month the dates end in counts once it is over; a running month is no point (kpiTrend).
+  const last = new Date(d.getFullYear(), d.getMonth() - (monthRunning() ? 1 : 0), 1);
+  const back =
+    period === "YoY" ? 11 : period === "QoQ" ? (last.getMonth() % 3) + 6 : 2;
+  const first = new Date(last.getFullYear(), last.getMonth() - back, 1);
+  const iso = (x) =>
+    x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+  return {
+    period,
+    from: iso(first),
+    to: iso(new Date(last.getFullYear(), last.getMonth() + 1, 0)),
+  };
+}
+function pwTrendRead() {
+  const span = pwTrendSpan();
+  if (!span) return null;
+  return pwRead({ ...pwNarrow(), byMonth: "1", from: span.from, to: span.to });
+}
+/* One measure's points and labels for one payor group (side i), from the months read. */
+function pwTrend(months, key, i, period) {
+  const parts = PW_RATE_PARTS[key];
+  const list = (k) =>
+    months.map((m) => {
+      const v = m.cells?.[k]?.[i];
+      return typeof v === "number" && Number.isFinite(v) ? v : null;
+    });
+  const counts = parts ? { n: list(parts[0]), d: list(parts[1]) } : { n: list(key) };
+  const label = (m) => {
+    const [y, mo] = m.key.split("-");
+    return { mon: PW_MON[Number(mo) - 1], y, q: Math.floor((Number(mo) - 1) / 3) + 1 };
+  };
+  let points, labels;
+  if (period === "QoQ") {
+    const quarters = new Map();
+    months.forEach((m, j) => {
+      const l = label(m);
+      const k = "Q" + l.q + " " + l.y;
+      quarters.set(k, [...(quarters.get(k) || []), j]);
+    });
+    const named = [...quarters.entries()].map(([k, idx]) => {
+      const used = trendMonthsWith(idx, counts);
+      const name =
+        used.length === 3 || !used.length
+          ? k
+          : k.split(" ")[0] + " (" + label(months[used[0]]).mon + (used.length > 1 ? "–" + label(months[used.at(-1)]).mon : "") + ")";
+      return [name, trendRollup(idx, counts)];
+    });
+    points = named.map(([, v]) => v);
+    labels = named.map(([n]) => n);
+  } else {
+    points = months.map((_, j) => trendRollup([j], counts));
+    labels = months.map((m) => label(m).mon);
+  }
+  // Periods before the data begins are no points.
+  while (points.length > 2 && points[0] == null) {
+    points = points.slice(1);
+    labels = labels.slice(1);
+  }
+  return { points, labels };
+}
+function pwHero(total) {
+  const t = pwTrendRead();
+  const span = pwTrendSpan();
+  const months = t?.data?.months || null;
+  const trendNote = !span
+    ? ""
+    : t?.data
+      ? ""
+      : t?.loading
+        ? "Loading the trendline…"
+        : "Trendline not available";
+  const many = PW_SHOW.length > 1;
+  return (
+    '<div class="pw-hero">' +
+    PW_HERO.map(([key, label, how]) => {
+      const m = PW_MEASURES.find((x) => x[0] === key);
+      return (
+        '<div class="kcard pw-card"><div class="k-top"><div class="k-lbl">' +
+        octaText(label) +
+        '</div></div><div class="pw-sides" style="grid-template-columns:repeat(' +
+        PW_SHOW.length +
+        ',minmax(0,1fr))">' +
+        PW_SHOW.map((i) => {
+          const tr = months ? pwTrend(months, key, i, span.period) : null;
+          const ok = tr && tr.points.length > 1 && tr.points.every((v) => v != null);
+          return (
+            '<div class="pw-side pw-side-' +
+            i +
+            '">' +
+            (many ? '<div class="pw-side-lbl">' + PW_SIDES[i] + "</div>" : "") +
+            '<div class="k-val">' +
+            (total ? pwCell(m, total[key]?.[i]) : "…") +
+            "</div>" +
+            (ok
+              ? sparkline(tr.points, {
+                  color: PW_SIDE_COLORS[i],
+                  labels: tr.labels,
+                  suffix: m[2] === "p" ? "%" : "",
+                  labelPoints: !many,
+                }) +
+                '<div class="k-months">' +
+                tr.labels.map((l, j) => "<span>" + (tr.labels.length <= 6 || j === 0 || j === tr.labels.length - 1 ? octaText(l) : "") + "</span>").join("") +
+                "</div>"
+              : trendNote
+                ? '<div class="hsub">' + octaText(trendNote) + "</div>"
+                : "") +
+            "</div>"
+          );
+        }).join("") +
+        '</div><div class="k-foot"><div class="hsub">' +
+        octaText(how) +
+        "</div></div></div>"
+      );
+    }).join("") +
+    "</div>"
+  );
+}
+/* The rules in plain words, from the server (filter-notes.ts PAYOR_RULES); collapsed. */
+function pwRulesNote() {
+  const note = window.OCTA?.filterNotes?.()?.CTI || "";
+  if (!note) return "";
+  return (
+    '<details class="payor-how pw-how" style="margin:0 0 12px"><summary>How CTI &amp; Non-CTI are counted</summary>' +
+    String(note)
+      .split("\n")
+      .map((l) => "<div>" + octaText(l) + "</div>")
+      .join("") +
+    "</details>"
+  );
+}
+/* The button on Command Center and the Conversion page that opens this page. */
+function payorwiseLink() {
+  return window.OCTA?.permitted?.("payorwise") === false
+    ? ""
+    : '<button type="button" class="btn-primary pw-open" onclick="go(\'payorwise\')">Payor Wise Conversion →</button>';
+}
+function renderPayorwise() {
+  PW_IDS = [];
+  pwFresh();
+  const st = pwUnits();
+  const d = st.ready ? st.data : null;
+  const rows = d?.rows || [];
+  const waiting = st.ready
+    ? rows.length
+      ? ""
+      : '<div class="hm-empty">No figures for these dates.</div>'
+    : st.loading
+      ? '<div class="hm-empty">Loading the figures…</div>'
+      : st.retry
+        ? '<div class="hm-empty">The figures did not load. <button type="button" class="lnk" onclick="pwRetryUnits()">Retry</button></div>'
+        : '<div class="hm-empty">' + octaText(st.reason || "Not available") + "</div>";
+  // One payor group: a column per measure. More than one: each measure's groups side by side.
+  const many = PW_SHOW.length > 1;
+  const head =
+    '<thead><tr><th scope="col"' +
+    (many ? ' rowspan="2"' : "") +
+    ">Unit / Department / Doctor</th>" +
+    PW_MEASURES.map(
+      (m) =>
+        (many
+          ? '<th scope="colgroup" colspan="' + PW_SHOW.length + '" class="num pw-grp">'
+          : '<th scope="col" class="num pw-s' + PW_SHOW[0] + '">') +
+        octaText(m[1]) +
+        (many ? "" : " · " + PW_SIDES[PW_SHOW[0]]) +
+        "</th>",
+    ).join("") +
+    (many
+      ? "</tr><tr>" +
+        PW_MEASURES.map(() =>
+          PW_SHOW.map(
+            (i) =>
+              '<th scope="col" class="num pw-s' + i + '">' + PW_SIDES[i] + "</th>",
+          ).join(""),
+        ).join("")
+      : "") +
+    "</tr></thead>";
+  const body = rows
+    .map((r) => {
+      const id = "u|" + r.key;
+      return (
+        pwRow(r.name, r.cells, 1, pwControl(id, "departments")) +
+        (PW_OPEN.has(id)
+          ? pwChildren(
+              { drill: "payor", hospital: r.key },
+              2,
+              "departments",
+              (x) =>
+                x.key === "(unmapped)" ? null : "d|" + r.key + "|" + x.key,
+            )
+          : "")
+      );
+    })
+    .join("");
+  const total =
+    d && rows.length > 1 && d.total ? pwRow("Total", d.total, 1, "") : "";
+  document.getElementById("view-payorwise").innerHTML =
+    '<div class="sec-title"><h2>Payor Wise Conversion</h2><div class="rule"></div><span class="note">' +
+    octaText(PW_SHOW.map((i) => PW_SIDES[i]).join(" · ")) +
+    (PW_SHOW.length > 1 ? ", side by side" : "") +
+    " · pick All, CTI or Non-CTI in the filters</span></div>" +
+    pwRulesNote() +
+    pwHero(d ? d.total : null) +
+    '<div class="home-tables">' +
+    homeCard(
+      "Payor wise conversion by unit",
+      "▸ opens a unit's departments, and a department's doctors, each read when opened",
+      (rows.length
+        ? '<div class="tbl-wrap ov-wrap"><table class="tbl no-sort ov-mom pw-tbl">' +
+          head +
+          "<tbody>" +
+          body +
+          total +
+          "</tbody></table></div>"
+        : "") + waiting,
+      {
+        cls: "ov-card",
+        right: rows.length ? ovExcelButton() : "",
+        how: "Each count goes by its own payor: OPD billed and advised by the OPD bill's payor, admitted from advised by the admission payor recorded on the lead (the OPD bill's payor when that is blank), HIS admissions by the admission's company. All is CTI plus Non-CTI. HIS admissions as per HIS keep dialysis; our logic leaves dialysis out, as every other page. OP to IP % is HIS admissions (our logic) over OPD billed; without non-admitting leaves out the ten non-admitting specialties' OPD bills and admissions; without ER also leaves out an ER admission with no advice in OPD in the 45 days before, as on Command Center. Department and doctor are the doctor master's (care.doc): an OPD bill under its billing doctor, a lead under its consulting doctor, an admission under its admitting doctor. A rate is its own counts divided, so a small group's advised → admitted can pass 100%.",
+      },
+    ) +
+    "</div>";
 }
 /* ===== My views: a page's filters, saved under a name (review 2026-11-25) =====
    Everything the page's filters hold, dates apart: a page always opens on this month. Kept on the
@@ -14488,7 +15230,8 @@ async function filterViewPick(i) {
   closeFilterViews();
   gstate.payor = f.payor && payorGroupsOn(v) ? f.payor : "All";
   gstate.specialty = f.specialty || "All";
-  if (f.casemix) gstate.casemix = f.casemix;
+  // A saved view's Case Mix is not applied: the filter is off (owner, 2026-12-07).
+  gstate.casemix = "All";
   BASIS = f.base === "op" ? "op" : "adv";
   syncFilterButtons();
   COMP_DEPTS = [];
@@ -14527,6 +15270,7 @@ function syncFilterButtons() {
 const RENDER = {
   command: renderCommand,
   insights: renderInsights,
+  payorwise: renderPayorwise,
   compliance: renderCompliance,
   conversion: renderConversion,
   advised: renderAdvised,
@@ -14638,29 +15382,36 @@ async function renderPayload(payload = window.OCTA_PAYLOAD, options = {}) {
       P.scope.units.length > 1 ? "All units" : P.scope.homeUnit;
   }
   if (options.refetch) renderPayload.appliedCaseMix = "All";
-  for (const key of [
+  const settingKeys = [
     "octaConvViews",
     "octaExceptions",
     "octaMetricOwners",
     "octaStatusBands",
     "octaDiagCfg",
-  ]) {
-    const fallback = {
-      octaConvViews: P.settings.octaConvViews,
-      octaExceptions: P.settings.exceptions,
-      octaMetricOwners: P.metricOwners,
-      octaStatusBands: P.config.statusBands,
-      octaDiagCfg: P.config.diagCfg,
-    }[key];
-    const canRead =
-      key === "octaConvViews" ||
-      (window.OCTA_PROFILE?.admin === true &&
-        window.OCTA?.canAccessSettings?.());
-    const value =
-      canRead && window.OCTA?.store?.getItem
-        ? await window.OCTA.store.getItem(key)
-        : fallback;
-    if (generation !== octaRenderGeneration) return;
+  ];
+  const settingFallbacks = {
+    octaConvViews: P.settings.octaConvViews,
+    octaExceptions: P.settings.exceptions,
+    octaMetricOwners: P.metricOwners,
+    octaStatusBands: P.config.statusBands,
+    octaDiagCfg: P.config.diagCfg,
+  };
+  // Asked together, not one after another: five round trips before the first draw were about 0.5 s.
+  const settingValues = await Promise.all(
+    settingKeys.map((key) => {
+      const canRead =
+        key === "octaConvViews" ||
+        (window.OCTA_PROFILE?.admin === true &&
+          window.OCTA?.canAccessSettings?.());
+      return canRead && window.OCTA?.store?.getItem
+        ? window.OCTA.store.getItem(key)
+        : settingFallbacks[key];
+    }),
+  );
+  if (generation !== octaRenderGeneration) return;
+  for (const [index, key] of settingKeys.entries()) {
+    const fallback = settingFallbacks[key];
+    const value = settingValues[index];
     octaStoreCache.set(
       key,
       typeof value === "string"
@@ -14720,6 +15471,8 @@ renderPayload.refetch = async function () {
     to: gstate.dateTo,
     payor: gstate.payor,
     specialty: gstate.specialty,
+    // A combined unit's sub-filter (Banjara Hills, Vizag): the hero cards read the member picked.
+    member: gstate.member,
     casemix: ["conversion", "advised", "pipeline", "slm"].includes(state.view)
       ? gstate.casemix
       : "All",
@@ -15081,8 +15834,16 @@ Object.assign(window, {
   setOvCluster,
   ovOpen,
   ovRetry,
+  ovExcel,
+  ovDrillToggle,
+  ovDrillRetry,
   setInsightTab,
   insightsRetry,
+  pwToggle,
+  pwSide,
+  pwRetry,
+  pwRetryRead,
+  pwRetryUnits,
   informHcos,
   toggleFilterViews,
   filterViewPick,

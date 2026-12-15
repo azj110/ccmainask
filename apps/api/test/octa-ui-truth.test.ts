@@ -164,11 +164,13 @@ describe("OCTA v21 shows no sample or unbacked content", () => {
     expect(html).toContain(
       '<div id="svc-other" style="display:none;margin-top:16px"></div>',
     );
-    // The pipeline card is the dates' pipeline, named by them, with today's total in its footer
-    // (review 2026-12-03).
-    expect(html).toMatch(/Pipeline \([^)]+\)/);
+    // The pipeline card is the dates' pipeline with today's total in its footer (review 2026-12-03);
+    // its title no longer repeats the dates, and Lost reads the same way (owner 2026-12-07).
+    expect(html).toMatch(/class="fs-lbl">Pipeline</);
     expect(html).not.toContain("these dates<");
-    expect(html).toContain("Overall pipeline (since go-live)");
+    expect(html).toContain("Overall pipeline");
+    expect(html).toContain("Overall lost");
+    expect(html).not.toContain("without ARPD");
   });
 
   it("says how many lost patients chose another hospital, from the lost reasons (review 2026-12-03)", () => {
@@ -244,15 +246,64 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     expect(dateControl.style.display).toBe("");
   });
 
-  it("states the advice dates and the as-on date inside the Pipeline view", () => {
+  // Owner 2026-12-08: the dates line under the filters repeated the header and went; the cards hint
+  // stays, at the right; Stale & valuable says how it counts.
+  it("keeps the dates in the header only and explains Stale & valuable", () => {
     const { node, run } = boot();
     run("renderPipeline()");
-    expect(node("view-pipeline").innerHTML).toContain(
-      " · open as on Mon, 2 Nov 2026</span>",
-    );
+    const html = node("view-pipeline").innerHTML;
+    expect(html).not.toContain("open as on");
+    expect(html).toContain('<div class="pf-top"><span class="pf-tip">Click on the cards');
+    expect(html).toContain("How this table counts leads.</b> Stale = an open lead");
     expect(node("view-pipeline").innerHTML).toContain(
       "every lead since go-live that is neither won nor lost, whatever its advice date",
     );
+  });
+
+  // Owner 2026-12-08: Payor Wise Conversion shows the payor groups picked (All to start, one at least,
+  // several side by side) and narrows to several departments and doctors at once.
+  it("Payor Wise Conversion picks payor groups and several departments and doctors", () => {
+    const { run } = boot();
+    expect(run("PW_SHOW")).toEqual([0]);
+    run("pwSide(0)");
+    expect(run("PW_SHOW")).toEqual([0]);
+    run("pwSide(2); pwSide(1)");
+    expect(run("PW_SHOW")).toEqual([0, 1, 2]);
+    run("pwSide(0)");
+    expect(run("PW_SHOW")).toEqual([1, 2]);
+    run("PW_DEPTS=['Cardiology','Neurology']; PW_DOCS=['Dr A']");
+    expect(run("pwNarrow()")).toEqual({
+      departments: JSON.stringify(["Cardiology", "Neurology"]),
+      doctors: JSON.stringify(["Dr A"]),
+    });
+    run("PW_DEPTS=[]; PW_DOCS=[]");
+    expect(run("pwNarrow()")).toEqual({});
+  });
+
+  // Owner 2026-12-08: the hero cards' trendline follows Period as Command Center's does.
+  it("Payor Wise Conversion trendline: last three months, quarters added up before dividing", () => {
+    const { run } = boot();
+    const month = (key: string, billed: number, his: number) => ({
+      key,
+      cells: { billed: [billed, billed / 2, billed / 2], his: [his, his / 2, his / 2] },
+    });
+    const months = [
+      month("2026-07", 100, 10),
+      month("2026-08", 100, 20),
+      month("2026-09", 200, 20),
+      month("2026-10", 100, 30),
+      month("2026-11", 300, 30),
+    ];
+    const mom = run(`pwTrend(${JSON.stringify(months.slice(-3))}, "opipEr", 0, "MoM")`);
+    expect(mom).toEqual({ points: [10, 30, 10], labels: ["Sep", "Oct", "Nov"] });
+    expect(run(`pwTrend(${JSON.stringify(months.slice(-3))}, "billed", 1, "MoM")`).points).toEqual([100, 50, 150]);
+    // Q3 is (10+20+20)/(100+100+200), Q4 so far (Oct–Nov) is 60/400.
+    const qoq = run(`pwTrend(${JSON.stringify(months)}, "opipEr", 0, "QoQ")`);
+    expect(qoq.labels).toEqual(["Q3 2026", "Q4 (Oct–Nov)"]);
+    expect(qoq.points).toEqual([12.5, 15]);
+    // No Period, no trendline.
+    expect(run("gstate.period='off'; pwTrendSpan()")).toBeNull();
+    expect(run("gstate.period='MoM'; pwTrendSpan().period")).toBe("MoM");
   });
 
   it("does not tag Pipeline or the Conversion report as month-to-date", () => {
@@ -263,8 +314,9 @@ describe("OCTA v21 PRD navigation behaviour", () => {
 
   it("Back survives tab switches one step at a time", async () => {
     const { run } = boot();
-    // CTI/Non-CTI is a Compliance-only choice (owner decision), so the trail starts there.
-    run("octaGoCore=(v,o)=>selectView(v,o); state.view='compliance';");
+    // CTI/Non-CTI is a Pipeline-only choice (owner, 2026-12-07), so the trail starts there.
+    // As released on Pipeline (hidden until then, owner 2026-12-08).
+    run("PAYOR_FILTER_VIEWS.push('pipeline'); octaGoCore=(v,o)=>selectView(v,o); state.view='pipeline';");
     run("gstate.payor='CTI'; navTo('command'); gstate.payor='All';");
     run("navTo('conversion')");
     expect(run("NAV_STACK.length")).toBe(2);
@@ -272,7 +324,7 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     expect(run("[state.view,gstate.payor]")).toEqual(["command", "All"]);
     await run("goBack()");
     expect(run("[state.view,gstate.payor,NAV_STACK.length]")).toEqual([
-      "compliance",
+      "pipeline",
       "CTI",
       0,
     ]);

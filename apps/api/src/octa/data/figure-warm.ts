@@ -1,5 +1,9 @@
 import { checkRequest } from "@aster/runtime";
-import { withRedshift } from "../../redshift-source.js";
+import {
+  clientPool,
+  withRedshift,
+  type ClientPool,
+} from "../../redshift-source.js";
 import { UNITS, UNIT_GROUPS } from "../units.js";
 import {
   logDocConflicts,
@@ -13,17 +17,20 @@ import {
 } from "./engine.js";
 import type { BackfillTask } from "./backfill.js";
 import {
-  FRESH_MS,
   figureCache,
   newTally,
   publishStamp,
   readDataStamp,
+  stampFor,
+  isPastRange,
+  freshFor,
   readFeeds,
   type FeedRow,
   readFromStamp,
   readHotLists,
   type HotList,
   readThrough,
+  statementKey,
   type Tally,
 } from "./figure-cache.js";
 import { lateRequests } from "./late.js";
@@ -37,6 +44,10 @@ import {
   CENSUS_PAYOR_EXISTS_SQL,
   CENSUS_PAYOR_PROCEDURE_SQL,
   CENSUS_PAYOR_REFRESH_SQL,
+  COMPANY_TYPE_EXISTS_SQL,
+  COMPANY_TYPE_PROCEDURE_SQL,
+  COMPANY_TYPE_UPTO_SQL,
+  companyTypeRefreshSql,
   CONSULT_FEE_EXISTS_SQL,
   CONSULT_FEE_PROCEDURE_SQL,
   CONSULT_FEE_REFRESH_SQL,
@@ -51,6 +62,7 @@ import {
   CAPTURE_KEYS_STAMP_SQL,
 } from "./capture-keys.js";
 import { SLM_OWN_PAGES } from "./projection.js";
+import { d1Day } from "./d1.js";
 import { canonicalUnits, savedInputs } from "./saved-inputs.js";
 import { listUsers, userUnits } from "../platform/users.js";
 import { sectionRead, SECTION_PAGES, type SectionPage } from "./sections.js";
@@ -83,7 +95,14 @@ const BUSY_AFTER_FAILED_TASKS = 3;
  * moment. Worth a short wait, not a lost hour.
  */
 const STAMP_ATTEMPTS = 3;
-export const warmTiming = { stampRetryMs: 15_000 };
+/**
+ * Tasks read at once in a run, each on its own connection (lane-perf 2026-12-07). One at a time a run
+ * reached 100 to 160 of its 1,100+ tasks in 15 minutes; the cluster's queue wait was near zero all day,
+ * so the time is each statement's own run, and three readers get through about three times as much.
+ * The busy rule still stops the run after failures in a row.
+ */
+export const WARM_WORKERS = 3;
+export const warmTiming = { stampRetryMs: 15_000, workers: WARM_WORKERS };
 /** How often a run checks the refresh has not landed under it. */
 const STAMP_CHECK_EVERY_TASKS = 10;
 
@@ -122,18 +141,29 @@ function selections(): string[][] {
   ];
 }
 
+/**
+ * Owner 2026-12-08: Payor Wise Conversion and the Payor filter are hidden until management agrees the
+ * payor logic (next release), so no page asks for CTI / Non-CTI or the page's section: the warm job
+ * leaves those slow reads out. Back to true with the release.
+ */
+export const PAYOR_RELEASED = false;
 /** No page reads Command's old section any more (review 2026-11-25): the next two replace it. */
 const WARM_SECTIONS = SECTION_PAGES.filter((s) => s !== "command");
 /** Read for this month; last month's are read when someone picks it. */
-const THIS_MONTH_SECTIONS: readonly SectionPage[] = ["overview", "insights"];
+const THIS_MONTH_SECTIONS: readonly SectionPage[] = [
+  "overview",
+  "insights",
+  "payorwise",
+];
 function tasksFor(
   unitKeys: string[],
   window: { from: string; to: string },
   sections: readonly SectionPage[] = WARM_SECTIONS,
   payor: DataFilter["payor"] = "All",
   split = false,
+  specialty?: DataFilter["specialty"],
 ): WarmTask[] {
-  const tag = `${unitKeys.length > 2 ? "all" : unitKeys.join("+")} ${window.from}${payor === "All" ? "" : " " + payor}${split ? " split" : ""}`;
+  const tag = `${unitKeys.length > 2 ? "all" : unitKeys.join("+")} ${window.from}${payor === "All" ? "" : " " + payor}${split ? " split" : ""}${specialty ? " " + specialty : ""}`;
   const filter = (base: "op" | "advised"): DataFilter => ({
     ...window,
     unitKeys,
@@ -141,6 +171,7 @@ function tasksFor(
     payor,
     casemix: "All",
     base,
+    ...(specialty ? { specialty } : {}),
   });
   const tasks: WarmTask[] = [];
   for (const base of ALL_BASES) {
@@ -167,9 +198,14 @@ function tasksFor(
       });
     }
   }
-  // Sections' statements do not read the base.
+  // Sections' statements do not read the base. Payor Wise Conversion reads every payor group at once,
+  // and is warmed for its landing filters only (Specialty All).
   for (const section of sections)
-    tasks.push({
+    if (
+      section !== "payorwise" ||
+      (PAYOR_RELEASED && payor === "All" && !specialty)
+    )
+      tasks.push({
       name: `${tag} ${section}`,
       filter: filter("advised"),
       section,
@@ -235,12 +271,70 @@ function slmTasksFor(
  * Current month first, whole, as that is what people open: about 11 of the 15 minutes, measured quiet.
  * The last completed month follows, starting a third of the way further round the list each hour, so
  * runs that stop at their time limit still reach every unit in turn, about once in three hours.
+ *
+ * Within that, what a page shows first goes first (lane-perf 2026-12-07): see firstLook. The same
+ * tasks, only in another order.
  */
 export function warmPlan(
   now: Date,
   userUnits: string[][] = [],
   slms: SlmHolder[] = [],
   hotLists: HotList[] = [],
+): WarmTask[] {
+  const plan = warmPlanByScope(now, userUnits, slms, hotLists);
+  const from = `${istToday(now).slice(0, 8)}01`;
+  const rank = (task: WarmTask) => firstLook(task, from);
+  // A stable sort: within a rank, the order above stands.
+  return plan
+    .map((task, at) => ({ task, at, rank: rank(task) }))
+    .sort((a, b) => a.rank - b.rank || a.at - b.at)
+    .map((entry) => entry.task);
+}
+
+/** The page each role opens on (platform-routes.ts navigation): Command Center, Compliance, SLM. */
+const LANDING_SECTIONS: readonly SectionPage[] = [
+  "overview",
+  "compliance",
+  "slm",
+];
+/**
+ * 0: a landing page's own reads, this month, as it opens on its default filters (the Advised base, all
+ * payors): the hero cards (core) and the landing section, for every unit list in the plan. 1: the later
+ * parts that same page asks for next (services and trends), and the all-hospitals landing page with
+ * CTI or Non-CTI picked. 2: everything else. A run that stops at its
+ * time limit, or a busy hour, then still leaves every hospital's first screen read.
+ */
+export function firstLook(task: WarmTask, currentFrom: string): 0 | 1 | 2 {
+  const f = task.filter;
+  if (
+    task.list ||
+    f.from !== currentFrom ||
+    f.specialty ||
+    f.split ||
+    f.base !== "advised"
+  )
+    return 2;
+  // The SLM page is a landing page only for an SLM's own reads; for a unit it is a tab.
+  const landing = task.section
+    ? LANDING_SECTIONS.includes(task.section) &&
+      (task.section !== "slm" || !!f.slmScope)
+    : task.metrics?.part === "core";
+  // CTI and Non-CTI on the group's landing page (coordinator, 2026-12-07: Command Center stayed blank
+  // with CTI, its company-type statements too slow to read inside a request). Each hospital's stay later.
+  if (f.payor !== "All") return landing && f.unitKeys.length > 2 ? 1 : 2;
+  if (landing) return 0;
+  // Payor Wise Conversion (owner 2026-12-07): its CTI / Non-CTI statement is slow until the company
+  // type table is installed, so this month's read for each unit list follows the landing reads.
+  if (task.section === "payorwise") return 1;
+  return task.metrics ? 1 : 2;
+}
+
+/** The plan by scope and month, before landing pages are put first (warmPlan). */
+export function warmPlanByScope(
+  now: Date,
+  userUnits: string[][],
+  slms: SlmHolder[],
+  hotLists: HotList[],
 ): WarmTask[] {
   const today = istToday(now);
   const lists = selections();
@@ -311,12 +405,25 @@ export function warmPlan(
     ),
     // CTI and Non-CTI are on every page (owner decision 2026-12-03): this month's for every hospital,
     // so the first payor view of the day is not a cold read. After every page's All.
-    ...(lists[0]
+    ...(lists[0] && PAYOR_RELEASED
       ? (["CTI", "Non-CTI"] as const).flatMap((payor) =>
           tasksFor(lists[0]!, current, WARM_SECTIONS, payor),
         )
       : []),
     ...later,
+    // After every All read of both months: each hospital's CTI and Non-CTI, and Specialty CONGO for
+    // every hospital and each one, this month. Cold, these reads ran past the page's time limit
+    // (filter audit 2026-12-07). A run that stops at its limit leaves them to the next run.
+    ...lists
+      .slice(PAYOR_RELEASED ? 1 : lists.length)
+      .flatMap((list) =>
+        (["CTI", "Non-CTI"] as const).flatMap((payor) =>
+          tasksFor(list, current, WARM_SECTIONS, payor),
+        ),
+      ),
+    ...lists.flatMap((list) =>
+      tasksFor(list, current, WARM_SECTIONS, "All", false, "CONGO"),
+    ),
     banjaraOnly(last),
   ];
 }
@@ -375,17 +482,32 @@ export type WarmResult = {
  * One connection kept between tasks: a run connects once instead of once per task (about 0.7 s each
  * on the live cluster, 458 tasks). A task that fails drops it and the next task connects afresh.
  */
+/** The extra readers' kept connections (warmTiming.workers), as the shared pool keeps the first's. */
+const readerPools: (ClientPool | undefined)[] = [];
+/** Undefined where the source is a stand-in without one (tests): that reader shares the module's. */
+const readerPool = (): ClientPool | undefined => {
+  try {
+    return clientPool();
+  } catch {
+    return undefined;
+  }
+};
 /** Source access for a run, so tests can drive it without a connection. */
 export const warmSource = {
   connect: <R>(
     work: (query: AggregateSource) => Promise<R>,
-    options?: { budgetMs: number; statementMs: number },
+    options?: {
+      budgetMs: number;
+      statementMs: number;
+      /** A reader's own kept connection (runWarm's readers); the module's shared one otherwise. */
+      pool?: ClientPool;
+    },
   ): Promise<R> =>
     withRedshift(work, metricsCredentials, {
       reserveMs: 1000,
       budgetMs: options?.budgetMs ?? 30_000,
       statementMs: options?.statementMs ?? 30_000,
-      pool: true,
+      pool: options?.pool ?? true,
     }),
 };
 
@@ -474,6 +596,7 @@ export async function refreshListLeads(
     if (outcome !== "absent") {
       await refreshConsultFee(outcome === "refreshed");
       await refreshCensusPayor(outcome === "refreshed");
+      await refreshCompanyType(outcome === "refreshed");
     }
     return outcome;
   } catch (error) {
@@ -494,7 +617,13 @@ export async function refreshListLeads(
  */
 async function refreshStored(
   name: string,
-  sql: { procedure: string; exists: string; refresh: string },
+  sql: {
+    procedure: string;
+    exists: string;
+    refresh: string;
+    /** A table built up to a day: also rebuilt when its upto (this read) is not that day. */
+    upto?: { sql: string; day: string };
+  },
   listsRebuilt: boolean,
 ): Promise<"refreshed" | "fresh" | "absent" | "failed"> {
   if (sharedTablesReadOnly()) return "absent";
@@ -503,7 +632,14 @@ async function refreshStored(
     const outcome = await warmSource.connect(
       async (query) => {
         if (!(await query(sql.procedure, []))[0]) return "absent";
-        if (!listsRebuilt && (await query(sql.exists, []))[0]) return "fresh";
+        if (
+          !listsRebuilt &&
+          (await query(sql.exists, []))[0] &&
+          (!sql.upto ||
+            String((await query(sql.upto.sql, []))[0]?.upto ?? "") ===
+              sql.upto.day)
+        )
+          return "fresh";
         await query(sql.refresh, []);
         return "refreshed";
       },
@@ -604,6 +740,24 @@ export const refreshCensusPayor = (listsRebuilt: boolean) =>
     listsRebuilt,
   );
 
+/**
+ * The admissions' company payor types (docs/sql/octa-company-type.sql), built up to the D-1 day every
+ * statement's billing stops at (d1.ts), so statements may read it in place of COMPANY_TYPE.
+ */
+export const refreshCompanyType = (listsRebuilt: boolean) => {
+  const day = d1Day();
+  return refreshStored(
+    "company_type",
+    {
+      procedure: COMPANY_TYPE_PROCEDURE_SQL,
+      exists: COMPANY_TYPE_EXISTS_SQL,
+      refresh: companyTypeRefreshSql(day),
+      upto: { sql: COMPANY_TYPE_UPTO_SQL, day },
+    },
+    listsRebuilt,
+  );
+};
+
 async function logFeedAges(now: Date) {
   try {
     const feeds = await warmSource.connect(readFeeds, {
@@ -701,6 +855,10 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   // Published first: a read that this run completes is served at once, and any other from the older
   // stamp whole, so nobody sees a half-warmed mix.
   await publishStamp(store, stamp, Date.now());
+  // Last month's day key (owner 2026-12-07): its reads are found done after the day's first run.
+  const dayStamp = stampFor("0000-01-01");
+  if (dayStamp && dayStamp !== stamp)
+    await publishStamp(store, dayStamp, Date.now());
   await logFeedAges(now);
   const plan = warmPlan(
     now,
@@ -710,20 +868,39 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
   );
   result.tasks = plan.length;
   let failedInARow = 0;
-  let index = 0;
-  for (; index < plan.length; index++) {
-    if (timeLeft() < STOP_BEFORE_END_MS) {
-      result.stopped = "time";
-      break;
-    }
-    // Reads under a stamp must be that stamp's data. An unchanged stamp simply finds its reads done.
-    if (index && index % STAMP_CHECK_EVERY_TASKS === 0) {
-      const latest = await readStamp();
-      if (latest && latest !== stamp) {
-        result.stopped = "data_moved";
-        break;
-      }
-    }
+  // The plan is handed out in order to whichever reader is free (warmTiming.workers).
+  let next = 0;
+  let begun = 0;
+  let stopped: WarmResult["stopped"] | null = null;
+  const runStamp = stamp;
+  // A statement two readers need at the same moment (the bases share most) is read once: the second
+  // waits for the first's rows instead of sending the cluster the same statement again.
+  const pending = new Map<string, Promise<Record<string, unknown>[]>>();
+  const joined =
+    (
+      through: AggregateSource,
+      tally: Tally,
+      taskStamp: string,
+    ): AggregateSource =>
+    (sql, values) => {
+      const key = statementKey(taskStamp, sql, values);
+      const already = pending.get(key);
+      if (already)
+        return already.then(
+          (rows) => {
+            tally.hits++;
+            return structuredClone(rows);
+          },
+          (error) => {
+            tally.failures++;
+            throw error;
+          },
+        );
+      const read = through(sql, values).finally(() => pending.delete(key));
+      pending.set(key, read);
+      return read;
+    };
+  const runTask = async (index: number, pool: ClientPool | undefined) => {
     const task = plan[index]!;
     const inputs = await savedInputs(task.filter.unitKeys);
     const run: (query: AggregateSource) => Promise<unknown> = task.list
@@ -743,9 +920,14 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
             task.metrics!.part,
             inputs,
           );
-    if (await readFromStamp(store, stamp, FRESH_MS, run)) {
+    // A range ending before this month is kept by day, the rest by update (figure-cache stampFor).
+    const taskStamp = isPastRange(task.filter.to)
+      ? stampFor(task.filter.to)
+      : runStamp;
+    const taskFresh = freshFor(task.filter.to);
+    if (await readFromStamp(store, taskStamp, taskFresh, run)) {
       result.alreadyWarm++;
-      continue;
+      return;
     }
     const tally: Tally = newTally();
     let failure: string | null = null;
@@ -763,11 +945,21 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
               throw error;
             }
           };
-          await run(readThrough(store, stamp, noted, tally));
+          await run(
+            joined(
+              readThrough(store, taskStamp, noted, tally, taskFresh),
+              tally,
+              taskStamp,
+            ),
+          );
           // A data-quality log line once a run, not once per unit.
           if (index === 0) await logDocConflicts(query, task.filter);
         },
-        { budgetMs: TASK_BUDGET_MS, statementMs: STATEMENT_MS },
+        {
+          budgetMs: TASK_BUDGET_MS,
+          statementMs: STATEMENT_MS,
+          ...(pool ? { pool } : {}),
+        },
       );
     } catch (error) {
       tally.failures++;
@@ -793,17 +985,38 @@ export async function runWarm(now = new Date()): Promise<WarmResult> {
     if (tally.failures) {
       result.failed++;
       failedInARow++;
-      if (failedInARow >= BUSY_AFTER_FAILED_TASKS) {
-        result.stopped = "busy";
-        index++;
-        break;
-      }
+      if (failedInARow >= BUSY_AFTER_FAILED_TASKS) stopped ??= "busy";
     } else {
       result.warmed++;
       failedInARow = 0;
     }
-  }
-  result.notReached = plan.length - index;
+  };
+  const reader = async (pool: ClientPool | undefined) => {
+    while (!stopped && next < plan.length) {
+      if (timeLeft() < STOP_BEFORE_END_MS) {
+        stopped ??= "time";
+        return;
+      }
+      const index = next++;
+      // Reads under a stamp must be that stamp's data. An unchanged stamp simply finds its reads done.
+      if (index && index % STAMP_CHECK_EVERY_TASKS === 0) {
+        const latest = await readStamp();
+        if (latest && latest !== runStamp) stopped ??= "data_moved";
+        if (stopped) return;
+      }
+      begun++;
+      await runTask(index, pool);
+    }
+  };
+  const readers = Math.max(1, Math.min(warmTiming.workers, plan.length));
+  // The first reader keeps the module's shared connection; each other its own, kept between runs.
+  await Promise.all(
+    Array.from({ length: readers }, (_, i) =>
+      reader(i ? (readerPools[i - 1] ??= readerPool()) : undefined),
+    ),
+  );
+  if (stopped) result.stopped = stopped;
+  result.notReached = plan.length - begun;
   // WhatsApp phase 2 (lane trg-engine, PRD T2.2): a run that warmed this stamp's figures records
   // "data refreshed" once per new stamp, so triggers that wait for fresh data check it once. A run
   // that stopped busy or because new data landed under it leaves that to the next run.
@@ -854,7 +1067,7 @@ export async function runBackfill(raw: unknown) {
   let stamp: string | null = null;
   for (let attempt = 1; attempt <= STAMP_ATTEMPTS && !stamp; attempt++) {
     stamp = await warmSource
-      .connect(readDataStamp, {
+      .connect((query) => readDataStamp(query, task.filter.to), {
         budgetMs: TASK_BUDGET_MS,
         statementMs: STATEMENT_MS,
       })
@@ -878,13 +1091,14 @@ export async function runBackfill(raw: unknown) {
         task.metrics!.part,
         inputs,
       );
-  if (await readFromStamp(store, stamp, FRESH_MS, run))
+  const fresh = freshFor(task.filter.to);
+  if (await readFromStamp(store, stamp, fresh, run))
     return done("already_warm");
   const tally: Tally = newTally();
   let failure: string | null = null;
   try {
     await warmSource.connect(
-      (query) => run(readThrough(store, stamp, query, tally)),
+      (query) => run(readThrough(store, stamp, query, tally, fresh)),
       { budgetMs: TASK_BUDGET_MS, statementMs: STATEMENT_MS },
     );
   } catch (error) {

@@ -759,7 +759,7 @@ it("does not evaluate default target rules or rank unavailable metrics", async (
     context,
   );
   const html = runInContext(
-    "buildKpiMatrix(getGroup().units, 'Group') + leagueBody(getGroup().units, 'Group')",
+    "leagueBody(getGroup().units, 'Group')",
     context,
   );
   expect(html).not.toContain("(0.0%)");
@@ -1753,14 +1753,6 @@ describe("Nampally's OP to IP warning on screen", () => {
     expect(html.split(WARNING)).toHaveLength(2);
     const rows = html.split("<tr").filter((row) => row.includes(WARNING));
     expect(rows[0]).toContain("Nampally");
-  });
-  it("sits on the unit's row in the group matrix", async () => {
-    const { context } = await boot("admin", undefined, allUnits);
-    seed(context);
-    const html = String(
-      runInContext("buildKpiMatrix(getGroup().units, 'Group')", context),
-    );
-    expect(html).toContain(WARNING);
   });
   it("sits on the card when the group view opens that unit", async () => {
     const { context } = await boot("admin", undefined, allUnits);

@@ -205,16 +205,15 @@ it("unions stored pages but rejects client elevation before source reads", async
       query.startsWith("unit=") ? 403 : 400,
     );
   }
-  for (const pages of [
-    [],
-    ["settings"],
-    ["command-center"],
-    ["settings", "command-center"],
-  ]) {
+  // Settings is never a non-admin's page, ticked or not.
+  for (const pages of [[], ["settings"]]) {
     user(pages);
     expect((await get()).status).toBe(403);
   }
   expect(source.aggregate).not.toHaveBeenCalled();
+  // Owner 2026-12-09: a ticked Command Center is the account's page, whatever its role.
+  user(["command-center"]);
+  expect((await get()).status).toBe(200);
   expect((await request(app()).get("/api/octa/payload")).status).toBe(401);
 });
 

@@ -129,6 +129,13 @@ export const LEAD_PAYOR = `COALESCE(${capturedPayor("vp.t")},vp.t)`;
  */
 export const BILL_PAYOR = `COALESCE(vp.t,${capturedPayor("vp.t", "cp.t", "cp0.t")},cp.t,cp0.t)`;
 /**
+ * Admitted from advised by payor (owner decision 2026-12-07, CTI_NONCTI workbook, every month): a converted
+ * lead is classed by the admission payor captured on the lead (scheme-aware as BILL_PAYOR reads it), and
+ * a lead with a blank admission payor by its OPD bill's payor (BILL_PAYOR). Never matched to HIS by UHID.
+ * Advised, the denominator, stays by BILL_PAYOR, so a small group's ratio can pass 100%.
+ */
+export const ADMITTED_PAYOR = `COALESCE(NULLIF(TRIM(${capturedPayor("vp.t", "cp.t", "cp0.t")}),''),${BILL_PAYOR})`;
+/**
  * The service census (care.master, the revenue report) as the last payor source: each patient's
  * company type over the last 365 days of billing, the latest invoice's where the patient had two.
  * Grouping 13 M census rows takes about 12 s, the app's whole limit, so a procedure stores it
@@ -153,7 +160,18 @@ export const visitPayorOn = (alias: string) =>
 // admission_report has only companyname. master holds both name and type, covering 2143 of 2145
 // Hitech-and-Nampally March 2026 admissions; a name with two types stays NULL rather than picking one.
 const NAMED_MASTER_PAYOR = schemeAwarePayor('"company type"', '"company name"');
-export const COMPANY_TYPE = `company_type AS (SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${NAMED_MASTER_PAYOR})))=1 THEN MIN(${NAMED_MASTER_PAYOR}) END t FROM care.master GROUP BY 1)`;
+/** Each company name's one payor type over care.master (NULL where a name has two). */
+export const COMPANY_TYPE_SELECT = `SELECT LOWER(TRIM("company name")) k,CASE WHEN COUNT(DISTINCT LOWER(TRIM(${NAMED_MASTER_PAYOR})))=1 THEN MIN(${NAMED_MASTER_PAYOR}) END t FROM care.master GROUP BY 1`;
+export const COMPANY_TYPE = `company_type AS (${COMPANY_TYPE_SELECT})`;
+/**
+ * COMPANY_TYPE scans all of care.master (14 M rows, about 12 s) in every statement that reads it. A
+ * procedure stores its result (docs/sql/octa-company-type.sql), built from the same rows the statement
+ * reads: billing before the D-1 day (d1.ts), the day kept in upto. withLeadSource reads the stored
+ * table instead only while its upto is today's D-1 day, so the payor of every admission is the same
+ * either way; otherwise, or when the table is absent or unreadable, the statement keeps COMPANY_TYPE.
+ */
+export const COMPANY_TYPE_TABLE = "care.octa_company_type";
+export const COMPANY_TYPE_STORED = `company_type AS (SELECT k,t FROM ${COMPANY_TYPE_TABLE})`;
 
 /** Source lost reasons that are not a lost patient: such a lead is neither Lost nor counted against it. */
 export const BAD_LOST =

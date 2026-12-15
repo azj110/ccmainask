@@ -10,7 +10,7 @@ import {
 } from "./platform-routes.js";
 import type { Item } from "./platform/store.js";
 import type { EffectiveConfiguration } from "./platform/configuration.js";
-import { UNIT_BY_KEY, UNIT_GROUP_BY_KEY, UNITS } from "./units.js";
+import { UNIT_BY_KEY, UNIT_GROUP_BY_KEY, UNIT_GROUPS, UNITS } from "./units.js";
 import {
   loadMetrics,
   METRIC_IDS,
@@ -105,6 +105,21 @@ const sectionQuery = common
     slm: labelSchema.optional(),
     age: labelSchema.optional(),
     challenge: labelSchema.optional(),
+    // Command Center's doctor drill-down (overview only): one table row's specialties or doctors.
+    // payor: the Payor Wise Conversion table's (section payorwise) hospital row or department row.
+    drill: z.enum(["kpi", "congo", "payor"]).optional(),
+    hospital: z
+      .string()
+      .regex(/^[a-z0-9-]{1,40}$/)
+      .optional(),
+    drillPart: z.enum(["rates", "capture"]).optional(),
+    line: z
+      .string()
+      .regex(/^[a-z-]{1,40}$/)
+      .optional(),
+    drillDepartment: labelSchema.optional(),
+    // Payor Wise Conversion's hero-card trendline: the dates' figures month by month (owner 2026-12-08).
+    byMonth: z.literal("1").optional(),
   })
   .strict();
 const doctorQuery = common
@@ -375,12 +390,22 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           : [];
         const split =
           !!group?.split && !!q.member && held.length === group.members.length;
+        // A viewer whose units are exactly one split pair (owner 2026-12-09: Banjara Hills holds COPC)
+        // opens on that pair's Both, named Banjara Hills with its sub-filter, as an admin picking it does.
+        const ownPair = UNIT_GROUPS.find(
+          (g) =>
+            g.split &&
+            new Set(allowed).size === g.members.length &&
+            g.members.every((m) => allowed.includes(m.key)),
+        );
         const selected = !group
           ? q.member
             ? []
             : q.unit
               ? [q.unit]
-              : [...new Set(allowed)]
+              : ownPair
+                ? [ownPair.members[0]!.key]
+                : [...new Set(allowed)]
           : q.member
             ? held.includes(q.member)
               ? [q.member]
@@ -493,7 +518,12 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
               : mode === "section"
                 ? ["command", "overview", "insights"].includes(section)
                   ? "command-center"
-                  : // The Conversion page's service tabs read the Advised section's service rows.
+                  : // Payor Wise Conversion opens from Command Center and from Conversion (owner 2026-12-07).
+                    section === "payorwise"
+                    ? pages.includes("command-center")
+                      ? "command-center"
+                      : "conversion"
+                    : // The Conversion page's service tabs read the Advised section's service rows.
                     section === "advised" && !pages.includes("advised")
                     ? "conversion"
                     : section
@@ -503,6 +533,49 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
           return;
         }
         // Page tables are unit-wide; a doctor's scope is his own patients only.
+        // The doctor drill-down is the overview's alone, and names its row.
+        const overviewDrill =
+          mode === "section" && "drill" in q && q.drill !== undefined
+            ? {
+                table: q.drill,
+                hospital: q.hospital ?? "",
+                ...(q.drillPart !== undefined ? { part: q.drillPart } : {}),
+                ...(q.line !== undefined ? { line: q.line } : {}),
+                ...(q.drillDepartment !== undefined
+                  ? { department: q.drillDepartment }
+                  : {}),
+              }
+            : undefined;
+        if (
+          mode === "section" &&
+          (overviewDrill
+            ? overviewDrill.table === "payor"
+              ? section !== "payorwise" ||
+                !overviewDrill.hospital ||
+                "part" in overviewDrill ||
+                "line" in overviewDrill
+              : section !== "overview" ||
+              !overviewDrill.hospital ||
+              (overviewDrill.table === "congo"
+                ? !overviewDrill.line || "department" in overviewDrill
+                : !("part" in overviewDrill))
+            : ["hospital", "drillPart", "line", "drillDepartment"].some(
+                (k) => (q as Record<string, unknown>)[k] !== undefined,
+              ))
+        ) {
+          res.status(400).json({ error: "invalid_query" });
+          return;
+        }
+        // A month-by-month read is Payor Wise Conversion's alone, for its hero cards, never with a drill.
+        if (
+          mode === "section" &&
+          "byMonth" in q &&
+          q.byMonth !== undefined &&
+          (section !== "payorwise" || overviewDrill)
+        ) {
+          res.status(400).json({ error: "invalid_query" });
+          return;
+        }
         if (mode === "section" && profile.role === "doctor") {
           res.status(403).json({ error: "page_scope_denied" });
           return;
@@ -734,6 +807,10 @@ export function mountOctaData(app: express.Express, ctx: OctaContext): void {
                   maskOpdVolume: conversionOnlyCopc,
                   targets: sectionTargets,
                   ...(cardFilter ? { cardFilter } : {}),
+                  ...(overviewDrill ? { overviewDrill } : {}),
+                  ...("byMonth" in q && q.byMonth === "1"
+                    ? { byMonth: true }
+                    : {}),
                 },
               ),
             );

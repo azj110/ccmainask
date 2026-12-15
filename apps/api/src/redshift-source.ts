@@ -10,6 +10,7 @@ import {
   type RedshiftCredentials,
 } from "./redshift.js";
 import { withoutDialysis } from "./octa/data/no-dialysis.js";
+import { upToYesterday } from "./octa/data/d1.js";
 
 /**
  * A caller-owned place to keep one clean connection between runs, for a job that opens hundreds in a
@@ -152,8 +153,13 @@ export function withRedshift<T>(
           const started = Date.now();
           if (abandoned || left <= 0)
             throw new Error("Metric budget exhausted");
-          // Dialysis-source admissions are out of every admission base (octa/data/no-dialysis.ts).
-          const query = { text: withoutDialysis(text), values, query_timeout: left };
+          // Dialysis-source admissions are out of every admission base (octa/data/no-dialysis.ts);
+          // admissions and revenue count up to yesterday (octa/data/d1.ts, owner 2026-12-07).
+          const query = {
+            text: upToYesterday(withoutDialysis(text)),
+            values,
+            query_timeout: left,
+          };
           try {
             return (await requestWait(() => client.query(query))).rows;
           } catch (error) {

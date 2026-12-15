@@ -11,6 +11,8 @@ import {
   DOC_STAMP_SQL,
   FEED_STAMP_SQL,
   FRESH_MS,
+  isPastRange,
+  stampFor,
   figureCache,
   figuresLine,
   forgetStamp,
@@ -33,6 +35,7 @@ import {
 } from "../src/octa/data/list-summary.js";
 import { listRequest } from "../src/octa/data/drill-filter.js";
 import {
+  PAYOR_RELEASED,
   refreshListLeads,
   runWarm,
   warmPlan,
@@ -46,6 +49,7 @@ import {
   LIST_LEADS_SQL,
   CENSUS_PAYOR_EXISTS_SQL,
   CENSUS_PAYOR_PROCEDURE_SQL,
+  COMPANY_TYPE_PROCEDURE_SQL,
   CENSUS_PAYOR_REFRESH_SQL,
   CONSULT_FEE_EXISTS_SQL,
   CONSULT_FEE_PROCEDURE_SQL,
@@ -79,6 +83,11 @@ vi.mock("../src/redshift.js", () => ({
 }));
 
 const ALL = UNITS.map((u) => u.key);
+/** The clock at an IST time (owner decision 2026-12-07: figures move only at the update times). */
+const clockAt = (iso: string) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(iso));
+};
 const FROM = "2026-10-01";
 const TO = "2026-10-31";
 
@@ -487,6 +496,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(() => {
+  vi.useRealTimers();
   Object.assign(deps, originalDeps);
   figureCache.store = originalStore;
   vi.restoreAllMocks();
@@ -634,58 +644,82 @@ describe("authorization stays per request, after the cache", () => {
     expect(JSON.stringify(r.body)).not.toContain("Nampally");
   });
 
-  it("Banjara-only: a warm entry shared with a COPC holder is masked for this user alone", async () => {
+  // Owner 2026-12-09: an account given Banjara Hills holds COPC too (units.ts withLinkedUnits), so a
+  // "Banjara-only" account no longer exists: it reads exactly as a holder of both, from the same warm rows.
+  it("Banjara given alone reads as Banjara with COPC: same warm entry, nothing masked", async () => {
     const path = `payload?detail=core&unit=banjara&${q}`;
     as({ role: "unit-head", unitKeys: ["banjara", "copc"] });
     const both = await get(path);
     expect(warehouse.statements).toEqual([]);
     expect(both.body.db.conversion.cards.billed).not.toBeNull();
-    expect(
-      both.body.units.Banjara ?? both.body.units["Banjara Hills"],
-    ).toBeDefined();
 
     as({ role: "unit-head", unitKeys: ["banjara"] });
     const only = await get(path);
-    // The same warm rows answered: no statement ran for either.
     expect(warehouse.statements).toEqual([]);
     expect(only.status).toBe(200);
-    expect(only.body.db.conversion.cards.billed).toBeNull();
-    expect(only.body.db.compliance.coordTotal.billed).toBeNull();
-    for (const card of only.body.cmdKpis ?? []) {
-      expect(card.numerator).toBeNull();
-      expect(card.denominator).toBeNull();
-    }
-    expect(Object.keys(only.body.units).join()).not.toContain("COPC");
-    // Rates are the same; the masked count is not.
-    expect(
-      only.body.db.conversion.trend.billed.every((v: unknown) => v === null),
-    ).toBe(true);
-    const late = await get(`payload?detail=service&unit=banjara&${q}`);
-    expect(JSON.stringify(late.body)).not.toContain("copc");
+    expect(only.body.db.conversion.cards.billed).toBe(
+      both.body.db.conversion.cards.billed,
+    );
+    expect(only.body.db.compliance.coordTotal.billed).toBe(
+      both.body.db.compliance.coordTotal.billed,
+    );
+    expect(Object.keys(only.body.units).sort()).toEqual(
+      Object.keys(both.body.units).sort(),
+    );
   });
 
-  it("Banjara-only: masked sections from warm rows, compliance from Banjara's own", async () => {
+  it("Banjara given alone: sections match a holder of both", async () => {
     const statementsFor = async (user: Record<string, unknown>, s: string) => {
       as(user);
       return get(`section/${s}?unit=banjara&${q}`);
     };
     const holder = { role: "unit-head", unitKeys: ["banjara", "copc"] };
     const only = { role: "unit-head", unitKeys: ["banjara"] };
-    const flashBoth = await statementsFor(holder, "reports");
-    const flashOnly = await statementsFor(only, "reports");
+    for (const s of ["reports", "conversion", "compliance"]) {
+      const a = await statementsFor(holder, s);
+      const b = await statementsFor(only, s);
+      expect(b.body.patch).toEqual(a.body.patch);
+    }
     expect(warehouse.statements).toEqual([]);
-    expect(flashBoth.body.patch.reports.flash[0][2]).not.toBeNull();
-    expect(flashOnly.body.patch.reports.flash[0][2]).toBeNull();
-    const conversionOnly = await statementsFor(only, "conversion");
-    for (const dept of conversionOnly.body.patch.db.conversion.depts)
-      expect(dept[1]).toBeNull();
-    // Compliance's OPD by doctor is for Banjara alone here: fewer units in scope, smaller count.
-    const complianceBoth = await statementsFor(holder, "compliance");
-    const complianceOnly = await statementsFor(only, "compliance");
-    expect(warehouse.statements).toEqual([]);
-    expect(complianceOnly.body.patch.db.compliance.depts[0][1]).toBeLessThan(
-      complianceBoth.body.patch.db.compliance.depts[0][1],
+  });
+
+  it("a Banjara team member opens on Banjara Hills (Both), not All units, so the sub-filter shows", async () => {
+    as({ role: "unit-head", unitKeys: ["banjara"] });
+    const own = await get(`payload?detail=core&${q}`);
+    expect(own.status).toBe(200);
+    expect(own.body.scope.homeUnit).toBe("Banjara Hills");
+    expect(Object.keys(own.body.units)).not.toContain("All units");
+    // The same figures an admin gets by picking Banjara Hills.
+    as({ role: "admin" });
+    const picked = await get(`payload?detail=core&unit=banjara-hills&${q}`);
+    expect(own.body.db.conversion.cards).toEqual(
+      picked.body.db.conversion.cards,
     );
+    // Vizag was already named for its pair; it stays so.
+    as({ role: "unit-head", unitKeys: ["vizag-ramnagar"] });
+    expect((await get(`payload?detail=core&${q}`)).body.scope.homeUnit).toBe(
+      "Vizag",
+    );
+  });
+
+  it("page access follows the ticks, not the role: an OPD manager ticked for Command Center reads it (owner 2026-12-09)", async () => {
+    const opd = (pages?: string[]) =>
+      as({
+        role: "opd-manager",
+        unitKeys: ["musheerabad"],
+        ...(pages ? { pages } : {}),
+      });
+    opd(["command-center", "compliance"]);
+    expect((await get(`section/overview?${q}`)).status).not.toBe(403);
+    expect((await get(`section/conversion?${q}`)).status).toBe(403);
+    // No ticks saved: the role's pages, which leave Command Center out.
+    opd();
+    expect((await get(`section/overview?${q}`)).status).toBe(403);
+    // Ticks never reach another unit or Settings.
+    opd(["command-center", "settings"]);
+    expect(
+      (await get(`payload?detail=core&unit=hitech&${q}`)).status,
+    ).toBe(403);
   });
 
   it("doctor: bound to their own name, never another doctor's entry, and no page tables", async () => {
@@ -880,38 +914,53 @@ describe("the key", () => {
       statementKey("b", "SELECT 1", []),
     );
   });
-  it("a change to the doctor list moves the data stamp, with no feed load", async () => {
+  it("the stamp follows the update times, not the loads", async () => {
     let doctors = [{ n: 120, h: 9_000_000 }];
+    let op = 5;
     const stampOf = () =>
       readDataStamp(async (sql) => {
         if (sql.includes("pg_class")) return [{ present: 1 }];
-        if (sql.includes("MAX(refreshed_at)"))
-          return [{ refreshed_at: "2026-11-07T09:40:00Z" }];
         if (sql === FEED_STAMP_SQL)
-          return [{ feed: "op", last_day: "2026-11-07", n: 5 }];
+          return [{ feed: "op", last_day: "2026-11-07", n: op }];
         if (sql === DOC_STAMP_SQL) return doctors;
         return [];
       });
+    // 13:00 IST: the 12:30 update stands.
+    clockAt("2026-11-07T07:30:00Z");
     const before = await stampOf();
     expect(before).toBeTruthy();
-    expect(await stampOf()).toBe(before);
-    // A missing doctor added, or a blank department filled: same feeds, new stamp.
+    // A load or a doctor edit before 14:30 waits for it.
     doctors = [{ n: 121, h: 9_100_000 }];
+    op = 6;
+    clockAt("2026-11-07T08:59:00Z");
+    expect(await stampOf()).toBe(before);
+    // 14:30 IST.
+    clockAt("2026-11-07T09:00:00Z");
     expect(await stampOf()).not.toBe(before);
   });
-  it("a new load of the data is read, and stored apart from the old", async () => {
+  it("a new load waits for the next update, then is read and stored apart from the old", async () => {
     as({ role: "unit-head", unitKeys: ["hitech"] });
     cacheOn();
-    const path = `payload?detail=core&unit=hitech&base=op&from=${FROM}&to=${TO}`;
+    // This month's dates: they move with every update (a past month is kept by day, below).
+    const path = `payload?detail=core&unit=hitech&base=op&from=2026-11-01&to=2026-11-07`;
+    clockAt("2026-11-07T07:30:00Z");
     await runWarm();
     const warm = await get(path);
     expect(warm.body.figures.from).toBe("cache");
+    // 12:30 IST is the update shown.
+    expect(warm.body.figures.asOf).toBe("2026-11-07T07:00:00.000Z");
     warehouse.dataVersion = 2;
+    forgetStamp();
+    warehouse.statements = [];
+    const held = await get(path);
+    expect(warehouse.statements).toEqual([]);
+    expect(figuresOnly(held.body)).toEqual(figuresOnly(warm.body));
+    // 14:30 IST: the new load shows, warm, without the source.
+    clockAt("2026-11-07T09:00:00Z");
     forgetStamp();
     await runWarm();
     warehouse.statements = [];
     const moved = await get(path);
-    // The new stamp is warm, so it answers without the source, and the number is the new one.
     expect(warehouse.statements).toEqual([]);
     cacheOff();
     const direct = await get(path);
@@ -922,6 +971,8 @@ describe("the key", () => {
 
 describe("age and limits", () => {
   const path = `payload?detail=core&unit=hitech&base=op&from=${FROM}&to=${TO}`;
+  // This month's dates at the clock these tests set: kept by update, not by day.
+  const thisMonth = "payload?detail=core&unit=hitech&base=op&from=2026-11-01&to=2026-11-07";
   beforeEach(() => as({ role: "unit-head", unitKeys: ["hitech"] }));
 
   it("states the age beside the figures, on hit and miss", async () => {
@@ -955,23 +1006,24 @@ describe("age and limits", () => {
   });
   it("past the freshness limit an entry is not a hit: it reads the source", async () => {
     cacheOn();
-    await get(path);
+    clockAt("2026-11-07T07:30:00Z");
+    await get(thisMonth);
     for (const item of items.values())
       if (item.readAt) item.readAt -= FRESH_MS + 1000;
     warehouse.statements = [];
-    const r = await get(path);
+    const r = await get(thisMonth);
     expect(warehouse.statements.length).toBeGreaterThan(0);
     expect(r.body.figures.stale).toBe(false);
     expect(r.body.figures.from).toBe("source");
   });
-  it("past the freshness limit, with the source down, it is served only with the age said out loud", async () => {
+  it("an earlier update, with the source down, is served only with the age said out loud", async () => {
     cacheOn();
-    await get(path);
-    for (const item of items.values())
-      if (item.readAt) item.readAt -= FRESH_MS + 1000;
+    clockAt("2026-11-07T07:30:00Z");
+    await get(thisMonth);
+    clockAt("2026-11-07T09:30:00Z");
     forgetStamp();
     warehouse.fail = () => true;
-    const r = await get(path);
+    const r = await get(thisMonth);
     expect(r.status).toBe(200);
     expect(r.body.figures.stale).toBe(true);
     expect(r.body.meta.freshness[0]).toContain("older than usual");
@@ -990,23 +1042,71 @@ describe("age and limits", () => {
   });
   it("an entry within the limit fills in for a timed-out read, whole, from one stamp", async () => {
     cacheOn();
-    await get(path);
-    const before = warehouse.refreshedAt;
+    clockAt("2026-11-07T07:30:00Z");
+    await get(thisMonth);
     warehouse.dataVersion = 2;
-    warehouse.refreshedAt = new Date().toISOString();
+    // The next update came, one statement cannot finish, and nothing is warm under it.
+    clockAt("2026-11-07T09:30:00Z");
     forgetStamp();
-    // A new load came and one statement cannot finish, and nothing is warm under the new stamp.
-    for (const item of items.values())
-      if (item.readAt) item.readAt -= FRESH_MS + 1000;
     warehouse.fail = (sql) => sql.includes("lead_captured");
-    const r = await get(path);
+    const r = await get(thisMonth);
     cacheOff();
     warehouse.dataVersion = 1;
-    warehouse.refreshedAt = before;
     warehouse.fail = () => false;
-    const old = await get(path);
+    const old = await get(thisMonth);
     expect(figuresOnly(r.body)).toEqual(figuresOnly(old.body));
     expect(r.body.figures.stale).toBe(true);
+  });
+});
+
+// Owner decision 2026-12-07: dates ending before this month are read once a day, not at every update.
+describe("a past month is kept by day", () => {
+  const past = `payload?detail=core&unit=hitech&base=op&from=${FROM}&to=${TO}`;
+  beforeEach(() => as({ role: "unit-head", unitKeys: ["hitech"] }));
+
+  it("keys by the update day when the range ends before this month", () => {
+    const at = Date.parse("2026-11-07T07:30:00Z");
+    expect(isPastRange("2026-10-31", at)).toBe(true);
+    expect(isPastRange("2026-11-01", at)).toBe(false);
+    expect(isPastRange(undefined, at)).toBe(false);
+    // 12:30 and 19:30 IST share a day key; this month's dates do not.
+    expect(stampFor("2026-10-31", at)).toBe(
+      stampFor("2026-10-31", Date.parse("2026-11-07T14:30:00Z")),
+    );
+    expect(stampFor("2026-11-07", at)).not.toBe(
+      stampFor("2026-11-07", Date.parse("2026-11-07T14:30:00Z")),
+    );
+    // Before 06:30 IST the evening's update stands, so the day is still the day before.
+    expect(stampFor("2026-10-31", Date.parse("2026-11-08T00:30:00Z"))).toBe(
+      stampFor("2026-10-31", at),
+    );
+    expect(stampFor("2026-10-31", Date.parse("2026-11-08T01:30:00Z"))).not.toBe(
+      stampFor("2026-10-31", at),
+    );
+    // On the 1st, last month is past from the 06:30 update on.
+    expect(isPastRange("2026-11-30", Date.parse("2026-12-01T00:30:00Z"))).toBe(false);
+    expect(isPastRange("2026-11-30", Date.parse("2026-12-01T01:30:00Z"))).toBe(true);
+  });
+  it("a later update the same day reuses the day's figures; the next day reads again", async () => {
+    cacheOn();
+    clockAt("2026-11-07T07:30:00Z");
+    const first = await get(past);
+    warehouse.dataVersion = 2;
+    clockAt("2026-11-07T14:30:00Z");
+    forgetStamp();
+    warehouse.statements = [];
+    const later = await get(past);
+    expect(warehouse.statements).toEqual([]);
+    expect(later.body.figures.from).toBe("cache");
+    // The figures; the page's update line and OP note follow the clock.
+    expect(later.body.db).toEqual(first.body.db);
+    // 07:00 IST the next day.
+    clockAt("2026-11-08T01:30:00Z");
+    forgetStamp();
+    warehouse.statements = [];
+    const next = await get(past);
+    expect(warehouse.statements.length).toBeGreaterThan(0);
+    expect(next.body.db).not.toEqual(first.body.db);
   });
 });
 
@@ -1187,8 +1287,11 @@ describe("the warmer", () => {
       "service",
       "leads",
       "headline",
-      // Command's old section has no page left to read it (review 2026-11-25).
-      ...SECTION_PAGES.filter((x) => x !== "command"),
+      // Command's old section has no page left to read it (review 2026-11-25). Payor Wise Conversion is
+      // hidden, so not warmed, until its release (owner 2026-12-08).
+      ...SECTION_PAGES.filter(
+        (x) => x !== "command" && (PAYOR_RELEASED || x !== "payorwise"),
+      ),
     ])
       expect(parts.has(part as never)).toBe(true);
     expect(parts.has("command" as never)).toBe(false);
@@ -1235,7 +1338,7 @@ describe("the warmer", () => {
                 `payload?detail=history&part=headline&${query}&base=${base}&${thisMonth}`,
               ]
             : []),
-          ...SECTION_PAGES.map(
+          ...SECTION_PAGES.filter((s) => PAYOR_RELEASED || s !== "payorwise").map(
             (s) => `section/${s}?${query}&base=${base}&${thisMonth}`,
           ),
         ]) {
@@ -1287,7 +1390,9 @@ describe("the warmer", () => {
       sql !== DOC_STAMP_SQL;
     const busy = await runWarm();
     expect(busy.stopped).toBe("busy");
-    expect(busy.failed).toBe(3);
+    // Three in a row stop it; reads other readers had already begun finish, and fail too (lane-perf).
+    expect(busy.failed).toBeGreaterThanOrEqual(3);
+    expect(busy.failed).toBeLessThanOrEqual(3 + warmTiming.workers - 1);
     expect(warehouse.statements.length).toBeLessThan(40);
     warehouse.fail = () => false;
     forgetStamp();
@@ -1342,12 +1447,13 @@ describe("the warmer", () => {
     expect(items.size).toBe(0);
   });
 
-  it("a refresh landing during the run stops it, rather than storing new data under the old stamp", async () => {
+  it("an update time passing during the run stops it, rather than storing new data under the old stamp", async () => {
     cacheOn();
+    clockAt("2026-11-07T08:59:00Z");
     const real = h.query;
     let count = 0;
     h.query = async (sql, values) => {
-      if (++count === 20) warehouse.dataVersion = 2;
+      if (++count === 20) clockAt("2026-11-07T09:00:00Z");
       return real(sql, values);
     };
     const r = await runWarm();
@@ -1383,21 +1489,19 @@ describe("the warmer", () => {
     ]);
   });
 
-  it("knows the lists' five daily rebuild times in India time", () => {
+  it("rebuilds the lists at the five update times, in India time", () => {
     const at = (iso: string) => lastListLeadsSlot(new Date(iso)).toISOString();
-    // 19:30 IST: the 6 pm rebuild (12:30 UTC) is the latest.
-    expect(at("2026-11-11T14:00:00Z")).toBe("2026-11-11T12:30:00.000Z");
-    // Exactly 9 am IST counts as 9 am.
-    expect(at("2026-11-11T03:30:00Z")).toBe("2026-11-11T03:30:00.000Z");
-    // 8:59 am IST: still last night's 9 pm.
-    expect(at("2026-11-11T03:29:00Z")).toBe("2026-11-10T15:30:00.000Z");
-    // 1 am IST, on the UTC day before: last night's 9 pm.
-    expect(at("2026-11-10T19:30:00Z")).toBe("2026-11-10T15:30:00.000Z");
+    // 19:30 IST exactly: the 7:30 pm update.
+    expect(at("2026-11-11T14:00:00Z")).toBe("2026-11-11T14:00:00.000Z");
+    // 13:00 IST: the 12:30 update.
+    expect(at("2026-11-11T07:30:00Z")).toBe("2026-11-11T07:00:00.000Z");
+    // 6:29 am IST: still last evening's 7:30 pm.
+    expect(at("2026-11-11T00:59:00Z")).toBe("2026-11-10T14:00:00.000Z");
   });
 
   it("rebuilds the lists' table on schedule, and a warm-up only catches up on a missed time", async () => {
-    // 19:30 IST: the latest rebuild time was 6 pm IST (12:30 UTC).
-    const now = new Date("2026-11-11T14:00:00Z");
+    // 20:00 IST: the latest update was 7:30 pm IST (14:00 UTC).
+    const now = new Date("2026-11-11T14:30:00Z");
     const run = async (
       rows: Record<string, unknown[]>,
       options?: { force?: boolean },
@@ -1423,7 +1527,7 @@ describe("the warmer", () => {
     // Built after 6 pm: nothing to catch up.
     const fresh = await run({
       ...there,
-      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:31:00Z" }],
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T14:01:00Z" }],
     });
     expect(fresh.outcome).toBe("fresh");
     expect(fresh.sent).not.toContain(LIST_LEADS_REFRESH_SQL);
@@ -1449,7 +1553,7 @@ describe("the warmer", () => {
   });
 
   it("rebuilds K06's stored fees with each lists rebuild, or when the table is missing", async () => {
-    const now = new Date("2026-11-11T14:00:00Z");
+    const now = new Date("2026-11-11T14:30:00Z");
     const run = async (rows: Record<string, unknown[]>) => {
       const sent: string[] = [];
       const real = h.query;
@@ -1490,7 +1594,7 @@ describe("the warmer", () => {
     const rows: Record<string, unknown[]> = {
       [LIST_LEADS_PROCEDURE_SQL]: [{ present: 1 }],
       [LIST_LEADS_EXISTS_SQL]: [{ present: 1 }],
-      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T12:31:00Z" }],
+      [LIST_LEADS_SQL]: [{ refreshed_at: "2026-11-11T14:01:00Z" }],
       [CONSULT_FEE_PROCEDURE_SQL]: [{ present: 1 }],
       [CENSUS_PAYOR_PROCEDURE_SQL]: [{ present: 1 }],
     };
@@ -1507,7 +1611,9 @@ describe("the warmer", () => {
     expect(sent).toContain(CONSULT_FEE_REFRESH_SQL);
     // The census payor table follows the same rule.
     expect(sent).toContain(CENSUS_PAYOR_EXISTS_SQL);
-    expect(sent.at(-1)).toBe(CENSUS_PAYOR_REFRESH_SQL);
+    expect(sent).toContain(CENSUS_PAYOR_REFRESH_SQL);
+    // Then the company payor types (lane filter-fix), absent here: nothing to run.
+    expect(sent.at(-1)).toBe(COMPANY_TYPE_PROCEDURE_SQL);
   });
 
   it("the list-leads job rebuilds the lists' table and its stored fees, nothing else", async () => {
@@ -1528,6 +1634,7 @@ describe("the warmer", () => {
         LIST_LEADS_REFRESH_SQL,
         CONSULT_FEE_PROCEDURE_SQL,
         CENSUS_PAYOR_PROCEDURE_SQL,
+        COMPANY_TYPE_PROCEDURE_SQL,
       ]);
     } finally {
       h.query = real;
@@ -1589,8 +1696,8 @@ describe("page filters on a section", () => {
       `section/conversion?unit=banjara&base=op&from=${FROM}&to=${TO}&department=Cardiology`,
     );
     expect(r.status).toBe(200);
-    // COPC's OPD stays hidden on a filtered tile too.
-    expect(r.body.cards.billed).toBeNull();
+    // Banjara holds COPC too (owner 2026-12-09), so the filtered tile shows the OPD count.
+    expect(r.body.cards.billed).not.toBeNull();
     expect(r.body.cards.captured).toBe(800);
     expect(
       (

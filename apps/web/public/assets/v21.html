@@ -24,6 +24,7 @@
             <b id="brand-name">CARE Hospitals</b>
             <span>Powered by Prodigy Health</span>
           </div>
+          <p class="data-updated" id="data-updated" hidden></p>
         </div>
         <div class="mh-title-row">
           <div>
@@ -77,6 +78,13 @@
             onclick="navTo('conversion')"
           >
             Conversion
+          </button>
+          <button
+            class="nav-btn"
+            data-view="payorwise"
+            onclick="navTo('payorwise')"
+          >
+            Payor Wise Conversion
           </button>
           <button
             class="nav-btn"
@@ -139,7 +147,7 @@
               ><button onclick="setSeg('period','YoY',this)">YoY</button>
             </div>
           </div>
-          <div class="gfilter">
+          <div class="gfilter" id="gf-payor" style="display: none">
             <span class="gf-lbl">Payor</span>
             <div class="seg" id="seg-payor">
               <button class="on" onclick="setSeg('payor','All',this)">
@@ -165,7 +173,7 @@
               </button>
             </div>
           </div>
-          <div class="gfilter" id="gf-casemix">
+          <div class="gfilter" id="gf-casemix" style="display: none">
             <span class="gf-lbl">Case Mix</span>
             <div class="seg" id="seg-casemix">
               <button class="on" onclick="setSeg('casemix','All',this)">
@@ -246,6 +254,7 @@
         <!-- views injected here -->
         <section class="view on" id="view-command"></section>
         <section class="view" id="view-insights"></section>
+        <section class="view" id="view-payorwise"></section>
         <section class="view" id="view-compliance"></section>
         <section class="view" id="view-conversion"></section>
         <section class="view" id="view-pipeline"></section>

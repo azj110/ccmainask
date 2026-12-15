@@ -40,7 +40,7 @@ import {
   canonicalCluster,
 } from "./units.js";
 import { FILTER_NOTES } from "./data/filter-notes.js";
-import { SLM_OWN_PAGES } from "./data/projection.js";
+import { payloadPages } from "./data/projection.js";
 import { SPECIALTIES } from "./data/specialty.js";
 import {
   deps,
@@ -102,17 +102,6 @@ export type OctaProfile = {
 };
 
 const ALL = UNITS.map((u) => u.key);
-// The operations manager runs a unit day to day: the unit head's Command Center (review 2026-11-25).
-const LEADERSHIP = ["cxo", "cluster-head", "unit-head", "ops-head"];
-const CORE = [
-  "compliance",
-  "conversion",
-  "advised",
-  "pipeline",
-  "slm",
-  "reports",
-];
-
 async function octaUser(
   userId: string,
 ): Promise<{ user: OctaUser; item: Item } | null> {
@@ -166,25 +155,19 @@ export const slmUnitTotalsOn = async (): Promise<boolean> => {
   );
 };
 
-/** PRD "Navigation by role"; per-user ticks only narrow. */
+/** Navigation: the account's pages (ticks, else its role's) and where it lands. */
 function navigation(profile: OctaProfile, ticks?: string[]) {
   const r = profile.role;
-  const [landing, pages] =
-    r === "none"
-      ? ["no-access", []]
-      : r === "doctor"
-        ? ["doctor", ["doctor"]]
-        : r === "admin"
-          ? [
-              "command-center",
-              ["command-center", ...CORE, "doctor", "settings"],
-            ]
-          : LEADERSHIP.includes(r)
-            ? ["command-center", ["command-center", ...CORE, "doctor"]]
-            : r === "slm" && !profile.slmUnitTotals
-              ? ["slm", SLM_OWN_PAGES]
-              : ["compliance", [...CORE, "doctor"]];
-  const allowed = ticks ? pages.filter((p) => ticks.includes(p)) : pages;
+  // Owner 2026-12-09: the ticked pages are the account's pages, whatever its role (data/projection.ts).
+  const allowed = payloadPages(profile, ticks);
+  const landing =
+    r === "doctor"
+      ? "doctor"
+      : r === "slm" && !profile.slmUnitTotals
+        ? "slm"
+        : allowed.includes("command-center")
+          ? "command-center"
+          : "compliance";
   return {
     landing: allowed.includes(landing as string)
       ? landing

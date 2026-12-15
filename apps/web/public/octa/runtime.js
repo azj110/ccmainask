@@ -498,6 +498,7 @@
     command: "Command Center",
     overview: "Command Center",
     insights: "Insights",
+    payorwise: "Payor Wise Conversion",
     group: "Group Command Center",
     cluster: "Cluster Command Center",
     compliance: "Compliance",
@@ -509,11 +510,19 @@
     settings: "Settings",
     doctor: "Doctor",
   };
+  // Owner 2026-12-08: Payor Wise Conversion is hidden for everyone until management agrees its payor
+  // logic (next release): no tab, no button on Command Center or Conversion, and its address is refused.
+  const PAYORWISE_RELEASED = false;
   function permitted(v) {
+    if (v === "payorwise" && !PAYORWISE_RELEASED) return false;
     return (
       me?.pages?.map(viewName).includes(v) ||
       // Insights reads the Command Center's hospitals.
       (v === "insights" && me?.pages?.includes("command-center")) ||
+      // Payor Wise Conversion opens from Command Center and from Conversion (owner 2026-12-07).
+      (v === "payorwise" &&
+        (me?.pages?.includes("command-center") ||
+          me?.pages?.includes("conversion"))) ||
       (me?.pages?.includes("command-center") &&
         ((v === "cluster" &&
           ["cluster-head", "cxo", "admin"].includes(me?.profile.role)) ||
@@ -525,6 +534,12 @@
     return name
       ? (me?.unitGroups || []).find((g) => g.label === name || g.key === name)
       : undefined;
+  }
+  // The pair granted as one unit (owner 2026-12-09: Banjara Hills with COPC, Vizag) that this unit belongs to.
+  function togetherGroup(key) {
+    return (me?.unitGroups || []).find(
+      (g) => g.together && g.members.some((m) => m.key === key),
+    );
   }
   function unitKey() {
     const f = window.OCTA_RENDER?.filters() || {};
@@ -626,6 +641,7 @@
     "reports",
     "overview",
     "insights",
+    "payorwise",
   ];
   function merge(target, patch) {
     for (const [key, value] of Object.entries(patch)) {
@@ -643,6 +659,10 @@
   }
   function applySection(target, result) {
     target.meta.unavailable = target.meta.unavailable || {};
+    // A read that ran out of time whole comes back under the page's own key (data-routes.ts); an
+    // answer with any table in it, from a later ask, replaces that, or the page stayed blank.
+    if (result.section && (result.available || []).length)
+      delete target.meta.unavailable[result.section];
     for (const key of result.available || [])
       delete target.meta.unavailable[key];
     for (const [key, reason] of Object.entries(result.unavailable || {}))
@@ -659,6 +679,12 @@
   function loadViewSection(view) {
     return trackBusy(loadViewSectionNow(view));
   }
+  // The page on screen draws this section's tables: its own, or the Command Center levels' Overview
+  // tables, so a background fill of those redraws the level showing them (CTI stayed blank, 2026-12-07).
+  const HOME_VIEWS = ["command", "group", "cluster"];
+  const showsSection = (view) =>
+    activeView() === view ||
+    (view === "overview" && HOME_VIEWS.includes(activeView()));
   const failedParts = (r) =>
     Object.values(r?.unavailable || {}).filter((v) => v === "Not available")
       .length;
@@ -753,7 +779,9 @@
       // and only then say they didn't load.
       const alive = () => id === generation && sections.get(payload) === loaded;
       if (!url) raise();
-      else
+      else {
+        // While this runs the page says its tables are still loading, not that they are missing.
+        filling.set("section:" + view, alive);
         void trackBusy(
           fillUntil({
             alive,
@@ -767,13 +795,24 @@
             apply: async (again) => {
               loaded.set(view, again);
               applySection(payload, again);
-              if (activeView() === view)
-                await window.OCTA_RENDER(payload, { view }).catch(fail);
+              if (showsSection(view))
+                await window
+                  .OCTA_RENDER(payload, { view: activeView() })
+                  .catch(fail);
             },
-          }).then((left) => {
-            if (left && alive()) raise();
+          }).then(async (left) => {
+            if (filling.get("section:" + view) === alive)
+              filling.delete("section:" + view);
+            if (left && alive()) {
+              raise();
+              if (showsSection(view))
+                await window
+                  .OCTA_RENDER(payload, { view: activeView() })
+                  .catch(fail);
+            }
           }),
         );
+      }
     }
     if (activeView() === view)
       await window.OCTA_RENDER(payload, { view }).catch(fail);
@@ -1008,11 +1047,20 @@
     pendingLate.delete(p);
     return loadLate(p, filters, p.meta.late || []);
   }
+  // Reads being asked again after running out of time (fillUntil), each with whether it is still for the
+  // page on screen: a page says "still loading" for these, and "not available" only once they stop.
+  const filling = new Map();
+  const CORE_STILL_LOADING = "Still loading figures for this selection…";
+  const CORE_NOT_AVAILABLE =
+    "Not available. Figures below are not confirmed zero counts.";
+  const isFilling = (key) => !!filling.get(key)?.();
   // The headline figures that ran out of time: asked again, and the page redrawn on the fuller answer.
   async function fillCore(p, filters) {
     let current = p;
     const q = filterQuery(filters);
     q.set("detail", "core");
+    const mine = () => payload === current;
+    filling.set("core", mine);
     await fillUntil({
       alive: () => payload === current,
       current: p,
@@ -1029,6 +1077,13 @@
         await window.OCTA_RENDER(fresh, { view: activeView() }).catch(fail);
       },
     });
+    if (filling.get("core") === mine) filling.delete("core");
+    // Given up with figures still missing: drawn again, now saying they are not available.
+    if (mine() && Number(current.meta?.incomplete)) {
+      if (current.meta.sourceStatus === "source_unavailable")
+        show(CORE_NOT_AVAILABLE);
+      await window.OCTA_RENDER(current, { view: activeView() }).catch(fail);
+    }
   }
   async function refetch(filters = {}) {
     const id = ++generation;
@@ -1054,9 +1109,11 @@
       pendingLate.set(p, filters);
       if (p.meta.incomplete) void trackBusy(fillCore(p, filters));
       show(
-        p.meta.sourceStatus === "source_unavailable"
-          ? "Not available. Figures below are not confirmed zero counts."
-          : "",
+        p.meta.sourceStatus !== "source_unavailable"
+          ? ""
+          : p.meta.incomplete
+            ? CORE_STILL_LOADING
+            : CORE_NOT_AVAILABLE,
       );
       return p;
     } catch (e) {
@@ -1430,6 +1487,10 @@
   };
   const LIST_READ_FAILED =
     "Not available right now because the source couldn't be read. Please try again shortly.";
+  // The server's reason when a list's read failed or ran out of time (drill.ts), not a missing source.
+  const LIST_READ_REASON = "Drill source unavailable";
+  const LIST_BUSY =
+    "This list took too long to load because the data source is busy. Please retry.";
   const COMPOSE_TITLES = {
     sendLeads: "Send leads to the Operations Head",
     alertDepartment: "Alert the department SLM",
@@ -1610,15 +1671,12 @@
       ["Never called", (s) => s.total, true],
       ["Value shown", (s) => money(s.valueL)],
     ],
+    // The server's call statuses (drill.ts CALL_STATUS); v21's names read 0 on every tile.
     calls: [
       ["Total Advised Leads", (s) => s.total],
-      ["Followup Completed", byStatus("Followup Completed")],
-      ["Never Attempted", byStatus("Never Attempted"), true],
-      [
-        "Attempted, Not Completed",
-        byStatus("Attempted But Not Completed"),
-        true,
-      ],
+      ["Followup Completed", byStatus("Follow-up completed")],
+      ["Never Attempted", byStatus("Not attempted"), true],
+      ["Attempted, Not Completed", byStatus("Attempted, not completed"), true],
     ],
     converted: [
       ["Inorganic", byStatus("Inorganic")],
@@ -2360,14 +2418,25 @@
         );
         if (mine !== generation) return;
         if (r.status === "source_unavailable") {
+          // A read that failed or ran out of time is not a mapping gap: say so and offer Retry
+          // (owner report 2026-12-07: on a busy cluster every list read was cut off).
+          const busyRead = r.reason === LIST_READ_REASON;
           element(
             "div",
             r.reason === "No billing source for this unit"
               ? "Not available because this unit has no billing feed."
-              : LIST_WHY[kind] || LIST_READ_FAILED,
+              : busyRead
+                ? LIST_BUSY
+                : LIST_WHY[kind] || LIST_READ_FAILED,
             body,
             { className: "no-access" },
           );
+          if (busyRead)
+            element("button", "Retry", body, {
+              type: "button",
+              className: "mx-action list-retry",
+              onclick: refresh,
+            });
           // Server reasons name source mappings: Admin reads them, nobody else.
           if (me.profile.admin && r.reason)
             element("div", "Source detail: " + r.reason, body, {
@@ -2978,7 +3047,11 @@
   const commandPage = (view) =>
     ["command", "cluster", "group", "insights"].includes(view)
       ? "command-center"
-      : view;
+      : view === "payorwise"
+        ? me?.pages?.includes("command-center")
+          ? "command-center"
+          : "conversion"
+        : view;
   async function compose(to = "", subject = "", body = "", followup = false) {
     if (!me.profile.exportAndEmail)
       throw new Error("Messaging is not authorized");
@@ -3335,6 +3408,173 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
     d.showModal?.();
+  }
+  /* A table on screen as an Excel file, made in the browser (owner, 2026-12-07: Main KPI and CONGO
+     tables). Only the figures the viewer already sees, no patient rows, so no server round trip. A
+     real .xlsx: one sheet, a bold header block, numbers as numbers and per cents as per cents. */
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  // A zip with every entry stored (no compression): what an .xlsx is, without a library.
+  function zipStored(files) {
+    const enc = new TextEncoder();
+    const parts = [],
+      central = [];
+    let offset = 0;
+    for (const [name, text] of files) {
+      const nameB = enc.encode(name),
+        data = enc.encode(text),
+        crc = crc32(data);
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 20, true);
+      local.setUint16(6, 0x0800, true);
+      local.setUint32(14, crc, true);
+      local.setUint32(18, data.length, true);
+      local.setUint32(22, data.length, true);
+      local.setUint16(26, nameB.length, true);
+      parts.push(new Uint8Array(local.buffer), nameB, data);
+      const cd = new DataView(new ArrayBuffer(46));
+      cd.setUint32(0, 0x02014b50, true);
+      cd.setUint16(4, 20, true);
+      cd.setUint16(6, 20, true);
+      cd.setUint16(8, 0x0800, true);
+      cd.setUint32(16, crc, true);
+      cd.setUint32(20, data.length, true);
+      cd.setUint32(24, data.length, true);
+      cd.setUint16(28, nameB.length, true);
+      cd.setUint32(42, offset, true);
+      central.push(new Uint8Array(cd.buffer), nameB);
+      offset += 30 + nameB.length + data.length;
+    }
+    const size = central.reduce((s, p) => s + p.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, size, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+  }
+  const xmlText = (s) =>
+    String(s)
+      .split("")
+      .filter(
+        (ch) => ch.charCodeAt(0) > 31 || [9, 10, 13].includes(ch.charCodeAt(0)),
+      )
+      .join("")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const colName = (i) => {
+    let s = "";
+    for (i += 1; i > 0; i = Math.floor((i - 1) / 26))
+      s = String.fromCharCode(65 + ((i - 1) % 26)) + s;
+    return s;
+  };
+  /* rows: arrays of cells; a cell is a string, a number, {pct: fraction} or null. The first headRows
+     rows are bold; merges are [r0, c0, r1, c1] (0-based) for a header that spans cells. */
+  function tableXlsx({ sheet, rows, headRows = 1, merges = [] }) {
+    const cell = (v, r, c) => {
+      const ref = colName(c) + (r + 1);
+      const head = r < headRows;
+      if (v == null || v === "") return head ? `<c r="${ref}" s="1"/>` : "";
+      if (typeof v === "object" && Number.isFinite(v.pct))
+        return `<c r="${ref}" s="${head ? 1 : 2}"><v>${v.pct}</v></c>`;
+      if (typeof v === "number" && Number.isFinite(v))
+        return `<c r="${ref}"${head ? ' s="1"' : ""}><v>${v}</v></c>`;
+      return `<c r="${ref}" t="inlineStr"${head ? ' s="1"' : ""}><is><t xml:space="preserve">${xmlText(v)}</t></is></c>`;
+    };
+    const cols = Math.max(1, ...rows.map((r) => r.length));
+    const sheetXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane xSplit="2" ySplit="' +
+      headRows +
+      '" topLeftCell="C' +
+      (headRows + 1) +
+      '" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>' +
+      Array.from(
+        { length: cols },
+        (_, i) =>
+          `<col min="${i + 1}" max="${i + 1}" width="${i < 2 ? 30 : 13}" customWidth="1"/>`,
+      ).join("") +
+      "</cols><sheetData>" +
+      rows
+        .map(
+          (r, ri) =>
+            `<row r="${ri + 1}">` +
+            r.map((v, ci) => cell(v, ri, ci)).join("") +
+            "</row>",
+        )
+        .join("") +
+      "</sheetData>" +
+      (merges.length
+        ? `<mergeCells count="${merges.length}">` +
+          merges
+            .map(
+              ([r0, c0, r1, c1]) =>
+                `<mergeCell ref="${colName(c0)}${r0 + 1}:${colName(c1)}${r1 + 1}"/>`,
+            )
+            .join("") +
+          "</mergeCells>"
+        : "") +
+      "</worksheet>";
+    const name = xmlText(
+      String(sheet || "Sheet1")
+        .replace(/[\\/?*[\]:]/g, " ")
+        .slice(0, 31),
+    );
+    return zipStored([
+      [
+        "[Content_Types].xml",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+      ],
+      [
+        "_rels/.rels",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      ],
+      [
+        "xl/workbook.xml",
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ],
+      [
+        "xl/_rels/workbook.xml.rels",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+      ],
+      [
+        "xl/styles.xml",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00%"/></numFmts><fonts count="2"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFECF3FF"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+      ],
+      ["xl/worksheets/sheet1.xml", sheetXml],
+    ]);
+  }
+  function saveTableXlsx(fileName, table) {
+    if (!me?.profile?.exportAndEmail || me.profile.role === "doctor")
+      throw new Error("Downloads are not authorized");
+    const url = URL.createObjectURL(tableXlsx(table));
+    const a = element("a", null, document.body, {
+      href: url,
+      download: fileName,
+    });
+    try {
+      a.click();
+    } finally {
+      a.remove();
+    }
+    savedFile(url, fileName, false);
   }
   // Draft from the server, the user edits, each recipient is one request (README composer contract).
   async function composeAction(action, options = {}) {
@@ -4540,7 +4780,7 @@
   }
   const ROLE_LABELS = {
     admin: "Administrator",
-    cxo: "Group CEO",
+    cxo: "Group CXO",
     "cluster-head": "Cluster Head",
     "unit-head": "Unit Head",
     "ops-head": "Operations Head",
@@ -4672,6 +4912,22 @@
         throw new Error("No CarePro access assigned");
       window.OCTA_PRINCIPAL = session.principal;
       window.OCTA_PROFILE = me.profile;
+      // Downloaded while the figures are read, so the files below run from memory, in the same order,
+      // instead of one round trip each after the figures arrive (lane-perf, about 0.7 s a load).
+      for (const name of [
+        "octa-app.js",
+        "wa-admin.js",
+        "wa-connection.js",
+        "wa-templates.js",
+        "wa-recipients.js",
+        "wa-triggers.js",
+        "wa-alerts.js",
+      ])
+        element("link", null, document.head, {
+          rel: "preload",
+          as: "script",
+          href: base + "/octa/" + name,
+        });
       payload = await refetch();
       window.OCTA_PAYLOAD = payload;
       await new Promise((resolve, reject) => {
@@ -4832,6 +5088,8 @@
     // A page filter on Conversion or SLM recounts from another page's table.
     loadSection: (view) => loadOtherSection(view),
     hasProblem: (key) => problems.has(key),
+    // Whether a read that ran out of time ("core", or "section:<view>") is still being asked again.
+    filling: (key) => isFilling(key),
     // The notice's own Retry, from the place on the page that failed.
     retryProblem: (key) => {
       const p = problems.get(key);
@@ -4842,6 +5100,9 @@
       return true;
     },
     userId: () => window.OCTA_PRINCIPAL?.userId ?? null,
+    // A table on screen as an Excel file (Command Center's Main KPI and CONGO tables).
+    saveTableXlsx,
+    tableXlsx,
     // Whether this viewer may download a list (exportView's own check, asked before drawing a button).
     canExport: () =>
       !!me?.profile?.exportAndEmail && me.profile.role !== "doctor",
@@ -4855,6 +5116,33 @@
       if (slm != null) q.set("slm", slm);
       q.set("pageSize", "500");
       return request(api + "/drill/pipelineFocus?" + q);
+    },
+    // Command Center's doctor drill-down: one table row's specialties or doctors, read when opened.
+    overviewDrill: async (params) => {
+      const q = filterQuery({
+        ...window.OCTA_RENDER.filters(),
+        casemix: "All",
+      });
+      Object.entries(params).forEach(([key, value]) => {
+        if (value != null) q.set(key, String(value));
+      });
+      const res = await request(api + "/section/overview?" + q);
+      validate({ ...payload, sectionCheck: res });
+      return res;
+    },
+    // Payor Wise Conversion with its Department or Doctor filter, or a table row opened: read when asked.
+    payorwise: async (params) => {
+      const q = filterQuery({
+        ...window.OCTA_RENDER.filters(),
+        casemix: "All",
+        payor: "All",
+      });
+      Object.entries(params).forEach(([key, value]) => {
+        if (value != null && value !== "") q.set(key, String(value));
+      });
+      const res = await request(api + "/section/payorwise?" + q);
+      validate({ ...payload, sectionCheck: res });
+      return res;
     },
     // PRD:419: the tiles under a page filter, counted by the server.
     sectionCards: async (view, pageFilter) => {
@@ -4921,7 +5209,13 @@
         [
           record.displayName + " (" + record.userId + ")",
           friendlyRole(record.role),
-          record.unitKeys?.map(unitName).join(", ") ||
+          [
+            ...new Set(
+              (record.unitKeys || []).map(
+                (k) => togetherGroup(k)?.label || unitName(k),
+              ),
+            ),
+          ].join(", ") ||
             record.clusterKey ||
             "All units",
           record.pages?.join(", ") || "Role default",
@@ -5132,10 +5426,21 @@
         ];
       });
     };
+    // Owner 2026-12-09: a `together` pair (Banjara Hills with COPC, Vizag) is one choice here and saves as both.
+    const held = record.unitKeys || [];
+    const unitEntries = [];
+    me.units.forEach((u) => {
+      const pair = togetherGroup(u.key);
+      if (!pair) return unitEntries.push([u.key, u.label, [u.key]]);
+      if (unitEntries.some(([key]) => key === pair.key)) return;
+      unitEntries.push([pair.key, pair.label, pair.members.map((m) => m.key)]);
+    });
     const units = checks(
       "Units",
-      me.units.map((u) => [u.key, u.label]),
-      record.unitKeys || [],
+      unitEntries.map(([key, label]) => [key, label]),
+      unitEntries
+        .filter(([, , members]) => members.some((k) => held.includes(k)))
+        .map(([key]) => key),
     );
     const pageKeys = [
       "command-center",
@@ -5148,12 +5453,29 @@
       "doctor",
       "settings",
     ];
+    // Owner 2026-12-09: the ticked pages are the account's pages, whatever its role. With none saved
+    // yet, the boxes show what the role gives today, so saving changes nothing unless a box is changed.
+    const roleDefault = (r) =>
+      r === "doctor"
+        ? ["doctor"]
+        : pageKeys.filter(
+            (p) =>
+              (p !== "command-center" ||
+                [
+                  "admin",
+                  "cxo",
+                  "cluster-head",
+                  "unit-head",
+                  "ops-head",
+                ].includes(r)) &&
+              (p !== "settings" || r === "admin"),
+          );
     const pages = checks(
-      "Pages (ticks only narrow role access)",
+      "Pages (the ticked pages are what this user sees)",
       pageKeys
         .filter((p) => p !== "settings" || record.role === "admin")
         .map((p) => [p, p]),
-      record.pages || pageKeys,
+      record.pages || roleDefault(record.role),
     );
     const disabled = field("Disabled", "", "checkbox");
     disabled.checked = !!record.disabled;
@@ -5178,7 +5500,7 @@
       }
       const chosenUnits = units
         .filter(([, input]) => input.checked)
-        .map(([key]) => key);
+        .flatMap(([key]) => unitEntries.find(([k]) => k === key)?.[2] || [key]);
       if (chosenUnits.length) user.unitKeys = chosenUnits;
       if (cluster.value) user.clusterKey = cluster.value;
       if (doctor.value.trim()) user.doctorName = doctor.value.trim();
@@ -5387,23 +5709,34 @@
       "This removes the account and its sign-in for good. It can't be undone; the change log keeps a record. To stop access but keep the account, use Edit and tick Disabled.",
       form,
     );
-    const typed = element(
-      "input",
-      null,
-      element("label", "Type " + record.userId + " to confirm", form),
-      { type: "text", autocomplete: "off" },
+    // Labels are styled in capitals, which showed "TYPE AYUSH" for the user ID "ayush" and kept the
+    // button locked for anyone typing what they saw. The ID shows as it is, and any case is accepted:
+    // user IDs are lowercase by rule (users.ts userIdSchema).
+    const confirmLabel = element(
+      "label",
+      "Type " + record.userId + " to confirm",
+      form,
     );
+    if (confirmLabel.style) confirmLabel.style.textTransform = "none";
+    const typed = element("input", null, confirmLabel, {
+      type: "text",
+      autocomplete: "off",
+      autocapitalize: "off",
+      spellcheck: false,
+    });
+    const confirmed = () =>
+      typed.value.trim().toLowerCase() === record.userId.toLowerCase();
     const go = element("button", "Delete account", form, {
       type: "submit",
       className: "danger",
       disabled: true,
     });
-    typed.oninput = () => (go.disabled = typed.value.trim() !== record.userId);
+    typed.oninput = () => (go.disabled = !confirmed());
     const message = element("p", "", form);
     message.setAttribute("role", "status");
     form.onsubmit = async (event) => {
       event.preventDefault();
-      if (go.disabled || typed.value.trim() !== record.userId) return;
+      if (go.disabled || !confirmed()) return;
       go.disabled = true;
       message.textContent = "Deleting…";
       try {
@@ -5429,105 +5762,8 @@
     };
     typed.focus?.();
   }
-  // The follow-ups this user asked for: delivery, reminder, escalation and close, with Close.
-  async function myFollowups() {
-    const d = modal(
-      "My follow-ups",
-      me.profile.admin
-        ? "Follow-ups in your units, newest first"
-        : "Follow-ups you asked for, newest first",
-    );
-    const status = element("p", "", d);
-    status.setAttribute("role", "alert");
-    const body = element("div", null, d, { className: "tbl-wrap octa-list" });
-    const paint = async () => {
-      body.replaceChildren(element("p", "Loading…"));
-      const r = await request(api + "/followups");
-      const items = (r.followups || [])
-        .slice()
-        .sort((a, b) => String(b.createdAt).localeCompare(a.createdAt));
-      body.replaceChildren();
-      if (!items.length) {
-        element("p", "No follow-ups yet.", body, { className: "note" });
-        return;
-      }
-      // A short worklist: no sort arrows; on a phone each follow-up stacks as a card.
-      const t = element("table", null, body, {
-        className: "data-table octa-followups no-sort",
-      });
-      const head = element("tr", null, element("thead", null, t));
-      ["Subject", "Unit", "Sent", "Status", ""].forEach((h) =>
-        element("th", h, head),
-      );
-      const rows = element("tbody", null, t);
-      items.forEach((f) => {
-        const tr = element("tr", null, rows);
-        element("td", f.subject || "Follow-up", tr, {
-          className: "wrap-text",
-        });
-        element(
-          "td",
-          me.units.find((u) => u.key === f.unitKey)?.label || f.unitKey,
-          tr,
-        );
-        element("td", IST_TIME(f.createdAt), tr);
-        element("td", followupStatus(f), tr, { className: "wrap-text" });
-        const cell = element("td", null, tr);
-        if (!f.closedAt)
-          element("button", "Close", cell, {
-            type: "button",
-            className: "btn-secondary",
-            onclick: async (e) => {
-              e.target.disabled = true;
-              try {
-                await request(
-                  api +
-                    "/actions/followup/" +
-                    encodeURIComponent(f.id) +
-                    "/close",
-                  { method: "POST" },
-                );
-                status.textContent = "Closed: " + (f.subject || "follow-up");
-                await paint();
-              } catch (err) {
-                e.target.disabled = false;
-                status.textContent =
-                  err.status === 409
-                    ? "This follow-up changed. Showing the latest."
-                    : err.message;
-                if (err.status === 409) await paint().catch(() => {});
-              }
-            },
-          });
-      });
-    };
-    await paint().catch((e) => {
-      body.replaceChildren();
-      status.textContent =
-        e.status === 401
-          ? "Session expired. Sign in again."
-          : "Follow-ups couldn't be read right now. Please try again shortly.";
-    });
-  }
   document.addEventListener("octa:rendered", () => {
     if (payload && pendingLate.has(payload)) void startLate(payload);
-    const pipe = document.getElementById("view-pipeline");
-    // Beside the as-on line, not inside a notice that may sit above it.
-    const asOn = pipe?.querySelector(".asof-note")?.parentElement;
-    if (
-      asOn &&
-      !pipe.querySelector("[data-my-followups]") &&
-      me?.profile?.exportAndEmail &&
-      me.profile.role !== "doctor" &&
-      permitted("pipeline")
-    ) {
-      const b = element("button", "My follow-ups", asOn, {
-        type: "button",
-        onclick: () => myFollowups().catch(fail),
-      });
-      b.dataset.myFollowups = "true";
-      b.style.marginLeft = "10px";
-    }
     const root = document.getElementById("view-reports");
     if (
       root &&

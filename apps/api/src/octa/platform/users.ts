@@ -6,7 +6,12 @@ import {
   NONCLINICAL_SCOPE,
 } from "@aster/runtime";
 import { z } from "zod";
-import { CLUSTERS, UNITS, canonicalCluster } from "../units.js";
+import {
+  CLUSTERS,
+  UNITS,
+  canonicalCluster,
+  withLinkedUnits,
+} from "../units.js";
 import { deps, type Item, type Put } from "./store.js";
 
 export const ROLES = [
@@ -67,7 +72,7 @@ export const OctaUserSchema = z
      * (the data lane fails closed), so an existing account keeps signing in until an admin sets it.
      */
     slmName: z.string().trim().min(1).max(128).optional(),
-    /** Per-page ticks: may only narrow the role default (PRD). Absent = role default. */
+    /** Per-page ticks: the account's pages, whatever its role (owner 2026-12-09). Absent = role default. */
     pages: z
       .array(
         z.enum([
@@ -105,7 +110,12 @@ export const OctaUserSchema = z
       c.addIssue({ code: "custom", message: "unitKeys required" });
     if (u.role === "doctor" && !u.doctorName)
       c.addIssue({ code: "custom", message: "doctorName required" });
-  });
+  })
+  // Owner 2026-12-09: Banjara Hills with COPC, and Vizag's two hospitals, are each one unit for access. Every read and save of a user
+  // goes through this schema, so an account given either one (even one saved before) holds both.
+  .transform((u) =>
+    u.unitKeys ? { ...u, unitKeys: withLinkedUnits(u.unitKeys) } : u,
+  );
 export type OctaUser = z.infer<typeof OctaUserSchema>;
 
 export const USERS_PK = "OCTA#USERS";

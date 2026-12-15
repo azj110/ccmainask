@@ -61,6 +61,7 @@ import { withSplit } from "./split.js";
 import { groupMatrixSql, specialtyPeerRate } from "./sections.js";
 import {
   SPECIALTIES,
+  masterSpecialty,
   withSpecialty,
   type Specialty,
   withReportedRules,
@@ -536,12 +537,18 @@ class StatementContext {
   /**
    * admission_payor is set for only 18% of Hitech March leads (1499 of 8211); the visit's comptype
    * covers most of the rest. Read only when a payor is selected, so All never pays for this join.
+   * within: the consult dates (SQL date expressions) of every lead the statement reads; the visits are
+   * then read for those dates only, which gives no lead in them another payor (grouped by patient and
+   * date). Absent: every visit, as a read of every open lead needs.
    */
-  visitPayor(): { cte: string; join: string } {
+  visitPayor(within?: { lo: string; hi: string }): {
+    cte: string;
+    join: string;
+  } {
     return this.filter.payor === "All"
       ? { cte: "", join: "" }
       : {
-          cte: `visit_payor AS (${visitPayorSelect("scope")}),`,
+          cte: `visit_payor AS (${visitPayorSelect("scope", within ? `o.date BETWEEN ${within.lo} AND ${within.hi}` : "")}),`,
           join: `LEFT JOIN visit_payor vp ON ${visitPayorOn("s")} ${CENSUS_PAYOR_JOIN}`,
         };
   }
@@ -742,7 +749,8 @@ function leadsSql(
   const windows = ctx.windows();
   const { lo, hi } = ctx.bounds();
   const admissionDoctor = ctx.doctorScope("a.doctorname");
-  const payor = ctx.visitPayor();
+  // A snapshot reads every open lead, whatever its date; else leads from the ER lookback's 45 days on.
+  const payor = ctx.visitPayor(snapshot ? undefined : { lo: `${lo}-45`, hi });
   const cohort = ctx.leadCohort();
   const gap = filter.payor !== "All";
   // Owner decision (approved build): under CTI or Non-CTI, captured counts each capture by its bill's
@@ -860,7 +868,7 @@ function serviceSql(
   const matched = (from: string) =>
     `SELECT a.unit_key,a.period_id,a.r,a.dt,${FLAGS.map((n) => `MAX(CASE WHEN ${from === "advice" ? `a.${n}=1 AND ` : ""}b.${n}=1${within(n)} THEN 1 ELSE 0 END) ${n}`).join(",")} FROM ${from} a JOIN b ON b.unit_key=a.unit_key AND b.r=a.r AND b.dt BETWEEN a.dt AND a.dt+${longest} GROUP BY a.unit_key,a.period_id,a.r,a.dt`;
   if (advised) {
-    const payor = ctx.visitPayor();
+    const payor = ctx.visitPayor({ lo, hi });
     const cohort = ctx.leadCohort();
     const advice = `advice AS (SELECT s.unit_key,w.period_id,TRIM(c.uhid::varchar) r,c.cons_date::date dt,${SERVICES.map(([name, flag]) => `MAX(CASE WHEN c."${flag}"=1 THEN 1 ELSE 0 END) ${name}`).join(",")} FROM care.opd_captured_ultimate c JOIN scope s ON LOWER(TRIM(c.location))=s.loc JOIN windows w ON c.cons_date::date BETWEEN w.f AND w.t ${payor.join} WHERE ${capturedImport("c.")} AND ${cohort || "1=1"} GROUP BY s.unit_key,w.period_id,TRIM(c.uhid::varchar),c.cons_date::date)`;
     const columns = [
@@ -884,12 +892,17 @@ function serviceSql(
   ];
   const visitDoctor = ctx.doctorScope("o.doctorname");
   const rowDoctor = ctx.doctorScope('m."advising doctor"');
+  // The Specialty filter narrows the bills' service rows by their advising doctor, as it narrows the
+  // visits they are divided by (specialty.ts); the feed's own row count stays whole.
+  const spec = masterSpecialty(filter.specialty);
+  const specJoin = spec ? ` ${spec.join}` : "";
+  const specKeep = spec ? ` AND ${spec.keep}` : "";
   const visits = `v AS (SELECT DISTINCT s.unit_key,w.period_id,TRIM(o.registrationno::varchar) r,o.date dt FROM care.opvisit o JOIN scope s ON LOWER(TRIM(o.unitname))=s.op JOIN windows w ON o.date BETWEEN w.f AND w.t ${visitDoctor.join} WHERE o.date BETWEEN ${lo} AND ${hi} AND ${visitDoctor.where} AND ${ctx.payor(VISIT_PAYOR)})`;
   // With a doctor selected, the name match runs once per distinct name, not once per bill row.
   const rows = filter.doctor
-    ? `rd AS (SELECT s.unit_key,s.doc_unit,w.period_id,m."advising doctor" d,COUNT(*) n,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${ctx.payor(MASTER_PAYOR)} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 WHERE ${inPeriod} GROUP BY s.unit_key,s.doc_unit,w.period_id,m."advising doctor"),
+    ? `rd AS (SELECT s.unit_key,s.doc_unit,w.period_id,m."advising doctor" d,COUNT(*) n,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${ctx.payor(MASTER_PAYOR)}${specKeep} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1${specJoin} WHERE ${inPeriod} GROUP BY s.unit_key,s.doc_unit,w.period_id,m."advising doctor"),
  rc AS (SELECT r.unit_key,r.period_id,SUM(r.n) master_source_rows,${FLAGS.map((n) => `SUM(CASE WHEN sd.op_doc IS NOT NULL THEN r.${n}_rows ELSE 0 END) ${n}_rows`).join(",")} FROM rd r LEFT JOIN selected_doc sd ON sd.doc_unit=r.doc_unit AND sd.op_doc=REGEXP_REPLACE(TRIM(r.d),' +',' ') GROUP BY r.unit_key,r.period_id)`
-    : `rc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${rowDoctor.where} AND ${ctx.payor(MASTER_PAYOR)} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 ${rowDoctor.join} WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id)`;
+    : `rc AS (SELECT s.unit_key,w.period_id,COUNT(*) master_source_rows,${SERVICES.map(([name, , predicate]) => `SUM(CASE WHEN ${predicate} AND ${rowDoctor.where} AND ${ctx.payor(MASTER_PAYOR)}${specKeep} THEN 1 ELSE 0 END) ${name}_rows`).join(",")} FROM care.master m JOIN scope s ON LOWER(TRIM(m."facility name"))=s.mst JOIN windows w ON m."invoice date">=w.f AND m."invoice date"<w.t+1 ${rowDoctor.join}${specJoin} WHERE ${inPeriod} GROUP BY s.unit_key,w.period_id)`;
   return {
     sql: `WITH ${scope},${windows},${visitDoctor.cte}
  ${filter.doctor ? `${visits},\n ${bills("v")}` : `${bills()},\n ${visits}`},
@@ -930,7 +943,7 @@ function conversionFlagsSql(
   const longest = saved?.longest ?? 7;
   const days = (flag: ServiceFlag) =>
     saved ? saved.limit(flag, "a.unit_key", (v) => ctx.bind(v)) : "7";
-  const payor = ctx.visitPayor();
+  const payor = ctx.visitPayor({ lo, hi });
   const cohort = ctx.leadCohort();
   const counts = [
     "opp_advised",
@@ -2609,6 +2622,7 @@ export async function loadMetrics(
         : {}),
       short: () =>
         requestBackfill({ filter, metrics: { periods: includePeriods, part } }),
+      to: filter.to,
     },
   );
   return figures ? { ...value, figures, generatedAt: figures.asOf } : value;

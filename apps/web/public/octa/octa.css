@@ -1208,10 +1208,12 @@ tbody tr.drill-row td:first-child {
   height: 200px;
 }
 
+/* The service names alone, on one line (owner 2026-12-07); a narrow screen scrolls them. */
 .svc-tabs {
   display: flex;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   margin: 20px 0 8px;
   background: #eaeef5;
   border: 1px solid var(--line2);
@@ -1221,6 +1223,7 @@ tbody tr.drill-row td:first-child {
   max-width: 100%;
 }
 .svc-tabs button {
+  white-space: nowrap;
   padding: 9px 18px;
   font-size: 12px;
   font-weight: 600;
@@ -4532,9 +4535,9 @@ tbody tr.drill-row td:first-child {
   display: grid;
   grid-template-columns: 1fr 260px;
   gap: 14px;
-  /* One height for the strip and the side card: every card's footer sits on the same line. The
-     side card is kept compact so the funnel cards gain only a little height from it. */
-  align-items: stretch;
+  /* The funnel cards keep their own height (owner 2026-12-07: no empty space in them); Hospital
+     Actuals sits beside them at its own. */
+  align-items: start;
 }
 @media (max-width: 1050px) {
   .funnel-wrap {
@@ -7056,14 +7059,32 @@ dialog.octa-modal form input[readonly] {
 .gfilter-slot:empty {
   display: none;
 }
-/* Department, Doctor and the page's other filters take a line of their own under the main filters, with
-   room for long names (owner 2026-12-05). The chosen-filter chips follow on the line after. */
+/* The second filter line (owner 2026-12-07): Department and Doctor straight under Unit, then Reset
+   filters, then My views. An empty flex item breaks the line; the chosen-filter chips follow below. */
+.gfilters::before {
+  content: "";
+  order: 9;
+  flex-basis: 100%;
+  height: 0;
+}
 .gfilter-slot:not(:empty) {
   order: 10;
-  flex-basis: 100%;
   gap: 18px;
-  padding-top: 8px;
-  border-top: 1px dotted var(--hairline);
+}
+.gfilters #reset-filters {
+  order: 11;
+}
+.gfilters #gf-views {
+  order: 12;
+}
+/* Insights: Date and Unit, with a combined unit's sub-filter (owner 2026-12-07). */
+.gfilters.dates-only > :not(.dp-wrap):not(#gf-unit):not(#gf-member),
+.gfilters.dates-only::before {
+  display: none !important;
+}
+/* Point in Time / Trendline keeps the right end of that line. */
+.gfilters #mode-toggle {
+  order: 13;
 }
 .gfilter-slot .gfilter.dept-multi .gf-sel,
 .gfilter-slot select.gf-sel {
@@ -7072,7 +7093,7 @@ dialog.octa-modal form input[readonly] {
   text-align: left;
 }
 .filter-chips {
-  order: 11;
+  order: 14;
 }
 .ins-tbl {
   width: 100%;
@@ -7503,12 +7524,41 @@ dialog.octa-modal form input[readonly] {
   text-decoration: underline;
   text-decoration-thickness: 1px;
 }
+/* Conversion hero cards (owner 2026-12-07): every card shares the strip's four rows (title, count,
+   share, footer), so the footer lines sit level and the space under them is the same. */
+.conv-funnel {
+  grid-auto-rows: auto;
+  align-items: stretch;
+}
+.conv-funnel .conv-stage {
+  grid-row: span 4;
+  display: grid;
+  grid-template-rows: subgrid;
+  row-gap: 4px;
+  padding: 14px 14px 12px;
+}
+.conv-funnel .fs-valrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+}
+.conv-funnel .fs-foot {
+  margin-top: 4px;
+  padding-top: 8px;
+  align-self: start;
+}
 .fs-val2 {
   font-family: var(--font-d);
   font-weight: 700;
-  font-size: 16px;
-  color: var(--ink);
-  min-height: 20px;
+  font-size: 13px;
+  color: var(--slate);
+  white-space: nowrap;
+}
+.fs-fl.fs-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
 }
 .fs-pct.good {
   color: var(--green);
@@ -7657,7 +7707,7 @@ dialog.octa-modal form input[readonly] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 10px;
   margin-top: 12px;
 }
@@ -8010,6 +8060,12 @@ button.pf-card:hover {
 .conv-grouped thead th {
   vertical-align: middle;
 }
+/* Both header rows in the light blue of the dashboard's small buttons, as Reset (owner 2026-12-07). */
+.conv-grouped thead th,
+.conv-grouped th.cg-head {
+  background: #ecf3ff;
+  color: var(--navy3);
+}
 .conv-grouped th.conv-first,
 .conv-grouped tbody td:first-child {
   width: 1%;
@@ -8108,4 +8164,140 @@ button.pf-card:hover {
   color: #4b5563;
   font-size: 14px;
   text-align: center;
+}
+/* Coordinator Compliance Report, opened (owner 2026-12-07): department rows, then their doctors. */
+#tbl-comp-coord tr.coord-dept td:first-child {
+  font-weight: 600;
+  color: var(--ink);
+}
+#tbl-comp-coord tr.coord-doc td:first-child {
+  color: var(--slate);
+}
+/* When the figures were updated: top right of the masthead on every page but Settings (owner 2026-12-07). */
+.data-updated {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: right;
+  color: var(--muted, #5b6b7f);
+}
+.data-updated i {
+  display: block;
+}
+/* The CTI / Non-CTI rules, collapsed under one line (owner, 2026-12-07). */
+.filter-explain details.payor-how > summary {
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+.filter-explain details.payor-how > summary::-webkit-details-marker {
+  display: none;
+}
+.filter-explain details.payor-how > summary::after {
+  content: "\25B8";
+  display: inline-block;
+  margin-left: 6px;
+  transition: transform 0.15s;
+}
+.filter-explain details.payor-how[open] > summary::after {
+  transform: rotate(90deg);
+}
+.filter-explain details.payor-how[open] > summary {
+  margin-bottom: 4px;
+}
+/* Excel download on the Command Center tables (owner, 2026-12-07). */
+.hcard-r .ov-xls {
+  margin-right: 8px;
+  white-space: nowrap;
+}
+/* Payor Wise Conversion's button on Command Center and Conversion: a full-size button (owner 2026-12-08). */
+.btn-primary.pw-open {
+  font-size: 13px;
+  padding: 9px 16px;
+  margin-left: 8px;
+  white-space: nowrap;
+}
+/* Payor Wise Conversion in blue (owner 2026-12-08): All in navy, CTI in blue, Non-CTI in light blue,
+   on the hero cards, their trendlines and the table's columns. */
+#view-payorwise .sec-title h2 {
+  color: #0b3d91;
+}
+#view-payorwise .pw-hero {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 4px 0 16px;
+}
+#view-payorwise .pw-card {
+  background: linear-gradient(180deg, #f2f7ff 0%, #ffffff 70%);
+  border-color: #c9daf8;
+  border-top: 3px solid #0566ff;
+}
+#view-payorwise .pw-card .k-lbl {
+  color: #0b3d91;
+}
+#view-payorwise .pw-sides {
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+}
+#view-payorwise .pw-side {
+  min-width: 0;
+}
+#view-payorwise .pw-side .k-val {
+  font-size: 22px;
+}
+#view-payorwise .pw-side-0 .k-val {
+  color: #0b3d91;
+}
+#view-payorwise .pw-side-1 .k-val {
+  color: #0566ff;
+}
+#view-payorwise .pw-side-2 .k-val {
+  color: #1b7fd6;
+}
+#view-payorwise .pw-side-lbl {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #fff;
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+#view-payorwise .pw-side-0 .pw-side-lbl {
+  background: #0b3d91;
+}
+#view-payorwise .pw-side-1 .pw-side-lbl {
+  background: #0566ff;
+}
+#view-payorwise .pw-side-2 .pw-side-lbl {
+  background: #3fa3ff;
+}
+#view-payorwise .pw-tbl thead th {
+  background: #eaf1ff;
+  color: #0b3d91;
+}
+#view-payorwise .pw-tbl thead th.pw-s1 {
+  background: #dbe8ff;
+}
+#view-payorwise .pw-tbl thead th.pw-s2 {
+  background: #e3f2ff;
+}
+#view-payorwise .pw-tbl td.pw-s0 {
+  background: #f7faff;
+}
+#view-payorwise .pw-tbl td.pw-s1 {
+  background: #f2f7ff;
+}
+#view-payorwise .pw-tbl td.pw-s2 {
+  background: #f4fbff;
+}
+#pw-sides button.on {
+  background: #0566ff;
+  border-color: #0566ff;
+  color: #fff;
+}
+#view-payorwise .pw-sides > .pw-side:only-child .k-val {
+  font-size: 28px;
 }

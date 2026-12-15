@@ -76,39 +76,6 @@ describe("Cluster League", () => {
 });
 
 describe("Performance Matrix", () => {
-  it("renders v21's columns as Not available until matrixPlan is filled", () => {
-    const { run } = bootApp(three);
-    const empty = run("buildKpiMatrix(getGroup().units, 'Group')") as string;
-    const row = empty.split('class="matrix-row"')[1]!;
-    expect(row.match(/Not available/g)!.length).toBeGreaterThanOrEqual(5);
-    const filled =
-      run(`P.config.matrixPlan = { Group: { compliance: { [BASIS]: {
-        budgetMtd: 0.95, budgetYtd: 0.9, actualYtd: 0.8, landing: 0.82 } } } };
-      buildKpiMatrix(getGroup().units, 'Group')`) as string;
-    const line = filled.split('class="matrix-row"')[1]!;
-    expect(line).toContain("95.00%");
-    expect(line).toContain("90.00%");
-    expect(line).toContain("82.00%");
-    // Owner: a difference of rates reads as %, at 2 dp, never "pts".
-    expect(line).toMatch(/[▲▼] 10.00%/);
-    expect(line).not.toContain("pts");
-  });
-  it("ranks clusters on a Group tile, worst first, each opening its units", () => {
-    const { run } = bootApp(three);
-    const html = run(
-      "BASIS='adv'; mxClusterTable(MATRIX_KPIS.find((k) => k.key === 'compliance'), getGroup().units)",
-    ) as string;
-    expect(html.indexOf("West")).toBeLessThan(html.indexOf("East"));
-    expect(html).toContain("toggleMxCluster");
-    expect(html).toContain("drillUnitMetric(");
-  });
-  it("keeps an opened row open through a re-render (D-43)", () => {
-    const { run } = bootApp(three);
-    const html = run(
-      "MX_OPEN.compliance = 'units'; buildKpiMatrix(getGroup().units, 'Group')",
-    ) as string;
-    expect(html).toMatch(/id="mrow-compliance" style="display:"/);
-  });
   it("opens the metric's own page from a tile, on every level", () => {
     const { run, node } = bootApp(three);
     run("ACTIVE_CLUSTER='East'; renderGroup(); renderCluster()");
@@ -117,13 +84,14 @@ describe("Performance Matrix", () => {
       expect(node(view).innerHTML).not.toContain("openMatrixKpi(");
     }
   });
-  it("keeps the matrix and the unit table for leaders, on Insights", () => {
+  it("is gone from Insights, with the unit table, for every level (owner 2026-12-07)", () => {
     const { run, node } = bootApp(three);
-    run("gstate.persona='group'; renderInsights()");
-    expect(node("view-insights").innerHTML).toContain("Performance Matrix");
-    expect(node("view-insights").innerHTML).toContain("Unit wise performance");
-    run("gstate.persona='unit'; renderInsights()");
-    expect(node("view-insights").innerHTML).not.toContain("Performance Matrix");
+    for (const persona of ["group", "cluster", "unit"]) {
+      run(`gstate.persona='${persona}'; renderInsights()`);
+      expect(node("view-insights").innerHTML).not.toContain("Performance Matrix");
+      expect(node("view-insights").innerHTML).not.toContain("Unit wise performance");
+      expect(node("view-insights").innerHTML).toContain("Top 3 specialties to focus on");
+    }
   });
 });
 

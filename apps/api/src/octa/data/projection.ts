@@ -4,8 +4,27 @@ import type { OctaProfile } from "../platform-routes.js";
 /** The pages an SLM sees without unit totals: each is read for the SLM's own leads only. */
 export const SLM_OWN_PAGES = ["slm", "pipeline", "advised"];
 
-// Mirrors platform navigation's PRD role ceiling. User ticks can only narrow it.
-export function payloadPages(profile: OctaProfile): string[] {
+/** Roles that get Command Center when an account has no page ticks saved. */
+export const LEADERSHIP_ROLES = [
+  "admin",
+  "cxo",
+  "cluster-head",
+  "unit-head",
+  "ops-head",
+];
+
+/**
+ * The pages an account opens; platform navigation (/me) and the data routes both use this list.
+ * Owner 2026-12-09: page access follows the Settings ticks, not the role. An account with ticks saved
+ * gets exactly the ticked pages, Command Center included, whatever its role; its units still bound
+ * every figure. Unchanged: Settings is for admins only, a doctor sees only the doctor page (their own
+ * patients), and an SLM without unit totals keeps the pages read for their own leads. An account with
+ * no ticks saved keeps its role's pages.
+ */
+export function payloadPages(
+  profile: OctaProfile,
+  ticks: string[] | undefined = profile.pages,
+): string[] {
   if (profile.role === "none") return [];
   const core = [
     "compliance",
@@ -16,27 +35,21 @@ export function payloadPages(profile: OctaProfile): string[] {
     "reports",
     "doctor",
   ];
-  const defaults =
-    profile.role === "doctor"
-      ? ["doctor"]
-      : profile.role === "slm" && !profile.slmUnitTotals
-        ? SLM_OWN_PAGES
-        : [
-            ...([
-              "admin",
-              "cxo",
-              "cluster-head",
-              "unit-head",
-              "ops-head",
-            ].includes(profile.role)
-              ? ["command-center"]
-              : []),
-            ...core,
-            ...(profile.admin ? ["settings"] : []),
-          ];
-  return defaults.filter(
-    (page) => !profile.pages || profile.pages.includes(page),
-  );
+  const narrowed = (pages: string[]) =>
+    pages.filter((page) => !ticks || ticks.includes(page));
+  if (profile.role === "doctor") return narrowed(["doctor"]);
+  if (profile.role === "slm" && !profile.slmUnitTotals)
+    return narrowed(SLM_OWN_PAGES);
+  const settings = profile.admin ? ["settings"] : [];
+  if (ticks)
+    return ["command-center", ...core, ...settings].filter((p) =>
+      ticks.includes(p),
+    );
+  return [
+    ...(LEADERSHIP_ROLES.includes(profile.role) ? ["command-center"] : []),
+    ...core,
+    ...settings,
+  ];
 }
 
 // Actual octa-app.js page reads, not client-selected paths. Only currently

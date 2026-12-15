@@ -7,7 +7,8 @@ import {
   PutCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { AggregateSource } from "./engine.js";
-import { LEAD_SOURCE_EXISTS_SQL, LEAD_SOURCE_SQL } from "./lead-source.js";
+import { LEAD_SOURCE_EXISTS_SQL } from "./lead-source.js";
+import { SNAPSHOT_MAX_MS, snapshotAt } from "./snapshot.js";
 
 /**
  * Server-side cache of statement results: the rows one aggregate SQL statement returned, under a hash
@@ -22,10 +23,13 @@ import { LEAD_SOURCE_EXISTS_SQL, LEAD_SOURCE_SQL } from "./lead-source.js";
  * drill and export have no path to it.
  */
 const SCHEMA = "v1";
-/** Served without comment beyond its age. Hourly warming keeps entries well inside this. */
-export const FRESH_MS = 3 * 3600 * 1000;
+/**
+ * Entries are keyed by the update they belong to (snapshot.ts), so one stays good for as long as its
+ * update stands: the longest, 19:30 to 06:30, plus a margin.
+ */
+export const FRESH_MS = SNAPSHOT_MAX_MS + 3600 * 1000;
 /** Older than FRESH_MS is shown only if the source failed, and says so. Older than this, never. */
-export const STALE_LIMIT_MS = 12 * 3600 * 1000;
+export const STALE_LIMIT_MS = 24 * 3600 * 1000;
 const TTL_S = (STALE_LIMIT_MS + 3600 * 1000) / 1000;
 const POINTER = `POINTER#${SCHEMA}`;
 const STAMPS_KEPT = 6;
@@ -212,23 +216,40 @@ export const readFeeds = async (query: AggregateSource): Promise<FeedRow[]> =>
  * app reads moves it.
  */
 export const DOC_STAMP_SQL = `SELECT COUNT(*) n,SUM(STRTOL(LEFT(MD5(COALESCE(unit,'')||'|'||COALESCE(op_doc,'')||'|'||COALESCE(octa_doc,'')||'|'||COALESCE(bi_doc,'')||'|'||COALESCE(department_bi,'')||'|'||COALESCE(octa_dep,'')||'|'||COALESCE(op_dep,'')),7),16)) h FROM care.doc`;
+/**
+ * The key every figure is stored under: the update it belongs to (owner decision 2026-12-07), so every
+ * page shows the same moment and nothing moves between updates, whatever loads in between. Null
+ * without a summary table, as before: nothing is cached then.
+ */
+export const snapshotStamp = (now = Date.now()) =>
+  sha(
+    JSON.stringify([SCHEMA, "snapshot", snapshotAt(now).toISOString()]),
+  ).slice(0, 32);
+/**
+ * Owner decision 2026-12-07: dates that end before this month (last month, or any earlier range) are
+ * read once a day, not at every update. Their figures are keyed by the update day (06:30 to the next
+ * 06:30), so a range wholly in the past is read at most once a day; this month's still moves with
+ * every update. The month and day are the standing update's, as the D-1 rule's (d1.ts).
+ */
+const updateDay = (now: number) =>
+  new Date(snapshotAt(now).getTime() + 330 * 60_000).toISOString().slice(0, 10);
+export const isPastRange = (to?: string | null, now = Date.now()) =>
+  !!to && /^\d{4}-\d\d-\d\d$/.test(to) && to < updateDay(now).slice(0, 8) + "01";
+export const stampFor = (to?: string | null, now = Date.now()) =>
+  isPastRange(to, now)
+    ? sha(JSON.stringify([SCHEMA, "day", updateDay(now)])).slice(0, 32)
+    : snapshotStamp(now);
+/** A day's entries stand the whole day; an update's, its update. */
+export const DAY_FRESH_MS = STALE_LIMIT_MS;
+export const freshFor = (to?: string | null, now = Date.now()) =>
+  isPastRange(to, now) ? DAY_FRESH_MS : FRESH_MS;
 export async function readDataStamp(
   query: AggregateSource,
+  to?: string | null,
 ): Promise<string | null> {
   try {
     if (!(await query(LEAD_SOURCE_EXISTS_SQL, []))[0]) return null;
-    const refreshed = (await query(LEAD_SOURCE_SQL, []))[0]?.refreshed_at;
-    if (!refreshed) return null;
-    const feeds = await query(FEED_STAMP_SQL, []);
-    const doctors = await query(DOC_STAMP_SQL, []);
-    return sha(
-      JSON.stringify([
-        refreshed,
-        feeds,
-        doctors,
-        new Date().toISOString().slice(0, 10),
-      ]),
-    ).slice(0, 32);
+    return stampFor(to);
   } catch {
     return null;
   }
@@ -238,10 +259,12 @@ let stampMemo: { stamp: string | null; at: number } | undefined;
 export const forgetStamp = () => {
   stampMemo = undefined;
 };
-async function currentStamp(query: AggregateSource) {
+async function currentStamp(query: AggregateSource, to?: string | null) {
+  // The memo holds only that the summary is there: the stamp follows the clock, so a read just past
+  // an update time is never stored under the update before.
   if (stampMemo && Date.now() - stampMemo.at < STAMP_MEMO_MS)
-    return stampMemo.stamp;
-  const stamp = await readDataStamp(query);
+    return stampMemo.stamp && stampFor(to);
+  const stamp = await readDataStamp(query, to);
   if (stamp) stampMemo = { stamp, at: Date.now() };
   return stamp;
 }
@@ -364,7 +387,10 @@ export const figuresLine = (figures: Figures, now = new Date()) =>
 
 function figuresFrom(oldest: number, from: Figures["from"], stale: boolean) {
   const figures: Figures = {
-    asOf: new Date(Number.isFinite(oldest) ? oldest : Date.now()).toISOString(),
+    // An answer from the update now standing is as of that update (owner decision 2026-12-07).
+    asOf: stale
+      ? new Date(Number.isFinite(oldest) ? oldest : Date.now()).toISOString()
+      : snapshotAt().toISOString(),
     from,
     stale,
   };
@@ -392,6 +418,8 @@ export async function readFigures<T>(
     after?: (query: AggregateSource) => Promise<unknown>;
     /** A source read came back short: hand it to the backfill (backfill.ts). Never throws. */
     short?: () => Promise<void>;
+    /** The read's last date: a range ending before this month is keyed by day (stampFor). */
+    to?: string;
   },
 ): Promise<{ value: T; figures?: Figures }> {
   const direct = () =>
@@ -409,16 +437,19 @@ export async function readFigures<T>(
     logStoreProblem(error);
     return direct();
   }
-  const fromCache = async (maxAge: number) => {
-    for (const { stamp } of stamps) {
+  const now = stampFor(options.to);
+  const fresh_ms = freshFor(options.to);
+  const fromCache = async (maxAge: number, only?: string) => {
+    for (const { stamp } of only ? [{ stamp: only }] : stamps) {
       const found = await readFromStamp(store, stamp, maxAge, run).catch(
         () => undefined,
       );
-      if (found) return found;
+      if (found) return { ...found, current: stamp === now };
     }
     return undefined;
   };
-  const fresh = await fromCache(FRESH_MS);
+  // Only the update now standing answers at once: an earlier one's entries would show its moment.
+  const fresh = await fromCache(fresh_ms, now);
   if (fresh)
     return {
       value: fresh.value,
@@ -429,12 +460,27 @@ export async function readFigures<T>(
   let thrown: unknown;
   let live: T | undefined;
   let failedRead: boolean;
+  // Handed to the backfill at the first failed statement, not after the last: a read that ran out of
+  // time has little of the request left by then, too little to send it (overview drill, 2026-12-07).
+  let handed: Promise<void> | undefined;
+  const handOver = () =>
+    (handed ??= Promise.resolve()
+      .then(() => options.short?.())
+      .catch(() => {}));
   try {
     live = await options.connect(async (query) => {
-      const stamp = await currentStamp(query);
+      const stamp = await currentStamp(query, options.to);
       if (stamp && !stamps.some((s) => s.stamp === stamp))
         await publishStamp(store, stamp, Date.now()).catch(logStoreProblem);
-      const value = await run(readThrough(store, stamp, query, tally));
+      const through = readThrough(store, stamp, query, tally, fresh_ms);
+      const value = await run(async (sql, values) => {
+        try {
+          return await through(sql, values);
+        } catch (error) {
+          void handOver();
+          throw error;
+        }
+      });
       await options.after?.(query);
       return value;
     });
@@ -443,7 +489,7 @@ export async function readFigures<T>(
     thrown = error;
     failedRead = true;
   }
-  if (failedRead) await options.short?.().catch(() => {});
+  if (failedRead) await handOver();
   if (!failedRead)
     return {
       value: live as T,
@@ -455,10 +501,9 @@ export async function readFigures<T>(
     };
   const older = await fromCache(STALE_LIMIT_MS);
   if (older) {
-    const age = Date.now() - older.oldest;
     return {
       value: older.value,
-      figures: figuresFrom(older.oldest, "cache", age > FRESH_MS),
+      figures: figuresFrom(older.oldest, "cache", !older.current),
     };
   }
   if (thrown !== undefined) throw thrown;

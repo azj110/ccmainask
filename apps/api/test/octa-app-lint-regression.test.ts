@@ -99,7 +99,13 @@ it("preserves rendered v21 cards, pipeline and inline handler entrypoints", () =
   // states the new 45-day ER rule (same UHID and department, admission advised; owner decision).
   // Re-pinned 2026-12-04: pipeline reads period first and Overall pipeline (since go-live) below it.
   // Re-pinned 2026-12-05: services read "Available in the next release" (SERVICES_RELEASED).
+  // Re-pinned 2026-12-07: Command Center's doctor drill-down, a ▸ before each Main KPIs hospital row and
+  // each CONGO specialty row, and both tables' notes on it. Re-pinned 2026-12-07: the Payor filter on
+  // Pipeline only, and the Payor Wise Conversion page with its button on Command Center and Conversion.
+  // Re-pinned 2026-12-08: Pipeline's dates line under the filters gone (the header has it), the cards
+  // hint at the right, and how Stale & valuable counts under its table. Re-pinned 2026-12-08: the Payor Wise
+  // Conversion button full size, its page's All / CTI / Non-CTI picker and several departments and doctors.
   expect(
     createHash("sha256").update(JSON.stringify(output)).digest("hex"),
-  ).toBe("6bd8fdd42a7902262ab01b20cf191d656132a8e5fd1bd1db189472485b8b59a2");
+  ).toBe("c8e6a3598650a9055a69e582ed20cdd80eea2343832e6cf3f1cc39b6e8ae8cad");
 });
