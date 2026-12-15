@@ -8,3 +8,5 @@ playwright-report/
 test-results/
 # Byte-pinned upstream UMD; see docs/third-party/chartjs.md.
 /apps/web/public/octa/chart.js
+# A saved audit report, kept as it was made.
+docs/audit/octa-journey-audit.html

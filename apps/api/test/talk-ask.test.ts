@@ -316,7 +316,10 @@ describe("Ask routes: analyst permission and rules", () => {
   it("GIVEN ask.in_app off WHEN the website asks THEN Ask is unavailable and a question is refused (owner decision 7 Dec 2026)", async () => {
     inAppAsk.enabled = async () => false;
     const { app } = setup();
-    const info = await request(app).get("/api/octa/ask").set(as("boss")).expect(200);
+    const info = await request(app)
+      .get("/api/octa/ask")
+      .set(as("boss"))
+      .expect(200);
     expect(info.body.available).toBe(false);
     const res = await request(app)
       .post("/api/octa/ask")

@@ -717,9 +717,9 @@ describe("authorization stays per request, after the cache", () => {
     expect((await get(`section/overview?${q}`)).status).toBe(403);
     // Ticks never reach another unit or Settings.
     opd(["command-center", "settings"]);
-    expect(
-      (await get(`payload?detail=core&unit=hitech&${q}`)).status,
-    ).toBe(403);
+    expect((await get(`payload?detail=core&unit=hitech&${q}`)).status).toBe(
+      403,
+    );
   });
 
   it("doctor: bound to their own name, never another doctor's entry, and no page tables", async () => {
@@ -972,7 +972,8 @@ describe("the key", () => {
 describe("age and limits", () => {
   const path = `payload?detail=core&unit=hitech&base=op&from=${FROM}&to=${TO}`;
   // This month's dates at the clock these tests set: kept by update, not by day.
-  const thisMonth = "payload?detail=core&unit=hitech&base=op&from=2026-11-01&to=2026-11-07";
+  const thisMonth =
+    "payload?detail=core&unit=hitech&base=op&from=2026-11-01&to=2026-11-07";
   beforeEach(() => as({ role: "unit-head", unitKeys: ["hitech"] }));
 
   it("states the age beside the figures, on hit and miss", async () => {
@@ -1084,8 +1085,12 @@ describe("a past month is kept by day", () => {
       stampFor("2026-10-31", at),
     );
     // On the 1st, last month is past from the 06:30 update on.
-    expect(isPastRange("2026-11-30", Date.parse("2026-12-01T00:30:00Z"))).toBe(false);
-    expect(isPastRange("2026-11-30", Date.parse("2026-12-01T01:30:00Z"))).toBe(true);
+    expect(isPastRange("2026-11-30", Date.parse("2026-12-01T00:30:00Z"))).toBe(
+      false,
+    );
+    expect(isPastRange("2026-11-30", Date.parse("2026-12-01T01:30:00Z"))).toBe(
+      true,
+    );
   });
   it("a later update the same day reuses the day's figures; the next day reads again", async () => {
     cacheOn();
@@ -1338,9 +1343,9 @@ describe("the warmer", () => {
                 `payload?detail=history&part=headline&${query}&base=${base}&${thisMonth}`,
               ]
             : []),
-          ...SECTION_PAGES.filter((s) => PAYOR_RELEASED || s !== "payorwise").map(
-            (s) => `section/${s}?${query}&base=${base}&${thisMonth}`,
-          ),
+          ...SECTION_PAGES.filter(
+            (s) => PAYOR_RELEASED || s !== "payorwise",
+          ).map((s) => `section/${s}?${query}&base=${base}&${thisMonth}`),
         ]) {
           const r = await get(path);
           expect(r.status).toBe(200);

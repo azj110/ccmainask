@@ -286,9 +286,7 @@ async function checkTransition(
     );
   }
   if (op === "delete")
-    warnings.push(
-      `It leaves every board and count. ${await restoreNote(d)}`,
-    );
+    warnings.push(`It leaves every board and count. ${await restoreNote(d)}`);
   if (op === "restore") {
     const days = await settingNumber(d, ACTIONS_UX_KEYS.restoreDays);
     const at = (await d.ledger.store.thread(a.actionId))

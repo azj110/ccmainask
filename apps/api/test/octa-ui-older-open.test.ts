@@ -267,7 +267,9 @@ it.each([17, 0, null])(
     expect(html).not.toContain("Excluded from under-90 pipeline; not Lost");
     expect(html).not.toContain("View older open leads");
     expect(html).not.toContain("openOlderOpen");
-    expect(html).toContain("Advised leads the source still holds open, since go-live");
+    expect(html).toContain(
+      "Advised leads the source still holds open, since go-live",
+    );
   },
 );
 

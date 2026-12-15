@@ -270,7 +270,8 @@ export async function createWsDevApp(fixturePath = FIXTURE) {
   const pub = path.resolve(here, "../../apps/web/public");
   app.get("/__ws", (req, res) => {
     const as = String(req.query.as ?? "u-uh-ban").replace(/[^a-z0-9-]/g, "");
-    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+    res.type("html")
+      .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Actions (dev)</title>
 <link rel="stylesheet" href="/octa/ws.css"></head><body>
 <h1 id="page-title">Actions</h1><p id="crumb"></p><nav class="tabs"></nav><main class="main"></main>

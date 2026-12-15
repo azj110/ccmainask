@@ -88,9 +88,15 @@ describe("Performance Matrix", () => {
     const { run, node } = bootApp(three);
     for (const persona of ["group", "cluster", "unit"]) {
       run(`gstate.persona='${persona}'; renderInsights()`);
-      expect(node("view-insights").innerHTML).not.toContain("Performance Matrix");
-      expect(node("view-insights").innerHTML).not.toContain("Unit wise performance");
-      expect(node("view-insights").innerHTML).toContain("Top 3 specialties to focus on");
+      expect(node("view-insights").innerHTML).not.toContain(
+        "Performance Matrix",
+      );
+      expect(node("view-insights").innerHTML).not.toContain(
+        "Unit wise performance",
+      );
+      expect(node("view-insights").innerHTML).toContain(
+        "Top 3 specialties to focus on",
+      );
     }
   });
 });

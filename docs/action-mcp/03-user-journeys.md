@@ -8,17 +8,17 @@ This document follows each person who touches the CARE Action MCP through their 
 
 Every journey runs on the same loop: detect, propose, accept, act, claim done, verify on data, then close or escalate. People differ only in where they meet it.
 
-| Person | Where they work | What they mainly do |
-| --- | --- | --- |
-| Group CEO | Claude, website | Raises actions in reviews; receives escalations |
-| Cluster Head | Claude, website | Raises and owns actions across units; escalates |
-| Unit Head | Claude, website, WhatsApp | Runs the unit's loop daily; builds journeys; changes the CRM |
-| Marketing Head or Manager | Website, WhatsApp, email | Owns marketing actions; approves patient journeys |
-| Medical Director, clinical lead | WhatsApp, email, website | Owns clinical actions; reviews template wording |
-| SLM | WhatsApp, email | Works the daily worklist; replies with outcomes |
-| Corporate review owner | Claude, website | Runs the weekly review; holds process admin with Prodigy |
-| Patient | WhatsApp | Receives messages; chooses, replies or opts out |
-| Prodigy admin | Claude, website | Sets up users, templates and limits; supports failures |
+| Person                          | Where they work           | What they mainly do                                          |
+| ------------------------------- | ------------------------- | ------------------------------------------------------------ |
+| Group CEO                       | Claude, website           | Raises actions in reviews; receives escalations              |
+| Cluster Head                    | Claude, website           | Raises and owns actions across units; escalates              |
+| Unit Head                       | Claude, website, WhatsApp | Runs the unit's loop daily; builds journeys; changes the CRM |
+| Marketing Head or Manager       | Website, WhatsApp, email  | Owns marketing actions; approves patient journeys            |
+| Medical Director, clinical lead | WhatsApp, email, website  | Owns clinical actions; reviews template wording              |
+| SLM                             | WhatsApp, email           | Works the daily worklist; replies with outcomes              |
+| Corporate review owner          | Claude, website           | Runs the weekly review; holds process admin with Prodigy     |
+| Patient                         | WhatsApp                  | Receives messages; chooses, replies or opts out              |
+| Prodigy admin                   | Claude, website           | Sets up users, templates and limits; supports failures       |
 
 Claude seats go down to Unit Heads. Everyone else is reached on WhatsApp and email, and can sign in to the website. Every step works without WhatsApp: the website and email carry the same action, with the same buttons.
 
@@ -26,14 +26,14 @@ Claude seats go down to Unit Heads. Everyone else is reached on WhatsApp and ema
 
 Every user goes through the same first week. Prodigy does the setup; the user's part takes about 30 minutes.
 
-| Step | What the user does | What happens behind it |
-| --- | --- | --- |
-| 1. Invitation | Receives an email with their role, units and sign-in link | Prodigy admin creates the user with role and unit scope |
-| 2. Sign-in | Signs in to the website with their Command Center login | The same identity is used for Claude, the website and WhatsApp |
-| 3. Claude (seat holders only) | Opens the Claude that Prodigy has set up, with the connector and the role's saved prompts already in place | The connector checks role and scope on every call |
-| 4. WhatsApp | Sends the first message to the staff number from their own phone | The number is linked to the user; replies are now attributed to them |
-| 5. First run | Runs the role's opening prompt, or reads the first worklist | The server shows only their units and their own actions |
-| 6. Walkthrough | Sits one 30-minute session with Prodigy on a real action | The action is raised, accepted, done and verified in front of them |
+| Step                          | What the user does                                                                                         | What happens behind it                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| 1. Invitation                 | Receives an email with their role, units and sign-in link                                                  | Prodigy admin creates the user with role and unit scope              |
+| 2. Sign-in                    | Signs in to the website with their Command Center login                                                    | The same identity is used for Claude, the website and WhatsApp       |
+| 3. Claude (seat holders only) | Opens the Claude that Prodigy has set up, with the connector and the role's saved prompts already in place | The connector checks role and scope on every call                    |
+| 4. WhatsApp                   | Sends the first message to the staff number from their own phone                                           | The number is linked to the user; replies are now attributed to them |
+| 5. First run                  | Runs the role's opening prompt, or reads the first worklist                                                | The server shows only their units and their own actions              |
+| 6. Walkthrough                | Sits one 30-minute session with Prodigy on a real action                                                   | The action is raised, accepted, done and verified in front of them   |
 
 **If something goes wrong**
 
@@ -158,12 +158,12 @@ The SLM has no Claude seat. The whole journey happens on WhatsApp, with email an
 
 **What changes for the SLM**
 
-| Today | With the worklist |
-| --- | --- |
-| Decides alone which leads to call | Gets a ranked list each morning |
-| Outcome typed into OCTA only | One reply records it; OCTA is updated from Phase 4 |
-| Follow-up dates set unevenly | A call-back reply sets the date |
-| Review happens weekly, from a report | The Unit Head sees untouched leads next morning |
+| Today                                | With the worklist                                  |
+| ------------------------------------ | -------------------------------------------------- |
+| Decides alone which leads to call    | Gets a ranked list each morning                    |
+| Outcome typed into OCTA only         | One reply records it; OCTA is updated from Phase 4 |
+| Follow-up dates set unevenly         | A call-back reply sets the date                    |
+| Review happens weekly, from a report | The Unit Head sees untouched leads next morning    |
 
 **If something goes wrong**
 
@@ -423,46 +423,46 @@ This section is a short selection. All 103 playbooks, covering setup, the daily 
 
 A single direction from the CEO, followed through every person it touches.
 
-| Step | Who | Where | What happens |
-| --- | --- | --- | --- |
-| 1. Detect | Server | After the refresh | A unit's conversion of advised leads has fallen for three weeks; a proposal is raised |
-| 2. Raise | Group CEO | Claude, in the review | Tells the Cluster Head to recover it within four weeks |
-| 3. Accept | Cluster Head | WhatsApp or website | Accepts, and raises child actions for the Unit Head and the Marketing Head |
-| 4. Cascade | Unit Head | Claude | Accepts, and raises actions for two SLMs and the Medical Director |
-| 5. Act | SLMs | WhatsApp | Work the untouched leads from the daily worklist and reply with outcomes |
-| 6. Act | Medical Director | WhatsApp | Speaks to the doctors concerned and replies done |
-| 7. Act | Marketing Head | Website | Approves a follow-up journey to patients no SLM has reached |
-| 8. Claim done | Each owner | WhatsApp or website | Marks their action done; the server sets a check date |
-| 9. Verify | Server | Data | Checks leading indicators at 7 days and the metric on the check date |
-| 10. Close | Server | All channels | Children close as they pass; the parent closes when all have passed |
-| 11. Escalate | Server | All channels | Any child that fails reopens and moves up one level with the numbers attached |
+| Step          | Who              | Where                 | What happens                                                                          |
+| ------------- | ---------------- | --------------------- | ------------------------------------------------------------------------------------- |
+| 1. Detect     | Server           | After the refresh     | A unit's conversion of advised leads has fallen for three weeks; a proposal is raised |
+| 2. Raise      | Group CEO        | Claude, in the review | Tells the Cluster Head to recover it within four weeks                                |
+| 3. Accept     | Cluster Head     | WhatsApp or website   | Accepts, and raises child actions for the Unit Head and the Marketing Head            |
+| 4. Cascade    | Unit Head        | Claude                | Accepts, and raises actions for two SLMs and the Medical Director                     |
+| 5. Act        | SLMs             | WhatsApp              | Work the untouched leads from the daily worklist and reply with outcomes              |
+| 6. Act        | Medical Director | WhatsApp              | Speaks to the doctors concerned and replies done                                      |
+| 7. Act        | Marketing Head   | Website               | Approves a follow-up journey to patients no SLM has reached                           |
+| 8. Claim done | Each owner       | WhatsApp or website   | Marks their action done; the server sets a check date                                 |
+| 9. Verify     | Server           | Data                  | Checks leading indicators at 7 days and the metric on the check date                  |
+| 10. Close     | Server           | All channels          | Children close as they pass; the parent closes when all have passed                   |
+| 11. Escalate  | Server           | All channels          | Any child that fails reopens and moves up one level with the numbers attached         |
 
 Nobody in this chain writes a status update. The record of who accepted, what was done and what the data showed is built from the replies and the checks.
 
 ## What each person gets, by phase
 
-| Phase | Dates | Who starts using it | What they can do |
-| --- | --- | --- | --- |
-| 0 Foundations | 7 to 18 Dec 2026 | Prodigy admin | Users, scope, feed checks, staff number, templates submitted |
-| 1 Action ledger | 21 Dec 2026 to 8 Jan 2027 | CEO, Cluster Heads, Unit Heads, Marketing Head, Medical Director, review owner | Raise, cascade, accept, claim done, verify, escalate; website pages |
-| 2 SLM worklist | 11 to 22 Jan 2027 | SLMs, Unit Heads | Daily worklist and digest; outcome replies |
-| 3 Patient journeys | 25 Jan to 26 Feb 2027 | Patients, Marketing approvers, Unit Heads | Build, approve and run journeys; hand-offs to SLMs |
-| 4 CRM write-back | 1 to 12 Mar 2027 | Unit Heads, process admins | Change OCTA from Claude; write rules; merge into ccmain |
+| Phase              | Dates                     | Who starts using it                                                            | What they can do                                                    |
+| ------------------ | ------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| 0 Foundations      | 7 to 18 Dec 2026          | Prodigy admin                                                                  | Users, scope, feed checks, staff number, templates submitted        |
+| 1 Action ledger    | 21 Dec 2026 to 8 Jan 2027 | CEO, Cluster Heads, Unit Heads, Marketing Head, Medical Director, review owner | Raise, cascade, accept, claim done, verify, escalate; website pages |
+| 2 SLM worklist     | 11 to 22 Jan 2027         | SLMs, Unit Heads                                                               | Daily worklist and digest; outcome replies                          |
+| 3 Patient journeys | 25 Jan to 26 Feb 2027     | Patients, Marketing approvers, Unit Heads                                      | Build, approve and run journeys; hand-offs to SLMs                  |
+| 4 CRM write-back   | 1 to 12 Mar 2027          | Unit Heads, process admins                                                     | Change OCTA from Claude; write rules; merge into ccmain             |
 
 The pilot runs at Banjara and Hitech. Other units join after Phase 4.
 
 ## Where a journey can break
 
-| Moment | Risk | What the design does |
-| --- | --- | --- |
-| First week | A user never links WhatsApp | Email and website carry everything |
-| Morning | Data is late | No proposals or worklists from an incomplete day; the delay is stated |
-| Acceptance | An owner ignores the action | Reminder, then escalation along the reporting line |
-| Claim done | Done is claimed but nothing changed | The check on data reopens the action |
-| Worklist | Too many leads for one SLM | Daily cap; overflow goes to the Unit Head |
-| Patient reply | A clinical or urgent message | Hand-off to a person; hospital number for emergencies |
-| Approval | Marketing is unavailable | A Marketing Manager can approve; nothing launches without one |
-| CRM change | API and robot both fail | Ticket to Prodigy support; the user is told it was not made |
+| Moment        | Risk                                | What the design does                                                  |
+| ------------- | ----------------------------------- | --------------------------------------------------------------------- |
+| First week    | A user never links WhatsApp         | Email and website carry everything                                    |
+| Morning       | Data is late                        | No proposals or worklists from an incomplete day; the delay is stated |
+| Acceptance    | An owner ignores the action         | Reminder, then escalation along the reporting line                    |
+| Claim done    | Done is claimed but nothing changed | The check on data reopens the action                                  |
+| Worklist      | Too many leads for one SLM          | Daily cap; overflow goes to the Unit Head                             |
+| Patient reply | A clinical or urgent message        | Hand-off to a person; hospital number for emergencies                 |
+| Approval      | Marketing is unavailable            | A Marketing Manager can approve; nothing launches without one         |
+| CRM change    | API and robot both fail             | Ticket to Prodigy support; the user is told it was not made           |
 
 ## Related documents
 

@@ -1221,7 +1221,11 @@ export function pooledUnitKey(unitKeys: string[]) {
   };
 }
 /** Rows summed by key columns; a count no member has stays null. */
-export function poolRows(rows: Row[], keyCols: string[], pool: (k: string) => string): Row[] {
+export function poolRows(
+  rows: Row[],
+  keyCols: string[],
+  pool: (k: string) => string,
+): Row[] {
   const out = new Map<string, Row>();
   for (const r of rows) {
     const row: Row = { ...r, [keyCols[0]!]: pool(String(r[keyCols[0]!])) };
@@ -1689,7 +1693,10 @@ const PAYORWISE_SUMS = [
   "advised",
   "admitted",
 ] as const;
-export type PayorwiseCells = Record<string, [number | null, number | null, number | null]>;
+export type PayorwiseCells = Record<
+  string,
+  [number | null, number | null, number | null]
+>;
 /**
  * Rows of payorwiseSql (one window) as table rows: for each count and rate, [All, CTI, Non-CTI]. All is
  * CTI + Non-CTI; a rate is its counts added, then divided, never an average, and is not clamped (an
@@ -2240,7 +2247,10 @@ export function overviewDrillUnits(
     return pool(fam) === hospital;
   });
 }
-const UNMAPPED_LAST = (a: { name: string; w: number }, b: { name: string; w: number }) =>
+const UNMAPPED_LAST = (
+  a: { name: string; w: number },
+  b: { name: string; w: number },
+) =>
   Number(a.name === "(unmapped)") - Number(b.name === "(unmapped)") ||
   b.w - a.w ||
   a.name.localeCompare(b.name);
@@ -2343,7 +2353,11 @@ export async function overviewDrillPatch(
   const pooled = poolRows(rows, [own ? "unit_key" : "fam", "k", "p"], pool);
   const out = new Map<
     string,
-    { name: string; w: number; rates: Record<string, Record<string, number | null>> }
+    {
+      name: string;
+      w: number;
+      rates: Record<string, Record<string, number | null>>;
+    }
   >();
   for (const r of pooled) {
     const name = text(r, "k"),
@@ -2369,7 +2383,9 @@ export async function overviewDrillPatch(
       ...head,
       ...(partial ? { partial } : {}),
       part: own ? "capture" : "rates",
-      ...(level.department === undefined ? {} : { department: level.department }),
+      ...(level.department === undefined
+        ? {}
+        : { department: level.department }),
       rows: [...out.values()]
         .sort(UNMAPPED_LAST)
         .map(({ name, rates }) => ({ name, rates })),
@@ -2625,7 +2641,8 @@ export function createSectionLoader(source: AggregateSource) {
       // or a department's doctors. The page's Department and Doctor filters narrow every count.
       const gap = conversionGap(filter);
       if (gap) return blocked(["payorwise"], gap);
-      const drill = overviewDrill?.table === "payor" ? overviewDrill : undefined;
+      const drill =
+        overviewDrill?.table === "payor" ? overviewDrill : undefined;
       const unitKeys = drill
         ? overviewDrillUnits(filter.unitKeys, drill.hospital, false)
         : filter.unitKeys;
@@ -2648,23 +2665,18 @@ export function createSectionLoader(source: AggregateSource) {
       if (byMonth && (windows.length > 13 || drill))
         return blocked(["payorwise"], "Not available: too many months");
       const rows = await read(
-        payorwiseSql(
-          scoped,
-          windows,
-          level,
-          {
-            departments: cardFilter?.departments?.length
-              ? cardFilter.departments
-              : cardFilter?.department
-                ? [cardFilter.department]
-                : [],
-            doctors: cardFilter?.doctors?.length
-              ? cardFilter.doctors
-              : cardFilter?.doctor
-                ? [cardFilter.doctor]
-                : [],
-          },
-        ),
+        payorwiseSql(scoped, windows, level, {
+          departments: cardFilter?.departments?.length
+            ? cardFilter.departments
+            : cardFilter?.department
+              ? [cardFilter.department]
+              : [],
+          doctors: cardFilter?.doctors?.length
+            ? cardFilter.doctors
+            : cardFilter?.doctor
+              ? [cardFilter.doctor]
+              : [],
+        }),
       );
       if (!rows) return blocked(["payorwise"], FAILED);
       available.push("payorwise");

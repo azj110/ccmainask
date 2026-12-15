@@ -7,7 +7,22 @@ import { FLASH_HEADERS } from "../src/octa/data/payload.js";
 it("Flash: department totals, doctors beneath without the department, a grand total", () => {
   const rows = [
     ["Cardiology", "Dr A", 100, 10, 4, 3, 1.5, 40, 50, 5, 6, -1, 2, 20],
-    ["Cardiology", "Dr B", 50, 0, 0, 0, null, null, null, 2, null, null, 0, null],
+    [
+      "Cardiology",
+      "Dr B",
+      50,
+      0,
+      0,
+      0,
+      null,
+      null,
+      null,
+      2,
+      null,
+      null,
+      0,
+      null,
+    ],
     ["Urology", "Dr C", 20, 5, 1, 1, 0.5, 20, null, 10, 4, 6, 3, 60],
   ];
   const m = reportMatrix(FLASH_HEADERS, rows);
@@ -23,7 +38,7 @@ it("Flash: department totals, doctors beneath without the department, a grand to
   expect(card.slice(2, 7)).toEqual([150, 10, 4, 3, 1.5]);
   expect(card[7]).toBe(40); // 4 ÷ 10, Dr B advised none
   expect(card[8]).toBeNull(); // LMTD can't be rebuilt
-  expect(card[9]).toBeCloseTo(((5 * 100 + 2 * 50) / 150), 10); // HIS ÷ billed: 6 ÷ 150 × 100
+  expect(card[9]).toBeCloseTo((5 * 100 + 2 * 50) / 150, 10); // HIS ÷ billed: 6 ÷ 150 × 100
   expect(card[11]).toBeNull();
   expect(card[12]).toBe(2);
   expect(card[13]).toBe(20);

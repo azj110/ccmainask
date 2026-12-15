@@ -23,15 +23,15 @@ Build against a mock API that returns fixtures typed from `action/contracts.ts`,
 
 ## Pages
 
-| Page | For | Must show |
-| --- | --- | --- |
-| My day | everyone | Queue as in principle 1; counts per section |
-| Action board | leaders | Tree/columns, filters, saved views, unit roll-up row |
-| Action page | everyone | Header (owner, due, check, status, verification), evidence panel, thread, children, actions allowed for this user only |
-| Raise action | leaders | Form with owner picker limited to scope, verification kind, metric picker (when data), preview step showing warnings (near-duplicate), then confirm |
-| Review pack | review owner, leaders | Last week's actions and where each stands, then per unit: bottleneck, cause, proposals; a **presentation mode** for Tuesday, with "record commitment as action" inline |
-| Settings | process admins, Unit Heads (unit-level) | Current, best-practice and proposed values side by side, simulation result, start date, version history with rollback |
-| My preferences | everyone | Channel (WhatsApp/email/both), quiet hours (read-only for now) |
+| Page           | For                                     | Must show                                                                                                                                                              |
+| -------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| My day         | everyone                                | Queue as in principle 1; counts per section                                                                                                                            |
+| Action board   | leaders                                 | Tree/columns, filters, saved views, unit roll-up row                                                                                                                   |
+| Action page    | everyone                                | Header (owner, due, check, status, verification), evidence panel, thread, children, actions allowed for this user only                                                 |
+| Raise action   | leaders                                 | Form with owner picker limited to scope, verification kind, metric picker (when data), preview step showing warnings (near-duplicate), then confirm                    |
+| Review pack    | review owner, leaders                   | Last week's actions and where each stands, then per unit: bottleneck, cause, proposals; a **presentation mode** for Tuesday, with "record commitment as action" inline |
+| Settings       | process admins, Unit Heads (unit-level) | Current, best-practice and proposed values side by side, simulation result, start date, version history with rollback                                                  |
+| My preferences | everyone                                | Channel (WhatsApp/email/both), quiet hours (read-only for now)                                                                                                         |
 
 Later waves add worklist, journey and conversation pages using the same parts. Build the parts (list row, status chip, date chip, evidence panel, thread, tree, preview/confirm dialog, empty/unknown state) as a small reusable set in `ws-ui.js`, and show them all in a component gallery page that only admins can see.
 

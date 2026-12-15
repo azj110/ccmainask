@@ -31,7 +31,11 @@ export const fileKey = (actionId: string, fileId: string) =>
 const FILE_ID = /^[0-9a-f-]{36}\.(pdf|png|jpg)$/;
 
 /** Small files in the config table, for hosts without a bucket. */
-export function dbFileStore(db: Db, table: string, maxBytes = 256 * 1024): FileStore {
+export function dbFileStore(
+  db: Db,
+  table: string,
+  maxBytes = 256 * 1024,
+): FileStore {
   return {
     maxBytes,
     async put(key, body, contentType) {
@@ -88,10 +92,15 @@ export function s3FileStore(bucket: string): FileStore {
     async get(key) {
       const { m, client: c } = await s3();
       try {
-        const r = await c.send(new m.GetObjectCommand({ Bucket: bucket, Key: key }));
+        const r = await c.send(
+          new m.GetObjectCommand({ Bucket: bucket, Key: key }),
+        );
         const bytes = await r.Body?.transformToByteArray();
         return bytes
-          ? { body: bytes, contentType: r.ContentType ?? "application/octet-stream" }
+          ? {
+              body: bytes,
+              contentType: r.ContentType ?? "application/octet-stream",
+            }
           : null;
       } catch (e) {
         if ((e as { name?: string }).name === "NoSuchKey") return null;
@@ -101,8 +110,17 @@ export function s3FileStore(bucket: string): FileStore {
   };
 }
 
-type Refusal = { ok: false; reason: "refused" | "not_found" | "unavailable"; code: string; message: string };
-const no = (reason: Refusal["reason"], code: string, message: string): Refusal => ({
+type Refusal = {
+  ok: false;
+  reason: "refused" | "not_found" | "unavailable";
+  code: string;
+  message: string;
+};
+const no = (
+  reason: Refusal["reason"],
+  code: string,
+  message: string,
+): Refusal => ({
   ok: false,
   reason,
   code,
@@ -120,13 +138,25 @@ export async function uploadEvidenceFile(
   | Refusal
 > {
   if (!d.files)
-    return no("unavailable", "no_storage", "File storage is not set up on this site yet.");
+    return no(
+      "unavailable",
+      "no_storage",
+      "File storage is not set up on this site yet.",
+    );
   const a = await d.ledger.store.get(actionId);
   if (!a || !visible(p, a))
-    return no("not_found", "not_found_or_out_of_scope", "This action does not exist or is outside your units.");
+    return no(
+      "not_found",
+      "not_found_or_out_of_scope",
+      "This action does not exist or is outside your units.",
+    );
   const view = await new Viewer(d, p).view(a);
   if (!view.allowed.includes("evidence"))
-    return no("refused", "not_allowed", "Only the owner adds evidence, while the action is open.");
+    return no(
+      "refused",
+      "not_allowed",
+      "Only the owner adds evidence, while the action is open.",
+    );
   const type = FILE_TYPES[input.contentType];
   if (!type)
     return no("refused", "file_type", "Attach a PDF, PNG or JPEG file.");
@@ -143,14 +173,27 @@ export async function uploadEvidenceFile(
       `Files up to ${maxKb >= 1024 ? `${Math.round(maxKb / 1024)} MB` : `${maxKb} KB`}. Make it smaller (a photo of one page is enough).`,
     );
   if (!type.magic.every((b, i) => body[i] === b))
-    return no("refused", "file_type", "That file is not the PDF, PNG or JPEG it says it is.");
+    return no(
+      "refused",
+      "file_type",
+      "That file is not the PDF, PNG or JPEG it says it is.",
+    );
   const thread = await d.ledger.store.thread(actionId);
   const max = await settingNumber(d, ACTIONS_UX_KEYS.filesPerAction);
   if (thread.filter((e) => e.attachmentKey).length >= max)
-    return no("refused", "too_many_files", `An action holds at most ${max} files.`);
+    return no(
+      "refused",
+      "too_many_files",
+      `An action holds at most ${max} files.`,
+    );
   const key = fileKey(actionId, `${randomUUID()}.${type.ext}`);
   await d.files.put(key, body, input.contentType);
-  return { ok: true, attachmentKey: key, size: body.length, contentType: input.contentType };
+  return {
+    ok: true,
+    attachmentKey: key,
+    size: body.length,
+    contentType: input.contentType,
+  };
 }
 
 /** One file of an action, for someone who may see the action, only if its thread names the key. */

@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import { FILTER_NOTES } from "../src/octa/data/filter-notes.js";
 import { CTI_PAYOR_TYPES } from "../src/octa/data/cohort.js";
-import { OVERVIEW_LINES, SHEET_NON_ADMITTING } from "../src/octa/data/overview.js";
+import {
+  OVERVIEW_LINES,
+  SHEET_NON_ADMITTING,
+} from "../src/octa/data/overview.js";
 
 // Owner, 2026-12-05: a Payor or Specialty choice says what it counts, from the rules the queries use.
 it("names every CTI payor type, CONGO line and non-admitting specialty", () => {

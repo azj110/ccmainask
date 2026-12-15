@@ -240,9 +240,9 @@ describe("payload lists the settings units behind each hospital row", () => {
     );
     const vizag = p.scope.units.find((u) => u.unitId === "vizag");
     expect(vizag?.unitKeys).toEqual(["vizag-healthcity", "vizag-ramnagar"]);
-    expect(p.scope.units.find((u) => u.unitId === "hitech")?.unitKeys).toEqual(
-      ["hitech"],
-    );
+    expect(p.scope.units.find((u) => u.unitId === "hitech")?.unitKeys).toEqual([
+      "hitech",
+    ]);
     // Every key the rows name has its settings in the payload.
     for (const u of p.scope.units)
       for (const key of u.unitKeys)

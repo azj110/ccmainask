@@ -15,14 +15,14 @@ Phase 4 lets Claude change the CRM. A Unit Head asks for a change in plain words
 
 ## Personas
 
-| Persona | What they do in this phase |
-| --- | --- |
-| Unit Head | Reassigns leads, sets follow-ups, transfers a departed SLM's pipeline |
-| SLM | Sees leads, tasks and follow-up dates arrive in OCTA |
-| Prodigy CRM support | Handles failed changes, and the two change types outside the MCP |
-| Process admins | Write and retire rules |
-| Outside code reviewer | Reviews the adapter and the robot |
-| Ayush | Approves the merge |
+| Persona               | What they do in this phase                                            |
+| --------------------- | --------------------------------------------------------------------- |
+| Unit Head             | Reassigns leads, sets follow-ups, transfers a departed SLM's pipeline |
+| SLM                   | Sees leads, tasks and follow-up dates arrive in OCTA                  |
+| Prodigy CRM support   | Handles failed changes, and the two change types outside the MCP      |
+| Process admins        | Write and retire rules                                                |
+| Outside code reviewer | Reviews the adapter and the robot                                     |
+| Ayush                 | Approves the merge                                                    |
 
 ## Goals and non-goals
 
@@ -47,62 +47,62 @@ Mapping doctors to SLMs, creating or disabling user accounts, a live status read
 
 ## Metrics
 
-| Metric | Target |
-| --- | --- |
+| Metric                                             | Target                     |
+| -------------------------------------------------- | -------------------------- |
 | Real changes made through the MCP with no rollback | 20 before the phase closes |
-| Changes confirmed by read-back | All of them |
-| Writes, sends and approvals with a locked record | All of them |
-| Manual tickets for the five change types | None after go-live |
-| Time from confirm to done, API route | Under 2 minutes |
-| Parity after the merge | Green 5 days running |
+| Changes confirmed by read-back                     | All of them                |
+| Writes, sends and approvals with a locked record   | All of them                |
+| Manual tickets for the five change types           | None after go-live         |
+| Time from confirm to done, API route               | Under 2 minutes            |
+| Parity after the merge                             | Green 5 days running       |
 
 ## Information architecture
 
-| Area | Contents |
-| --- | --- |
-| Tools | `preview_change`, `confirm_change`, `change_status`, `create_rule`, `list_rules`, `retire_rule` |
-| Data | Change requests and their events, robot runs and evidence, rules and their versions, the locked record |
-| Settings | Route per change type, bulk batch size, hours allowed for bulk runs, robot schedule, the catalogue of measures a rule may use, record retention |
-| Website pages | Changes, with history and status; rules |
-| Scheduled jobs | The robot's nightly smoke test; the bulk runner |
+| Area           | Contents                                                                                                                                        |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tools          | `preview_change`, `confirm_change`, `change_status`, `create_rule`, `list_rules`, `retire_rule`                                                 |
+| Data           | Change requests and their events, robot runs and evidence, rules and their versions, the locked record                                          |
+| Settings       | Route per change type, bulk batch size, hours allowed for bulk runs, robot schedule, the catalogue of measures a rule may use, record retention |
+| Website pages  | Changes, with history and status; rules                                                                                                         |
+| Scheduled jobs | The robot's nightly smoke test; the bulk runner                                                                                                 |
 
 ## Flows
 
 **Flow 4.1: a single change**
 
-- *Golden path.* A Unit Head asks to reassign a lead. The server previews the lead, the current SLM and the new one. The Unit Head confirms. The adapter calls the API, reads the lead back and reports done.
-- *Screens.* Claude; the changes page.
-- *Edge cases.* The API fails and the robot makes the change. Both fail and a ticket goes to Prodigy support with the details. The new SLM is outside the unit and the change is refused. The lead is already closed and the change is refused. The token has expired and a new preview is needed.
+- _Golden path._ A Unit Head asks to reassign a lead. The server previews the lead, the current SLM and the new one. The Unit Head confirms. The adapter calls the API, reads the lead back and reports done.
+- _Screens._ Claude; the changes page.
+- _Edge cases._ The API fails and the robot makes the change. Both fail and a ticket goes to Prodigy support with the details. The new SLM is outside the unit and the change is refused. The lead is already closed and the change is refused. The token has expired and a new preview is needed.
 
 **Flow 4.2: transferring a pipeline**
 
-- *Golden path.* A Unit Head asks to move a departed SLM's open leads to a named SLM. The preview shows the count by doctor and department. After confirmation the leads move in batches, with progress shown.
-- *Screens.* Claude; the changes page.
-- *Edge cases.* A failure pauses the run and lists what moved and what did not; the Unit Head resumes it. Disabling the departed SLM's account is a request to Prodigy support.
+- _Golden path._ A Unit Head asks to move a departed SLM's open leads to a named SLM. The preview shows the count by doctor and department. After confirmation the leads move in batches, with progress shown.
+- _Screens._ Claude; the changes page.
+- _Edge cases._ A failure pauses the run and lists what moved and what did not; the Unit Head resumes it. Disabling the departed SLM's account is a request to Prodigy support.
 
 **Flow 4.3: automatic writes**
 
-- *Golden path.* A journey hands a patient to an SLM and a call task appears in OCTA. An SLM replies call back on a date and the follow-up date is set in OCTA.
-- *Screens.* OCTA; the action or conversation thread.
-- *Edge cases.* A failed write leaves the worklist item in place and raises a ticket. Automatic writes are limited to call tasks and follow-up dates that come from an approved journey or the lead's own SLM.
+- _Golden path._ A journey hands a patient to an SLM and a call task appears in OCTA. An SLM replies call back on a date and the follow-up date is set in OCTA.
+- _Screens._ OCTA; the action or conversation thread.
+- _Edge cases._ A failed write leaves the worklist item in place and raises a ticket. Automatic writes are limited to call tasks and follow-up dates that come from an approved journey or the lead's own SLM.
 
 **Flow 4.4: the robot**
 
-- *Golden path.* The robot signs in with its service login, makes one change, reads the record back and stores a screenshot.
-- *Screens.* None for users; evidence on the changes page.
-- *Edge cases.* An unfamiliar screen stops the run and raises a ticket. A failed nightly smoke test switches the robot route off and alarms the data lead; changes then use the API only.
+- _Golden path._ The robot signs in with its service login, makes one change, reads the record back and stores a screenshot.
+- _Screens._ None for users; evidence on the changes page.
+- _Edge cases._ An unfamiliar screen stops the run and raises a ticket. A failed nightly smoke test switches the robot route off and alarms the data lead; changes then use the API only.
 
 **Flow 4.5: writing a rule**
 
-- *Golden path.* A process admin describes a rule: a condition on the data, the action it proposes, the owner and the check. Claude drafts it from the catalogue of measures. The server replays 30 days. The admin applies it, and it runs with the next detection.
-- *Screens.* Claude; the rules page.
-- *Edge cases.* A condition outside the catalogue is refused. A rule that would have fired more than a set number of times in the replay needs a second confirmation. Retiring a rule leaves its open actions in place.
+- _Golden path._ A process admin describes a rule: a condition on the data, the action it proposes, the owner and the check. Claude drafts it from the catalogue of measures. The server replays 30 days. The admin applies it, and it runs with the next detection.
+- _Screens._ Claude; the rules page.
+- _Edge cases._ A condition outside the catalogue is refused. A rule that would have fired more than a set number of times in the replay needs a second confirmation. Retiring a rule leaves its open actions in place.
 
 **Flow 4.6: the merge**
 
-- *Golden path.* ccmainask pulls ccmain one last time. The full test suite, parity and the scope tests pass. Users move to ccmain's user list. ccmainask merges into ccmain in a quiet window, production is checked, and the ccmainask deployment is switched off.
-- *Screens.* The pipeline's run page.
-- *Edge cases.* Any failed check stops the merge. A rollback restores ccmain's previous release and keeps the ccmainask deployment running.
+- _Golden path._ ccmainask pulls ccmain one last time. The full test suite, parity and the scope tests pass. Users move to ccmain's user list. ccmainask merges into ccmain in a quiet window, production is checked, and the ccmainask deployment is switched off.
+- _Screens._ The pipeline's run page.
+- _Edge cases._ Any failed check stops the merge. A rollback restores ccmain's previous release and keeps the ccmainask deployment running.
 
 ## User stories
 
@@ -169,14 +169,14 @@ After Phase 4: the CarePro back end for the adapter, a live status read, the rem
 
 ## Permissions
 
-| Capability | Who |
-| --- | --- |
-| Request and confirm a change | Unit Head for their unit; Prodigy admin |
-| Transfer a pipeline | Unit Head for their unit |
-| Resume a paused run | The person who confirmed it; Prodigy admin |
-| Write and retire rules | The two process admins |
-| Read the locked record | Process admins; the outside reviewer on request |
-| Approve the merge | Ayush |
+| Capability                   | Who                                             |
+| ---------------------------- | ----------------------------------------------- |
+| Request and confirm a change | Unit Head for their unit; Prodigy admin         |
+| Transfer a pipeline          | Unit Head for their unit                        |
+| Resume a paused run          | The person who confirmed it; Prodigy admin      |
+| Write and retire rules       | The two process admins                          |
+| Read the locked record       | Process admins; the outside reviewer on request |
+| Approve the merge            | Ayush                                           |
 
 ## Decisions
 

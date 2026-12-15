@@ -52,31 +52,40 @@ feature("am-worklist-ui: the worklist time after the data check", () => {
     .given("built worklists on a complete data day", () =>
       setup(ist(SAT, "08:30")),
     )
-    .when("the 08:30 wake runs, then the 09:30 wake (the PRD's time)", async (s) => {
-      await runWorklist(s.d);
-      const early = s.sent.length;
-      s.clock.now = ist(SAT, "09:30");
-      await runWorklist(s.d);
-      return { early, s };
-    })
-    .then("nothing is sent before 09:30, and the lists go at 09:30", ({ early, s }) => {
-      expect(early).toBe(0);
-      expect(s.sent.length).toBeGreaterThan(0);
-    });
+    .when(
+      "the 08:30 wake runs, then the 09:30 wake (the PRD's time)",
+      async (s) => {
+        await runWorklist(s.d);
+        const early = s.sent.length;
+        s.clock.now = ist(SAT, "09:30");
+        await runWorklist(s.d);
+        return { early, s };
+      },
+    )
+    .then(
+      "nothing is sent before 09:30, and the lists go at 09:30",
+      ({ early, s }) => {
+        expect(early).toBe(0);
+        expect(s.sent.length).toBeGreaterThan(0);
+      },
+    );
 });
 
 feature("am-worklist-ui: the not-opened reminder (Flow 2.1)", () => {
   story("F-2.1", "The daily worklist")
-    .given("lists sent at 10:30; SLM-E opened theirs on the website", async () => {
-      const s = await sentSaturday();
-      await s.store.markOpened({
-        slmId: slmUser("SLM-E"),
-        day: SAT,
-        at: ist(SAT, "11:00").toISOString(),
-        via: "website",
-      });
-      return s;
-    })
+    .given(
+      "lists sent at 10:30; SLM-E opened theirs on the website",
+      async () => {
+        const s = await sentSaturday();
+        await s.store.markOpened({
+          slmId: slmUser("SLM-E"),
+          day: SAT,
+          at: ist(SAT, "11:00").toISOString(),
+          via: "website",
+        });
+        return s;
+      },
+    )
     .when("the 14:30 wake runs, then the 15:30 wake", async (s) => {
       s.clock.now = ist(SAT, "13:30");
       await runWorklist(s.d);
@@ -139,14 +148,17 @@ feature("am-worklist-ui: the not-opened reminder (Flow 2.1)", () => {
       await runWorklist(s.d);
       return s;
     })
-    .then("the SLM who answered is not reminded (a reply opens the list)", async (s) => {
-      expect(reminders(s).map((m) => m.toUserId)).not.toContain(
-        slmUser("SLM-B"),
-      );
-      expect(await s.store.opened(slmUser("SLM-B"), SAT)).toMatchObject({
-        via: "reply",
-      });
-    });
+    .then(
+      "the SLM who answered is not reminded (a reply opens the list)",
+      async (s) => {
+        expect(reminders(s).map((m) => m.toUserId)).not.toContain(
+          slmUser("SLM-B"),
+        );
+        expect(await s.store.opened(slmUser("SLM-B"), SAT)).toMatchObject({
+          via: "reply",
+        });
+      },
+    );
 
   story("F-2.1", "The daily worklist")
     .given("the reminder switched off", async () => {

@@ -16,15 +16,15 @@ Phase 3 lets a user describe a patient communication in Claude and have the serv
 
 ## Personas
 
-| Persona | What they do in this phase |
-| --- | --- |
-| Unit Head | Builds journeys for their unit; watches results |
-| Marketing Head or Marketing Manager | Approves journeys; confirms consent |
-| Clinical lead of a specialty | Reviews the template wording for clinical cohorts once |
-| SLM | Receives hand-offs with the conversation so far |
-| Patient | Receives messages; chooses, replies or opts out |
-| Corporate review owner, Regional CEO | Read results in the weekly journey review |
-| Prodigy admin | Manages templates, limits and the journey library |
+| Persona                              | What they do in this phase                             |
+| ------------------------------------ | ------------------------------------------------------ |
+| Unit Head                            | Builds journeys for their unit; watches results        |
+| Marketing Head or Marketing Manager  | Approves journeys; confirms consent                    |
+| Clinical lead of a specialty         | Reviews the template wording for clinical cohorts once |
+| SLM                                  | Receives hand-offs with the conversation so far        |
+| Patient                              | Receives messages; chooses, replies or opts out        |
+| Corporate review owner, Regional CEO | Read results in the weekly journey review              |
+| Prodigy admin                        | Manages templates, limits and the journey library      |
 
 ## Goals and non-goals
 
@@ -50,63 +50,63 @@ SMS and email to patients, voice bots, open-ended chat with patients, clinical t
 
 ## Metrics
 
-| Metric | Target |
-| --- | --- |
-| Patients in a live journey with no next step and no closure | None |
-| Journeys launched without passing validation | None |
-| Messages sent to an opted-out patient | None |
-| Hand-offs acted on within 24 hours | Baseline from the first journey |
-| Delivery, read and reply rates | Baseline from the first journey |
-| Bookings and admissions against the holdout | Reported for every journey |
+| Metric                                                      | Target                          |
+| ----------------------------------------------------------- | ------------------------------- |
+| Patients in a live journey with no next step and no closure | None                            |
+| Journeys launched without passing validation                | None                            |
+| Messages sent to an opted-out patient                       | None                            |
+| Hand-offs acted on within 24 hours                          | Baseline from the first journey |
+| Delivery, read and reply rates                              | Baseline from the first journey |
+| Bookings and admissions against the holdout                 | Reported for every journey      |
 
 ## Information architecture
 
-| Area | Contents |
-| --- | --- |
-| Tools | `build_audience`, `draft_journey`, `validate_journey`, `test_journey`, `approve_journey`, `launch_journey`, `pause_journey`, `edit_journey`, `journey_status`, `journey_results`, `non_responders`, `template_status`, `opt_out_status`, `conversation_history` |
-| Webhook | Inbound messages and delivery statuses from the patient number |
-| Data | Journeys and their versions, steps, enrolments, messages, opt-outs, templates, holdouts |
-| Settings | Message caps, quiet hours, maximum journey length, holdout share, exclusions, opt-out keywords, auto-pause thresholds, audience size per approval |
-| Website pages | Journeys list; journey detail with its flow and numbers; conversations; templates |
-| Scheduled jobs | Trigger evaluation after the refresh; the step runner; the stuck check; daily results |
+| Area           | Contents                                                                                                                                                                                                                                                        |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tools          | `build_audience`, `draft_journey`, `validate_journey`, `test_journey`, `approve_journey`, `launch_journey`, `pause_journey`, `edit_journey`, `journey_status`, `journey_results`, `non_responders`, `template_status`, `opt_out_status`, `conversation_history` |
+| Webhook        | Inbound messages and delivery statuses from the patient number                                                                                                                                                                                                  |
+| Data           | Journeys and their versions, steps, enrolments, messages, opt-outs, templates, holdouts                                                                                                                                                                         |
+| Settings       | Message caps, quiet hours, maximum journey length, holdout share, exclusions, opt-out keywords, auto-pause thresholds, audience size per approval                                                                                                               |
+| Website pages  | Journeys list; journey detail with its flow and numbers; conversations; templates                                                                                                                                                                               |
+| Scheduled jobs | Trigger evaluation after the refresh; the step runner; the stuck check; daily results                                                                                                                                                                           |
 
 ## Flows
 
 **Flow 3.1: build and launch a journey**
 
-- *Golden path.* A Unit Head describes the journey. Claude drafts the audience, steps, wording per language, timings and closures. The server validates it. The Unit Head runs it on test numbers. A marketing approver sees the audience size, sample messages, schedule and cost, confirms consent and approves. The server launches it.
-- *Screens.* Claude; the journey detail page; the approval page.
-- *Edge cases.* Validation fails with the reason: a path with no closure, an unapproved template, clinical wording. An audience above the size limit per approval is refused. A person without the approver role cannot approve.
+- _Golden path._ A Unit Head describes the journey. Claude drafts the audience, steps, wording per language, timings and closures. The server validates it. The Unit Head runs it on test numbers. A marketing approver sees the audience size, sample messages, schedule and cost, confirms consent and approves. The server launches it.
+- _Screens._ Claude; the journey detail page; the approval page.
+- _Edge cases._ Validation fails with the reason: a path with no closure, an unapproved template, clinical wording. An audience above the size limit per approval is refused. A person without the approver role cannot approve.
 
 **Flow 3.2: one patient's path**
 
-- *Golden path.* The patient receives the opening template with buttons. They tap one. The branch continues in free text and ends in a booking, a hand-off or a decline.
-- *Screens.* The patient's WhatsApp; the conversation page.
-- *Edge cases.* No reply leads to a reminder template, then a call task for the SLM, then closure as unreachable. A reply outside the choices is sorted into an intent; anything unclear or clinical goes to a person with a fixed holding line. Words that suggest an emergency send the hospital's number and an urgent hand-off. A patient the data shows as converted is closed as admitted. A patient an SLM spoke to in the last 48 hours is held.
+- _Golden path._ The patient receives the opening template with buttons. They tap one. The branch continues in free text and ends in a booking, a hand-off or a decline.
+- _Screens._ The patient's WhatsApp; the conversation page.
+- _Edge cases._ No reply leads to a reminder template, then a call task for the SLM, then closure as unreachable. A reply outside the choices is sorted into an intent; anything unclear or clinical goes to a person with a fixed holding line. Words that suggest an emergency send the hospital's number and an urgent hand-off. A patient the data shows as converted is closed as admitted. A patient an SLM spoke to in the last 48 hours is held.
 
 **Flow 3.3: opting out**
 
-- *Golden path.* The patient replies stop or taps the opt-out button. They are removed from every journey at once, the opt-out is recorded, and a one-line confirmation is sent.
-- *Screens.* The patient's WhatsApp; the conversation page.
-- *Edge cases.* An SLM can record an opt-out given on a call. Only the patient's own message opts them back in.
+- _Golden path._ The patient replies stop or taps the opt-out button. They are removed from every journey at once, the opt-out is recorded, and a one-line confirmation is sent.
+- _Screens._ The patient's WhatsApp; the conversation page.
+- _Edge cases._ An SLM can record an opt-out given on a call. Only the patient's own message opts them back in.
 
 **Flow 3.4: changing a live journey**
 
-- *Golden path.* The owner pauses the journey, edits a step and resumes. The edit applies to patients who have not reached that step.
-- *Screens.* The journey detail page; Claude.
-- *Edge cases.* An edit creates a new version and needs approval again if the wording changes. Stopping a journey closes every enrolled patient with the closure stopped.
+- _Golden path._ The owner pauses the journey, edits a step and resumes. The edit applies to patients who have not reached that step.
+- _Screens._ The journey detail page; Claude.
+- _Edge cases._ An edit creates a new version and needs approval again if the wording changes. Stopping a journey closes every enrolled patient with the closure stopped.
 
 **Flow 3.5: monitor and act**
 
-- *Golden path.* The owner runs a monitoring prompt. Claude shows the dashboard and proposes actions, which enter the ledger.
-- *Screens.* Claude; the journey detail page.
-- *Edge cases.* An opt-out or failure rate above its threshold pauses the journey and tells the owner. The stuck check lists any patient with no next step.
+- _Golden path._ The owner runs a monitoring prompt. Claude shows the dashboard and proposes actions, which enter the ledger.
+- _Screens._ Claude; the journey detail page.
+- _Edge cases._ An opt-out or failure rate above its threshold pauses the journey and tells the owner. The stuck check lists any patient with no next step.
 
 **Flow 3.6: a cohort campaign**
 
-- *Golden path.* A Unit Head builds a clinical cohort. The specialty's clinical lead reviews the template wording once. Marketing approves. The journey runs with a holdout, and results compare the two groups.
-- *Screens.* Claude; the approval page; the results page.
-- *Edge cases.* A cohort that overlaps a live journey leaves those patients out and reports the count.
+- _Golden path._ A Unit Head builds a clinical cohort. The specialty's clinical lead reviews the template wording once. Marketing approves. The journey runs with a holdout, and results compare the two groups.
+- _Screens._ Claude; the approval page; the results page.
+- _Edge cases._ A cohort that overlaps a live journey leaves those patients out and reports the count.
 
 ## User stories
 
@@ -179,14 +179,14 @@ Phase 4 writes a journey's hand-offs and outcomes into OCTA as call tasks and no
 
 ## Permissions
 
-| Capability | Who |
-| --- | --- |
-| Build an audience and draft a journey | Unit Head for their unit; roles above for their scope |
-| Approve a journey | Marketing Head or Marketing Manager |
-| Launch, pause, edit, stop | The journey's owner; the approver; process admins |
-| Read conversations | Unit Head for their unit; SLM for their own leads; analysts |
-| Record an opt-out from a call | SLM, Unit Head |
-| Manage templates and limits | Prodigy admin |
+| Capability                            | Who                                                         |
+| ------------------------------------- | ----------------------------------------------------------- |
+| Build an audience and draft a journey | Unit Head for their unit; roles above for their scope       |
+| Approve a journey                     | Marketing Head or Marketing Manager                         |
+| Launch, pause, edit, stop             | The journey's owner; the approver; process admins           |
+| Read conversations                    | Unit Head for their unit; SLM for their own leads; analysts |
+| Record an opt-out from a call         | SLM, Unit Head                                              |
+| Manage templates and limits           | Prodigy admin                                               |
 
 ## Decisions
 

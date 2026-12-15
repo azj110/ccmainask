@@ -4,13 +4,13 @@ Dec 6, 2026 · @ayush
 
 Five PRDs, one per phase, each in its own tab. Each is written to be handed to a Claude Code session in the ccmainask repo together with this overview.
 
-| Phase | Dates | Delivers | Exit gate |
-| --- | --- | --- | --- |
-| 0 Foundations | 7 to 18 Dec 2026 | Unit scope, feed gate, release pipeline, production hosting, roles, WhatsApp account setup | Parity green 5 days running; a release deployed from the pipeline; scope tests pass |
-| 1 Action ledger | 21 Dec 2026 to 8 Jan 2027 | Actions, the cascade, verification, process settings, review pack, workspace action pages, email notices | One Tuesday review run from the pack; its actions verified the following week |
-| 2 SLM worklist | 11 to 22 Jan 2027 | Staff WhatsApp number, daily worklists, replies, digests, escalation messages | Replies update the ledger in both pilot units for 5 working days |
-| 3 Journeys | 25 Jan to 26 Feb 2027 | Patient number, journey engine, opt-outs, conversation log, monitoring prompts | One approved journey live with a reminder, a choice branch and a closure for every patient |
-| 4 CRM write-back | 1 to 12 Mar 2027 | Five CRM changes through the OCTA API with RPA as fallback, locked audit log | 20 real changes made through the MCP with no rollback |
+| Phase            | Dates                     | Delivers                                                                                                 | Exit gate                                                                                  |
+| ---------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 0 Foundations    | 7 to 18 Dec 2026          | Unit scope, feed gate, release pipeline, production hosting, roles, WhatsApp account setup               | Parity green 5 days running; a release deployed from the pipeline; scope tests pass        |
+| 1 Action ledger  | 21 Dec 2026 to 8 Jan 2027 | Actions, the cascade, verification, process settings, review pack, workspace action pages, email notices | One Tuesday review run from the pack; its actions verified the following week              |
+| 2 SLM worklist   | 11 to 22 Jan 2027         | Staff WhatsApp number, daily worklists, replies, digests, escalation messages                            | Replies update the ledger in both pilot units for 5 working days                           |
+| 3 Journeys       | 25 Jan to 26 Feb 2027     | Patient number, journey engine, opt-outs, conversation log, monitoring prompts                           | One approved journey live with a reminder, a choice branch and a closure for every patient |
+| 4 CRM write-back | 1 to 12 Mar 2027          | Five CRM changes through the OCTA API with RPA as fallback, locked audit log                             | 20 real changes made through the MCP with no rollback                                      |
 
 ## Rules that hold in every phase
 
@@ -26,17 +26,17 @@ Five PRDs, one per phase, each in its own tab. Each is written to be handed to a
 
 ## Roles
 
-| Role | Channel | Claude seat |
-| --- | --- | --- |
-| Group CEO | Claude, workspace website, email | Yes |
-| Regional CEO or Cluster Head | Claude, workspace website | Yes |
-| Corporate review owner | Claude, workspace website | Yes; also a process admin |
-| Unit Head | Claude, workspace website | Yes |
+| Role                                | Channel                            | Claude seat                         |
+| ----------------------------------- | ---------------------------------- | ----------------------------------- |
+| Group CEO                           | Claude, workspace website, email   | Yes                                 |
+| Regional CEO or Cluster Head        | Claude, workspace website          | Yes                                 |
+| Corporate review owner              | Claude, workspace website          | Yes; also a process admin           |
+| Unit Head                           | Claude, workspace website          | Yes                                 |
 | Marketing Head or Marketing Manager | Workspace website, WhatsApp, email | Optional; approves patient journeys |
-| Medical Director | Workspace website, WhatsApp, email | No |
-| SLM | WhatsApp, workspace website | No |
-| Analyst | Claude | Yes |
-| Prodigy admin | Claude, workspace website | Yes; also a process admin |
+| Medical Director                    | Workspace website, WhatsApp, email | No                                  |
+| SLM                                 | WhatsApp, workspace website        | No                                  |
+| Analyst                             | Claude                             | Yes                                 |
+| Prodigy admin                       | Claude, workspace website          | Yes; also a process admin           |
 
 ## Parked
 

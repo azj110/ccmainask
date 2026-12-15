@@ -47,7 +47,9 @@ describe("update times", () => {
     expect(nextSnapshotAt(at("2026-12-08T03:30:00Z")).toISOString()).toBe(
       "2026-12-08T07:00:00.000Z",
     );
-    expect(d1Day(at("2026-12-08T03:30:00Z"))).toBe(d1Day(at("2026-12-08T01:30:00Z")));
+    expect(d1Day(at("2026-12-08T03:30:00Z"))).toBe(
+      d1Day(at("2026-12-08T01:30:00Z")),
+    );
   });
   it("words the line at the top of the page", () => {
     const line = updateLine(at("2026-12-07T07:30:00Z"));

@@ -7,7 +7,10 @@ import {
 const runWarm = vi.fn(async () => ({ job: "warm" }));
 vi.mock("../src/octa/data/figure-warm.js", () => ({ runWarm }));
 
-const deploy = (RequestType: string, ResponseURL = "https://cloudformation-custom-resource-response-apsouth1.s3.ap-south-1.amazonaws.com/x?sig=1") => ({
+const deploy = (
+  RequestType: string,
+  ResponseURL = "https://cloudformation-custom-resource-response-apsouth1.s3.ap-south-1.amazonaws.com/x?sig=1",
+) => ({
   RequestType,
   ResponseURL,
   StackId: "arn:aws:cloudformation:ap-south-1:000000000000:stack/s/1",
@@ -47,15 +50,20 @@ describe("first load after every deploy", () => {
     const send = vi.fn(
       async () => new Response(null, { status: 200 }),
     ) as unknown as typeof fetch;
-    await createScheduledEntry({ ASTER_GOVERNANCE_CONFIG_TABLE_NAME: "t" }, send)(
-      deploy("Delete"),
-    );
+    await createScheduledEntry(
+      { ASTER_GOVERNANCE_CONFIG_TABLE_NAME: "t" },
+      send,
+    )(deploy("Delete"));
     expect(send).toHaveBeenCalledTimes(1);
     expect(runWarm).not.toHaveBeenCalled();
   });
   it("refuses a response address outside AWS", () => {
-    expect(isDeployEvent(deploy("Create", "https://example.com/x"))).toBe(false);
-    expect(isDeployEvent(deploy("Create", "http://s3.amazonaws.com/x"))).toBe(false);
+    expect(isDeployEvent(deploy("Create", "https://example.com/x"))).toBe(
+      false,
+    );
+    expect(isDeployEvent(deploy("Create", "http://s3.amazonaws.com/x"))).toBe(
+      false,
+    );
     expect(isDeployEvent(deploy("Create"))).toBe(true);
   });
 });

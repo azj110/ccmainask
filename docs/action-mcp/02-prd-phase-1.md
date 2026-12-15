@@ -14,14 +14,14 @@ Phase 1 turns findings into owned, tracked and verified actions. A leader raises
 
 ## Personas
 
-| Persona | What they do in this phase |
-| --- | --- |
-| Group CEO | Raises actions in a review; follows the tree; receives escalations |
-| Regional CEO or Cluster Head | Owns and raises actions; decides escalations |
-| Corporate review owner | Runs the Tuesday review from the pack; is a process admin |
-| Unit Head | Accepts, edits or rejects proposals; raises actions for their people |
-| Marketing Head, Medical Director, SLM | Own actions through the website and email |
-| Prodigy admin | Tunes rules; is a process admin |
+| Persona                               | What they do in this phase                                           |
+| ------------------------------------- | -------------------------------------------------------------------- |
+| Group CEO                             | Raises actions in a review; follows the tree; receives escalations   |
+| Regional CEO or Cluster Head          | Owns and raises actions; decides escalations                         |
+| Corporate review owner                | Runs the Tuesday review from the pack; is a process admin            |
+| Unit Head                             | Accepts, edits or rejects proposals; raises actions for their people |
+| Marketing Head, Medical Director, SLM | Own actions through the website and email                            |
+| Prodigy admin                         | Tunes rules; is a process admin                                      |
 
 ## Goals and non-goals
 
@@ -45,14 +45,14 @@ WhatsApp, SLM worklists, patient messages, CRM writes and rules that CARE writes
 
 ## Metrics
 
-| Metric | Target |
-| --- | --- |
-| Actions with an owner, a due date and a way to verify | All of them |
-| Verification run on its check date | All data-linked actions |
-| Proposals raised on an incomplete data day | None |
-| Proposals answered within 1 working day | Baseline set in shadow week |
-| Actions closed by their due date | Baseline set in shadow week |
-| Tuesday review run from the pack | By the end of the phase |
+| Metric                                                | Target                      |
+| ----------------------------------------------------- | --------------------------- |
+| Actions with an owner, a due date and a way to verify | All of them                 |
+| Verification run on its check date                    | All data-linked actions     |
+| Proposals raised on an incomplete data day            | None                        |
+| Proposals answered within 1 working day               | Baseline set in shadow week |
+| Actions closed by their due date                      | Baseline set in shadow week |
+| Tuesday review run from the pack                      | By the end of the phase     |
 
 ## Information architecture
 
@@ -60,14 +60,14 @@ WhatsApp, SLM worklists, patient messages, CRM writes and rules that CARE writes
 
 **Statuses:** proposed, accepted, in progress, done claimed, landed, slipped, closed, escalated, rejected.
 
-| Area | Tools |
-| --- | --- |
-| Raise and cascade | `raise_action`, `add_child_action`, `action_tree` |
-| Proposals | `run_detection`, `list_proposals`, `accept_action`, `edit_action`, `reject_action` |
-| Work | `assign_action`, `update_action`, `claim_done`, `action_thread`, `add_comment` |
-| Verify and close | `verify_action`, `confirm_done`, `reject_done`, `close_action`, `escalate_action` |
-| Views | `my_actions`, `unit_actions`, `review_pack`, `payor_split` |
-| Settings | `list_settings`, `get_process`, `propose_setting_change`, `simulate_change`, `apply_change`, `rollback_change`, `compare_to_best_practice` |
+| Area              | Tools                                                                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Raise and cascade | `raise_action`, `add_child_action`, `action_tree`                                                                                          |
+| Proposals         | `run_detection`, `list_proposals`, `accept_action`, `edit_action`, `reject_action`                                                         |
+| Work              | `assign_action`, `update_action`, `claim_done`, `action_thread`, `add_comment`                                                             |
+| Verify and close  | `verify_action`, `confirm_done`, `reject_done`, `close_action`, `escalate_action`                                                          |
+| Views             | `my_actions`, `unit_actions`, `review_pack`, `payor_split`                                                                                 |
+| Settings          | `list_settings`, `get_process`, `propose_setting_change`, `simulate_change`, `apply_change`, `rollback_change`, `compare_to_best_practice` |
 
 **Website pages:** action board, action page with its thread, my actions, review pack, settings.
 
@@ -77,39 +77,39 @@ WhatsApp, SLM worklists, patient messages, CRM writes and rules that CARE writes
 
 **Flow 1.1: raise and cascade in a review**
 
-- *Golden path.* The CEO tells Claude the action, its owner, the expected result, the due date and how it is verified. Claude previews it, the CEO confirms, and the owner gets an email. The owner accepts on the website and adds child actions for their people. The CEO's tree shows all of them.
-- *Screens.* Claude; the action board; the action page; the email.
-- *Edge cases.* An owner outside the raiser's scope is refused. A due date in the past is refused. A near-duplicate of an open action is shown before confirming.
+- _Golden path._ The CEO tells Claude the action, its owner, the expected result, the due date and how it is verified. Claude previews it, the CEO confirms, and the owner gets an email. The owner accepts on the website and adds child actions for their people. The CEO's tree shows all of them.
+- _Screens._ Claude; the action board; the action page; the email.
+- _Edge cases._ An owner outside the raiser's scope is refused. A due date in the past is refused. A near-duplicate of an open action is shown before confirming.
 
 **Flow 1.2: the server proposes, the Unit Head decides**
 
-- *Golden path.* After the refresh the detection job runs the rules for each unit and creates proposals with evidence. The Unit Head accepts, edits or rejects each one.
-- *Screens.* The morning digest; the proposals list in Claude or on the website.
-- *Edge cases.* An incomplete data day creates nothing. A unit at its cap of open performance actions holds new ones in a ranked backlog. No answer in 1 working day sends a reminder, then tells the Unit Head's manager.
+- _Golden path._ After the refresh the detection job runs the rules for each unit and creates proposals with evidence. The Unit Head accepts, edits or rejects each one.
+- _Screens._ The morning digest; the proposals list in Claude or on the website.
+- _Edge cases._ An incomplete data day creates nothing. A unit at its cap of open performance actions holds new ones in a ranked backlog. No answer in 1 working day sends a reminder, then tells the Unit Head's manager.
 
 **Flow 1.3: update, claim and verify**
 
-- *Golden path.* The owner adds notes and evidence, then claims done. For a data-linked action the server checks leading indicators after 7 days and the metric on the check date. For any other action the raiser confirms or rejects from the evidence.
-- *Screens.* The action page; Claude.
-- *Edge cases.* A claim with no evidence on an action the data cannot verify is refused. A metric whose 90-day window is not mature shows as awaiting data. A raiser who does not answer in 2 working days is reminded, then the request goes to their manager.
+- _Golden path._ The owner adds notes and evidence, then claims done. For a data-linked action the server checks leading indicators after 7 days and the metric on the check date. For any other action the raiser confirms or rejects from the evidence.
+- _Screens._ The action page; Claude.
+- _Edge cases._ A claim with no evidence on an action the data cannot verify is refused. A metric whose 90-day window is not mature shows as awaiting data. A raiser who does not answer in 2 working days is reminded, then the request goes to their manager.
 
 **Flow 1.4: close or escalate**
 
-- *Golden path.* A landed action closes with its measured result. A slipped action reopens once with a new date. A second slip escalates to the owner's manager.
-- *Screens.* The action page; the escalation email; the review pack.
-- *Edge cases.* An owner with no manager on record escalates to the Group CEO. An overdue action reminds the owner on the due date, tells the raiser 2 days later and the raiser's manager 5 days later.
+- _Golden path._ A landed action closes with its measured result. A slipped action reopens once with a new date. A second slip escalates to the owner's manager.
+- _Screens._ The action page; the escalation email; the review pack.
+- _Edge cases._ An owner with no manager on record escalates to the Group CEO. An overdue action reminds the owner on the due date, tells the raiser 2 days later and the raiser's manager 5 days later.
 
 **Flow 1.5: change a setting**
 
-- *Golden path.* A process admin asks for a change. Claude shows the current value, the best-practice value and the proposed one. The server replays the last 30 days and reports the difference. The admin confirms with a start date, and the other admin is told.
-- *Screens.* Claude; the settings page.
-- *Edge cases.* A value outside the allowed range is refused. A Unit Head can change only unit-level settings for their unit. A rollback restores the previous version in one step.
+- _Golden path._ A process admin asks for a change. Claude shows the current value, the best-practice value and the proposed one. The server replays the last 30 days and reports the difference. The admin confirms with a start date, and the other admin is told.
+- _Screens._ Claude; the settings page.
+- _Edge cases._ A value outside the allowed range is refused. A Unit Head can change only unit-level settings for their unit. A rollback restores the previous version in one step.
 
 **Flow 1.6: the Tuesday review**
 
-- *Golden path.* The pack is ready on Monday evening. It opens with last week's actions and where each stands, then each unit's bottleneck, cause and proposals. Commitments made in the meeting are raised as actions on the spot.
-- *Screens.* The review pack page; Claude.
-- *Edge cases.* A unit with an incomplete feed is shown as not available, never estimated.
+- _Golden path._ The pack is ready on Monday evening. It opens with last week's actions and where each stands, then each unit's bottleneck, cause and proposals. Commitments made in the meeting are raised as actions on the spot.
+- _Screens._ The review pack page; Claude.
+- _Edge cases._ A unit with an incomplete feed is shown as not available, never estimated.
 
 ## User stories
 
@@ -175,15 +175,15 @@ Phase 2 adds WhatsApp as a channel on the same ledger and turns lead actions int
 
 ## Permissions
 
-| Capability | Who |
-| --- | --- |
-| Raise an action | Any leader, for people inside their scope |
-| Accept, edit or reject a proposal | Unit Head for their unit; roles above for their scope |
-| Add a child action | The action's owner, for people who report to them |
-| Update and claim done | The action's owner |
-| Confirm or reject a claim | The raiser |
-| Change a setting | The two process admins; Unit Heads for unit-level settings |
-| Run detection on demand | Prodigy admin |
+| Capability                        | Who                                                        |
+| --------------------------------- | ---------------------------------------------------------- |
+| Raise an action                   | Any leader, for people inside their scope                  |
+| Accept, edit or reject a proposal | Unit Head for their unit; roles above for their scope      |
+| Add a child action                | The action's owner, for people who report to them          |
+| Update and claim done             | The action's owner                                         |
+| Confirm or reject a claim         | The raiser                                                 |
+| Change a setting                  | The two process admins; Unit Heads for unit-level settings |
+| Run detection on demand           | Prodigy admin                                              |
 
 ## Decisions
 

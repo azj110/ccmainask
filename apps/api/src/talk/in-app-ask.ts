@@ -38,7 +38,10 @@ async function readEnabled(): Promise<boolean> {
     return (r?.value ?? "off") === "on";
   } catch {
     console.warn(
-      JSON.stringify({ event: "octa_ask", reason: "in_app_setting_unreadable" }),
+      JSON.stringify({
+        event: "octa_ask",
+        reason: "in_app_setting_unreadable",
+      }),
     );
     return false;
   }

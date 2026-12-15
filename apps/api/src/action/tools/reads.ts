@@ -653,7 +653,10 @@ export async function digestChannels(
   d: ToolsDeps,
   channel: Principal["channel"],
 ): Promise<("email" | "whatsapp")[]> {
-  if (definitionFor("digest.enabled") && (await settingText(d, "digest.enabled")) !== "on")
+  if (
+    definitionFor("digest.enabled") &&
+    (await settingText(d, "digest.enabled")) !== "on"
+  )
     return [];
   const live = await liveChannels(d);
   const wanted: ("email" | "whatsapp")[] =

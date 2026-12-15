@@ -136,7 +136,9 @@
           ? ": " + it.reason
           : "";
     return chip(
-      CODES[it.code] + extra + (it.replyChannel ? " (" + it.replyChannel + ")" : ""),
+      CODES[it.code] +
+        extra +
+        (it.replyChannel ? " (" + it.replyChannel + ")" : ""),
       it.code === "done" ? "green" : it.code === "lost" ? "grey" : "amber",
     );
   }
@@ -148,7 +150,11 @@
         rows: "3",
         maxlength: "200",
       });
-      const f = ui.field("Why is the lead lost?", text, "Required. No patient names or numbers.");
+      const f = ui.field(
+        "Why is the lead lost?",
+        text,
+        "Required. No patient names or numbers.",
+      );
       let out = null;
       ui.openDialog({
         title: "Mark the lead lost",
@@ -183,7 +189,11 @@
         max: api.addDays(today, 90),
         value: api.addDays(today, 1),
       });
-      const f = ui.field("Call back on", input, "From today, up to 90 days ahead. The CRM follow-up date is set too.");
+      const f = ui.field(
+        "Call back on",
+        input,
+        "From today, up to 90 days ahead. The CRM follow-up date is set too.",
+      );
       let out = null;
       ui.openDialog({
         title: "Call back later",
@@ -195,7 +205,11 @@
             primary: true,
             run: () => {
               const v = input.value;
-              if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v < today || v > api.addDays(today, 90)) {
+              if (
+                !/^\d{4}-\d{2}-\d{2}$/.test(v) ||
+                v < today ||
+                v > api.addDays(today, 90)
+              ) {
                 f.setError("Pick a day from today, up to 90 days ahead.");
                 input.focus();
                 return false;
@@ -260,8 +274,16 @@
           "div",
           { class: "ws-row-meta" },
           h("span", null, it.department),
-          h("span", { class: "ws-meta" }, "· " + (it.doctor || "Doctor not mapped")),
-          h("span", { class: "ws-meta" }, "· " + (it.advisedService || "Service not given")),
+          h(
+            "span",
+            { class: "ws-meta" },
+            "· " + (it.doctor || "Doctor not mapped"),
+          ),
+          h(
+            "span",
+            { class: "ws-meta" },
+            "· " + (it.advisedService || "Service not given"),
+          ),
           h("span", { class: "ws-meta" }, "· " + contact(it.daysSinceContact)),
         ),
         h(
@@ -269,8 +291,12 @@
           { class: "ws-row-meta" },
           it.carried ? chip("Carried over", "amber") : null,
           since,
-          it.status === "escalated" ? chip("With your Unit Head (48 h)", "red") : null,
-          it.status === "expired" ? chip("Dropped: no longer open", "grey") : null,
+          it.status === "escalated"
+            ? chip("With your Unit Head (48 h)", "red")
+            : null,
+          it.status === "expired"
+            ? chip("Dropped: no longer open", "grey")
+            : null,
           answerChip(it),
           proofChip(it),
         ),
@@ -278,13 +304,21 @@
       open
         ? h(
             "div",
-            { class: "ws-row-actions ws-wcodes", role: "group", aria: { label: "Reply for CRM " + it.crmLeadId } },
+            {
+              class: "ws-row-actions ws-wcodes",
+              role: "group",
+              aria: { label: "Reply for CRM " + it.crmLeadId },
+            },
             Object.entries(CODES).map(([code, label]) =>
-              ui.button(label + (code === "lost" || code === "call_back" ? "…" : ""), () => reply(ctx, it, code, row), {
-                small: true,
-                primary: code === "done" && !it.code,
-                ariaLabel: label + ", CRM " + it.crmLeadId,
-              }),
+              ui.button(
+                label + (code === "lost" || code === "call_back" ? "…" : ""),
+                () => reply(ctx, it, code, row),
+                {
+                  small: true,
+                  primary: code === "done" && !it.code,
+                  ariaLabel: label + ", CRM " + it.crmLeadId,
+                },
+              ),
             ),
           )
         : null,
@@ -306,7 +340,9 @@
     const answeredN = items.filter((i) => i.code).length;
     const notVerified = items.filter((i) => i.proof === "not_verified").length;
     const waiting = items.filter((i) => i.proof === "awaiting_crm").length;
-    const left = items.filter((i) => !i.code && NOT_WORKED.includes(i.status)).length;
+    const left = items.filter(
+      (i) => !i.code && NOT_WORKED.includes(i.status),
+    ).length;
     const today = h(
       "section",
       { class: "ws-sec", aria: { labelledby: "ws-wl-today" } },
@@ -318,24 +354,36 @@
           "p",
           { class: "ws-sec-help" },
           r.sentAt
-            ? "Sent at " + time(r.sentAt) + ". Work each lead in OCTA, then answer it here or on WhatsApp. A lead counts as worked once a call or note shows in the CRM."
+            ? "Sent at " +
+                time(r.sentAt) +
+                ". Work each lead in OCTA, then answer it here or on WhatsApp. A lead counts as worked once a call or note shows in the CRM."
             : "Your list is built after the morning data check and sent at the worklist time.",
         ),
       ),
       items.length
-        ? h("ul", { class: "ws-rows", aria: { label: "Today's leads" } }, items.map((it) => itemRow(ctx, it, r.day)))
+        ? h(
+            "ul",
+            { class: "ws-rows", aria: { label: "Today's leads" } },
+            items.map((it) => itemRow(ctx, it, r.day)),
+          )
         : ui.emptyState({
             title: "No leads on your list today.",
-            detail: "Lists are built each working morning once yesterday's data is checked.",
+            detail:
+              "Lists are built each working morning once yesterday's data is checked.",
           }),
     );
     const past = hist?.ok ? hist.days : [];
     ctx.paint(
-      r.notice ? ui.banner({ tone: "amber", title: "Carried over.", text: r.notice }) : null,
+      r.notice
+        ? ui.banner({ tone: "amber", title: "Carried over.", text: r.notice })
+        : null,
       notVerified
         ? ui.banner({
             tone: "red",
-            title: notVerified + (notVerified === 1 ? " lead" : " leads") + " marked done, but no CRM call or note.",
+            title:
+              notVerified +
+              (notVerified === 1 ? " lead" : " leads") +
+              " marked done, but no CRM call or note.",
             text: "They are back on your list: log the call or note in the CRM, then mark them done again.",
           })
         : null,
@@ -356,7 +404,15 @@
         past.length
           ? tbl(
               "Past days",
-              ["Day", "Leads", "Answered", "Verified in the CRM", "Done, not in the CRM", "Opened", "Carried over"],
+              [
+                "Day",
+                "Leads",
+                "Answered",
+                "Verified in the CRM",
+                "Done, not in the CRM",
+                "Opened",
+                "Carried over",
+              ],
               past.map((x) =>
                 h(
                   "tr",
@@ -392,7 +448,8 @@
     }
     const p = pv.preview.proposed;
     const r = await ui.confirmPreview({
-      title: p.mode === "send_again" ? "Send the list again" : "Send the list now",
+      title:
+        p.mode === "send_again" ? "Send the list again" : "Send the list now",
       preview: pv.preview,
       confirmLabel: p.mode === "send_again" ? "Send again" : "Send now",
       body: h(
@@ -405,7 +462,8 @@
         h("dt", null, "Day"),
         h("dd", null, ui.fmtDay(p.day)),
       ),
-      onConfirm: () => api.confirm({ token: pv.preview.token, idempotencyKey: key() }),
+      onConfirm: () =>
+        api.confirm({ token: pv.preview.token, idempotencyKey: key() }),
     });
     if (r?.ok) {
       ui.toast(
@@ -424,12 +482,16 @@
       ui.toast("No other SLM in this unit has a list today to take it.", "red");
       return;
     }
-    const pick = ui.select(others.map((s) => [s.slmId, s.slmName]), others[0].slmId);
+    const pick = ui.select(
+      others.map((s) => [s.slmId, s.slmName]),
+      others[0].slmId,
+    );
     let to = null;
     await new Promise((resolve) =>
       ui.openDialog({
         title: "Reassign CRM " + crmLeadId,
-        describe: "The lead moves to another SLM in the CRM. You will see the change before it is made.",
+        describe:
+          "The lead moves to another SLM in the CRM. You will see the change before it is made.",
         body: ui.field("Give it to", pick),
         actions: [
           { label: "Cancel", run: () => true },
@@ -446,10 +508,12 @@
       }),
     );
     if (!to) return;
-    const pv = await api.previewCrm({ type: "reassign_lead", unitKey, crmLeadId, toSlm: to }).catch((e) => ({
-      ok: false,
-      message: e?.message,
-    }));
+    const pv = await api
+      .previewCrm({ type: "reassign_lead", unitKey, crmLeadId, toSlm: to })
+      .catch((e) => ({
+        ok: false,
+        message: e?.message,
+      }));
     if (!pv?.ok) {
       ui.toast(pv?.message || "This lead cannot be reassigned now.", "red");
       return;
@@ -468,7 +532,8 @@
         h("dt", null, "To"),
         h("dd", null, prop.slm || "—"),
       ),
-      onConfirm: () => api.confirm({ token: pv.preview.token, idempotencyKey: key() }),
+      onConfirm: () =>
+        api.confirm({ token: pv.preview.token, idempotencyKey: key() }),
     });
     if (r?.ok) {
       ui.toast("Reassign sent to the CRM for CRM " + crmLeadId + ".", "green");
@@ -477,13 +542,15 @@
   }
 
   function openedText(l) {
-    if (l.opened) return "Opened " + time(l.opened.at) + " (" + l.opened.via + ")";
+    if (l.opened)
+      return "Opened " + time(l.opened.at) + " (" + l.opened.via + ")";
     return l.sentAt ? "Not opened" : "—";
   }
   function sentText(l) {
     if (l.sentAt) return "Sent " + time(l.sentAt);
     if (l.sendStatus === "nothing_to_send") return "Nothing to send";
-    if (l.sendStatus) return "Not sent (" + String(l.sendStatus).replace(/_/g, " ") + ")";
+    if (l.sendStatus)
+      return "Not sent (" + String(l.sendStatus).replace(/_/g, " ") + ")";
     return "Not sent yet";
   }
 
@@ -492,7 +559,9 @@
     const unitKey = ctx.query.get("unit") || mine[0];
     const day = ctx.query.get("day") || ctx.today;
     if (!unitKey) {
-      ctx.paint(ui.emptyState({ title: "You have no units in Command Center yet." }));
+      ctx.paint(
+        ui.emptyState({ title: "You have no units in Command Center yet." }),
+      );
       return;
     }
     const r = await api.worklistUnit(unitKey, day);
@@ -510,7 +579,14 @@
       "aria-label": "Day",
     });
     const go = () =>
-      ws.go("worklist-unit", null, "unit=" + encodeURIComponent(unitSel.value) + "&day=" + encodeURIComponent(dayIn.value || ctx.today));
+      ws.go(
+        "worklist-unit",
+        null,
+        "unit=" +
+          encodeURIComponent(unitSel.value) +
+          "&day=" +
+          encodeURIComponent(dayIn.value || ctx.today),
+      );
     unitSel.addEventListener("change", go);
     dayIn.addEventListener("change", go);
     const toolbar = h(
@@ -520,7 +596,12 @@
       ui.field("Day", dayIn),
     );
     if (!r?.ok) {
-      ctx.paint(toolbar, ui.emptyState({ title: r?.message || "This unit's worklists could not be read." }));
+      ctx.paint(
+        toolbar,
+        ui.emptyState({
+          title: r?.message || "This unit's worklists could not be read.",
+        }),
+      );
       return;
     }
     const act = canAct(ctx.me) && day === ctx.today;
@@ -531,22 +612,42 @@
       h(
         "tr",
         null,
-        h("th", { scope: "row" }, l.slmName, l.carried ? h("span", { class: "ws-meta" }, " · carried over") : null),
+        h(
+          "th",
+          { scope: "row" },
+          l.slmName,
+          l.carried ? h("span", { class: "ws-meta" }, " · carried over") : null,
+        ),
         h("td", { class: "ws-num" }, String(l.count)),
         h("td", null, sentText(l)),
-        h("td", null, l.sentAt && !l.opened ? chip("Not opened", "amber") : openedText(l)),
+        h(
+          "td",
+          null,
+          l.sentAt && !l.opened ? chip("Not opened", "amber") : openedText(l),
+        ),
         h("td", { class: "ws-num" }, l.answered + " of " + l.count),
         h("td", { class: "ws-num" }, String(l.verified)),
         h("td", { class: "ws-num" }, String(l.notWorked)),
-        h("td", null, l.silent ? chip("Silent " + l.silent.listDays.length + " days", "red") : ""),
+        h(
+          "td",
+          null,
+          l.silent
+            ? chip("Silent " + l.silent.listDays.length + " days", "red")
+            : "",
+        ),
         h(
           "td",
           null,
           act && l.count
-            ? ui.button(l.sentAt ? "Send again" : "Send now", () => sendList(ctx, l, r.unitKey), {
-                small: true,
-                ariaLabel: (l.sentAt ? "Send again to " : "Send now to ") + l.slmName,
-              })
+            ? ui.button(
+                l.sentAt ? "Send again" : "Send now",
+                () => sendList(ctx, l, r.unitKey),
+                {
+                  small: true,
+                  ariaLabel:
+                    (l.sentAt ? "Send again to " : "Send now to ") + l.slmName,
+                },
+              )
             : "",
         ),
       ),
@@ -554,7 +655,8 @@
     const notWorked = [];
     for (const l of r.lists)
       for (const it of l.items)
-        if (!it.code && NOT_WORKED.includes(it.status)) notWorked.push({ l, it });
+        if (!it.code && NOT_WORKED.includes(it.status))
+          notWorked.push({ l, it });
     const leadRow = (crmLeadId, dept, slmName, fromSlmId, note) =>
       h(
         "li",
@@ -563,16 +665,26 @@
           "div",
           { class: "ws-row-main" },
           h("div", { class: "ws-row-title" }, "CRM " + crmLeadId),
-          h("div", { class: "ws-row-meta" }, h("span", null, dept), h("span", { class: "ws-meta" }, "· " + slmName), note),
+          h(
+            "div",
+            { class: "ws-row-meta" },
+            h("span", null, dept),
+            h("span", { class: "ws-meta" }, "· " + slmName),
+            note,
+          ),
         ),
         act
           ? h(
               "div",
               { class: "ws-row-actions" },
-              ui.button("Reassign…", () => reassign(ctx, r.unitKey, crmLeadId, fromSlmId, slms), {
-                small: true,
-                ariaLabel: "Reassign CRM " + crmLeadId,
-              }),
+              ui.button(
+                "Reassign…",
+                () => reassign(ctx, r.unitKey, crmLeadId, fromSlmId, slms),
+                {
+                  small: true,
+                  ariaLabel: "Reassign CRM " + crmLeadId,
+                },
+              ),
             )
           : null,
       );
@@ -581,8 +693,20 @@
       silent.length
         ? ui.banner({
             tone: "red",
-            title: silent.length + (silent.length === 1 ? " SLM has" : " SLMs have") + " not opened or answered their last lists.",
-            text: silent.map((f) => f.slmName + " (" + f.listDays.map(ui.fmtDay).join(", ") + ")").join("; ") + ". Talk to them today.",
+            title:
+              silent.length +
+              (silent.length === 1 ? " SLM has" : " SLMs have") +
+              " not opened or answered their last lists.",
+            text:
+              silent
+                .map(
+                  (f) =>
+                    f.slmName +
+                    " (" +
+                    f.listDays.map(ui.fmtDay).join(", ") +
+                    ")",
+                )
+                .join("; ") + ". Talk to them today.",
           })
         : null,
       r.lists.length
@@ -599,10 +723,25 @@
         "Each SLM's list",
         "A list counts as opened when the SLM opens it here or taps Show list on WhatsApp, or answers a lead.",
         r.lists.length
-          ? tbl("Each SLM's list", ["SLM", "Leads", "Sent", "Opened", "Answered", "Verified", "Not worked", "Flag", ""], rows)
+          ? tbl(
+              "Each SLM's list",
+              [
+                "SLM",
+                "Leads",
+                "Sent",
+                "Opened",
+                "Answered",
+                "Verified",
+                "Not worked",
+                "Flag",
+                "",
+              ],
+              rows,
+            )
           : ui.emptyState({
               title: "No worklists for this unit on " + ui.fmtDay(day) + ".",
-              detail: "Lists are built on working days once the data is checked, in units with the worklist switched on.",
+              detail:
+                "Lists are built on working days once the data is checked, in units with the worklist switched on.",
             }),
       ),
       section(
@@ -619,11 +758,15 @@
                   it.department,
                   l.slmName,
                   l.slmId,
-                  it.status === "not_verified" ? chip("Done, no CRM call or note", "red") : null,
+                  it.status === "not_verified"
+                    ? chip("Done, no CRM call or note", "red")
+                    : null,
                 ),
               ),
             )
-          : ui.emptyState({ title: "Every lead on this day's lists has an answer." }),
+          : ui.emptyState({
+              title: "Every lead on this day's lists has an answer.",
+            }),
       ),
       section(
         "ws-wu-untouched",
@@ -639,7 +782,14 @@
                   e.department,
                   e.slmName,
                   e.slmId,
-                  chip("Since " + ui.fmtDay(e.firstListedOn) + ", " + e.hours + " h", "amber"),
+                  chip(
+                    "Since " +
+                      ui.fmtDay(e.firstListedOn) +
+                      ", " +
+                      e.hours +
+                      " h",
+                    "amber",
+                  ),
                 ),
               ),
             )
@@ -648,7 +798,11 @@
     );
   }
 
-  ws.register("worklist", { title: "My worklist", allow: isSlm, render: renderMine });
+  ws.register("worklist", {
+    title: "My worklist",
+    allow: isSlm,
+    render: renderMine,
+  });
   ws.register("worklist-unit", {
     title: "Unit worklist",
     allow: canSeeUnit,

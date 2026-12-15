@@ -8,14 +8,14 @@ The demo MCP is a second deployment of the connector that reads only a masked co
 
 A one-way masking job builds the demo data from the real tables. The demo server has no credentials for the real data, so a wrong question or a bug cannot surface a real name.
 
-| Design choice | Position |
-| --- | --- |
-| Where names are swapped | In the data, by the masking job. Never in the answer text |
-| How numbers are altered | By sampling patients at a hidden rate per unit and scaling money by a hidden factor per unit |
+| Design choice           | Position                                                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Where names are swapped | In the data, by the masking job. Never in the answer text                                                       |
+| How numbers are altered | By sampling patients at a hidden rate per unit and scaling money by a hidden factor per unit                    |
 | Why not edit the totals | Every tool and the open SQL tool compute from rows, so altered rows keep all answers consistent with each other |
-| Deployment | A separate stack and connector address, built from the ccmainask code in demo mode |
-| Refresh | A frozen snapshot, rebuilt on demand, so numbers do not change during a demo week |
-| Release gate | An automated leak test must find zero real names before the demo server deploys |
+| Deployment              | A separate stack and connector address, built from the ccmainask code in demo mode                              |
+| Refresh                 | A frozen snapshot, rebuilt on demand, so numbers do not change during a demo week                               |
+| Release gate            | An automated leak test must find zero real names before the demo server deploys                                 |
 
 The build is about three working days in Claude Code.
 
@@ -37,16 +37,16 @@ The demo server reads the demo data and nothing else, so its answers can only co
 
 Every name that could identify the client, a unit or a person is replaced through a fixed alias table, so the same real name always becomes the same demo name.
 
-| Item | Demo value | Method |
-| --- | --- | --- |
-| Hospital group | An invented group name, checked against real hospital brands | One constant in the demo configuration |
-| Units | Invented hospital names with no city in them | Alias table, one row per unit; unit keys are replaced too |
-| Doctors | Invented doctor names | Alias table; each alias checked so it matches no real doctor in the data |
-| SLMs | Invented first names | Alias table |
-| Departments and specialties | Unchanged | Generic terms that identify nobody |
-| Patient IDs | New random IDs | A fresh mapping with its own secret, unrelated to the masked IDs in the live connector |
-| Ticket and lead IDs | New sequential IDs | Renumbered in the masking job |
-| Dates | Shifted by a whole number of weeks | One hidden offset for all dates, so weekdays and seasonality still look right |
+| Item                        | Demo value                                                   | Method                                                                                 |
+| --------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Hospital group              | An invented group name, checked against real hospital brands | One constant in the demo configuration                                                 |
+| Units                       | Invented hospital names with no city in them                 | Alias table, one row per unit; unit keys are replaced too                              |
+| Doctors                     | Invented doctor names                                        | Alias table; each alias checked so it matches no real doctor in the data               |
+| SLMs                        | Invented first names                                         | Alias table                                                                            |
+| Departments and specialties | Unchanged                                                    | Generic terms that identify nobody                                                     |
+| Patient IDs                 | New random IDs                                               | A fresh mapping with its own secret, unrelated to the masked IDs in the live connector |
+| Ticket and lead IDs         | New sequential IDs                                           | Renumbered in the masking job                                                          |
+| Dates                       | Shifted by a whole number of weeks                           | One hidden offset for all dates, so weekdays and seasonality still look right          |
 
 The alias tables and the date offset live in a locked schema that only the masking job can read. The demo server never sees them.
 
@@ -54,14 +54,14 @@ The alias tables and the date offset live in a locked schema that only the maski
 
 The numbers change because the rows change. The masking job alters the patient-level data once, and every total, rate and trend is then computed from those rows in the normal way.
 
-| Step | What the job does | Effect |
-| --- | --- | --- |
-| Sample patients | Keeps a hidden share of patients in each unit, between 70% and 90%, a different share per unit | All volumes drop by an amount nobody outside can reverse. A kept patient keeps their whole path: visit, advice, lead, calls, admission |
-| Reorder unit sizes | Because each unit has its own share, the ranking of units by size shifts | The largest real unit is not reliably the largest demo unit |
-| Scale money | Multiplies every amount by a hidden factor per unit, between 0.85 and 1.15 | Revenue and average bill values change; ratios inside a unit stay sensible |
-| Leave out units | Drops two or three units entirely | The count of units no longer matches the client |
-| Rebuild summaries | Recomputes the monthly doctor, specialty and SLM tables from the sampled rows | Summary tools agree with the open SQL tool |
-| Fix the seed | Uses one stored random seed | Rebuilding the snapshot gives the same numbers unless the seed is changed on purpose |
+| Step               | What the job does                                                                              | Effect                                                                                                                                 |
+| ------------------ | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Sample patients    | Keeps a hidden share of patients in each unit, between 70% and 90%, a different share per unit | All volumes drop by an amount nobody outside can reverse. A kept patient keeps their whole path: visit, advice, lead, calls, admission |
+| Reorder unit sizes | Because each unit has its own share, the ranking of units by size shifts                       | The largest real unit is not reliably the largest demo unit                                                                            |
+| Scale money        | Multiplies every amount by a hidden factor per unit, between 0.85 and 1.15                     | Revenue and average bill values change; ratios inside a unit stay sensible                                                             |
+| Leave out units    | Drops two or three units entirely                                                              | The count of units no longer matches the client                                                                                        |
+| Rebuild summaries  | Recomputes the monthly doctor, specialty and SLM tables from the sampled rows                  | Summary tools agree with the open SQL tool                                                                                             |
+| Fix the seed       | Uses one stored random seed                                                                    | Rebuilding the snapshot gives the same numbers unless the seed is changed on purpose                                                   |
 
 Conversion rates, compliance and advice rates move a little from sampling but keep their real patterns: which specialty leaks, which SLM lags, where follow-up is missing. That keeps the demo persuasive while the figures stop being the client's.
 
@@ -71,30 +71,30 @@ Unit-specific quirks in the rulebook are removed or rewritten for the demo, beca
 
 Anything written as free text is left out, because names hide inside it where an alias table cannot reach.
 
-| Left out | Why | What the demo shows instead |
-| --- | --- | --- |
-| SLM notes and comments | They contain doctor, SLM and hospital names | Synthetic notes generated from the call disposition, such as cost concern or wants a second opinion |
-| Prescription and EMR text | Free text written by doctors | Coded fields only: advised service, department |
-| Billing line items | Item names can identify a unit's price list | Totals per visit and per admission, scaled |
-| Team memory and past questions | Saved notes carry real names | An empty memory, seeded with a few invented notes |
-| The dashboard's own tools | They read from the live Command Center engine, not from the demo data | Switched off in demo mode |
-| Phone numbers, names, ages, addresses | Not in the connector today | Still absent |
+| Left out                              | Why                                                                   | What the demo shows instead                                                                         |
+| ------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| SLM notes and comments                | They contain doctor, SLM and hospital names                           | Synthetic notes generated from the call disposition, such as cost concern or wants a second opinion |
+| Prescription and EMR text             | Free text written by doctors                                          | Coded fields only: advised service, department                                                      |
+| Billing line items                    | Item names can identify a unit's price list                           | Totals per visit and per admission, scaled                                                          |
+| Team memory and past questions        | Saved notes carry real names                                          | An empty memory, seeded with a few invented notes                                                   |
+| The dashboard's own tools             | They read from the live Command Center engine, not from the demo data | Switched off in demo mode                                                                           |
+| Phone numbers, names, ages, addresses | Not in the connector today                                            | Still absent                                                                                        |
 
 ## The demo server
 
 The demo server is the same ccmainask code as the live connector, deployed as its own stack with a demo-mode switch.
 
-| Aspect | Live connector | Demo server |
-| --- | --- | --- |
-| Code | ccmainask | The same code, demo mode on |
-| Stack and address | The live stack | Its own stack and its own connector address |
-| Data it can read | The analyst and masked schemas | `cc_demo` only |
-| Sign-in | The client's users | A separate demo user list; passwords expire after the demo |
-| Connector name and instructions | Name the client | A neutral name and the invented group name |
-| Rulebook | Generated from Command Center's code | The same generator, then an alias pass, with unit quirks removed |
-| Memory | Team notes with approval | Its own empty store with a few invented notes, reset on demand |
-| Dashboard tools | On | Off |
-| Scheduled jobs | Daily refresh and parity check | None; the snapshot is rebuilt on demand |
+| Aspect                          | Live connector                       | Demo server                                                      |
+| ------------------------------- | ------------------------------------ | ---------------------------------------------------------------- |
+| Code                            | ccmainask                            | The same code, demo mode on                                      |
+| Stack and address               | The live stack                       | Its own stack and its own connector address                      |
+| Data it can read                | The analyst and masked schemas       | `cc_demo` only                                                   |
+| Sign-in                         | The client's users                   | A separate demo user list; passwords expire after the demo       |
+| Connector name and instructions | Name the client                      | A neutral name and the invented group name                       |
+| Rulebook                        | Generated from Command Center's code | The same generator, then an alias pass, with unit quirks removed |
+| Memory                          | Team notes with approval             | Its own empty store with a few invented notes, reset on demand   |
+| Dashboard tools                 | On                                   | Off                                                              |
+| Scheduled jobs                  | Daily refresh and parity check       | None; the snapshot is rebuilt on demand                          |
 
 Because demo mode is a switch in the same code, every new tool built for the live connector appears in the demo with no extra work, as long as it reads from the schema it is given.
 
@@ -143,12 +143,12 @@ After each demo, expire the demo passwords. Rebuild the snapshot only when fresh
 
 Four demo logins show how the same question gives each role an answer for its own scope.
 
-| Persona | Scope | Shows |
-| --- | --- | --- |
-| Group CEO | All demo units | The network view and the unit comparison |
-| Cluster Head | Three or four units | Which unit needs attention and why |
-| Unit Head | One unit | The daily check, the SLM gap, the doctor brief |
-| Analyst | All demo units | Any question through the open SQL tool |
+| Persona      | Scope               | Shows                                          |
+| ------------ | ------------------- | ---------------------------------------------- |
+| Group CEO    | All demo units      | The network view and the unit comparison       |
+| Cluster Head | Three or four units | Which unit needs attention and why             |
+| Unit Head    | One unit            | The daily check, the SLM gap, the doctor brief |
+| Analyst      | All demo units      | Any question through the open SQL tool         |
 
 A script of seven questions covers the range in about fifteen minutes:
 

@@ -2310,8 +2310,7 @@ function clearSlmDocs() {
 }
 function syncSlmButtons() {
   const d = document.getElementById("slm-depts-btn");
-  if (d)
-    d.textContent = msButtonText(SLM_DEPTS, pf("slm-dept"), "departments");
+  if (d) d.textContent = msButtonText(SLM_DEPTS, pf("slm-dept"), "departments");
   const o = document.getElementById("slm-docs-btn");
   if (o) o.textContent = msButtonText(SLM_DOCS, pf("slm-doctor"), "doctors");
 }
@@ -2541,8 +2540,7 @@ function clearConvDepts() {
 }
 function syncConvDeptsButton() {
   const o = document.getElementById("conv-docs-btn");
-  if (o)
-    o.textContent = msButtonText(CONV_DOCS, pf("conv-doctor"), "doctors");
+  if (o) o.textContent = msButtonText(CONV_DOCS, pf("conv-doctor"), "doctors");
   const b = document.getElementById("conv-depts-btn");
   if (!b) return;
   b.textContent =
@@ -2780,8 +2778,7 @@ function convPeriodRows() {
   const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
   return pp.rows.filter(
     (r) =>
-      (many ? many.includes(r[0]) : !dept || r[0] === dept) &&
-      inConvDoc(r[1]),
+      (many ? many.includes(r[0]) : !dept || r[0] === dept) && inConvDoc(r[1]),
   );
 }
 const convSum = (rows, i) => rows.reduce((n, r) => n + (Number(r[i]) || 0), 0);
@@ -2882,8 +2879,7 @@ function convLostToDate() {
   const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
   const kept = rows.filter(
     (r) =>
-      (many ? many.includes(r[0]) : !dept || r[0] === dept) &&
-      inConvDoc(r[1]),
+      (many ? many.includes(r[0]) : !dept || r[0] === dept) && inConvDoc(r[1]),
   );
   return [convSum(kept, 2), convPriced(kept, 3, 2)];
 }
@@ -3740,8 +3736,7 @@ function svcRows(detail) {
   const many = CONV_DEPTS.length > 1 ? CONV_DEPTS : null;
   return (detail?.deptDoc || []).filter(
     (r) =>
-      (many ? many.includes(r[0]) : !dept || r[0] === dept) &&
-      inConvDoc(r[1]),
+      (many ? many.includes(r[0]) : !dept || r[0] === dept) && inConvDoc(r[1]),
   );
 }
 const svcSum = (rows, i) =>
@@ -5274,7 +5269,10 @@ function renderPipeline() {
             ? slmRow(`All other SLMs (${rest.length})`, restSum, null)
             : "") +
           // Every report shows its total (owner request 2026-12-05).
-          slmRow("Total", allSum, null).replace("<tr>", '<tr class="total-row">')
+          slmRow("Total", allSum, null).replace(
+            "<tr>",
+            '<tr class="total-row">',
+          )
         : '<tr><td colspan="6">No records for this selection</td></tr>'
     }</tbody></table></div></div>`;
   root.innerHTML = `${head}${cards}<div class="pf-pair">${focusCard}${chalCard}</div>${holders}${pfListHtml(v)}<div class="pf-foot pf-def">Pipeline = patients advised in the chosen dates who are not yet converted or lost in the source data, whatever their age. Never worked = no call attempt logged for the patient. Under work = at least one attempt. Value = the department's ARPD per patient; patients in a department with no ARPD are counted but carry no value. Page filters (unit, dates, CTI / Non-CTI, specialty) apply on top.</div>${pipelineSnapshotHtml()}`;
@@ -7084,9 +7082,7 @@ const TREND_MONTH = {
 function trendMonthsWith(idx, counts) {
   const ok = (list, i) =>
     typeof list?.[i] === "number" && Number.isFinite(list[i]);
-  return idx.filter(
-    (i) => ok(counts?.n, i) && (!counts?.d || ok(counts.d, i)),
-  );
+  return idx.filter((i) => ok(counts?.n, i) && (!counts?.d || ok(counts.d, i)));
 }
 function trendRollup(idx, counts) {
   const used = trendMonthsWith(idx, counts);
@@ -8102,7 +8098,8 @@ function matrixTotal(header, i, rows, at) {
     }
     return adv + "-" + adm;
   }
-  const d = MATRIX_RATE_OVER[header] === undefined ? -1 : at(MATRIX_RATE_OVER[header]);
+  const d =
+    MATRIX_RATE_OVER[header] === undefined ? -1 : at(MATRIX_RATE_OVER[header]);
   if (d < 0) return null;
   let weighted = 0,
     weight = 0;
@@ -8185,8 +8182,7 @@ function fillReport() {
       !grand && flashOpens(i, doctor)
         ? `<td style="cursor:pointer" onclick="flashCell(${i},'${octaText(octaArg(dept))}'${doctor ? `,'${octaText(octaArg(doctor))}'` : ""})">${text}</td>`
         : `<td>${text}</td>`;
-    const pv =
-      r[6] == null && r[5] > 0 ? "No ARPD" : octaFixed(r[6] ?? 0, 2);
+    const pv = r[6] == null && r[5] > 0 ? "No ARPD" : octaFixed(r[6] ?? 0, 2);
     html +=
       `<tr${total ? ` class="total-row${grand ? " grand-total" : ""}"` : ""}>` +
       `<td>${total ? octaText(grand ? "Grand total" : dept) : ""}</td>` +
@@ -8389,31 +8385,33 @@ function generateCustomReport() {
     )
     .join("");
   const rows = momRows();
-  body.innerHTML = rows.map((r) => {
-    const isTotal = r[1] === "" || r[1] === "Total";
-    const cls =
-      r[0] === "Total" && r[1] === ""
-        ? "mom-grand total-row grand-total"
-        : isTotal
-          ? "mom-dept total-row"
-          : "";
-    return (
-      '<tr class="' +
-      cls +
-      '">' +
-      idx
-        .map(
-          (i, k) =>
-            "<td" +
-            (k < 2 ? ' class="mom-sticky"' : "") +
-            ">" +
-            momFmt(r[i], i) +
-            "</td>",
-        )
-        .join("") +
-      "</tr>"
-    );
-  }).join("");
+  body.innerHTML = rows
+    .map((r) => {
+      const isTotal = r[1] === "" || r[1] === "Total";
+      const cls =
+        r[0] === "Total" && r[1] === ""
+          ? "mom-grand total-row grand-total"
+          : isTotal
+            ? "mom-dept total-row"
+            : "";
+      return (
+        '<tr class="' +
+        cls +
+        '">' +
+        idx
+          .map(
+            (i, k) =>
+              "<td" +
+              (k < 2 ? ' class="mom-sticky"' : "") +
+              ">" +
+              momFmt(r[i], i) +
+              "</td>",
+          )
+          .join("") +
+        "</tr>"
+      );
+    })
+    .join("");
   document.getElementById("custom-report").style.display = "";
   const type = (document.getElementById("cb-chart-type") || {}).value || "";
   const wrap = document.getElementById("custom-chart-wrap");
@@ -8549,33 +8547,37 @@ function momFmt(v, col) {
   return octaText(v);
 }
 function momRowsHTML() {
-  return momRows().map((r) => {
-    const row = r.slice(0, MOM_HEADERS.length); // drop trailing Lost remarks
-    const isTotal = row[1] === "" || row[1] === "Total";
-    const cls =
-      row[0] === "Total" && row[1] === ""
-        ? "mom-grand total-row grand-total"
-        : isTotal
-          ? "mom-dept total-row"
-          : "";
-    return (
-      '<tr class="' +
-      cls +
-      '">' +
-      row
-        .map(
-          (v, i) =>
-            "<td" +
-            (i < 2 ? ' class="mom-sticky"' : "") +
-            (i >= 27 ? ' class="mom-remark"' : "") +
-            ">" +
-            (i === 22 && v == null && row[20] > 0 ? "No ARPD" : momFmt(v, i)) +
-            "</td>",
-        )
-        .join("") +
-      "</tr>"
-    );
-  }).join("");
+  return momRows()
+    .map((r) => {
+      const row = r.slice(0, MOM_HEADERS.length); // drop trailing Lost remarks
+      const isTotal = row[1] === "" || row[1] === "Total";
+      const cls =
+        row[0] === "Total" && row[1] === ""
+          ? "mom-grand total-row grand-total"
+          : isTotal
+            ? "mom-dept total-row"
+            : "";
+      return (
+        '<tr class="' +
+        cls +
+        '">' +
+        row
+          .map(
+            (v, i) =>
+              "<td" +
+              (i < 2 ? ' class="mom-sticky"' : "") +
+              (i >= 27 ? ' class="mom-remark"' : "") +
+              ">" +
+              (i === 22 && v == null && row[20] > 0
+                ? "No ARPD"
+                : momFmt(v, i)) +
+              "</td>",
+          )
+          .join("") +
+        "</tr>"
+      );
+    })
+    .join("");
 }
 function exportMomXLS() {
   return window.OCTA.exportView("csv");
@@ -12781,7 +12783,7 @@ function homeBasisSeg() {
           (BASIS === k ? "on" : "") +
           '" aria-pressed="' +
           (BASIS === k) +
-          "\" onclick=\"setHomeBasis('" +
+          '" onclick="setHomeBasis(\'' +
           k +
           "')\">" +
           label +
@@ -12810,7 +12812,7 @@ function homePeriodSeg() {
           (on === p ? "on" : "") +
           '" aria-pressed="' +
           (on === p) +
-          "\" onclick=\"setHomePeriod('" +
+          '" onclick="setHomePeriod(\'' +
           p +
           "')\">" +
           p +
@@ -13926,11 +13928,20 @@ function ovExcel(btn) {
   const { grid, merges, headRows } = ovExcelGrid(table);
   const filters = [
     document.getElementById("dp-trigger")?.textContent?.trim(),
-    "Unit: " + (document.getElementById("f-unit")?.selectedOptions?.[0]?.textContent?.trim() || "All units"),
+    "Unit: " +
+      (document
+        .getElementById("f-unit")
+        ?.selectedOptions?.[0]?.textContent?.trim() || "All units"),
     payorGroupsOn(state.view) ? "Payor: " + (gstate.payor || "All") : "",
-    state.view === "payorwise" ? "Payor: " + PW_SHOW.map((i) => PW_SIDES[i]).join(", ") : "",
-    state.view === "payorwise" && pwDepts().length ? "Department: " + pwDepts().join(", ") : "",
-    state.view === "payorwise" && pwDocs().length ? "Doctor: " + pwDocs().join(", ") : "",
+    state.view === "payorwise"
+      ? "Payor: " + PW_SHOW.map((i) => PW_SIDES[i]).join(", ")
+      : "",
+    state.view === "payorwise" && pwDepts().length
+      ? "Department: " + pwDepts().join(", ")
+      : "",
+    state.view === "payorwise" && pwDocs().length
+      ? "Doctor: " + pwDocs().join(", ")
+      : "",
     "Specialty: " + (CONV_SPEC.congo ? "CONGO" : "All"),
     CONV_SPEC.adm && CONV_SPEC.adm !== "All" ? CONV_SPEC.adm : "",
   ]
@@ -14058,8 +14069,7 @@ function ovDrillButton(id, what) {
 /* A row in place of figures: loading, the reason, or a retry. */
 function ovDrillNote(e, depth, cols, what) {
   let text;
-  if (e.loading)
-    text = (e.still ? "Still loading " : "Loading ") + what + "…";
+  if (e.loading) text = (e.still ? "Still loading " : "Loading ") + what + "…";
   else if (e.retry) {
     OV_DRILL_IDS.push(e.key);
     text =
@@ -14098,7 +14108,7 @@ function ovKpiDrill(m, u, t) {
       depth +
       '"><th scope="row" class="ov-u" style="padding-left:' +
       depth * 14 +
-      'px;font-weight:' +
+      "px;font-weight:" +
       (depth > 1 ? 400 : 600) +
       '">' +
       (control || "") +
@@ -14116,16 +14126,15 @@ function ovKpiDrill(m, u, t) {
       Object.values(r.rates?.[m.key] || {}).some((v) => v != null),
     );
   const e = ovDrillRead(base);
-  if (!e.data) return { button, rows: [ovDrillNote(e, 1, cols, "specialties")] };
+  if (!e.data)
+    return { button, rows: [ovDrillNote(e, 1, cols, "specialties")] };
   const specs = shown(e.data.rows || []);
   if (!specs.length)
     return { button, rows: [ovDrillNote({}, 1, cols, "specialties")] };
   const rows = [];
   for (const s of specs) {
     const sid = id + "|" + s.name;
-    rows.push(
-      line(s.name, s.rates[m.key], 1, ovDrillButton(sid, "doctors")),
-    );
+    rows.push(line(s.name, s.rates[m.key], 1, ovDrillButton(sid, "doctors")));
     if (!OV_DRILL_OPEN.has(sid)) continue;
     const d = ovDrillRead({ ...base, drillDepartment: s.name });
     const docs = d.data ? shown(d.data.rows || []) : [];
@@ -14155,13 +14164,32 @@ function ovSpecDrill(r) {
   };
   const docs = new Map();
   for (const x of e.data.rows || []) {
-    const [doctor, department, p, billed, captured, advised, admitted, his, matched] = x;
+    const [
+      doctor,
+      department,
+      p,
+      billed,
+      captured,
+      advised,
+      admitted,
+      his,
+      matched,
+    ] = x;
     const k = doctor + "|" + department;
     const d =
       docs.get(k) ||
-      docs.set(k, { doctor, department, v: { prev: blank(), cur: blank() } }).get(k);
+      docs
+        .set(k, { doctor, department, v: { prev: blank(), cur: blank() } })
+        .get(k);
     if (d.v[p])
-      ovAdd(d.v[p], { billed, captured, advised, admitted, his, matched: matched ?? null });
+      ovAdd(d.v[p], {
+        billed,
+        captured,
+        advised,
+        admitted,
+        his,
+        matched: matched ?? null,
+      });
   }
   const list = [...docs.values()].sort(
     (a, b) =>
@@ -14170,7 +14198,8 @@ function ovSpecDrill(r) {
       (b.v.cur.captured ?? 0) - (a.v.cur.captured ?? 0) ||
       a.doctor.localeCompare(b.doctor),
   );
-  if (!list.length) return { button, rows: [ovDrillNote({}, 1, cols, "doctors")] };
+  if (!list.length)
+    return { button, rows: [ovDrillNote({}, 1, cols, "doctors")] };
   const several = new Set(list.map((d) => d.department)).size > 1;
   return {
     button,
@@ -14178,13 +14207,19 @@ function ovSpecDrill(r) {
       (d) =>
         '<tr class="ov-d1"><th scope="row" class="ov-u" style="padding-left:14px;font-weight:400">' +
         octaText(d.doctor) +
-        (several ? '<span class="hsub">' + octaText(d.department) + "</span>" : "") +
+        (several
+          ? '<span class="hsub">' + octaText(d.department) + "</span>"
+          : "") +
         "</th>" +
         ovCells(
           d.v,
           d.doctor === "(unmapped)" || !r.drill.unit
             ? null
-            : { unit: r.drill.unit, deptLabel: d.department, doctorLabel: d.doctor },
+            : {
+                unit: r.drill.unit,
+                deptLabel: d.department,
+                doctorLabel: d.doctor,
+              },
         ) +
         "</tr>",
     ),
@@ -14517,8 +14552,16 @@ const PW_HERO = [
   ["admitted", "Admitted from advised", "by the admission payor on the lead"],
   ["his", "HIS admissions", "dialysis excluded, by the admission's company"],
   ["opipEr", "OP to IP %", "HIS admissions ÷ OPD billed, ER included"],
-  ["opipAdmitting", "OP to IP % without non-admitting", "admitting specialties' admissions ÷ their OPD billed"],
-  ["opipNoEr", "OP to IP % without ER and non-admitting", "as above, ER-only admissions left out"],
+  [
+    "opipAdmitting",
+    "OP to IP % without non-admitting",
+    "admitting specialties' admissions ÷ their OPD billed",
+  ],
+  [
+    "opipNoEr",
+    "OP to IP % without ER and non-admitting",
+    "as above, ER-only admissions left out",
+  ],
   ["advice", "Advised ratio %", "advised ÷ OPD billed"],
   ["conversion", "Advised → admitted %", "admitted from advised ÷ advised"],
 ];
@@ -14609,7 +14652,8 @@ function pwState() {
   if (P.payorwise && !why && !whole) return { ready: true, data: P.payorwise };
   if (P.meta.sourceStatus === "source_unavailable")
     return { reason: "The figures could not be read." };
-  if (why?.reason && why.reason !== "Not available") return { reason: why.reason };
+  if (why?.reason && why.reason !== "Not available")
+    return { reason: why.reason };
   if ((why || whole) && window.OCTA?.filling?.("section:payorwise"))
     return { loading: true };
   if (why || whole || window.OCTA?.hasProblem?.("section:payorwise"))
@@ -14766,7 +14810,8 @@ function pwChildren(params, depth, what, childOf) {
   const e = pwRead({ ...pwNarrow(), ...params });
   if (!e.data) return pwNote(e, depth, what);
   const rows = e.data.rows || [];
-  if (!rows.length) return pwNote({ reason: "No " + what + " for these dates" }, depth, what);
+  if (!rows.length)
+    return pwNote({ reason: "No " + what + " for these dates" }, depth, what);
   return rows
     .map((r) => {
       const id = childOf ? childOf(r) : null;
@@ -14802,12 +14847,20 @@ function pwTrendSpan() {
   if (!["MoM", "QoQ", "YoY"].includes(period)) return null;
   const d = dpParse(P.meta.window?.to || P.meta.today);
   // The month the dates end in counts once it is over; a running month is no point (kpiTrend).
-  const last = new Date(d.getFullYear(), d.getMonth() - (monthRunning() ? 1 : 0), 1);
+  const last = new Date(
+    d.getFullYear(),
+    d.getMonth() - (monthRunning() ? 1 : 0),
+    1,
+  );
   const back =
     period === "YoY" ? 11 : period === "QoQ" ? (last.getMonth() % 3) + 6 : 2;
   const first = new Date(last.getFullYear(), last.getMonth() - back, 1);
   const iso = (x) =>
-    x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+    x.getFullYear() +
+    "-" +
+    String(x.getMonth() + 1).padStart(2, "0") +
+    "-" +
+    String(x.getDate()).padStart(2, "0");
   return {
     period,
     from: iso(first),
@@ -14827,10 +14880,16 @@ function pwTrend(months, key, i, period) {
       const v = m.cells?.[k]?.[i];
       return typeof v === "number" && Number.isFinite(v) ? v : null;
     });
-  const counts = parts ? { n: list(parts[0]), d: list(parts[1]) } : { n: list(key) };
+  const counts = parts
+    ? { n: list(parts[0]), d: list(parts[1]) }
+    : { n: list(key) };
   const label = (m) => {
     const [y, mo] = m.key.split("-");
-    return { mon: PW_MON[Number(mo) - 1], y, q: Math.floor((Number(mo) - 1) / 3) + 1 };
+    return {
+      mon: PW_MON[Number(mo) - 1],
+      y,
+      q: Math.floor((Number(mo) - 1) / 3) + 1,
+    };
   };
   let points, labels;
   if (period === "QoQ") {
@@ -14845,7 +14904,11 @@ function pwTrend(months, key, i, period) {
       const name =
         used.length === 3 || !used.length
           ? k
-          : k.split(" ")[0] + " (" + label(months[used[0]]).mon + (used.length > 1 ? "–" + label(months[used.at(-1)]).mon : "") + ")";
+          : k.split(" ")[0] +
+            " (" +
+            label(months[used[0]]).mon +
+            (used.length > 1 ? "–" + label(months[used.at(-1)]).mon : "") +
+            ")";
       return [name, trendRollup(idx, counts)];
     });
     points = named.map(([, v]) => v);
@@ -14885,7 +14948,8 @@ function pwHero(total) {
         ',minmax(0,1fr))">' +
         PW_SHOW.map((i) => {
           const tr = months ? pwTrend(months, key, i, span.period) : null;
-          const ok = tr && tr.points.length > 1 && tr.points.every((v) => v != null);
+          const ok =
+            tr && tr.points.length > 1 && tr.points.every((v) => v != null);
           return (
             '<div class="pw-side pw-side-' +
             i +
@@ -14902,7 +14966,18 @@ function pwHero(total) {
                   labelPoints: !many,
                 }) +
                 '<div class="k-months">' +
-                tr.labels.map((l, j) => "<span>" + (tr.labels.length <= 6 || j === 0 || j === tr.labels.length - 1 ? octaText(l) : "") + "</span>").join("") +
+                tr.labels
+                  .map(
+                    (l, j) =>
+                      "<span>" +
+                      (tr.labels.length <= 6 ||
+                      j === 0 ||
+                      j === tr.labels.length - 1
+                        ? octaText(l)
+                        : "") +
+                      "</span>",
+                  )
+                  .join("") +
                 "</div>"
               : trendNote
                 ? '<div class="hsub">' + octaText(trendNote) + "</div>"
@@ -14951,7 +15026,9 @@ function renderPayorwise() {
       ? '<div class="hm-empty">Loading the figures…</div>'
       : st.retry
         ? '<div class="hm-empty">The figures did not load. <button type="button" class="lnk" onclick="pwRetryUnits()">Retry</button></div>'
-        : '<div class="hm-empty">' + octaText(st.reason || "Not available") + "</div>";
+        : '<div class="hm-empty">' +
+          octaText(st.reason || "Not available") +
+          "</div>";
   // One payor group: a column per measure. More than one: each measure's groups side by side.
   const many = PW_SHOW.length > 1;
   const head =
@@ -14961,7 +15038,9 @@ function renderPayorwise() {
     PW_MEASURES.map(
       (m) =>
         (many
-          ? '<th scope="colgroup" colspan="' + PW_SHOW.length + '" class="num pw-grp">'
+          ? '<th scope="colgroup" colspan="' +
+            PW_SHOW.length +
+            '" class="num pw-grp">'
           : '<th scope="col" class="num pw-s' + PW_SHOW[0] + '">') +
         octaText(m[1]) +
         (many ? "" : " · " + PW_SIDES[PW_SHOW[0]]) +
@@ -14972,7 +15051,11 @@ function renderPayorwise() {
         PW_MEASURES.map(() =>
           PW_SHOW.map(
             (i) =>
-              '<th scope="col" class="num pw-s' + i + '">' + PW_SIDES[i] + "</th>",
+              '<th scope="col" class="num pw-s' +
+              i +
+              '">' +
+              PW_SIDES[i] +
+              "</th>",
           ).join(""),
         ).join("")
       : "") +

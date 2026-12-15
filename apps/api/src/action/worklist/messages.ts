@@ -99,7 +99,10 @@ export function reminderMessage(
   count: number,
 ): StaffMessage {
   const m = worklistMessage(slmId, day, count, REMINDER_NOTICE);
-  return { ...m, ref: { kind: "worklist", id: `${listRef(slmId, day)}~remind` } };
+  return {
+    ...m,
+    ref: { kind: "worklist", id: `${listRef(slmId, day)}~remind` },
+  };
 }
 
 /** A list sent again on request; `n` numbers the sends of the day so each is its own message. */

@@ -259,50 +259,54 @@ describe("a2: company payor types stored", () => {
 
 describe("a3: the warm list", () => {
   // Owner 2026-12-08: payor reads are not warmed while the page and filter are hidden (PAYOR_RELEASED).
-  it.skipIf(!PAYOR_RELEASED)("adds each hospital's CTI and Non-CTI and Specialty CONGO, this month, after All", () => {
-    const now = new Date("2026-12-07T06:00:00Z");
-    const plan = warmPlan(now);
-    const month = (t: (typeof plan)[number]) => t.filter.from === "2026-12-01";
-    const ctiAll = plan.findIndex((t) => t.filter.payor === "CTI");
-    // Every All read of both months comes first (last month's Banjara-only compliance stays last).
-    const lastAll = plan
-      .slice(0, -1)
-      .reduce(
-        (at, t, i) =>
-          t.filter.payor === "All" &&
-          !t.filter.specialty &&
-          !t.filter.slmScope &&
-          !t.list
-            ? i
-            : at,
-        -1,
+  it.skipIf(!PAYOR_RELEASED)(
+    "adds each hospital's CTI and Non-CTI and Specialty CONGO, this month, after All",
+    () => {
+      const now = new Date("2026-12-07T06:00:00Z");
+      const plan = warmPlan(now);
+      const month = (t: (typeof plan)[number]) =>
+        t.filter.from === "2026-12-01";
+      const ctiAll = plan.findIndex((t) => t.filter.payor === "CTI");
+      // Every All read of both months comes first (last month's Banjara-only compliance stays last).
+      const lastAll = plan
+        .slice(0, -1)
+        .reduce(
+          (at, t, i) =>
+            t.filter.payor === "All" &&
+            !t.filter.specialty &&
+            !t.filter.slmScope &&
+            !t.list
+              ? i
+              : at,
+          -1,
+        );
+      expect(ctiAll).toBeGreaterThan(-1);
+      const added = plan.filter(
+        (t) =>
+          (t.filter.payor !== "All" && t.filter.unitKeys.length <= 2) ||
+          t.filter.specialty === "CONGO",
       );
-    expect(ctiAll).toBeGreaterThan(-1);
-    const added = plan.filter(
-      (t) =>
-        (t.filter.payor !== "All" && t.filter.unitKeys.length <= 2) ||
-        t.filter.specialty === "CONGO",
-    );
-    // Every hospital alone (Banjara with COPC), both payors, and CONGO for every hospital and all.
-    const lists = new Set(added.map((t) => t.filter.unitKeys.join()));
-    expect(lists.size).toBe(UNITS.length + 1);
-    for (const t of added) {
-      expect(month(t)).toBe(true);
-      expect(plan.indexOf(t)).toBeGreaterThan(ctiAll);
-    }
-    const perList = plan.filter(
-      (t) => t.filter.payor === "CTI" && t.filter.unitKeys.length > 2,
-    ).length;
-    // Hospitals x (CTI + Non-CTI) + (hospitals + all) x CONGO, each a hospital's full set of reads.
-    const hospitals = UNITS.length;
-    expect(added).toHaveLength(perList * (hospitals * 2 + hospitals + 1));
-    expect(added.filter((t) => t.filter.specialty === "CONGO")).toHaveLength(
-      perList * (hospitals + 1),
-    );
-    expect(lastAll).toBeLessThan(plan.indexOf(added[0]!));
-    // 2026-12-07: 612 added (18 per selection) to 500, 1112 in all.
-    expect(added).toHaveLength(612);
-  });
+      // Every hospital alone (Banjara with COPC), both payors, and CONGO for every hospital and all.
+      const lists = new Set(added.map((t) => t.filter.unitKeys.join()));
+      expect(lists.size).toBe(UNITS.length + 1);
+      for (const t of added) {
+        expect(month(t)).toBe(true);
+        expect(plan.indexOf(t)).toBeGreaterThan(ctiAll);
+      }
+      const perList = plan.filter(
+        (t) => t.filter.payor === "CTI" && t.filter.unitKeys.length > 2,
+      ).length;
+      // Hospitals x (CTI + Non-CTI) + (hospitals + all) x CONGO, each a hospital's full set of reads.
+      const hospitals = UNITS.length;
+      expect(added).toHaveLength(perList * (hospitals * 2 + hospitals + 1));
+      expect(added.filter((t) => t.filter.specialty === "CONGO")).toHaveLength(
+        perList * (hospitals + 1),
+      );
+      expect(lastAll).toBeLessThan(plan.indexOf(added[0]!));
+      // 2026-12-07: 612 added (18 per selection) to 500, 1112 in all.
+      expect(added).toHaveLength(612);
+    },
+  );
 });
 
 describe("a4 and c: the page", () => {

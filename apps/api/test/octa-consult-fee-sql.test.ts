@@ -18,6 +18,8 @@ describe("K06 stored consultation fees", () => {
     const sql = consultFeeProcedureSql();
     expect(sql).not.toMatch(/registration no|patient name|mobileno/i);
     expect(sql).toMatch(/CREATE TABLE care\.octa_consult_fee_next/);
-    expect(sql).not.toMatch(/captured_leads_summary|DROP TABLE IF EXISTS care\.(?!octa_consult_fee)/);
+    expect(sql).not.toMatch(
+      /captured_leads_summary|DROP TABLE IF EXISTS care\.(?!octa_consult_fee)/,
+    );
   });
 });

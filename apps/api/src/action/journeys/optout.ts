@@ -93,9 +93,7 @@ export class OptOutRegister {
 
   // --- am-journey-gaps --- reads by ref (the hashed handle pages and answers carry) and counts only
   /** Whether the patient with this ref is opted out now; null when the register has no row for them. */
-  async stateByRef(
-    ref: string,
-  ): Promise<{
+  async stateByRef(ref: string): Promise<{
     optedOut: boolean;
     since: string | null;
     source: string | null;

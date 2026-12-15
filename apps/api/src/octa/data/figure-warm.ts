@@ -206,10 +206,10 @@ function tasksFor(
       (PAYOR_RELEASED && payor === "All" && !specialty)
     )
       tasks.push({
-      name: `${tag} ${section}`,
-      filter: filter("advised"),
-      section,
-    });
+        name: `${tag} ${section}`,
+        filter: filter("advised"),
+        section,
+      });
   return tasks;
 }
 

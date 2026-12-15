@@ -234,7 +234,9 @@ export const snapshotStamp = (now = Date.now()) =>
 const updateDay = (now: number) =>
   new Date(snapshotAt(now).getTime() + 330 * 60_000).toISOString().slice(0, 10);
 export const isPastRange = (to?: string | null, now = Date.now()) =>
-  !!to && /^\d{4}-\d\d-\d\d$/.test(to) && to < updateDay(now).slice(0, 8) + "01";
+  !!to &&
+  /^\d{4}-\d\d-\d\d$/.test(to) &&
+  to < updateDay(now).slice(0, 8) + "01";
 export const stampFor = (to?: string | null, now = Date.now()) =>
   isPastRange(to, now)
     ? sha(JSON.stringify([SCHEMA, "day", updateDay(now)])).slice(0, 32)

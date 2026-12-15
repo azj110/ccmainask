@@ -1353,10 +1353,7 @@ export class Ledger {
         "invalid_transition",
         `An action that is ${a.status} is not deleted.`,
       );
-    if (
-      !PROCESS_ADMIN_ROLES.includes(p.role) ||
-      this.unitInScope(p, a.unitKey)
-    )
+    if (!PROCESS_ADMIN_ROLES.includes(p.role) || this.unitInScope(p, a.unitKey))
       return fail(
         "refused",
         "not_allowed",

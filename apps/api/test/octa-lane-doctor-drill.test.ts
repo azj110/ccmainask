@@ -72,11 +72,22 @@ describe("drill statements", () => {
     expect(q.sql).toContain("COALESCE(m.doctor,'(unmapped)') doctor");
     // The same columns as overviewSql, doctor beside department.
     const parent = overviewSql(filter, cur).sql;
-    for (const col of ["billed", '"matched"', "captured", "advised", "admitted", "his_adm"]) {
+    for (const col of [
+      "billed",
+      '"matched"',
+      "captured",
+      "advised",
+      "admitted",
+      "his_adm",
+    ]) {
       expect(parent).toContain(`SUM(${col})`);
       expect(q.sql).toContain(`SUM(${col})`);
     }
-    const caseMix = overviewDoctorSql({ ...filter, casemix: "Medical" }, cur, line.labels);
+    const caseMix = overviewDoctorSql(
+      { ...filter, casemix: "Medical" },
+      cur,
+      line.labels,
+    );
     expect(caseMix.sql).toContain("NULL::int his_adm");
   });
 
@@ -91,7 +102,11 @@ describe("drill statements", () => {
     expect(overviewDrillUnits(filter.unitKeys, "copc", true)).toEqual(["copc"]);
     expect(overviewDrillUnits(filter.unitKeys, "copc", false)).toEqual([]);
     expect(
-      overviewDrillUnits(["vizag-healthcity", "vizag-ramnagar", "indore"], "vizag", false),
+      overviewDrillUnits(
+        ["vizag-healthcity", "vizag-ramnagar", "indore"],
+        "vizag",
+        false,
+      ),
     ).toEqual(["vizag-healthcity", "vizag-ramnagar"]);
     // Never a hospital outside the selection the route already checked.
     expect(overviewDrillUnits(["hitech"], "nampally", false)).toEqual([]);
@@ -134,10 +149,30 @@ describe("Main KPIs drill", () => {
     };
     const s = fake({
       rates: [
-        rate("vizag-healthcity", "Cardiology", "cur", [100, 100, 10, 6, 8, 90, 9, 6]),
-        rate("vizag-ramnagar", "Cardiology", "cur", [300, 300, 20, 10, 12, 10, 1, 1]),
-        rate("vizag-healthcity", "(unmapped)", "cur", [900, 900, 9, 0, 0, 0, 0, 0]),
-        rate("vizag-healthcity", "Dermatology", "cur", [50, 0, 0, 0, 0, 40, 0, 0]),
+        rate(
+          "vizag-healthcity",
+          "Cardiology",
+          "cur",
+          [100, 100, 10, 6, 8, 90, 9, 6],
+        ),
+        rate(
+          "vizag-ramnagar",
+          "Cardiology",
+          "cur",
+          [300, 300, 20, 10, 12, 10, 1, 1],
+        ),
+        rate(
+          "vizag-healthcity",
+          "(unmapped)",
+          "cur",
+          [900, 900, 9, 0, 0, 0, 0, 0],
+        ),
+        rate(
+          "vizag-healthcity",
+          "Dermatology",
+          "cur",
+          [50, 0, 0, 0, 0, 40, 0, 0],
+        ),
         rate("vizag-healthcity", "Cardiology", "m0", [0, 0, 5, 0, 0, 0, 0, 0]),
       ],
     });
@@ -147,7 +182,10 @@ describe("Main KPIs drill", () => {
     expect(r.available).toEqual(["overviewDrill"]);
     const d = r.patch.overviewDrill as {
       part: string;
-      rows: { name: string; rates: Record<string, Record<string, number | null>> }[];
+      rows: {
+        name: string;
+        rates: Record<string, Record<string, number | null>>;
+      }[];
     };
     expect(d.part).toBe("rates");
     expect(d.rows.map((x) => x.name)).toEqual([
@@ -181,8 +219,22 @@ describe("Main KPIs drill", () => {
   it("reads a specialty's doctors for one department, and capture on the hospital's own bills", async () => {
     const s = fake({
       capture: [
-        { unit_key: "banjara", k: "Dr A", p: "cur", billed: 200, matched: 150, captured: 160 },
-        { unit_key: "banjara", k: "Dr B", p: "cur", billed: 0, matched: 4, captured: 4 },
+        {
+          unit_key: "banjara",
+          k: "Dr A",
+          p: "cur",
+          billed: 200,
+          matched: 150,
+          captured: 160,
+        },
+        {
+          unit_key: "banjara",
+          k: "Dr B",
+          p: "cur",
+          billed: 0,
+          matched: 4,
+          captured: 4,
+        },
       ],
     });
     const r = await createSectionLoader(s.query)("overview", filter, {
@@ -195,7 +247,10 @@ describe("Main KPIs drill", () => {
     });
     const d = r.patch.overviewDrill as {
       department: string;
-      rows: { name: string; rates: Record<string, Record<string, number | null>> }[];
+      rows: {
+        name: string;
+        rates: Record<string, Record<string, number | null>>;
+      }[];
     };
     expect(d.department).toBe("Cardiology");
     expect(d.rows[0]).toEqual({
@@ -237,7 +292,12 @@ describe("Main KPIs drill", () => {
 });
 
 describe("CONGO drill", () => {
-  const doc = (fam: string, doctor: string, p: string, n: (number | null)[]): Row => ({
+  const doc = (
+    fam: string,
+    doctor: string,
+    p: string,
+    n: (number | null)[],
+  ): Row => ({
     fam,
     doctor,
     department: "Cardiology",
@@ -271,7 +331,17 @@ describe("CONGO drill", () => {
     };
     expect(d.line).toBe("cardiology");
     expect(d.windows.map((w) => w.key)).toEqual(["prev", "cur"]);
-    expect(d.rows).toContainEqual(["Dr A", "Cardiology", "cur", 150, 100, 10, 4, 6, 85]);
+    expect(d.rows).toContainEqual([
+      "Dr A",
+      "Cardiology",
+      "cur",
+      150,
+      100,
+      10,
+      4,
+      6,
+      85,
+    ]);
     // The pooled doctor rows add up to what the specialty row adds up from the same source rows.
     const total = d.rows
       .filter((x) => x[2] === "cur")
@@ -281,11 +351,17 @@ describe("CONGO drill", () => {
   });
 
   it("masks OPD volume as the specialty row does, and refuses an unknown line", async () => {
-    const s = fake({ doctors: [doc("banjara", "Dr A", "cur", [10, 9, 1, 1, 1, 8])] });
+    const s = fake({
+      doctors: [doc("banjara", "Dr A", "cur", [10, 9, 1, 1, 1, 8])],
+    });
     const load = createSectionLoader(s.query);
     const r = await load("overview", filter, {
       maskOpdVolume: true,
-      overviewDrill: { table: "congo", hospital: "banjara", line: "cardiology" },
+      overviewDrill: {
+        table: "congo",
+        hospital: "banjara",
+        line: "cardiology",
+      },
     });
     const row = (r.patch.overviewDrill as { rows: unknown[][] }).rows[0]!;
     expect(row.slice(3)).toEqual([null, null, 1, 1, 1, null]);
@@ -299,8 +375,10 @@ describe("CONGO drill", () => {
 describe("route and runtime", () => {
   it("takes the drill on the overview section only, and asks only when a row is opened", () => {
     const routes = readFileSync("apps/api/src/octa/data-routes.ts", "utf8");
-    expect(routes).toContain('drill: z.enum(["kpi", "congo", "payor"]).optional()');
-    expect(routes).toContain("section !== \"overview\"");
+    expect(routes).toContain(
+      'drill: z.enum(["kpi", "congo", "payor"]).optional()',
+    );
+    expect(routes).toContain('section !== "overview"');
     const runtime = readFileSync("apps/web/public/octa/runtime.js", "utf8");
     expect(runtime).toContain('request(api + "/section/overview?" + q)');
     expect(overviewTrendWindows(filter)).toHaveLength(14);
@@ -324,7 +402,12 @@ function page(names: [string, string][]) {
         { key: "cur", from: "2026-11-01", to: "2026-11-08" },
       ],
       units: names.map(([label, key]) => ({ key, label })),
-      lines: OVERVIEW_LINES.map(({ key, label, group, by }) => ({ key, label, group, by })),
+      lines: OVERVIEW_LINES.map(({ key, label, group, by }) => ({
+        key,
+        label,
+        group,
+        by,
+      })),
       rows: names.flatMap(([, k]) => [
         [k, "cardiology", "Cardiology", "prev", 400, 300, 30, 20, 40, 280],
         [k, "cardiology", "Cardiology", "cur", 200, 150, 15, 10, 20, 140],
@@ -399,7 +482,15 @@ function page(names: [string, string][]) {
     runInContext(`ovDrillToggle(${m[1]})`, context);
   };
   const settle = () => new Promise((r) => setTimeout(r, 0));
-  return { html, click, asked, answers, lists, settle, run: (js: string) => runInContext(js, context) };
+  return {
+    html,
+    click,
+    asked,
+    answers,
+    lists,
+    settle,
+    run: (js: string) => runInContext(js, context),
+  };
 }
 
 describe("Command Center tables with the drill", () => {
@@ -433,9 +524,14 @@ describe("Command Center tables with the drill", () => {
     expect(block).toContain(">Cardiology</th>");
     expect(block).toContain("12.50%");
     // A specialty with no figure in any column for the metric is left out.
-    expect(block.slice(0, block.indexOf("Advice to IP"))).not.toContain("Dermatology");
+    expect(block.slice(0, block.indexOf("Advice to IP"))).not.toContain(
+      "Dermatology",
+    );
     // The metric's name spans the hospitals and the rows opened under them.
-    const span = /rowspan="(\d+)"[^>]*><button type="button" class="lnk" onclick="navTo\('advised'\)/.exec(h);
+    const span =
+      /rowspan="(\d+)"[^>]*><button type="button" class="lnk" onclick="navTo\('advised'\)/.exec(
+        h,
+      );
     expect(Number(span![1])).toBe(3);
     const docs = { ...kpi, drillDepartment: "Cardiology" };
     p.answers.set(JSON.stringify(docs), {
@@ -449,8 +545,14 @@ describe("Command Center tables with the drill", () => {
     expect(p.asked).toEqual([kpi, docs]);
     expect(h).toContain(">Dr Rao</th>");
     // Open again: no new read.
-    p.click(h.slice(h.indexOf("Admission advice of captured")), /Hide specialties/);
-    p.click(p.html().slice(p.html().indexOf("Admission advice of captured")), /Show specialties/);
+    p.click(
+      h.slice(h.indexOf("Admission advice of captured")),
+      /Hide specialties/,
+    );
+    p.click(
+      p.html().slice(p.html().indexOf("Admission advice of captured")),
+      /Show specialties/,
+    );
     await p.settle();
     expect(p.asked).toHaveLength(2);
   });
@@ -469,7 +571,11 @@ describe("Command Center tables with the drill", () => {
     const h0 = p.html();
     const spec = h0.slice(h0.indexOf("ov-spec"));
     // Hitech's row first, then Nampally's: open Nampally's.
-    const ctrls = [...spec.matchAll(/title="Show doctors" onclick="ovDrillToggle\((\d+)\)"/g)];
+    const ctrls = [
+      ...spec.matchAll(
+        /title="Show doctors" onclick="ovDrillToggle\((\d+)\)"/g,
+      ),
+    ];
     p.run(`ovDrillToggle(${ctrls[1]![1]})`);
     p.html();
     await p.settle();

@@ -100,7 +100,12 @@ async function setup(o: { sent?: boolean } = {}) {
     );
   let n = 0;
   const go = (p: Principal, token: string) =>
-    confirm(f, p, { token, idempotencyKey: `k-${++n}` }, "claude") as Promise<Json>;
+    confirm(
+      f,
+      p,
+      { token, idempotencyKey: `k-${++n}` },
+      "claude",
+    ) as Promise<Json>;
   return { f, sent, store, call, go };
 }
 
@@ -112,12 +117,21 @@ feature("am-worklist-ui: Claude reads worklists", () => {
       other: await s.call(PRINCIPALS.slmB, { op: "get", slm: "SLM-E" }),
       s,
     }))
-    .then("they get their own three leads, and the list counts as opened", async ({ mine, s }) => {
-      expect(mine.ok).toBe(true);
-      expect(mine.items.map((i: Json) => i.crmLeadId)).toEqual(["LD-B1000", "LD-B2000", "LD-B3000"]);
-      expect(await s.store.opened("SLM-B", TODAY)).toMatchObject({ via: "claude" });
-      expect(findPatientIdentifiers(JSON.stringify(mine))).toEqual([]);
-    })
+    .then(
+      "they get their own three leads, and the list counts as opened",
+      async ({ mine, s }) => {
+        expect(mine.ok).toBe(true);
+        expect(mine.items.map((i: Json) => i.crmLeadId)).toEqual([
+          "LD-B1000",
+          "LD-B2000",
+          "LD-B3000",
+        ]);
+        expect(await s.store.opened("SLM-B", TODAY)).toMatchObject({
+          via: "claude",
+        });
+        expect(findPatientIdentifiers(JSON.stringify(mine))).toEqual([]);
+      },
+    )
     .then("another SLM's list is refused", ({ other }) => {
       expect(other.ok).toBe(false);
       expect(other.code).toBe("role_not_allowed");
@@ -125,19 +139,37 @@ feature("am-worklist-ui: Claude reads worklists", () => {
 
   story("US-2.5", "Send the worklist")
     .given("lists in both synthetic units", () => setup({ sent: true }))
-    .when("the North Unit Head reads North, South, and SLM-E's list", async (s) => ({
-      north: await s.call(PRINCIPALS.unitHeadNorth, { op: "unit", unit: "syn-north" }),
-      south: await s.call(PRINCIPALS.unitHeadNorth, { op: "unit", unit: "syn-south" }),
-      slmE: await s.call(PRINCIPALS.unitHeadNorth, { op: "get", slm: "SLM-E" }),
-      slmB: await s.call(PRINCIPALS.unitHeadNorth, { op: "get", slm: "SLM-B" }),
-    }))
-    .then("North shows SLM-B with counts and the leads not worked", ({ north }) => {
-      expect(north.ok).toBe(true);
-      const b = north.lists.find((l: Json) => l.slmId === "SLM-B");
-      expect(b).toMatchObject({ notWorked: 3, answered: 0 });
-      expect(b.notWorkedLeads).toHaveLength(3);
-      expect(b.items).toBeUndefined();
-    })
+    .when(
+      "the North Unit Head reads North, South, and SLM-E's list",
+      async (s) => ({
+        north: await s.call(PRINCIPALS.unitHeadNorth, {
+          op: "unit",
+          unit: "syn-north",
+        }),
+        south: await s.call(PRINCIPALS.unitHeadNorth, {
+          op: "unit",
+          unit: "syn-south",
+        }),
+        slmE: await s.call(PRINCIPALS.unitHeadNorth, {
+          op: "get",
+          slm: "SLM-E",
+        }),
+        slmB: await s.call(PRINCIPALS.unitHeadNorth, {
+          op: "get",
+          slm: "SLM-B",
+        }),
+      }),
+    )
+    .then(
+      "North shows SLM-B with counts and the leads not worked",
+      ({ north }) => {
+        expect(north.ok).toBe(true);
+        const b = north.lists.find((l: Json) => l.slmId === "SLM-B");
+        expect(b).toMatchObject({ notWorked: 3, answered: 0 });
+        expect(b.notWorkedLeads).toHaveLength(3);
+        expect(b.items).toBeUndefined();
+      },
+    )
     .then("South and SLM-E are out of scope", ({ south, slmE, slmB }) => {
       expect(south.ok).toBe(false);
       expect(slmE.ok).toBe(false);
@@ -147,58 +179,99 @@ feature("am-worklist-ui: Claude reads worklists", () => {
     });
 });
 
-feature("am-worklist-ui: Claude sends a list (preview, then confirm_write)", () => {
-  story("US-2.5", "Send the worklist")
-    .given("SLM-B's list built but not sent", () => setup())
-    .when("the Unit Head previews a send, confirms, then sends it again", async (s) => {
-      const p1 = await s.call(PRINCIPALS.unitHeadNorth, { op: "send", slm: "SLM-B" });
-      const before = s.sent.length;
-      const c1 = await s.go(PRINCIPALS.unitHeadNorth, p1.preview.token);
-      const p2 = await s.call(PRINCIPALS.unitHeadNorth, { op: "send", slm: "Person SLM-B" });
-      const c2 = await s.go(PRINCIPALS.unitHeadNorth, p2.preview.token);
-      return { p1, before, c1, p2, c2, s };
-    })
-    .then("the preview names the SLM, unit and lead count and sends nothing", ({ p1, before }) => {
-      expect(p1.ok).toBe(true);
-      expect(p1.preview.proposed).toMatchObject({
-        to: { userId: "SLM-B" },
-        unit: "syn-north",
-        day: TODAY,
-        leads: 3,
-        mode: "send_now",
+feature(
+  "am-worklist-ui: Claude sends a list (preview, then confirm_write)",
+  () => {
+    story("US-2.5", "Send the worklist")
+      .given("SLM-B's list built but not sent", () => setup())
+      .when(
+        "the Unit Head previews a send, confirms, then sends it again",
+        async (s) => {
+          const p1 = await s.call(PRINCIPALS.unitHeadNorth, {
+            op: "send",
+            slm: "SLM-B",
+          });
+          const before = s.sent.length;
+          const c1 = await s.go(PRINCIPALS.unitHeadNorth, p1.preview.token);
+          const p2 = await s.call(PRINCIPALS.unitHeadNorth, {
+            op: "send",
+            slm: "Person SLM-B",
+          });
+          const c2 = await s.go(PRINCIPALS.unitHeadNorth, p2.preview.token);
+          return { p1, before, c1, p2, c2, s };
+        },
+      )
+      .then(
+        "the preview names the SLM, unit and lead count and sends nothing",
+        ({ p1, before }) => {
+          expect(p1.ok).toBe(true);
+          expect(p1.preview.proposed).toMatchObject({
+            to: { userId: "SLM-B" },
+            unit: "syn-north",
+            day: TODAY,
+            leads: 3,
+            mode: "send_now",
+          });
+          expect(before).toBe(0);
+        },
+      )
+      .then(
+        "confirm sends it; the second is a send again with its own ref",
+        ({ c1, p2, c2, s }) => {
+          expect(c1).toMatchObject({
+            ok: true,
+            result: { mode: "send_now", leads: 3 },
+          });
+          expect(p2.preview.proposed.mode).toBe("send_again");
+          expect(c2).toMatchObject({
+            ok: true,
+            result: { mode: "send_again" },
+          });
+          expect(s.sent.map((m) => m.toUserId)).toEqual(["SLM-B", "SLM-B"]);
+          expect(s.sent[1]!.ref.id.endsWith("~resend1")).toBe(true);
+          expect(findPatientIdentifiers(JSON.stringify(s.sent))).toEqual([]);
+        },
+      )
+      .then("each send leaves an audit row", (_r, s) => {
+        const rows = s.f.db
+          .items(s.f.table)
+          .filter((i: Json) => i.action === "worklist.send");
+        expect(rows.length).toBe(2);
       });
-      expect(before).toBe(0);
-    })
-    .then("confirm sends it; the second is a send again with its own ref", ({ c1, p2, c2, s }) => {
-      expect(c1).toMatchObject({ ok: true, result: { mode: "send_now", leads: 3 } });
-      expect(p2.preview.proposed.mode).toBe("send_again");
-      expect(c2).toMatchObject({ ok: true, result: { mode: "send_again" } });
-      expect(s.sent.map((m) => m.toUserId)).toEqual(["SLM-B", "SLM-B"]);
-      expect(s.sent[1]!.ref.id.endsWith("~resend1")).toBe(true);
-      expect(findPatientIdentifiers(JSON.stringify(s.sent))).toEqual([]);
-    })
-    .then("each send leaves an audit row", (_r, s) => {
-      const rows = s.f.db.items(s.f.table).filter((i: Json) => i.action === "worklist.send");
-      expect(rows.length).toBe(2);
-    });
 
-  story("US-2.5", "Send the worklist")
-    .given("SLM-B's list built but not sent", () => setup())
-    .when("an analyst, an SLM and the South Unit Head try to send it", async (s) => ({
-      analyst: await s.call(PRINCIPALS.analyst, { op: "send", slm: "SLM-B" }),
-      slm: await s.call(PRINCIPALS.slmB, { op: "send", slm: "SLM-B" }),
-      south: await s.call(PRINCIPALS.unitHeadSouth, { op: "send", slm: "SLM-B" }),
-      noName: await s.call(PRINCIPALS.unitHeadNorth, { op: "send" }),
-      s,
-    }))
-    .then("each is refused and nothing is sent", ({ analyst, slm, south, noName, s }) => {
-      expect(analyst).toMatchObject({ ok: false, code: "role_not_allowed" });
-      expect(slm.ok).toBe(false);
-      expect(south).toMatchObject({ ok: false, code: "out_of_scope" });
-      expect(noName.ok).toBe(false);
-      expect(s.sent).toEqual([]);
-    });
-});
+    story("US-2.5", "Send the worklist")
+      .given("SLM-B's list built but not sent", () => setup())
+      .when(
+        "an analyst, an SLM and the South Unit Head try to send it",
+        async (s) => ({
+          analyst: await s.call(PRINCIPALS.analyst, {
+            op: "send",
+            slm: "SLM-B",
+          }),
+          slm: await s.call(PRINCIPALS.slmB, { op: "send", slm: "SLM-B" }),
+          south: await s.call(PRINCIPALS.unitHeadSouth, {
+            op: "send",
+            slm: "SLM-B",
+          }),
+          noName: await s.call(PRINCIPALS.unitHeadNorth, { op: "send" }),
+          s,
+        }),
+      )
+      .then(
+        "each is refused and nothing is sent",
+        ({ analyst, slm, south, noName, s }) => {
+          expect(analyst).toMatchObject({
+            ok: false,
+            code: "role_not_allowed",
+          });
+          expect(slm.ok).toBe(false);
+          expect(south).toMatchObject({ ok: false, code: "out_of_scope" });
+          expect(noName.ok).toBe(false);
+          expect(s.sent).toEqual([]);
+        },
+      );
+  },
+);
 
 feature("am-worklist-ui: the staff message log", () => {
   story("US-2.8", "Staff replies kept")
@@ -236,7 +309,13 @@ feature("am-worklist-ui: the tool list stays inside the budget", () => {
       Object.fromEntries(
         roles.map((r) => {
           const tools = toolsFor(r).map(listing);
-          return [r, { bytes: JSON.stringify(tools).length, names: tools.map((t) => t.name) }];
+          return [
+            r,
+            {
+              bytes: JSON.stringify(tools).length,
+              names: tools.map((t) => t.name),
+            },
+          ];
         }),
       ),
     )

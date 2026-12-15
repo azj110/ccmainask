@@ -338,15 +338,20 @@ describe("the Conversion report's OP to IP by department", () => {
     base: "advised" as const,
   };
   it("counts a COPC admission once when Banjara and COPC are both selected", () => {
-    const both = headlineDepartmentSql({ ...base, unitKeys: ["banjara", "copc"] });
+    const both = headlineDepartmentSql({
+      ...base,
+      unitKeys: ["banjara", "copc"],
+    });
     const used = [...both.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
     expect(new Set(used).size).toBe(both.values.length);
-    expect(both.sql).toMatch(/FROM headline_admissions WHERE unit_key NOT IN \(\$\d+::varchar\)/);
+    expect(both.sql).toMatch(
+      /FROM headline_admissions WHERE unit_key NOT IN \(\$\d+::varchar\)/,
+    );
     expect(both.values.at(-1)).toBe("copc");
     // COPC alone, or Banjara alone, has nothing rolled to leave out.
     for (const keys of [["copc"], ["banjara"], ["hitech"]])
-      expect(headlineDepartmentSql({ ...base, unitKeys: keys }).sql).not.toContain(
-        "unit_key NOT IN",
-      );
+      expect(
+        headlineDepartmentSql({ ...base, unitKeys: keys }).sql,
+      ).not.toContain("unit_key NOT IN");
   });
 });

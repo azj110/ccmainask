@@ -758,10 +758,7 @@ it("does not evaluate default target rules or rank unavailable metrics", async (
     "Object.values(P.units).forEach(u => Object.values(u.matrix).forEach(m => { m.adv=null; m.op=null; }));",
     context,
   );
-  const html = runInContext(
-    "leagueBody(getGroup().units, 'Group')",
-    context,
-  );
+  const html = runInContext("leagueBody(getGroup().units, 'Group')", context);
   expect(html).not.toContain("(0.0%)");
   expect(html).not.toContain("▲ best");
   expect(html).toContain("Not available");

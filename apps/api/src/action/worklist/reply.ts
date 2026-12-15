@@ -53,7 +53,8 @@ export function createReplySink(
   store: WorklistStore,
   now: () => Date = () => new Date(),
   hooks: ReplyHooks = {}, // am-audit-rules
-): WorklistReplySink & ((r: ChannelReply) => Promise<WriteResult<WorklistItem>>) {
+): WorklistReplySink &
+  ((r: ChannelReply) => Promise<WriteResult<WorklistItem>>) {
   return async (r: ChannelReply) => {
     const rec = await store.item(r.itemId);
     if (!rec)

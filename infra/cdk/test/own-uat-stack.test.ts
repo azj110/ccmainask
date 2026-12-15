@@ -444,13 +444,22 @@ describe("own UAT stack", () => {
       /(?:REDSHIFT|SQS|CLINICAL|SOURCE|ACTION|EXPORT|PET|PATIENT|REPORT|OPP|CONVERSION)|^AUTH_SESSION_SECRET$|^AWS_ENDPOINT_URL(?:_|$)/;
     for (const t of [
       synth(),
-      synth({ ...base, connector: { redshiftClusterId: "arete1", redshiftDatabase: "dev" } }),
+      synth({
+        ...base,
+        connector: { redshiftClusterId: "arete1", redshiftDatabase: "dev" },
+      }),
     ]) {
-      const fns = Object.values(t.findResources("AWS::Lambda::Function")).filter((f) =>
-        String(f.Properties.FunctionName ?? "").includes("nonclinical-rest-api"),
+      const fns = Object.values(
+        t.findResources("AWS::Lambda::Function"),
+      ).filter((f) =>
+        String(f.Properties.FunctionName ?? "").includes(
+          "nonclinical-rest-api",
+        ),
       );
       expect(fns.length).toBe(1);
-      const names = Object.keys(fns[0]!.Properties.Environment?.Variables ?? {});
+      const names = Object.keys(
+        fns[0]!.Properties.Environment?.Variables ?? {},
+      );
       expect(names.filter((n) => forbidden.test(n))).toEqual([]);
     }
   });
@@ -463,7 +472,9 @@ describe("own UAT stack", () => {
     });
     const buckets = Object.entries(t.findResources("AWS::S3::Bucket")).filter(
       ([, b]) =>
-        String(b.Properties.BucketName).startsWith("aster-stage1-action-files-"),
+        String(b.Properties.BucketName).startsWith(
+          "aster-stage1-action-files-",
+        ),
     );
     expect(buckets).toHaveLength(1);
     const [id, bucket] = buckets[0]!;

@@ -252,12 +252,31 @@ describe("overview section", () => {
       rate("indore", "cur", [200, 100, 10, 5, 100, 10, 5, 6]),
     ];
     const vOwn = [
-      { unit_key: "vizag-healthcity", p: "cur", billed: 1000, matched: 700, captured: 900 },
-      { unit_key: "vizag-ramnagar", p: "cur", billed: 500, matched: 200, captured: 100 },
+      {
+        unit_key: "vizag-healthcity",
+        p: "cur",
+        billed: 1000,
+        matched: 700,
+        captured: 900,
+      },
+      {
+        unit_key: "vizag-ramnagar",
+        p: "cur",
+        billed: 500,
+        matched: 200,
+        captured: 100,
+      },
     ];
     const vSpec = [
       row("vizag-healthcity", "Cardiology", "cur", [100, 90, 9, 3, 4, 80]),
-      row("vizag-ramnagar", "Cardiology", "cur", [50, 10, 1, 1, null as unknown as number, 5]),
+      row("vizag-ramnagar", "Cardiology", "cur", [
+        50,
+        10,
+        1,
+        1,
+        null as unknown as number,
+        5,
+      ]),
       row("vizag-healthcity", "Cardiology", "prev", [80, 70, 7, 2, 3, 60]),
     ];
     const query = vi.fn(async (sql: string, values: unknown[]) => {
@@ -270,7 +289,10 @@ describe("overview section", () => {
     });
     const r = await createSectionLoader(query)("overview", vizag, {});
     const o = r.patch.overview as {
-      specialties: { units: { key: string; label: string }[]; rows: unknown[][] };
+      specialties: {
+        units: { key: string; label: string }[];
+        rows: unknown[][];
+      };
       rates: Record<string, Record<string, Record<string, number | null>>>;
     };
     expect(Object.keys(o.rates.advice!).sort()).toEqual(["indore", "vizag"]);
@@ -285,7 +307,18 @@ describe("overview section", () => {
     ]);
     expect(
       o.specialties.rows.find((x) => x[0] === "vizag" && x[3] === "cur"),
-    ).toEqual(["vizag", "cardiology", "Cardiology", "cur", 150, 100, 10, 4, 4, 85]);
+    ).toEqual([
+      "vizag",
+      "cardiology",
+      "Cardiology",
+      "cur",
+      150,
+      100,
+      10,
+      4,
+      4,
+      85,
+    ]);
   });
 
   it("is a section page and returns the lines' rows by hospital", async () => {
@@ -826,12 +859,18 @@ describe("hero cards (review 2026-11-25)", () => {
     expect(late.points[1]).toBe(50);
     // Counts: the sum of a quarter's months.
     const c = JSON.parse(
-      p.run("JSON.stringify(kpiTrend([], {n:[1,1,1,1,1,1,1,1,1,1,1,1,1]}).points)"),
+      p.run(
+        "JSON.stringify(kpiTrend([], {n:[1,1,1,1,1,1,1,1,1,1,1,1,1]}).points)",
+      ),
     );
     expect(c).toEqual([3, 3, 1]);
     p.run("gstate.period='MoM'");
     expect(
-      JSON.parse(p.run("JSON.stringify(kpiTrend([1,2,3,4,5,6,7,8,9,70,71,72,80]).points)")),
+      JSON.parse(
+        p.run(
+          "JSON.stringify(kpiTrend([1,2,3,4,5,6,7,8,9,70,71,72,80]).points)",
+        ),
+      ),
     ).toEqual([70, 71, 72]);
   });
   it("name capture's two sources and the advice card in words", () => {

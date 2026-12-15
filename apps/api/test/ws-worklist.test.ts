@@ -47,7 +47,9 @@ function load(as: string): Api {
           headers: { "Content-Type": "application/json", "x-ws-viewer": as },
         });
         if (!r.ok)
-          throw Object.assign(new Error("HTTP " + r.status), { status: r.status });
+          throw Object.assign(new Error("HTTP " + r.status), {
+            status: r.status,
+          });
         return r.json();
       },
     },
@@ -72,7 +74,10 @@ describe("the my-worklist page's routes (SLM)", () => {
     expect(r.ok).toBe(true);
     expect(r.items).toHaveLength(6);
     expect(r.items.map((i: any) => i.rank)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(r.items[0]).toMatchObject({ status: "not_verified", proof: "not_verified" });
+    expect(r.items[0]).toMatchObject({
+      status: "not_verified",
+      proof: "not_verified",
+    });
     expect(r.items.some((i: any) => i.proof === "awaiting_crm")).toBe(true);
     expect(r.opened).toBeTruthy();
     for (const i of r.items) {
@@ -94,10 +99,21 @@ describe("the my-worklist page's routes (SLM)", () => {
 
   it("answers a lead once; a stale version is a conflict; another SLM's lead is not found", async () => {
     const id = itemId("u-slm-dr", TODAY, 4);
-    const ok = await deepa.worklistReply({ itemId: id, code: "not_reachable", expectedVersion: 1 });
+    const ok = await deepa.worklistReply({
+      itemId: id,
+      code: "not_reachable",
+      expectedVersion: 1,
+    });
     expect(ok.ok).toBe(true);
-    expect(ok.result).toMatchObject({ code: "not_reachable", status: "replied" });
-    const stale = await deepa.worklistReply({ itemId: id, code: "done", expectedVersion: 1 });
+    expect(ok.result).toMatchObject({
+      code: "not_reachable",
+      status: "replied",
+    });
+    const stale = await deepa.worklistReply({
+      itemId: id,
+      code: "done",
+      expectedVersion: 1,
+    });
     expect(stale).toMatchObject({ ok: false, reason: "conflict" });
     const arjun = await deepa.worklistReply({
       itemId: itemId("u-slm-ap", TODAY, 2),
@@ -105,11 +121,17 @@ describe("the my-worklist page's routes (SLM)", () => {
     });
     expect(arjun).toMatchObject({ ok: false, reason: "not_found" });
     const again = await deepa.worklist();
-    expect(again.items[3]).toMatchObject({ code: "not_reachable", replyChannel: "website" });
+    expect(again.items[3]).toMatchObject({
+      code: "not_reachable",
+      replyChannel: "website",
+    });
   });
 
   it("needs a reason for lost and a real date for call back", async () => {
-    const lost = await deepa.worklistReply({ itemId: itemId("u-slm-dr", TODAY, 5), code: "lost" });
+    const lost = await deepa.worklistReply({
+      itemId: itemId("u-slm-dr", TODAY, 5),
+      code: "lost",
+    });
     expect(lost.ok).toBe(false);
     const cb = await deepa.worklistReply({
       itemId: itemId("u-slm-dr", TODAY, 6),
@@ -166,9 +188,17 @@ describe("the unit-worklist page's routes (Unit Head and leaders)", () => {
       leads: 3,
       mode: "send_now",
     });
-    const c = await uh.confirm({ token: p.preview.token, idempotencyKey: "wl-send-1" });
-    expect(c).toMatchObject({ ok: true, result: { mode: "send_now", leads: 3 } });
-    const sent = await fetch(base + "/__dev/worklist/sent").then((r) => r.json());
+    const c = await uh.confirm({
+      token: p.preview.token,
+      idempotencyKey: "wl-send-1",
+    });
+    expect(c).toMatchObject({
+      ok: true,
+      result: { mode: "send_now", leads: 3 },
+    });
+    const sent = await fetch(base + "/__dev/worklist/sent").then((r) =>
+      r.json(),
+    );
     expect(sent.map((m: any) => m.toUserId)).toEqual(["u-slm-lr"]);
     expect(findPatientIdentifiers(JSON.stringify(sent))).toEqual([]);
     const after = await uh.worklistUnit("malakpet", TODAY);
@@ -179,9 +209,14 @@ describe("the unit-worklist page's routes (Unit Head and leaders)", () => {
     const uh = load("u-uh-ban");
     const p = await uh.previewWorklistSend("u-slm-ap");
     expect(p.preview.proposed.mode).toBe("send_again");
-    const c = await uh.confirm({ token: p.preview.token, idempotencyKey: "wl-send-2" });
+    const c = await uh.confirm({
+      token: p.preview.token,
+      idempotencyKey: "wl-send-2",
+    });
     expect(c.ok).toBe(true);
-    const sent = await fetch(base + "/__dev/worklist/sent").then((r) => r.json());
+    const sent = await fetch(base + "/__dev/worklist/sent").then((r) =>
+      r.json(),
+    );
     expect(sent.at(-1).ref.id).toMatch(/~resend1$/);
   });
 
@@ -192,7 +227,10 @@ describe("the unit-worklist page's routes (Unit Head and leaders)", () => {
     const an = load("u-an");
     const r = await an.previewWorklistSend("u-slm-ap");
     expect(r.ok).toBe(false);
-    const bad = await raw("/worklist/send/preview", "u-uh-ban", { slm: "u-slm-ap", extra: 1 });
+    const bad = await raw("/worklist/send/preview", "u-uh-ban", {
+      slm: "u-slm-ap",
+      extra: 1,
+    });
     expect(bad.status).toBe(400);
   });
 });

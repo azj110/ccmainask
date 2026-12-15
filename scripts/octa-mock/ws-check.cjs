@@ -485,7 +485,9 @@ const PAGES = [
           as: "u-uh-ban",
           hash: "#ws/worklist-unit",
         });
-        await page.getByRole("button", { name: "Send again to Arjun Pillai" }).click();
+        await page
+          .getByRole("button", { name: "Send again to Arjun Pillai" })
+          .click();
         await page.locator("dialog[open]").waitFor();
         await shot(page, "worklist-send-preview-" + width);
         shots.push("worklist-send-preview-" + width);
@@ -499,7 +501,10 @@ const PAGES = [
           as: "u-slm-dr",
           hash: "#ws/worklist",
         });
-        await page.getByRole("button", { name: /^Lost, CRM / }).first().click();
+        await page
+          .getByRole("button", { name: /^Lost, CRM / })
+          .first()
+          .click();
         await page.locator("dialog[open]").waitFor();
         await shot(page, "worklist-lost-dialog-" + width);
         shots.push("worklist-lost-dialog-" + width);

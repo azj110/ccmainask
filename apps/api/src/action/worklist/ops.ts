@@ -32,11 +32,7 @@ import { StaffStore } from "../notify/staff-store.js";
 import { pushFor } from "../notify/push-tools.js";
 import { DELIVERED, deliverList, istTime } from "./jobs.js";
 import { resendMessage } from "./messages.js";
-import {
-  UNIT_VIEW_ROLES,
-  myWorklist,
-  unitWorklist,
-} from "./read.js";
+import { UNIT_VIEW_ROLES, myWorklist, unitWorklist } from "./read.js";
 import { createReplySink, type ReplyHooks } from "./reply.js";
 import { WorklistStore } from "./store.js";
 import { WORKLIST_KEYS } from "./settings-defs.js";
@@ -127,9 +123,17 @@ export async function replyNow(
   const store = storeOf(d);
   const rec = await store.item(b.itemId);
   if (!rec || rec.item.slmId !== p.userId)
-    return refuse("not_found", "item_not_found", "That lead is not on your list.");
+    return refuse(
+      "not_found",
+      "item_not_found",
+      "That lead is not on your list.",
+    );
   if (!p.unitKeys.includes(rec.item.unitKey))
-    return refuse("out_of_scope", "out_of_scope", "That list is outside your units.");
+    return refuse(
+      "out_of_scope",
+      "out_of_scope",
+      "That list is outside your units.",
+    );
   if (b.expectedVersion != null && b.expectedVersion !== rec.item.version)
     return refuse(
       "conflict",
@@ -139,7 +143,11 @@ export async function replyNow(
         : "This lead changed since the page was drawn (a reply, or the morning's CRM check).",
       { current: rec.item },
     );
-  const sink = createReplySink(store, d.now, hooksFor.get(d) ?? productionHooks);
+  const sink = createReplySink(
+    store,
+    d.now,
+    hooksFor.get(d) ?? productionHooks,
+  );
   const r = await sink({
     fromUserId: p.userId,
     itemId: b.itemId,
@@ -171,12 +179,18 @@ export async function resolveSlm(
   slm: string,
 ): Promise<{ person: PersonRecord } | Refusal> {
   const all = (await d.people.all()).filter((x) => x.role === "slm");
-  const mine = all.filter((x) => x.unitKeys.some((u) => p.unitKeys.includes(u)));
+  const mine = all.filter((x) =>
+    x.unitKeys.some((u) => p.unitKeys.includes(u)),
+  );
   const byId = all.find((x) => x.userId === slm);
   if (byId)
     return mine.includes(byId)
       ? { person: byId }
-      : refuse("out_of_scope", "out_of_scope", "That SLM is outside your units.");
+      : refuse(
+          "out_of_scope",
+          "out_of_scope",
+          "That SLM is outside your units.",
+        );
   const want = slm.trim().toLowerCase();
   const exact = mine.filter((x) => x.name.trim().toLowerCase() === want);
   const hits = exact.length
@@ -186,10 +200,21 @@ export async function resolveSlm(
       : [];
   if (hits.length === 1) return { person: hits[0]! };
   if (!hits.length)
-    return refuse("not_found", "no_slm", "No SLM by that name or user id in your units.");
-  return refuse("refused", "ambiguous", "More than one SLM matches: give the user id.", {
-    candidates: hits.slice(0, 5).map((x) => ({ userId: x.userId, name: x.name })),
-  });
+    return refuse(
+      "not_found",
+      "no_slm",
+      "No SLM by that name or user id in your units.",
+    );
+  return refuse(
+    "refused",
+    "ambiguous",
+    "More than one SLM matches: give the user id.",
+    {
+      candidates: hits
+        .slice(0, 5)
+        .map((x) => ({ userId: x.userId, name: x.name })),
+    },
+  );
 }
 
 type SendArgs = { slmId: string; unitKey: string; day: string };
@@ -202,7 +227,11 @@ async function checkSend(d: ToolsDeps, p: Principal, a: SendArgs) {
       "Sending a worklist is for the Unit Head and the leaders above.",
     );
   if (!p.unitKeys.includes(a.unitKey))
-    return refuse("out_of_scope", "out_of_scope", "That unit is not in your scope.");
+    return refuse(
+      "out_of_scope",
+      "out_of_scope",
+      "That unit is not in your scope.",
+    );
   if (a.day !== istDay(d.now()))
     return refuse("refused", "not_today", "Only today's list can be sent.");
   const sum = await storeOf(d).summary(a.unitKey, a.day, a.slmId);
@@ -253,8 +282,11 @@ export async function previewWorklistSend(
   const sum = await checkSend(d, p, args);
   if ("ok" in sum) return sum;
   const sendTime = String(
-    (await d.settings.get(WORKLIST_KEYS.sendTime, unitKey, day).catch(() => null))
-      ?.value ?? "09:30",
+    (
+      await d.settings
+        .get(WORKLIST_KEYS.sendTime, unitKey, day)
+        .catch(() => null)
+    )?.value ?? "09:30",
   );
   const warnings: string[] = [];
   if (sum.sentAt)
@@ -315,7 +347,9 @@ export async function confirmWorklistSend(
   if (
     !sum.sentAt &&
     !sum.sendStatus &&
-    (await store.claim("send", a.day, a.slmId, at.toISOString(), { by: p.userId }))
+    (await store.claim("send", a.day, a.slmId, at.toISOString(), {
+      by: p.userId,
+    }))
   ) {
     mode = "send_now";
     status = await deliverList({ store, messenger }, a.unitKey, sum, at);
@@ -324,15 +358,26 @@ export async function confirmWorklistSend(
     let n = 1;
     while (
       n <= 20 &&
-      !(await store.claim("resend", a.day, `${a.slmId}#${n}`, at.toISOString(), {
-        by: p.userId,
-      }))
+      !(await store.claim(
+        "resend",
+        a.day,
+        `${a.slmId}#${n}`,
+        at.toISOString(),
+        {
+          by: p.userId,
+        },
+      ))
     )
       n += 1;
     if (n > 20)
-      return refuse("refused", "too_many", "This list was sent again 20 times today already.");
-    status = (await messenger(resendMessage(a.slmId, a.day, sum.count, sum.notice, n)))
-      .status;
+      return refuse(
+        "refused",
+        "too_many",
+        "This list was sent again 20 times today already.",
+      );
+    status = (
+      await messenger(resendMessage(a.slmId, a.day, sum.count, sum.notice, n))
+    ).status;
   }
   const auditId = await audit(d, p.userId, channel, "worklist.send", {
     slmId: a.slmId,
@@ -356,7 +401,9 @@ export async function confirmWorklistSend(
 
 /** A phone number or any long digit run is masked; the store already redacts, this is belt and braces. */
 const scrub = (t: string) =>
-  redact(t).replace(/\+?\d[\d -]{6,}\d/g, "[number removed]").slice(0, 300);
+  redact(t)
+    .replace(/\+?\d[\d -]{6,}\d/g, "[number removed]")
+    .slice(0, 300);
 
 export async function staffMessageLog(
   d: ToolsDeps,
@@ -364,7 +411,11 @@ export async function staffMessageLog(
   a: { day?: string | undefined; userId?: string | undefined },
 ) {
   if (!PROCESS_ADMIN_ROLES.includes(p.role))
-    return refuse("refused", "role_not_allowed", "The staff message log is for process admins.");
+    return refuse(
+      "refused",
+      "role_not_allowed",
+      "The staff message log is for process admins.",
+    );
   const day = a.day ?? istDay(d.now());
   if (!isDay(day))
     return refuse("refused", "bad_day", "Give the day as YYYY-MM-DD.");
@@ -418,16 +469,24 @@ export const worklistTool = {
   async handler(
     d: ToolsDeps,
     { principal: p }: { principal: Principal },
-    a: { op: "get" | "unit" | "send" | "log"; slm?: string; unit?: string; day?: string },
+    a: {
+      op: "get" | "unit" | "send" | "log";
+      slm?: string;
+      unit?: string;
+      day?: string;
+    },
   ) {
     if (a.op === "log") return staffMessageLog(d, p, { day: a.day });
     if (a.op === "send") {
-      if (!a.slm) return refuse("refused", "invalid_input", "Name the SLM (slm).");
+      if (!a.slm)
+        return refuse("refused", "invalid_input", "Name the SLM (slm).");
       return previewWorklistSend(d, p, { slm: a.slm, unit: a.unit });
     }
     if (a.op === "unit") {
-      const unitKey = a.unit ?? (p.unitKeys.length === 1 ? p.unitKeys[0]! : null);
-      if (!unitKey) return refuse("refused", "invalid_input", "Name the unit (unit).");
+      const unitKey =
+        a.unit ?? (p.unitKeys.length === 1 ? p.unitKeys[0]! : null);
+      if (!unitKey)
+        return refuse("refused", "invalid_input", "Name the unit (unit).");
       const r = await unitWorklist(d, p, unitKey, a.day);
       if (!r.ok) return r;
       // The lists without their items: Claude asks get for one SLM's leads.
@@ -436,7 +495,12 @@ export const worklistTool = {
         lists: r.lists.map(({ items, ...l }) => ({
           ...l,
           notWorkedLeads: items
-            .filter((i) => i.code === undefined && i.status !== "verified" && i.status !== "expired")
+            .filter(
+              (i) =>
+                i.code === undefined &&
+                i.status !== "verified" &&
+                i.status !== "expired",
+            )
             .map((i) => i.crmLeadId),
         })),
       };
@@ -444,14 +508,21 @@ export const worklistTool = {
     // get: your own list, or (Unit Head and above) a named SLM's, in your units.
     if (!a.slm) return myWorklist(d, p, a.day, "claude");
     if (!UNIT_VIEW_ROLES.includes(p.role))
-      return refuse("refused", "role_not_allowed", "You can read your own list only.");
+      return refuse(
+        "refused",
+        "role_not_allowed",
+        "You can read your own list only.",
+      );
     const who = await resolveSlm(d, p, a.slm);
     if ("ok" in who) return who;
     const store = storeOf(d);
     const day = a.day ?? istDay(d.now());
-    if (!isDay(day)) return refuse("refused", "bad_day", "Give the day as YYYY-MM-DD.");
+    if (!isDay(day))
+      return refuse("refused", "bad_day", "Give the day as YYYY-MM-DD.");
     const recs = (await store.items(who.person.userId, day)).filter(
-      (r) => p.unitKeys.includes(r.item.unitKey) && (!a.unit || r.item.unitKey === a.unit),
+      (r) =>
+        p.unitKeys.includes(r.item.unitKey) &&
+        (!a.unit || r.item.unitKey === a.unit),
     );
     return {
       ok: true as const,

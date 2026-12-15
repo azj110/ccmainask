@@ -95,12 +95,15 @@ export async function savePreferences(
       message:
         "WhatsApp needs your mobile number on your account. Ask an admin to add it, then choose WhatsApp.",
     };
-  if (!(await d.profiles.setChannel(userId, input.channel, input.expectedVersion)))
+  if (
+    !(await d.profiles.setChannel(userId, input.channel, input.expectedVersion))
+  )
     return {
       ok: false as const,
       reason: "conflict" as const,
       code: "version_conflict",
-      message: "Your account changed since you opened this page. Reload and try again.",
+      message:
+        "Your account changed since you opened this page. Reload and try again.",
     };
   return {
     ok: true as const,

@@ -13,7 +13,10 @@ import type {
   WorklistItem,
 } from "../../apps/api/src/action/contracts.js";
 import { checkScope } from "../../apps/api/src/action/scope.js";
-import { addDays, istDay } from "../../apps/api/src/action/settings/calendar.js";
+import {
+  addDays,
+  istDay,
+} from "../../apps/api/src/action/settings/calendar.js";
 import { FakeOcta } from "../../apps/api/src/action/crm/fake-octa.js";
 import { CrmStore } from "../../apps/api/src/action/crm/store.js";
 import { attachCrm } from "../../apps/api/src/action/crm/tools.js";
@@ -32,16 +35,28 @@ const SLMS = [
   { userId: "u-slm-ap", slmName: "Arjun Pillai", unitKeys: ["banjara"] },
   { userId: "u-slm-lr", slmName: "Lakshmi Rao", unitKeys: ["malakpet"] },
 ];
-const DEPTS = ["Cardiology", "Orthopaedics", "Nephrology", "Urology", "General Surgery"];
+const DEPTS = [
+  "Cardiology",
+  "Orthopaedics",
+  "Nephrology",
+  "Urology",
+  "General Surgery",
+];
 const SERVICES = ["Surgery", "MM", "Procedure", null];
 
-type Part = Partial<WorklistItem> & { carried?: boolean; replyChannel?: "whatsapp" | "website" };
+type Part = Partial<WorklistItem> & {
+  carried?: boolean;
+  replyChannel?: "whatsapp" | "website";
+};
 
-export async function seedWorklists(d: ToolsDeps): Promise<{ sent: StaffMessage[] }> {
+export async function seedWorklists(
+  d: ToolsDeps,
+): Promise<{ sent: StaffMessage[] }> {
   const store = new WorklistStore(d.db, d.table);
   const now = d.now();
   const today = istDay(now);
-  const at = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00+05:30`).toISOString();
+  const at = (day: string, hhmm: string) =>
+    new Date(`${day}T${hhmm}:00+05:30`).toISOString();
   let lead = 50100;
   const leads: LeadRow[] = [];
 
@@ -114,37 +129,106 @@ export async function seedWorklists(d: ToolsDeps): Promise<{ sent: StaffMessage[
       records,
     );
     if (o.opened)
-      await store.markOpened({ slmId: slm.userId, day, at: at(day, "11:05"), via: o.opened });
+      await store.markOpened({
+        slmId: slm.userId,
+        day,
+        at: at(day, "11:05"),
+        via: o.opened,
+      });
     return records;
   }
 
-  const [dr, ap, lr] = SLMS as [(typeof SLMS)[number], (typeof SLMS)[number], (typeof SLMS)[number]];
+  const [dr, ap, lr] = SLMS as [
+    (typeof SLMS)[number],
+    (typeof SLMS)[number],
+    (typeof SLMS)[number],
+  ];
   const d1 = addDays(today, -1);
   const d2 = addDays(today, -2);
   // Deepa: two earlier days, then today with every state the page draws.
-  await list(dr, d2, [
-    { status: "verified", code: "done", verifiedOn: d1, replyChannel: "whatsapp" },
-    { status: "verified" },
-    { status: "replied", code: "lost", reason: "Treated at another hospital", replyChannel: "whatsapp" },
-  ], { sent: true, opened: "whatsapp" });
-  const y = await list(dr, d1, [
-    { status: "not_verified", code: "done", replyChannel: "whatsapp" },
-    { status: "verified", code: "done", verifiedOn: today, replyChannel: "website" },
-    { status: "replied", code: "call_back", callbackOn: addDays(today, 2), replyChannel: "whatsapp" },
-    { status: "expired" },
-  ], { sent: true, opened: "website", carried: true });
-  await list(dr, today, [
-    { crmLeadId: y[0]!.item.crmLeadId, status: "not_verified", code: "done", firstListedOn: d1, replyChannel: "whatsapp" },
-    { status: "replied", code: "done", replyChannel: "website" },
-    { status: "replied", code: "call_back", callbackOn: addDays(today, 3), replyChannel: "whatsapp" },
-    {},
-    {},
-    {},
-  ], { sent: true, opened: "website" });
+  await list(
+    dr,
+    d2,
+    [
+      {
+        status: "verified",
+        code: "done",
+        verifiedOn: d1,
+        replyChannel: "whatsapp",
+      },
+      { status: "verified" },
+      {
+        status: "replied",
+        code: "lost",
+        reason: "Treated at another hospital",
+        replyChannel: "whatsapp",
+      },
+    ],
+    { sent: true, opened: "whatsapp" },
+  );
+  const y = await list(
+    dr,
+    d1,
+    [
+      { status: "not_verified", code: "done", replyChannel: "whatsapp" },
+      {
+        status: "verified",
+        code: "done",
+        verifiedOn: today,
+        replyChannel: "website",
+      },
+      {
+        status: "replied",
+        code: "call_back",
+        callbackOn: addDays(today, 2),
+        replyChannel: "whatsapp",
+      },
+      { status: "expired" },
+    ],
+    { sent: true, opened: "website", carried: true },
+  );
+  await list(
+    dr,
+    today,
+    [
+      {
+        crmLeadId: y[0]!.item.crmLeadId,
+        status: "not_verified",
+        code: "done",
+        firstListedOn: d1,
+        replyChannel: "whatsapp",
+      },
+      { status: "replied", code: "done", replyChannel: "website" },
+      {
+        status: "replied",
+        code: "call_back",
+        callbackOn: addDays(today, 3),
+        replyChannel: "whatsapp",
+      },
+      {},
+      {},
+      {},
+    ],
+    { sent: true, opened: "website" },
+  );
   // Arjun: two unopened, unanswered lists, then today's (sent, not opened): flagged silent today.
   await list(ap, d2, [{}, {}, {}], { sent: true });
   const a1 = await list(ap, d1, [{}, {}], { sent: true });
-  await list(ap, today, [{ crmLeadId: a1[0]!.item.crmLeadId, status: "escalated", firstListedOn: d2 }, {}, {}, {}], { sent: true });
+  await list(
+    ap,
+    today,
+    [
+      {
+        crmLeadId: a1[0]!.item.crmLeadId,
+        status: "escalated",
+        firstListedOn: d2,
+      },
+      {},
+      {},
+      {},
+    ],
+    { sent: true },
+  );
   await store.flagSilent({
     unitKey: "banjara",
     slmId: ap.userId,
@@ -192,7 +276,9 @@ export async function seedWorklists(d: ToolsDeps): Promise<{ sent: StaffMessage[
     store: new CrmStore(d.db, d.table),
     octa,
     robot: null,
-    leads: { leads: async (q) => leads.filter((l) => q.unitKeys.includes(l.unitKey)) },
+    leads: {
+      leads: async (q) => leads.filter((l) => q.unitKeys.includes(l.unitKey)),
+    },
     slms: async () => SLMS,
     locked: async () => {},
     supportMail: async () => "held",

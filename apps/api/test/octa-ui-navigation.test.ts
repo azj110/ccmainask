@@ -116,11 +116,25 @@ it("Back closes a dialog first, then restores every filter and view at each dept
 it("Payor is on Pipeline only: other pages hide it and read All, and leaving Pipeline drops CTI", () => {
   const { node, run } = boot();
   // As released on Pipeline (hidden until then, owner 2026-12-08).
-  run("PAYOR_FILTER_VIEWS.push('pipeline'); state.view='pipeline'; gstate.payor='CTI'; syncPayorAvailability();");
+  run(
+    "PAYOR_FILTER_VIEWS.push('pipeline'); state.view='pipeline'; gstate.payor='CTI'; syncPayorAvailability();",
+  );
   expect(node("gf-payor").style.display).toBe("");
   expect(run("gstate.payor")).toBe("CTI");
-  for (const v of ["command", "conversion", "compliance", "reports", "advised", "slm", "insights"]) {
-    run("gstate.payor='CTI'; state.view='pipeline'; syncPayorAvailability(); state.view='" + v + "'");
+  for (const v of [
+    "command",
+    "conversion",
+    "compliance",
+    "reports",
+    "advised",
+    "slm",
+    "insights",
+  ]) {
+    run(
+      "gstate.payor='CTI'; state.view='pipeline'; syncPayorAvailability(); state.view='" +
+        v +
+        "'",
+    );
     expect(run("syncPayorAvailability()")).toBe(true);
     expect(run("gstate.payor")).toBe("All");
     expect(node("gf-payor").style.display).toBe("none");
@@ -128,7 +142,9 @@ it("Payor is on Pipeline only: other pages hide it and read All, and leaving Pip
   }
   expect(run("payorGroupsOn('pipeline')")).toBe(true);
   // A CTI pick from anywhere but Pipeline is ignored.
-  run("state.view='command'; setSeg('payor','CTI',{parentElement:{querySelectorAll:()=>[]}})");
+  run(
+    "state.view='command'; setSeg('payor','CTI',{parentElement:{querySelectorAll:()=>[]}})",
+  );
   expect(run("gstate.payor")).toBe("All");
 });
 

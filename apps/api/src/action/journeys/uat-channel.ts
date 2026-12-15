@@ -55,7 +55,9 @@ export async function testUserFor(
   mapping: () => Promise<TestPatientMap>,
   patientId: string,
 ): Promise<string | null> {
-  return (await mapping()).find((m) => m.patientId === patientId)?.userId ?? null;
+  return (
+    (await mapping()).find((m) => m.patientId === patientId)?.userId ?? null
+  );
 }
 
 export function testPatientChannel(d: TestPatientDeps): PatientChannel {
@@ -81,7 +83,10 @@ export function testPatientChannel(d: TestPatientDeps): PatientChannel {
           t.buttons.some((b) => b.type === "quick_reply")
             ? {
                 quickReplyPayloads: c.buttons
-                  .slice(0, t.buttons.filter((b) => b.type === "quick_reply").length)
+                  .slice(
+                    0,
+                    t.buttons.filter((b) => b.type === "quick_reply").length,
+                  )
                   .map((b) => b.id),
               }
             : {}),
@@ -112,6 +117,5 @@ export function chooseChannel(
   test: PatientChannel,
   otherwise: PatientChannel,
 ): PatientChannel {
-  return async (r) =>
-    (await mapping()).length ? test(r) : otherwise(r);
+  return async (r) => ((await mapping()).length ? test(r) : otherwise(r));
 }

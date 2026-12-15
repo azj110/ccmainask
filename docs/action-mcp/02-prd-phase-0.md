@@ -13,13 +13,13 @@ Phase 0 makes the CARE connector safe to act on. Today it answers questions for 
 
 ## Personas
 
-| Persona | What they need from this phase |
-| --- | --- |
-| Ayush, owner | To release without a laptop, and to read each gate's pass or fail in plain words |
-| Prodigy data lead | To be told when a feed is incomplete or parity fails |
-| CARE Unit Head, pilot | To see only their own unit |
-| Outside code reviewer | A clear checklist for sign-in and scope |
-| Claude Code session | Standing rules, this spec and tests to build against |
+| Persona               | What they need from this phase                                                   |
+| --------------------- | -------------------------------------------------------------------------------- |
+| Ayush, owner          | To release without a laptop, and to read each gate's pass or fail in plain words |
+| Prodigy data lead     | To be told when a feed is incomplete or parity fails                             |
+| CARE Unit Head, pilot | To see only their own unit                                                       |
+| Outside code reviewer | A clear checklist for sign-in and scope                                          |
+| Claude Code session   | Standing rules, this spec and tests to build against                             |
 
 ## Goals and non-goals
 
@@ -40,14 +40,14 @@ No actions, no messages, no CRM writes, no website pages, no merge into ccmain.
 
 ## Metrics
 
-| Metric | Target |
-| --- | --- |
-| Scope tests passing | Every tool against every role |
-| Parity check | Green 5 days running |
-| Production releases from the pipeline | At least 1, and none from a laptop afterwards |
-| Feed gate | Blocks on a simulated missing day |
-| Alarm delivery | A test alarm reaches its recipients within 5 minutes |
-| Templates | All 12 submitted to Meta by 18 Dec 2026 |
+| Metric                                | Target                                               |
+| ------------------------------------- | ---------------------------------------------------- |
+| Scope tests passing                   | Every tool against every role                        |
+| Parity check                          | Green 5 days running                                 |
+| Production releases from the pipeline | At least 1, and none from a laptop afterwards        |
+| Feed gate                             | Blocks on a simulated missing day                    |
+| Alarm delivery                        | A test alarm reaches its recipients within 5 minutes |
+| Templates                             | All 12 submitted to Meta by 18 Dec 2026              |
 
 ## Information architecture
 
@@ -61,27 +61,27 @@ No actions, no messages, no CRM writes, no website pages, no merge into ccmain.
 
 **Flow 0.1: a scoped answer**
 
-- *Golden path.* A Unit Head asks for a KPI. The server reads their units from the login, the tool filters to them, and the answer names the unit.
-- *Screens.* The Claude chat only.
-- *Edge cases.* A request for another unit is refused with the list of units the user may see. Open SQL naming another unit returns no rows from it. A site counted inside another unit follows its parent's scope.
+- _Golden path._ A Unit Head asks for a KPI. The server reads their units from the login, the tool filters to them, and the answer names the unit.
+- _Screens._ The Claude chat only.
+- _Edge cases._ A request for another unit is refused with the list of units the user may see. Open SQL naming another unit returns no rows from it. A site counted inside another unit follows its parent's scope.
 
 **Flow 0.2: an incomplete data day**
 
-- *Golden path.* After the morning refresh the server checks each unit's feeds for the previous day. A unit and day below the threshold is marked incomplete, the data lead is alarmed, and any answer that covers that day carries a warning.
-- *Screens.* The Claude chat; the alarm email.
-- *Edge cases.* Only one unit missing marks only that unit. Late data clears the mark on the next check. A refresh that did not run marks every unit.
+- _Golden path._ After the morning refresh the server checks each unit's feeds for the previous day. A unit and day below the threshold is marked incomplete, the data lead is alarmed, and any answer that covers that day carries a warning.
+- _Screens._ The Claude chat; the alarm email.
+- _Edge cases._ Only one unit missing marks only that unit. Late data clears the mark on the next check. A refresh that did not run marks every unit.
 
 **Flow 0.3: a release**
 
-- *Golden path.* A merged change runs the tests, the scope tests, parity and the tool-size test, then deploys to UAT. Ayush checks it there, tags it, approves, and it deploys to production with a smoke test.
-- *Screens.* The pipeline's run page with a plain-language result per gate.
-- *Edge cases.* A failed gate blocks the deploy and names the reason. A rollback redeploys the previous tag and runs the migration's undo script.
+- _Golden path._ A merged change runs the tests, the scope tests, parity and the tool-size test, then deploys to UAT. Ayush checks it there, tags it, approves, and it deploys to production with a smoke test.
+- _Screens._ The pipeline's run page with a plain-language result per gate.
+- _Edge cases._ A failed gate blocks the deploy and names the reason. A rollback redeploys the previous tag and runs the migration's undo script.
 
 **Flow 0.4: setting up a user**
 
-- *Golden path.* A Prodigy admin creates the user with a role, units and the person they report to. The user signs in through the connector and sees their role and units.
-- *Screens.* Settings, People and access.
-- *Edge cases.* A deactivated user loses access at once. A user with no units sees no data.
+- _Golden path._ A Prodigy admin creates the user with a role, units and the person they report to. The user signs in through the connector and sees their role and units.
+- _Screens._ Settings, People and access.
+- _Edge cases._ A deactivated user loses access at once. A user with no units sees no data.
 
 ## User stories
 
@@ -127,13 +127,13 @@ Phase 1 uses `is_actionable`, the roles and reporting lines, and the tool-call r
 
 ## Permissions
 
-| Capability | Who |
-| --- | --- |
-| Create and edit users, roles and units | Prodigy admin |
-| Read data | Each role, inside its units; analysts see real patient IDs |
-| Read `data_status` | Everyone |
-| Approve a production release | Ayush |
-| Receive alarms | Prodigy data lead, Ayush |
+| Capability                             | Who                                                        |
+| -------------------------------------- | ---------------------------------------------------------- |
+| Create and edit users, roles and units | Prodigy admin                                              |
+| Read data                              | Each role, inside its units; analysts see real patient IDs |
+| Read `data_status`                     | Everyone                                                   |
+| Approve a production release           | Ayush                                                      |
+| Receive alarms                         | Prodigy data lead, Ayush                                   |
 
 ## Decisions
 

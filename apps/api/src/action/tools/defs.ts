@@ -210,8 +210,7 @@ export const updateActionTool = def({
 
 export const editActionTool = def({
   name: "edit_action",
-  description:
-    "Preview an edit; earlier values stay in history.",
+  description: "Preview an edit; earlier values stay in history.",
   input: z
     .object({
       actionId: id,

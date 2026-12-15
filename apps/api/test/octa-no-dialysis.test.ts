@@ -70,12 +70,41 @@ it("leaves out a dialysis admission whatever it carries, an ER number included",
 it("every statement of a metrics read still runs once narrowed", async () => {
   const f = metricFixture("2026-03-31");
   f.insert("doc", [
-    ["HITECH", "dr a", "dr a", "CARDIOLOGY", "CARDIOLOGY", "CARDIOLOGY", "CARDIOLOGY"],
+    [
+      "HITECH",
+      "dr a",
+      "dr a",
+      "CARDIOLOGY",
+      "CARDIOLOGY",
+      "CARDIOLOGY",
+      "CARDIOLOGY",
+    ],
   ]);
   f.insert("admission_report", [
-    ["CARE Hospital Hi-Tech City", "2026-03-10", "DIALYSIS", 1, "Dr A", "CARDIOLOGY"],
-    ["CARE Hospital Hi-Tech City", "2026-03-10", "EMERGENCY", 2, "Dr A", "CARDIOLOGY"],
-    ["CARE Hospital Hi-Tech City", "2026-03-11", "OPD", 3, "Dr A", "CARDIOLOGY"],
+    [
+      "CARE Hospital Hi-Tech City",
+      "2026-03-10",
+      "DIALYSIS",
+      1,
+      "Dr A",
+      "CARDIOLOGY",
+    ],
+    [
+      "CARE Hospital Hi-Tech City",
+      "2026-03-10",
+      "EMERGENCY",
+      2,
+      "Dr A",
+      "CARDIOLOGY",
+    ],
+    [
+      "CARE Hospital Hi-Tech City",
+      "2026-03-11",
+      "OPD",
+      3,
+      "Dr A",
+      "CARDIOLOGY",
+    ],
   ]);
   const filter: DataFilter = {
     from: "2026-03-01",

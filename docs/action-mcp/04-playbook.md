@@ -21,19 +21,19 @@ Every playbook is available as a saved prompt in Claude for users with a seat, a
 
 **Index**
 
-| Group | Playbooks | Count |
-| --- | --- | --- |
-| A. Setup and onboarding | Onboard a unit, onboard a user, set up Claude, link WhatsApp, role change, user leaves, cover for leave | 7 |
-| B. Daily rhythm | Data health, Unit Head digest, SLM worklist, Cluster Head summary, CEO exceptions, end-of-day carry-over | 6 |
-| C. Action loop | Proposal, raise, raise in a meeting, cascade, accept, work, claim done, verify on data, verify by confirmation, failed check, escalate, decide an escalation, change an action, work without WhatsApp | 14 |
-| D. Leads and SLMs | Untouched lead, overdue follow-up, stale sweep, overload, not my lead, SLM on leave, SLM leaves, coaching brief, lost reasons, notes quality | 10 |
-| E. Conversion, doctors and data quality | Conversion check, why a number moved, unit comparison, specialty deep dive, doctor brief, doctor exit, new doctor, prescription gaps, payor split, open analysis | 10 |
-| F. Patient journeys: build | Build, test, approve, launch, and seven standard journeys | 11 |
-| G. Patient journeys: run | Health, hand-offs, choices, conversion, non-responders, opt-out, clinical reply, emergency, complaint, pause, auto-pause, weekly review | 13 |
-| H. Reviews | Unit, cluster, corporate, CEO, MD report, monthly process review | 6 |
-| I. CRM changes | Five change types, changes outside the MCP, failed change | 7 |
-| J. Process administration | Settings, rollback, rules, playbooks, templates, the record | 9 |
-| K. When things go wrong | Data, WhatsApp, limits, templates, robot, scope, outage, wrong message, patient detail | 10 |
+| Group                                   | Playbooks                                                                                                                                                                                             | Count |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| A. Setup and onboarding                 | Onboard a unit, onboard a user, set up Claude, link WhatsApp, role change, user leaves, cover for leave                                                                                               | 7     |
+| B. Daily rhythm                         | Data health, Unit Head digest, SLM worklist, Cluster Head summary, CEO exceptions, end-of-day carry-over                                                                                              | 6     |
+| C. Action loop                          | Proposal, raise, raise in a meeting, cascade, accept, work, claim done, verify on data, verify by confirmation, failed check, escalate, decide an escalation, change an action, work without WhatsApp | 14    |
+| D. Leads and SLMs                       | Untouched lead, overdue follow-up, stale sweep, overload, not my lead, SLM on leave, SLM leaves, coaching brief, lost reasons, notes quality                                                          | 10    |
+| E. Conversion, doctors and data quality | Conversion check, why a number moved, unit comparison, specialty deep dive, doctor brief, doctor exit, new doctor, prescription gaps, payor split, open analysis                                      | 10    |
+| F. Patient journeys: build              | Build, test, approve, launch, and seven standard journeys                                                                                                                                             | 11    |
+| G. Patient journeys: run                | Health, hand-offs, choices, conversion, non-responders, opt-out, clinical reply, emergency, complaint, pause, auto-pause, weekly review                                                               | 13    |
+| H. Reviews                              | Unit, cluster, corporate, CEO, MD report, monthly process review                                                                                                                                      | 6     |
+| I. CRM changes                          | Five change types, changes outside the MCP, failed change                                                                                                                                             | 7     |
+| J. Process administration               | Settings, rollback, rules, playbooks, templates, the record                                                                                                                                           | 9     |
+| K. When things go wrong                 | Data, WhatsApp, limits, templates, robot, scope, outage, wrong message, patient detail                                                                                                                | 10    |
 
 Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklist (to 22 Jan), 3 Patient journeys (to 26 Feb), 4 CRM write-back (to 12 Mar). Playbooks marked Now run on the connector as it is today.
 
@@ -48,7 +48,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 5. Run A2 for each person.
 6. Run one real action through the full loop with the Unit Head.
 
-*Ends in:* the unit marked live. *If it goes wrong:* a unit with failing feeds stays off until they pass.
+_Ends in:_ the unit marked live. _If it goes wrong:_ a unit with failing feeds stays off until they pass.
 
 **A2. Onboard a user** · Prodigy admin · Once per user · Phase 0
 
@@ -58,7 +58,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 4. Run A3 for seat holders and A4 for everyone.
 5. Hold a 30-minute walkthrough on a real action.
 
-*Ends in:* a user who has accepted or raised one action. *If it goes wrong:* a user who has not signed in within 3 days is flagged to their manager.
+_Ends in:_ a user who has accepted or raised one action. _If it goes wrong:_ a user who has not signed in within 3 days is flagged to their manager.
 
 **A3. Set up a user's Claude** · Prodigy admin · Once per seat holder · Phase 0
 
@@ -68,7 +68,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 4. Ask Claude what is available; check the list matches the role.
 5. Run the role's first playbook together.
 
-*Ends in:* Claude answering for the right units only. *If it goes wrong:* K7.
+_Ends in:_ Claude answering for the right units only. _If it goes wrong:_ K7.
 
 **A4. Link WhatsApp** · Each user · Once · Phase 0
 
@@ -76,7 +76,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 2. Server matches the phone to the user and confirms.
 3. User chooses which notices come on WhatsApp, email or both.
 
-*Ends in:* replies attributed to the user. *If it goes wrong:* an unlinked user gets everything by email and on the website (C14).
+_Ends in:_ replies attributed to the user. _If it goes wrong:_ an unlinked user gets everything by email and on the website (C14).
 
 **A5. Role or unit change** · Prodigy admin or a process admin · When a person moves · Phase 0
 
@@ -84,7 +84,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 2. Review the user's open actions: keep, or reassign to the successor.
 3. Tell the user and both managers.
 
-*Ends in:* new scope live at once, old scope removed. *If it goes wrong:* actions left without an owner go to the manager.
+_Ends in:_ new scope live at once, old scope removed. _If it goes wrong:_ actions left without an owner go to the manager.
 
 **A6. User leaves** · Prodigy admin or a process admin · On the last day · Phase 0
 
@@ -93,7 +93,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 3. For an SLM, run D7.
 4. For an approver or process admin, name the replacement first.
 
-*Ends in:* no access and no orphaned actions. *If it goes wrong:* any action still owned by a disabled user is listed in the manager's next digest.
+_Ends in:_ no access and no orphaned actions. _If it goes wrong:_ any action still owned by a disabled user is listed in the manager's next digest.
 
 **A7. Cover for a user on leave** · The user or their manager · Before planned leave · Phase 1
 
@@ -102,7 +102,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 3. Open actions stay with the owner unless moved one by one.
 4. Cover ends on the return date without anyone acting.
 
-*Ends in:* nothing waits on an absent person. *If it goes wrong:* unplanned absence is handled by the manager using C13; for SLMs, D6.
+_Ends in:_ nothing waits on an absent person. _If it goes wrong:_ unplanned absence is handled by the manager using C13; for SLMs, D6.
 
 ## B. Daily rhythm
 
@@ -113,7 +113,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 3. Mark any unit and day that is not actionable.
 4. Tell the Unit Head of an affected unit, with the reason.
 
-*Ends in:* a status every other playbook respects. *If it goes wrong:* K1.
+_Ends in:_ a status every other playbook respects. _If it goes wrong:_ K1.
 
 **B2. Unit Head morning digest** · Unit Head · Daily after the refresh · Phase 2
 
@@ -123,7 +123,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 4. Accept or decline the proposals raised for the unit (C1).
 5. Act on the untouched leads (D1) and any overload (D4).
 
-*Ends in:* every item in the digest either acted on or consciously left. *If it goes wrong:* if the data day is incomplete, the digest says so and shows open actions only.
+_Ends in:_ every item in the digest either acted on or consciously left. _If it goes wrong:_ if the data day is incomplete, the digest says so and shows open actions only.
 
 **B3. SLM daily worklist** · SLM · Daily after the refresh · Phase 2
 
@@ -133,7 +133,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 4. Reply with the outcome for each lead: booked, call back on a date, not reachable, not interested, treated elsewhere, not mine.
 5. Answer any new action from the Unit Head.
 
-*Ends in:* an outcome against every lead called. *If it goes wrong:* an unclear reply gets one question, then goes to the Unit Head; see D4, D5, D6.
+_Ends in:_ an outcome against every lead called. _If it goes wrong:_ an unclear reply gets one question, then goes to the Unit Head; see D4, D5, D6.
 
 **B4. Cluster Head morning summary** · Cluster Head · Daily · Phase 1
 
@@ -141,14 +141,14 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 2. Decide the escalations (C12).
 3. Accept or decline cluster-level proposals.
 
-*Ends in:* no escalation older than its limit. *If it goes wrong:* undecided escalations move to the Group CEO.
+_Ends in:_ no escalation older than its limit. _If it goes wrong:_ undecided escalations move to the Group CEO.
 
 **B5. CEO daily exceptions** · Group CEO · Only when there is something · Phase 1
 
 1. Receive a notice only for escalations that reach him and for his own actions not accepted.
 2. Decide each one from the notice or in Claude (C12).
 
-*Ends in:* a decision recorded. *If it goes wrong:* undecided items appear at the top of his next review (H4).
+_Ends in:_ a decision recorded. _If it goes wrong:_ undecided items appear at the top of his next review (H4).
 
 **B6. End-of-day carry-over** · Server · Daily · Phase 2
 
@@ -156,7 +156,7 @@ Phases: 0 Foundations (Dec 2026), 1 Action ledger (to 8 Jan 2027), 2 SLM worklis
 2. Leads carried over twice appear in the Unit Head's digest.
 3. Actions past due are marked overdue and reminded once.
 
-*Ends in:* nothing silently dropped. *If it goes wrong:* repeated carry-over for one SLM triggers D4 or D8.
+_Ends in:_ nothing silently dropped. _If it goes wrong:_ repeated carry-over for one SLM triggers D4 or D8.
 
 ## C. Action loop
 
@@ -169,7 +169,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. The user accepts, edits and accepts, or declines with a reason.
 4. An accepted proposal becomes an action and follows C5 onwards.
 
-*Ends in:* an action, or a recorded decline. *If it goes wrong:* a proposal not decided within its limit is listed in the next digest; repeated declines of one rule prompt a rule review (H6).
+_Ends in:_ an action, or a recorded decline. _If it goes wrong:_ a proposal not decided within its limit is listed in the next digest; repeated declines of one rule prompt a rule review (H6).
 
 **C2. Raise an action** · Any leader, for someone in their reporting line · Any time · Phase 1
 
@@ -178,7 +178,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Choose the check: a metric on a date, or the raiser's confirmation.
 4. Confirm. The owner is notified on every channel they use.
 
-*Ends in:* an action awaiting the owner's acceptance. *If it goes wrong:* an owner outside the raiser's scope is refused; a vague action with no possible check is sent back for a clearer outcome.
+_Ends in:_ an action awaiting the owner's acceptance. _If it goes wrong:_ an owner outside the raiser's scope is refused; a vague action with no possible check is sent back for a clearer outcome.
 
 **C3. Raise in a meeting** · The review chair, or the corporate review owner on their behalf · During a review · Phase 1
 
@@ -186,7 +186,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Read the list back at the end of the meeting.
 3. Owners accept in the room or within the limit.
 
-*Ends in:* every commitment from the meeting as an action. *If it goes wrong:* commitments noted on paper are entered the same day by the review owner.
+_Ends in:_ every commitment from the meeting as an action. _If it goes wrong:_ commitments noted on paper are entered the same day by the review owner.
 
 **C4. Cascade** · The owner of an action · After accepting · Phase 1
 
@@ -195,7 +195,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Watch the parent: it shows children accepted, done and verified.
 4. The parent can be claimed done only when its children are verified, or its own check passes.
 
-*Ends in:* a tree of owned actions, CEO to SLM. *If it goes wrong:* a child that fails reopens and holds the parent open.
+_Ends in:_ a tree of owned actions, CEO to SLM. _If it goes wrong:_ a child that fails reopens and holds the parent open.
 
 **C5. Accept, decline or push back** · The owner · Within the acceptance limit · Phase 1
 
@@ -203,7 +203,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Accept as it is; or propose a different date or scope; or decline with a reason.
 3. A proposed change goes to the raiser, who agrees or holds the original.
 
-*Ends in:* an accepted action with an agreed date, or a decline the raiser has seen. *If it goes wrong:* no response by the limit sends one reminder, then escalates (C11).
+_Ends in:_ an accepted action with an agreed date, or a decline the raiser has seen. _If it goes wrong:_ no response by the limit sends one reminder, then escalates (C11).
 
 **C6. Work and update** · The owner · While the action is open · Phase 1
 
@@ -211,7 +211,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Add a note or a blocker to the action's thread when something changes.
 3. Ask for more time before the due date if needed (C13).
 
-*Ends in:* a thread anyone in the line can read. *If it goes wrong:* a blocker that needs someone else is raised as a new action, linked to this one.
+_Ends in:_ a thread anyone in the line can read. _If it goes wrong:_ a blocker that needs someone else is raised as a new action, linked to this one.
 
 **C7. Claim done** · The owner · When the work is finished · Phase 1
 
@@ -219,7 +219,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Server sets the check date and tells the raiser.
 3. The action shows as done, awaiting verification.
 
-*Ends in:* a dated claim. *If it goes wrong:* done claimed after the due date is recorded as late.
+_Ends in:_ a dated claim. _If it goes wrong:_ done claimed after the due date is recorded as late.
 
 **C8. Verify on data** · Server · At 7 days and on the check date · Phase 1
 
@@ -228,14 +228,14 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Pass closes the action and tells owner and raiser.
 4. Conversion checks use the 90-day conversion window, and report early movement in the meantime.
 
-*Ends in:* closed as verified, or C10. *If it goes wrong:* if the data for the check date is incomplete, the check waits for the next complete day.
+_Ends in:_ closed as verified, or C10. _If it goes wrong:_ if the data for the check date is incomplete, the check waits for the next complete day.
 
 **C9. Verify by confirmation** · The raiser · When no metric fits · Phase 1
 
 1. Raiser receives a verification request when the owner claims done.
 2. Confirms, or rejects with a reason.
 
-*Ends in:* closed, or reopened. *If it goes wrong:* no answer by the limit sends one reminder, then escalates to the raiser's manager.
+_Ends in:_ closed, or reopened. _If it goes wrong:_ no answer by the limit sends one reminder, then escalates to the raiser's manager.
 
 **C10. Failed check** · Server, owner and raiser · When a check does not pass · Phase 1
 
@@ -243,7 +243,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. The owner chooses: do more with a new date, or say why the action cannot work.
 3. The raiser agrees the new plan, changes the action, or closes it as not achieved with a reason.
 
-*Ends in:* a new plan, or an honest closure. *If it goes wrong:* a second failure escalates one level.
+_Ends in:_ a new plan, or an honest closure. _If it goes wrong:_ a second failure escalates one level.
 
 **C11. Escalate** · Server · When a limit passes · Phase 1
 
@@ -252,7 +252,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Units outside Hyderabad escalate directly to the Group CEO.
 4. The owner is told that it has been escalated and to whom.
 
-*Ends in:* a named decider. *If it goes wrong:* an escalation with no decider configured goes to the process admins.
+_Ends in:_ a named decider. _If it goes wrong:_ an escalation with no decider configured goes to the process admins.
 
 **C12. Decide an escalation** · The person escalated to · Within the limit · Phase 1
 
@@ -260,7 +260,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Choose one: extend, reassign, change the action, or close with a reason.
 3. The decision is recorded and everyone on the action is told.
 
-*Ends in:* the action moving again, or closed. *If it goes wrong:* no decision moves it up again, and it is listed in the next review.
+_Ends in:_ the action moving again, or closed. _If it goes wrong:_ no decision moves it up again, and it is listed in the next review.
 
 **C13. Reassign, extend, change or cancel** · The raiser, or anyone above in the line · Any time · Phase 1
 
@@ -268,7 +268,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Preview what changes, including the effect on child actions.
 3. Confirm. Old owner and new owner are told.
 
-*Ends in:* a changed action with its history kept. *If it goes wrong:* a cancelled parent asks what to do with each open child.
+_Ends in:_ a changed action with its history kept. _If it goes wrong:_ a cancelled parent asks what to do with each open child.
 
 **C14. Working without WhatsApp** · Any user · Always available · Phase 1
 
@@ -276,7 +276,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. The website shows my actions, actions I raised, my team's actions and each action's thread.
 3. Replies by email or on the website are recorded the same way as WhatsApp replies.
 
-*Ends in:* the same loop on any channel. *If it goes wrong:* K2 covers the staff number being unavailable for everyone.
+_Ends in:_ the same loop on any channel. _If it goes wrong:_ K2 covers the staff number being unavailable for everyone.
 
 ## D. Leads and SLMs
 
@@ -287,7 +287,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. From Phase 4, a reassignment is made in OCTA from the digest (I1). Before that, it goes to Prodigy support.
 4. From Phase 3, leads still untouched can enter the untouched-lead journey (F5).
 
-*Ends in:* the lead with an owner who will call. *If it goes wrong:* the same lead untouched again after reassignment goes to the Cluster Head's summary.
+_Ends in:_ the lead with an owner who will call. _If it goes wrong:_ the same lead untouched again after reassignment goes to the Cluster Head's summary.
 
 **D2. Overdue follow-up** · SLM, then Unit Head · When a follow-up date has passed · Phase 2
 
@@ -295,7 +295,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. The SLM calls and replies with the outcome or a new date.
 3. Still overdue after the limit, it appears in the Unit Head's digest.
 
-*Ends in:* a new outcome or a new date. *If it goes wrong:* leads with no follow-up date at all are listed separately, so the gap in dates is visible by SLM.
+_Ends in:_ a new outcome or a new date. _If it goes wrong:_ leads with no follow-up date at all are listed separately, so the gap in dates is visible by SLM.
 
 **D3. Stale pipeline sweep** · Unit Head · Weekly, or when a backlog shows · Phase 2
 
@@ -304,7 +304,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Put the callable leads on worklists, spread across days within the daily cap.
 4. For the rest, choose: a journey (F5 or F6), or close as lost with a reason.
 
-*Ends in:* no open lead without a next step. *If it goes wrong:* a backlog too large for the unit's SLMs is raised to the Cluster Head as an action.
+_Ends in:_ no open lead without a next step. _If it goes wrong:_ a backlog too large for the unit's SLMs is raised to the Cluster Head as an action.
 
 **D4. Worklist overload** · Unit Head · When an SLM's eligible leads exceed the review threshold · Phase 2
 
@@ -312,7 +312,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Choose: move leads to other SLMs, lengthen the period, or send the lower-priority leads to a journey.
 3. Confirm the split.
 
-*Ends in:* a workable list for each SLM. *If it goes wrong:* overload across the whole unit becomes a staffing action for the Cluster Head.
+_Ends in:_ a workable list for each SLM. _If it goes wrong:_ overload across the whole unit becomes a staffing action for the Cluster Head.
 
 **D5. Not my lead** · SLM, then Unit Head · When a lead is on the wrong list · Phase 2
 
@@ -320,7 +320,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. The lead leaves the SLM's list and goes to the Unit Head.
 3. Unit Head assigns it, and asks Prodigy support to correct the doctor mapping if that is the cause.
 
-*Ends in:* the lead with the right SLM. *If it goes wrong:* repeated cases for one doctor raise a mapping check.
+_Ends in:_ the lead with the right SLM. _If it goes wrong:_ repeated cases for one doctor raise a mapping check.
 
 **D6. SLM on leave** · Unit Head · Before or on the first day of leave · Phase 2
 
@@ -329,7 +329,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Due and overdue leads move to the cover's worklist for those dates.
 4. Leads return on the SLM's first day back, with what happened noted.
 
-*Ends in:* no lead waiting on an absent SLM. *If it goes wrong:* unplanned absence is spotted when no replies arrive by midday, and the Unit Head is asked to run this playbook.
+_Ends in:_ no lead waiting on an absent SLM. _If it goes wrong:_ unplanned absence is spotted when no replies arrive by midday, and the Unit Head is asked to run this playbook.
 
 **D7. SLM leaves** · Unit Head · On resignation · Phase 2, with CRM transfer from Phase 4
 
@@ -339,7 +339,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 4. Ask Prodigy support to remap the doctors and disable the account.
 5. Run A6.
 
-*Ends in:* every open lead with a working SLM. *If it goes wrong:* a paused transfer lists moved and unmoved leads and is resumed.
+_Ends in:_ every open lead with a working SLM. _If it goes wrong:_ a paused transfer lists moved and unmoved leads and is resumed.
 
 **D8. SLM coaching brief** · Unit Head · Monthly, or when an SLM falls behind · Now
 
@@ -348,7 +348,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Agree two or three changes with the SLM.
 4. Raise them as an action with a check date.
 
-*Ends in:* a brief and a verified action. *If it goes wrong:* no change at the check date escalates to the Cluster Head with the brief attached.
+_Ends in:_ a brief and a verified action. _If it goes wrong:_ no change at the check date escalates to the Cluster Head with the brief attached.
 
 **D9. Lost-reason analysis** · Unit Head · Monthly · Now
 
@@ -356,7 +356,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Split reasons the hospital can influence, such as cost or delay, from those it cannot.
 3. For each influenceable reason, choose a process action or a win-back journey (F6).
 
-*Ends in:* actions or a journey per reason. *If it goes wrong:* if most lost leads have no usable reason, run D10 first.
+_Ends in:_ actions or a journey per reason. _If it goes wrong:_ if most lost leads have no usable reason, run D10 first.
 
 **D10. Notes quality check** · Unit Head · Monthly · Now
 
@@ -364,7 +364,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Show examples of notes that helped and notes that did not.
 3. Raise an action for SLMs below the unit's standard.
 
-*Ends in:* a standard for notes and an action to reach it. *If it goes wrong:* poor notes limit journey exclusions, so the affected leads are held out of journeys.
+_Ends in:_ a standard for notes and an action to reach it. _If it goes wrong:_ poor notes limit journey exclusions, so the affected leads are held out of journeys.
 
 ## E. Conversion, doctors and data quality
 
@@ -374,7 +374,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Compare with the same period last month.
 3. Note anything outside the normal range and run E2 on it.
 
-*Ends in:* a view of the day and, from Phase 1, proposed actions. *If it goes wrong:* an incomplete data day is stated and not compared.
+_Ends in:_ a view of the day and, from Phase 1, proposed actions. _If it goes wrong:_ an incomplete data day is stated and not compared.
 
 **E2. Why a number moved** · Unit Head or Cluster Head · When conversion or volume shifts · Now
 
@@ -384,7 +384,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 4. Name the two or three causes that explain most of it.
 5. Raise an action for each, with an owner and a check.
 
-*Ends in:* causes named and actions raised. *If it goes wrong:* if the change comes from late or missing data, it is reported as a data issue (K1).
+_Ends in:_ causes named and actions raised. _If it goes wrong:_ if the change comes from late or missing data, it is reported as a data issue (K1).
 
 **E3. Unit comparison** · Cluster Head · Weekly · Now
 
@@ -392,7 +392,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Show what the best unit does differently, by specialty.
 3. Raise cross-unit actions for the units that lag.
 
-*Ends in:* ranked units and actions for Unit Heads. *If it goes wrong:* units with different case mix are compared within specialty only.
+_Ends in:_ ranked units and actions for Unit Heads. _If it goes wrong:_ units with different case mix are compared within specialty only.
 
 **E4. Specialty deep dive** · Unit Head with the specialty's clinical lead · Quarterly, or when a specialty lags · Now
 
@@ -400,7 +400,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Compare with the same specialty in other units.
 3. Agree actions with the clinical lead.
 
-*Ends in:* actions owned by the clinical lead or Medical Director. *If it goes wrong:* a specialty with too few cases is reviewed over a longer period.
+_Ends in:_ actions owned by the clinical lead or Medical Director. _If it goes wrong:_ a specialty with too few cases is reviewed over a longer period.
 
 **E5. Doctor brief** · Unit Head or Medical Director · Before a conversation with a doctor · Now
 
@@ -409,7 +409,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Produce a one-page brief without patient details.
 4. After the conversation, record what was agreed as an action.
 
-*Ends in:* the brief and an action. *If it goes wrong:* a doctor with few advised cases is shown trends, not rates.
+_Ends in:_ the brief and an action. _If it goes wrong:_ a doctor with few advised cases is shown trends, not rates.
 
 **E6. Doctor exit impact** · Cluster Head · When a doctor resigns · Now
 
@@ -417,7 +417,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Show which doctors and units can take the patients.
 3. Raise actions: lead transfer, patient communication from Phase 3, replacement.
 
-*Ends in:* owned actions across units. *If it goes wrong:* open leads with no receiving doctor are flagged to the Medical Director.
+_Ends in:_ owned actions across units. _If it goes wrong:_ open leads with no receiving doctor are flagged to the Medical Director.
 
 **E7. New doctor setup** · Unit Head · When a doctor joins · Now
 
@@ -425,7 +425,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Check after the first week that advice is being captured and leads are reaching the SLM.
 3. Run the doctor brief after the first month.
 
-*Ends in:* the doctor's leads flowing to an SLM. *If it goes wrong:* advised cases with no lead are reported by E8.
+_Ends in:_ the doctor's leads flowing to an SLM. _If it goes wrong:_ advised cases with no lead are reported by E8.
 
 **E8. Prescription capture gaps** · Unit Head · Weekly · Now
 
@@ -433,7 +433,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Find where admission advice is likely given but not recorded.
 3. Raise a process action per department, owned by the Medical Director or the department head.
 
-*Ends in:* an action per gap, checked on capture rate. *If it goes wrong:* a gap caused by scanning or feed problems goes to Prodigy.
+_Ends in:_ an action per gap, checked on capture rate. _If it goes wrong:_ a gap caused by scanning or feed problems goes to Prodigy.
 
 **E9. Payor split** · Cluster Head or Unit Head · On demand · Now
 
@@ -441,7 +441,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 2. Show where conversion differs most.
 3. Raise an action where a payor process is the cause, such as estimate or approval delay.
 
-*Ends in:* the split and any action. *If it goes wrong:* payor missing in the data is reported with its share.
+_Ends in:_ the split and any action. _If it goes wrong:_ payor missing in the data is reported with its share.
 
 **E10. Open analysis** · Analyst · On demand · Now
 
@@ -450,7 +450,7 @@ The loop is: detect, propose, accept, act, claim done, verify on data, close or 
 3. Save a finding worth keeping, for the user or proposed for the team.
 4. Turn any finding into an action (C2).
 
-*Ends in:* an answer with its basis. *If it goes wrong:* a question the data cannot answer is said to be so.
+_Ends in:_ an answer with its basis. _If it goes wrong:_ a question the data cannot answer is said to be so.
 
 ## F. Patient journeys: build and the standard journeys
 
@@ -465,7 +465,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 5. The server validates: approved templates where needed, no clinical detail, no medical advice, caps and quiet hours respected.
 6. Continue with F2, F3 and F4.
 
-*Ends in:* a valid draft. *If it goes wrong:* validation names the branch, step or phrase that failed.
+_Ends in:_ a valid draft. _If it goes wrong:_ validation names the branch, step or phrase that failed.
 
 **F2. Test a journey** · The journey's owner · Before approval
 
@@ -473,7 +473,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 2. Walk each branch: every button, no reply, a free-text reply, stop.
 3. Check wording and language on a real phone.
 
-*Ends in:* a tested draft. *If it goes wrong:* fix the draft and run the test again; an untested draft can still be approved, but the approval page shows that it was not tested.
+_Ends in:_ a tested draft. _If it goes wrong:_ fix the draft and run the test again; an untested draft can still be approved, but the approval page shows that it was not tested.
 
 **F3. Approve a journey** · Marketing Head or Marketing Manager · Before launch
 
@@ -482,7 +482,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 3. Confirm that the audience has consented to be contacted.
 4. Approve, or send back with a comment.
 
-*Ends in:* a recorded approval with the approver's name. *If it goes wrong:* an audience above the size limit per approval is split or refused; changed wording needs a fresh approval.
+_Ends in:_ a recorded approval with the approver's name. _If it goes wrong:_ an audience above the size limit per approval is split or refused; changed wording needs a fresh approval.
 
 **F4. Launch a journey** · The journey's owner · After approval
 
@@ -491,7 +491,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 3. Sends are spread within the patient share of the daily messaging limit.
 4. Watch the first hour on the journey page (G1).
 
-*Ends in:* a live journey. *If it goes wrong:* launch is refused without a current approval.
+_Ends in:_ a live journey. _If it goes wrong:_ launch is refused without a current approval.
 
 **F5. Untouched-lead journey** · Unit Head · Continuous trigger
 
@@ -500,7 +500,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 3. Call me back and send the estimate hand off to the SLM. Not now asks whether to check back later, then closes.
 4. No reply: one reminder, then a call task for the SLM, then closure as unreachable.
 
-*Ends in:* every untouched lead contacted or closed.
+_Ends in:_ every untouched lead contacted or closed.
 
 **F6. Win-back journey** · Unit Head · Monthly cohort
 
@@ -509,7 +509,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 3. One message per reason group, such as a revised estimate offer for cost.
 4. Interested replies hand off to the SLM and reopen the lead.
 
-*Ends in:* reopened leads and a result against the holdout.
+_Ends in:_ reopened leads and a result against the holdout.
 
 **F7. Cohort campaign** · Unit Head with the clinical lead · As planned
 
@@ -518,7 +518,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 3. Offer a consultation, a call or more information.
 4. Run with a holdout and compare.
 
-*Ends in:* bookings from the cohort, measured.
+_Ends in:_ bookings from the cohort, measured.
 
 **F8. Estimate follow-up** · Unit Head · Continuous trigger
 
@@ -526,7 +526,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 2. Offer a call back, a revised estimate or not now.
 3. Hand off call back and revised estimate to the SLM.
 
-*Ends in:* a decision from the patient, or a call task.
+_Ends in:_ a decision from the patient, or a call task.
 
 **F9. Appointment reminder** · Unit Head · Continuous trigger
 
@@ -534,7 +534,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 2. Remind before the date with confirm, reschedule, cancel.
 3. Reschedule and cancel hand off to the SLM the same day.
 
-*Ends in:* a confirmed, moved or cancelled booking. *Note:* triggers run once a day after the refresh, so this suits reminders a day or more ahead.
+_Ends in:_ a confirmed, moved or cancelled booking. _Note:_ triggers run once a day after the refresh, so this suits reminders a day or more ahead.
 
 **F10. Callback offer** · Unit Head · When SLMs cannot reach patients
 
@@ -542,7 +542,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 2. Ask for a convenient time, with morning, afternoon, evening.
 3. Create a call task for the SLM at that time.
 
-*Ends in:* a call at a time the patient chose.
+_Ends in:_ a call at a time the patient chose.
 
 **F11. Feedback request** · Marketing or Unit Head · After discharge or after a declined advice
 
@@ -550,7 +550,7 @@ All of group F starts in Phase 3. Any communication can be built with F1; F5 to 
 2. Ask one question with fixed choices.
 3. A poor rating or a complaint hands off to the Unit Head (G10).
 
-*Ends in:* a response rate and reasons, by unit.
+_Ends in:_ a response rate and reasons, by unit.
 
 ## G. Patient journeys: run, monitor and exceptions
 
@@ -562,7 +562,7 @@ All of group G starts in Phase 3.
 2. Read how many patients are at each step and how many have no next step.
 3. Act on anything outside the normal range: pause (G11) or fix a step.
 
-*Ends in:* a healthy journey or a pause. *If it goes wrong:* thresholds pause it automatically (G12).
+_Ends in:_ a healthy journey or a pause. _If it goes wrong:_ thresholds pause it automatically (G12).
 
 **G2. Handle a hand-off** · SLM · Within 24 hours
 
@@ -570,14 +570,14 @@ All of group G starts in Phase 3.
 2. Call the patient from OCTA.
 3. Reply with the outcome.
 
-*Ends in:* an outcome and a closure for that patient. *If it goes wrong:* G3.
+_Ends in:_ an outcome and a closure for that patient. _If it goes wrong:_ G3.
 
 **G3. Overdue hand-offs** · Unit Head · Daily
 
 1. List hand-offs past 24 hours, by SLM.
 2. Remind, reassign, or call the patient through another SLM.
 
-*Ends in:* no patient who asked for a call left waiting. *If it goes wrong:* a pattern for one SLM triggers D4 or D8; a pattern across the unit slows the journey's send rate.
+_Ends in:_ no patient who asked for a call left waiting. _If it goes wrong:_ a pattern for one SLM triggers D4 or D8; a pattern across the unit slows the journey's send rate.
 
 **G4. Choice analysis** · The journey's owner · Weekly
 
@@ -585,7 +585,7 @@ All of group G starts in Phase 3.
 2. Read free-text replies grouped by intent.
 3. Change wording or choices for the next version (G11).
 
-*Ends in:* a better next version, or an action where replies point to a process problem such as cost.
+_Ends in:_ a better next version, or an action where replies point to a process problem such as cost.
 
 **G5. Conversion against the holdout** · The journey's owner and Marketing · Weekly, and at the end
 
@@ -593,7 +593,7 @@ All of group G starts in Phase 3.
 2. Read the result by unit and specialty.
 3. Decide: continue, change, extend to other units, or stop.
 
-*Ends in:* a decision based on measured effect. *If it goes wrong:* a result too small to judge is reported as such, with the audience size needed.
+_Ends in:_ a decision based on measured effect. _If it goes wrong:_ a result too small to judge is reported as such, with the audience size needed.
 
 **G6. Non-responder closure** · The journey's owner · Weekly
 
@@ -601,7 +601,7 @@ All of group G starts in Phase 3.
 2. For each group choose: a call task, a slower journey after a set gap, or closure as unreachable.
 3. Confirm. The stuck check then shows no patient without a next step or a closure.
 
-*Ends in:* every patient in a named end state.
+_Ends in:_ every patient in a named end state.
 
 **G7. Opt-out** · Patient, or SLM on the patient's behalf · Any time
 
@@ -609,7 +609,7 @@ All of group G starts in Phase 3.
 2. The patient is removed from every journey at once and sent one confirmation.
 3. No journey messages them again unless they write in themselves.
 
-*Ends in:* a recorded opt-out. *If it goes wrong:* a message sent to an opted-out patient is an incident (K9).
+_Ends in:_ a recorded opt-out. _If it goes wrong:_ a message sent to an opted-out patient is an incident (K9).
 
 **G8. Clinical or unclear reply** · Server, then SLM or the unit's clinical contact · On receipt
 
@@ -617,7 +617,7 @@ All of group G starts in Phase 3.
 2. Anything clinical or unclear gets a fixed holding line. No automated message gives medical advice.
 3. The reply is handed to a person with the conversation.
 
-*Ends in:* a person answering. *If it goes wrong:* unanswered within the limit, it follows G3.
+_Ends in:_ a person answering. _If it goes wrong:_ unanswered within the limit, it follows G3.
 
 **G9. Emergency reply** · Server, then the unit · Immediately
 
@@ -625,7 +625,7 @@ All of group G starts in Phase 3.
 2. An urgent hand-off goes to the SLM and the Unit Head.
 3. The patient's journey is held until a person closes the hand-off.
 
-*Ends in:* a person in contact with the patient. *If it goes wrong:* an urgent hand-off not picked up within the limit escalates to the Medical Director.
+_Ends in:_ a person in contact with the patient. _If it goes wrong:_ an urgent hand-off not picked up within the limit escalates to the Medical Director.
 
 **G10. Patient complaint** · Unit Head · Same day
 
@@ -633,7 +633,7 @@ All of group G starts in Phase 3.
 2. The patient is removed from marketing journeys while it is open.
 3. The Unit Head raises an action for whoever must resolve it, with the raiser's confirmation as the check.
 
-*Ends in:* a resolved complaint on record. *If it goes wrong:* several complaints about one journey pause it.
+_Ends in:_ a resolved complaint on record. _If it goes wrong:_ several complaints about one journey pause it.
 
 **G11. Pause, edit or stop** · The journey's owner, the approver or a process admin · Any time
 
@@ -641,7 +641,7 @@ All of group G starts in Phase 3.
 2. An edit makes a new version, applied to patients who have not reached that step. Changed wording goes back for approval.
 3. Stop closes every enrolled patient as stopped.
 
-*Ends in:* a journey in a known state. *If it goes wrong:* K9 for a wrong message already sent.
+_Ends in:_ a journey in a known state. _If it goes wrong:_ K9 for a wrong message already sent.
 
 **G12. Auto-pause** · Server, then owner and approver · When a threshold passes
 
@@ -649,7 +649,7 @@ All of group G starts in Phase 3.
 2. Owner and approver are told with the numbers.
 3. They fix and resume, or stop.
 
-*Ends in:* a corrected journey or a stopped one. *If it goes wrong:* a paused journey with no decision appears in the weekly journey review.
+_Ends in:_ a corrected journey or a stopped one. _If it goes wrong:_ a paused journey with no decision appears in the weekly journey review.
 
 **G13. Weekly journey review** · Marketing Head with Unit Heads · Weekly
 
@@ -657,7 +657,7 @@ All of group G starts in Phase 3.
 2. Decide for each: continue, change, extend, stop.
 3. Record decisions as actions.
 
-*Ends in:* a decision per journey.
+_Ends in:_ a decision per journey.
 
 ## H. Reviews
 
@@ -667,7 +667,7 @@ All of group G starts in Phase 3.
 2. Read actions raised, done, verified and failed.
 3. Agree next week's actions and record them (C3).
 
-*Ends in:* a short list of owned actions for the week.
+_Ends in:_ a short list of owned actions for the week.
 
 **H2. Cluster review** · Cluster Head with Unit Heads · Weekly or fortnightly · Phase 1
 
@@ -675,7 +675,7 @@ All of group G starts in Phase 3.
 2. Read each unit's open, overdue and failed actions.
 3. Decide escalations and raise cross-unit actions.
 
-*Ends in:* actions for Unit Heads and the Marketing Head.
+_Ends in:_ actions for Unit Heads and the Marketing Head.
 
 **H3. Corporate weekly review pack** · Corporate review owner · Before the Tuesday review · Phase 1
 
@@ -684,7 +684,7 @@ All of group G starts in Phase 3.
 3. Share the review page with the group in place of a compiled report.
 4. In the meeting, record each commitment as an action (C3).
 
-*Ends in:* the pack and the new actions. *If it goes wrong:* a unit with incomplete data is reviewed on actions only.
+_Ends in:_ the pack and the new actions. _If it goes wrong:_ a unit with incomplete data is reviewed on actions only.
 
 **H4. CEO review** · Group CEO · As scheduled · Phase 1
 
@@ -692,7 +692,7 @@ All of group G starts in Phase 3.
 2. Read escalations waiting for him and decide them (C12).
 3. Raise new actions for Cluster Heads.
 
-*Ends in:* decisions and actions recorded in the room.
+_Ends in:_ decisions and actions recorded in the room.
 
 **H5. Weekly MD report** · Group leadership · Weekly · Now, with the ledger from Phase 1
 
@@ -700,7 +700,7 @@ All of group G starts in Phase 3.
 2. Add the state of the action ledger and live journeys.
 3. Send by email.
 
-*Ends in:* the report, sent on time. *If it goes wrong:* a missed send is flagged to the review owner the same day.
+_Ends in:_ the report, sent on time. _If it goes wrong:_ a missed send is flagged to the review owner the same day.
 
 **H6. Monthly process review** · The two process admins · Monthly · Phase 1
 
@@ -709,7 +709,7 @@ All of group G starts in Phase 3.
 3. Change settings that are too tight or too loose (J1), retire rules that are always declined (J4).
 4. Record what worked as an updated playbook (J5).
 
-*Ends in:* a process that improves each month.
+_Ends in:_ a process that improves each month.
 
 ## I. CRM changes
 
@@ -721,7 +721,7 @@ All of group I starts in Phase 4. Before then, each request goes to Prodigy supp
 2. Check the preview: lead, current SLM, new SLM.
 3. Confirm. The lead appears on the new SLM's next worklist.
 
-*Ends in:* the lead with the new SLM in OCTA. *If it goes wrong:* a closed lead or an SLM outside the unit is refused.
+_Ends in:_ the lead with the new SLM in OCTA. _If it goes wrong:_ a closed lead or an SLM outside the unit is refused.
 
 **I2. Set a follow-up** · Unit Head; or automatically from the SLM's own reply · When a call-back date is agreed
 
@@ -729,21 +729,21 @@ All of group I starts in Phase 4. Before then, each request goes to Prodigy supp
 2. The date is set in OCTA and read back.
 3. The lead returns to the worklist on that date.
 
-*Ends in:* a follow-up date in OCTA. *If it goes wrong:* a date the server cannot read gets one clarifying question.
+_Ends in:_ a follow-up date in OCTA. _If it goes wrong:_ a date the server cannot read gets one clarifying question.
 
 **I3. Add a note or call outcome** · Unit Head; SLM by reply · After a call
 
 1. The outcome and a short note are previewed.
 2. On confirmation they are added to the lead in OCTA.
 
-*Ends in:* the note on the lead. *If it goes wrong:* I7.
+_Ends in:_ the note on the lead. _If it goes wrong:_ I7.
 
 **I4. Create a call task** · Unit Head; or automatically from an approved journey · When a patient needs a call
 
 1. A journey hand-off, or a Unit Head's request, names the lead and the SLM.
 2. A call task is created in OCTA and linked to the worklist item.
 
-*Ends in:* a task the SLM sees in OCTA. *If it goes wrong:* the worklist item stays in place while the task is retried or ticketed.
+_Ends in:_ a task the SLM sees in OCTA. _If it goes wrong:_ the worklist item stays in place while the task is retried or ticketed.
 
 **I5. Transfer a pipeline** · Unit Head · When an SLM leaves or a doctor is remapped
 
@@ -751,7 +751,7 @@ All of group I starts in Phase 4. Before then, each request goes to Prodigy supp
 2. Check the preview: open leads by doctor and department.
 3. Confirm. Leads move in batches within the hours allowed, with progress shown.
 
-*Ends in:* all open leads moved. *If it goes wrong:* a failure pauses the run and lists moved and unmoved leads; resume attempts only the unmoved.
+_Ends in:_ all open leads moved. _If it goes wrong:_ a failure pauses the run and lists moved and unmoved leads; resume attempts only the unmoved.
 
 **I6. Changes outside the MCP** · Unit Head · When needed
 
@@ -759,7 +759,7 @@ All of group I starts in Phase 4. Before then, each request goes to Prodigy supp
 2. The request is raised as an action so it has an owner and a due date.
 3. Prodigy support confirms when done.
 
-*Ends in:* the change made by Prodigy and confirmed. *If it goes wrong:* an overdue request escalates like any action.
+_Ends in:_ the change made by Prodigy and confirmed. _If it goes wrong:_ an overdue request escalates like any action.
 
 **I7. Failed change** · Prodigy CRM support · When both routes fail
 
@@ -767,7 +767,7 @@ All of group I starts in Phase 4. Before then, each request goes to Prodigy supp
 2. A ticket carries the request details and the evidence.
 3. Support makes the change by hand or fixes the route, and closes the ticket.
 
-*Ends in:* the change made, or the user told why not. *If it goes wrong:* a read-back mismatch stops further changes of that type until checked.
+_Ends in:_ the change made, or the user told why not. _If it goes wrong:_ a read-back mismatch stops further changes of that type until checked.
 
 ## J. Process administration
 
@@ -779,14 +779,14 @@ Process admin is held jointly by CARE's corporate review owner and Prodigy. This
 2. Read the replay of the last 30 days under the new value.
 3. Apply for all units or for named units.
 
-*Ends in:* a new version of the setting, in force from the next run. *If it goes wrong:* J2.
+_Ends in:_ a new version of the setting, in force from the next run. _If it goes wrong:_ J2.
 
 **J2. Roll back** · Process admin · When a change misbehaves · Phase 1
 
 1. Open the setting's versions.
 2. Choose the previous version and confirm.
 
-*Ends in:* the earlier value in force, with the rollback recorded.
+_Ends in:_ the earlier value in force, with the rollback recorded.
 
 **J3. Write a rule** · Process admin · When CARE wants a new detection · Phase 4
 
@@ -795,14 +795,14 @@ Process admin is held jointly by CARE's corporate review owner and Prodigy. This
 3. Read the 30-day replay: how often it would have fired, and for whom.
 4. Apply. It runs with the next detection.
 
-*Ends in:* a live rule with a version. *If it goes wrong:* a condition outside the catalogue is refused; a rule that fires too often needs a second confirmation.
+_Ends in:_ a live rule with a version. _If it goes wrong:_ a condition outside the catalogue is refused; a rule that fires too often needs a second confirmation.
 
 **J4. Retire a rule** · Process admin · When a rule no longer helps · Phase 4
 
 1. Name the rule and confirm.
 2. It stops proposing. Its open actions stay open.
 
-*Ends in:* a retired rule that can be restored.
+_Ends in:_ a retired rule that can be restored.
 
 **J5. Adapt a playbook** · Any seat holder; a process admin to share it · Any time · Phase 1
 
@@ -810,7 +810,7 @@ Process admin is held jointly by CARE's corporate review owner and Prodigy. This
 2. Save it as CARE's version. Prodigy's version stays beside it.
 3. A process admin publishes it to a role or a unit.
 
-*Ends in:* CARE's own version in the list for that role. *If it goes wrong:* a version that tries to act outside the user's role or the guardrails is refused by the server, whatever the playbook says.
+_Ends in:_ CARE's own version in the list for that role. _If it goes wrong:_ a version that tries to act outside the user's role or the guardrails is refused by the server, whatever the playbook says.
 
 **J6. Write a new playbook** · Any seat holder; a process admin to share it · Any time · Phase 1
 
@@ -819,14 +819,14 @@ Process admin is held jointly by CARE's corporate review owner and Prodigy. This
 3. Run it once on real data and correct it.
 4. A process admin publishes it.
 
-*Ends in:* a new entry in the catalogue.
+_Ends in:_ a new entry in the catalogue.
 
 **J7. Take a Prodigy update** · Process admin · When Prodigy publishes a new version · Phase 1
 
 1. Read what changed and why.
 2. Choose: take it, keep CARE's version, or merge the two.
 
-*Ends in:* a recorded choice. CARE's version is never overwritten without it.
+_Ends in:_ a recorded choice. CARE's version is never overwritten without it.
 
 **J8. Request a new template** · Journey owner, through the Prodigy admin · When no approved template fits · Phase 3
 
@@ -835,14 +835,14 @@ Process admin is held jointly by CARE's corporate review owner and Prodigy. This
 3. Prodigy submits it to Meta and reports its status.
 4. Build the journey once it is approved.
 
-*Ends in:* an approved template. *If it goes wrong:* K5.
+_Ends in:_ an approved template. _If it goes wrong:_ K5.
 
 **J9. Look up the record** · Process admin; the outside reviewer on request · When someone asks who did what · Phase 1, locked from Phase 4
 
 1. Name the action, journey, change or user and the dates.
 2. Read every call, send, approval and change in order, with who and when.
 
-*Ends in:* a factual account. The record cannot be edited.
+_Ends in:_ a factual account. The record cannot be edited.
 
 ## K. When things go wrong
 
@@ -914,26 +914,26 @@ Process admin is held jointly by CARE's corporate review owner and Prodigy. This
 
 Each row is a part of the design; each is covered by at least one playbook.
 
-| Part of the design | Playbooks |
-| --- | --- |
-| Detect and propose | C1, E1, E2, J3 |
-| Raise and cascade, CEO to SLM | C2, C3, C4 |
-| Accept, act, claim done | C5, C6, C7 |
-| Verify, close, escalate | C8 to C13 |
-| With and without WhatsApp | A4, C14, K2 |
-| SLM worklist and outcomes | B3, B6, D1 to D7 |
-| Reviews and dashboards | B2, B4, B5, H1 to H6 |
-| Any patient communication | F1 to F4 |
-| Standard journeys | F5 to F11 |
-| Reminders, choices, non-responders, closure | F1, G4, G6 |
-| Monitoring and analysis | G1, G3, G5, G13 |
-| Opt-out, clinical and emergency replies, complaints | G7 to G10 |
-| Templates and Meta limits | J8, K3, K4, K5 |
-| CRM changes by API and robot | I1 to I7, K6 |
-| CARE sets up and changes its own process | J1 to J7 |
-| Users, seats and scope | A1 to A7, K7 |
-| Audit | J9 |
-| Failure and recovery | K1 to K10 |
+| Part of the design                                  | Playbooks            |
+| --------------------------------------------------- | -------------------- |
+| Detect and propose                                  | C1, E1, E2, J3       |
+| Raise and cascade, CEO to SLM                       | C2, C3, C4           |
+| Accept, act, claim done                             | C5, C6, C7           |
+| Verify, close, escalate                             | C8 to C13            |
+| With and without WhatsApp                           | A4, C14, K2          |
+| SLM worklist and outcomes                           | B3, B6, D1 to D7     |
+| Reviews and dashboards                              | B2, B4, B5, H1 to H6 |
+| Any patient communication                           | F1 to F4             |
+| Standard journeys                                   | F5 to F11            |
+| Reminders, choices, non-responders, closure         | F1, G4, G6           |
+| Monitoring and analysis                             | G1, G3, G5, G13      |
+| Opt-out, clinical and emergency replies, complaints | G7 to G10            |
+| Templates and Meta limits                           | J8, K3, K4, K5       |
+| CRM changes by API and robot                        | I1 to I7, K6         |
+| CARE sets up and changes its own process            | J1 to J7             |
+| Users, seats and scope                              | A1 to A7, K7         |
+| Audit                                               | J9                   |
+| Failure and recovery                                | K1 to K10            |
 
 Not covered because it is parked or outside the design: the lead prioritisation formula and daily cap (placeholder settings until decided), SMS and email to patients, a WhatsApp number per SLM, and a live status read from OCTA.
 

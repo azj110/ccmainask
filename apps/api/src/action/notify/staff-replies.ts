@@ -454,9 +454,11 @@ async function route(
     await keep("list_sent", undefined, String(items.length));
     // --- am-worklist-ui ---
     if (d.listOpened)
-      await d.listOpened(userId).catch(() =>
-        console.error(JSON.stringify({ event: "worklist_opened_unsaved" })),
-      );
+      await d
+        .listOpened(userId)
+        .catch(() =>
+          console.error(JSON.stringify({ event: "worklist_opened_unsaved" })),
+        );
     // --- end am-worklist-ui ---
     // Its own ref per request, so asking again later the same day sends the list again.
     return say(listText(items, replyHint(words)), {

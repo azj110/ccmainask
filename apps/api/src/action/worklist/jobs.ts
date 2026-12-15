@@ -586,7 +586,8 @@ export async function deliverList(
   const delivered = DELIVERED.includes(out.status);
   if (delivered)
     for (const rec of await d.store.items(sum.slmId, sum.day)) {
-      if (rec.item.status !== "queued" || rec.item.unitKey !== unitKey) continue;
+      if (rec.item.status !== "queued" || rec.item.unitKey !== unitKey)
+        continue;
       await d.store.saveItem(rec, {
         ...rec,
         item: { ...rec.item, status: "sent", sentAt },
@@ -662,7 +663,8 @@ async function flagSilent(
     )
       r.silent += 1;
   }
-  if (r.silent) log(d, { step: "silent", unit: unitKey, day: today, count: r.silent });
+  if (r.silent)
+    log(d, { step: "silent", unit: unitKey, day: today, count: r.silent });
 }
 
 /** Once a day, the SLMs whose list went out but is not opened or answered get the reminder. */

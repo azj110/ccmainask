@@ -284,7 +284,8 @@ export function mountAsk(
       if (!(await inAppAsk.enabled()))
         return void res.status(403).json({
           error: "ask_off",
-          message: "Ask is turned off in the website. Use Claude through the Command Center connector.",
+          message:
+            "Ask is turned off in the website. Use Claude through the Command Center connector.",
         });
       const body = (req.body ?? {}) as Record<string, unknown>;
       const question =

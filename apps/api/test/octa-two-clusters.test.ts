@@ -1,9 +1,5 @@
 import { expect, it } from "vitest";
-import {
-  CLUSTERS,
-  UNITS,
-  canonicalCluster,
-} from "../src/octa/units.js";
+import { CLUSTERS, UNITS, canonicalCluster } from "../src/octa/units.js";
 import { normalizeConfiguration } from "../src/octa/platform/configuration.js";
 
 // Owner, 2026-12-05: two clusters, Hyderabad and every unit outside it.

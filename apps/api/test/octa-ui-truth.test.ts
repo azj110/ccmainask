@@ -253,8 +253,12 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     run("renderPipeline()");
     const html = node("view-pipeline").innerHTML;
     expect(html).not.toContain("open as on");
-    expect(html).toContain('<div class="pf-top"><span class="pf-tip">Click on the cards');
-    expect(html).toContain("How this table counts leads.</b> Stale = an open lead");
+    expect(html).toContain(
+      '<div class="pf-top"><span class="pf-tip">Click on the cards',
+    );
+    expect(html).toContain(
+      "How this table counts leads.</b> Stale = an open lead",
+    );
     expect(node("view-pipeline").innerHTML).toContain(
       "every lead since go-live that is neither won nor lost, whatever its advice date",
     );
@@ -285,7 +289,10 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     const { run } = boot();
     const month = (key: string, billed: number, his: number) => ({
       key,
-      cells: { billed: [billed, billed / 2, billed / 2], his: [his, his / 2, his / 2] },
+      cells: {
+        billed: [billed, billed / 2, billed / 2],
+        his: [his, his / 2, his / 2],
+      },
     });
     const months = [
       month("2026-07", 100, 10),
@@ -294,9 +301,17 @@ describe("OCTA v21 PRD navigation behaviour", () => {
       month("2026-10", 100, 30),
       month("2026-11", 300, 30),
     ];
-    const mom = run(`pwTrend(${JSON.stringify(months.slice(-3))}, "opipEr", 0, "MoM")`);
-    expect(mom).toEqual({ points: [10, 30, 10], labels: ["Sep", "Oct", "Nov"] });
-    expect(run(`pwTrend(${JSON.stringify(months.slice(-3))}, "billed", 1, "MoM")`).points).toEqual([100, 50, 150]);
+    const mom = run(
+      `pwTrend(${JSON.stringify(months.slice(-3))}, "opipEr", 0, "MoM")`,
+    );
+    expect(mom).toEqual({
+      points: [10, 30, 10],
+      labels: ["Sep", "Oct", "Nov"],
+    });
+    expect(
+      run(`pwTrend(${JSON.stringify(months.slice(-3))}, "billed", 1, "MoM")`)
+        .points,
+    ).toEqual([100, 50, 150]);
     // Q3 is (10+20+20)/(100+100+200), Q4 so far (Oct–Nov) is 60/400.
     const qoq = run(`pwTrend(${JSON.stringify(months)}, "opipEr", 0, "QoQ")`);
     expect(qoq.labels).toEqual(["Q3 2026", "Q4 (Oct–Nov)"]);
@@ -316,7 +331,9 @@ describe("OCTA v21 PRD navigation behaviour", () => {
     const { run } = boot();
     // CTI/Non-CTI is a Pipeline-only choice (owner, 2026-12-07), so the trail starts there.
     // As released on Pipeline (hidden until then, owner 2026-12-08).
-    run("PAYOR_FILTER_VIEWS.push('pipeline'); octaGoCore=(v,o)=>selectView(v,o); state.view='pipeline';");
+    run(
+      "PAYOR_FILTER_VIEWS.push('pipeline'); octaGoCore=(v,o)=>selectView(v,o); state.view='pipeline';",
+    );
     run("gstate.payor='CTI'; navTo('command'); gstate.payor='All';");
     run("navTo('conversion')");
     expect(run("NAV_STACK.length")).toBe(2);

@@ -14,13 +14,13 @@ Phase 2 adds WhatsApp as a channel for staff, on the same ledger. Action notices
 
 ## Personas
 
-| Persona | What they do in this phase |
-| --- | --- |
-| SLM | Receives the worklist, works the leads in OCTA, replies with a code |
-| Unit Head | Reads the digest; handles leads untouched for 48 hours |
-| Action owner without a Claude seat | Accepts, updates and claims done on WhatsApp |
-| Raiser | Confirms or rejects a claim with one tap |
-| Prodigy admin | Sets reply codes, times and caps |
+| Persona                            | What they do in this phase                                          |
+| ---------------------------------- | ------------------------------------------------------------------- |
+| SLM                                | Receives the worklist, works the leads in OCTA, replies with a code |
+| Unit Head                          | Reads the digest; handles leads untouched for 48 hours              |
+| Action owner without a Claude seat | Accepts, updates and claims done on WhatsApp                        |
+| Raiser                             | Confirms or rejects a claim with one tap                            |
+| Prodigy admin                      | Sets reply codes, times and caps                                    |
 
 ## Goals and non-goals
 
@@ -43,56 +43,56 @@ Patient messages, CRM writes, a linked WhatsApp number per SLM, and the final pr
 
 ## Metrics
 
-| Metric | Target |
-| --- | --- |
-| Worklists delivered by 9:35 | All SLMs in pilot units |
-| Replies parsed correctly on the test set | At least 95% |
-| A reply shown in the ledger | Within 1 minute |
-| Worklist leads with a CRM call or note within 24 hours | Baseline set in the first week |
-| Open leads with no call and no note, pilot units | Baseline at go-live, then weekly |
+| Metric                                                 | Target                           |
+| ------------------------------------------------------ | -------------------------------- |
+| Worklists delivered by 9:35                            | All SLMs in pilot units          |
+| Replies parsed correctly on the test set               | At least 95%                     |
+| A reply shown in the ledger                            | Within 1 minute                  |
+| Worklist leads with a CRM call or note within 24 hours | Baseline set in the first week   |
+| Open leads with no call and no note, pilot units       | Baseline at go-live, then weekly |
 
 ## Information architecture
 
-| Area | Contents |
-| --- | --- |
-| Tools | `get_worklist`, `send_worklist`, `set_channel_preference`, `staff_message_log` |
-| Webhook | Inbound replies and delivery statuses from the staff number; not a Claude tool |
-| Data | Worklist items, staff messages, channel preferences |
-| Settings | Worklist time, daily cap, ranking weights, backlog threshold, reply codes, quiet hours, escalation hours, the staff share of the messaging limit |
-| Website pages | My worklist; unit worklist |
-| Scheduled jobs | Build worklists after the refresh, send at 9:30, verify next morning, escalate daily, digest at 9:00 |
+| Area           | Contents                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tools          | `get_worklist`, `send_worklist`, `set_channel_preference`, `staff_message_log`                                                                   |
+| Webhook        | Inbound replies and delivery statuses from the staff number; not a Claude tool                                                                   |
+| Data           | Worklist items, staff messages, channel preferences                                                                                              |
+| Settings       | Worklist time, daily cap, ranking weights, backlog threshold, reply codes, quiet hours, escalation hours, the staff share of the messaging limit |
+| Website pages  | My worklist; unit worklist                                                                                                                       |
+| Scheduled jobs | Build worklists after the refresh, send at 9:30, verify next morning, escalate daily, digest at 9:00                                             |
 
 ## Flows
 
 **Flow 2.1: the daily worklist**
 
-- *Golden path.* After the refresh the server ranks each SLM's qualifying leads and keeps the top ones up to the cap. At 9:30 the SLM gets a template with the count. They tap it and receive the list. They work the leads in OCTA and reply with a code per lead.
-- *Screens.* WhatsApp; the my-worklist page.
-- *Edge cases.* On an incomplete data day yesterday's unfinished list is sent again with a notice. A lead that converted is dropped. An SLM who has not opened the list by 14:00 is reminded once. An SLM silent for 2 working days is flagged to the Unit Head. An SLM above the backlog threshold triggers a review action for the Unit Head.
+- _Golden path._ After the refresh the server ranks each SLM's qualifying leads and keeps the top ones up to the cap. At 9:30 the SLM gets a template with the count. They tap it and receive the list. They work the leads in OCTA and reply with a code per lead.
+- _Screens._ WhatsApp; the my-worklist page.
+- _Edge cases._ On an incomplete data day yesterday's unfinished list is sent again with a notice. A lead that converted is dropped. An SLM who has not opened the list by 14:00 is reminded once. An SLM silent for 2 working days is flagged to the Unit Head. An SLM above the backlog threshold triggers a review action for the Unit Head.
 
 **Flow 2.2: handling a reply**
 
-- *Golden path.* The SLM replies with a lead number and a code: done, not reachable, lost with a reason, or call back on a date. The server updates the item and confirms in one line.
-- *Screens.* WhatsApp.
-- *Edge cases.* An unclear reply is asked about once. A photo or voice note is stored as evidence and not interpreted. A reply about a lead that is not on the list is refused with the reason.
+- _Golden path._ The SLM replies with a lead number and a code: done, not reachable, lost with a reason, or call back on a date. The server updates the item and confirms in one line.
+- _Screens._ WhatsApp.
+- _Edge cases._ An unclear reply is asked about once. A photo or voice note is stored as evidence and not interpreted. A reply about a lead that is not on the list is refused with the reason.
 
 **Flow 2.3: verify and escalate**
 
-- *Golden path.* Next morning the server looks for a call or note on each lead in the CRM data. Found means verified. A lead still untouched 48 hours after it first appeared goes to the Unit Head in the digest.
-- *Screens.* The digest; the unit worklist page.
-- *Edge cases.* A lead marked done with no CRM record is shown to the SLM as not verified and returns to the list. Reassigning a lead is a request to Prodigy support until Phase 4.
+- _Golden path._ Next morning the server looks for a call or note on each lead in the CRM data. Found means verified. A lead still untouched 48 hours after it first appeared goes to the Unit Head in the digest.
+- _Screens._ The digest; the unit worklist page.
+- _Edge cases._ A lead marked done with no CRM record is shown to the SLM as not verified and returns to the list. Reassigning a lead is a request to Prodigy support until Phase 4.
 
 **Flow 2.4: action notices on WhatsApp**
 
-- *Golden path.* A new action arrives as a template with Accept and Discuss. A tap opens the window and the details follow. The owner updates and claims done by reply. The raiser gets Confirm and Reject.
-- *Screens.* WhatsApp; the action page shows the same thread.
-- *Edge cases.* A person who prefers email gets email only. A number that is not on WhatsApp falls back to email. A message due in quiet hours waits until morning. A reply that could belong to two actions is asked about once.
+- _Golden path._ A new action arrives as a template with Accept and Discuss. A tap opens the window and the details follow. The owner updates and claims done by reply. The raiser gets Confirm and Reject.
+- _Screens._ WhatsApp; the action page shows the same thread.
+- _Edge cases._ A person who prefers email gets email only. A number that is not on WhatsApp falls back to email. A message due in quiet hours waits until morning. A reply that could belong to two actions is asked about once.
 
 **Flow 2.5: the Unit Head digest**
 
-- *Golden path.* At 9:00 the Unit Head receives proposals awaiting an answer, yesterday's worklist completion by SLM, leads untouched for 48 hours and overdue actions.
-- *Screens.* WhatsApp or email; Claude for the detail.
-- *Edge cases.* Nothing to report sends a one-line all-clear.
+- _Golden path._ At 9:00 the Unit Head receives proposals awaiting an answer, yesterday's worklist completion by SLM, leads untouched for 48 hours and overdue actions.
+- _Screens._ WhatsApp or email; Claude for the detail.
+- _Edge cases._ Nothing to report sends a one-line all-clear.
 
 ## User stories
 
@@ -153,13 +153,13 @@ Phase 3 adds the patient number and journeys; a journey's hand-off to an SLM bec
 
 ## Permissions
 
-| Capability | Who |
-| --- | --- |
-| Receive and answer a worklist | The SLM it belongs to |
-| See a unit's worklists | Unit Head for their unit; roles above for their scope |
-| Set a channel preference | The person; Prodigy admin |
-| Change worklist settings | Unit Head for cap and ranking in their unit; process admins for the rest |
-| Read the staff message log | Process admins |
+| Capability                    | Who                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| Receive and answer a worklist | The SLM it belongs to                                                    |
+| See a unit's worklists        | Unit Head for their unit; roles above for their scope                    |
+| Set a channel preference      | The person; Prodigy admin                                                |
+| Change worklist settings      | Unit Head for cap and ranking in their unit; process admins for the rest |
+| Read the staff message log    | Process admins                                                           |
 
 ## Decisions
 

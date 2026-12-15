@@ -138,24 +138,27 @@ describe("warm plan: the same tasks, landing pages first", () => {
   });
 
   // Owner 2026-12-08: payor reads are not warmed while the page and filter are hidden (PAYOR_RELEASED).
-  it.skipIf(!PAYOR_RELEASED)("reads the group's landing page with CTI and Non-CTI next, each hospital's later", () => {
-    const payor = plan.filter(
-      (t) => t.filter.payor !== "All" && firstLook(t, from) === 1,
-    );
-    expect(new Set(payor.map((t) => t.filter.payor))).toEqual(
-      new Set(["CTI", "Non-CTI"]),
-    );
-    for (const t of payor) {
-      expect(t.filter.unitKeys).toHaveLength(UNITS.length);
-      expect(t.section ?? t.metrics?.part).toMatch(
-        /^(core|overview|compliance)$/,
+  it.skipIf(!PAYOR_RELEASED)(
+    "reads the group's landing page with CTI and Non-CTI next, each hospital's later",
+    () => {
+      const payor = plan.filter(
+        (t) => t.filter.payor !== "All" && firstLook(t, from) === 1,
       );
-    }
-    const firstHospitalCti = plan.findIndex(
-      (t) => t.filter.payor === "CTI" && t.filter.unitKeys.length <= 2,
-    );
-    expect(firstHospitalCti).toBeGreaterThan(plan.indexOf(payor.at(-1)!));
-  });
+      expect(new Set(payor.map((t) => t.filter.payor))).toEqual(
+        new Set(["CTI", "Non-CTI"]),
+      );
+      for (const t of payor) {
+        expect(t.filter.unitKeys).toHaveLength(UNITS.length);
+        expect(t.section ?? t.metrics?.part).toMatch(
+          /^(core|overview|compliance)$/,
+        );
+      }
+      const firstHospitalCti = plan.findIndex(
+        (t) => t.filter.payor === "CTI" && t.filter.unitKeys.length <= 2,
+      );
+      expect(firstHospitalCti).toBeGreaterThan(plan.indexOf(payor.at(-1)!));
+    },
+  );
 });
 
 /** In-memory figure store and a synthetic, slow-ish warehouse: rows follow from the statement alone. */

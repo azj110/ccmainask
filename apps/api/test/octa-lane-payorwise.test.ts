@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ADMITTED_PAYOR, BILL_PAYOR, VISIT_PAYOR } from "../src/octa/data/cohort.js";
+import {
+  ADMITTED_PAYOR,
+  BILL_PAYOR,
+  VISIT_PAYOR,
+} from "../src/octa/data/cohort.js";
 import {
   createSectionLoader,
   PAYOR_GROUP_OF,
@@ -9,7 +13,12 @@ import {
   payorwiseSql,
   SECTION_PAGES,
 } from "../src/octa/data/sections.js";
-import { firstLook, PAYOR_RELEASED, warmPlan, warmPlanByScope } from "../src/octa/data/figure-warm.js";
+import {
+  firstLook,
+  PAYOR_RELEASED,
+  warmPlan,
+  warmPlanByScope,
+} from "../src/octa/data/figure-warm.js";
 
 // Payor Wise Conversion (owner decision 2026-12-07, CTI_NONCTI workbook): All, CTI and Non-CTI side by
 // side, each count by its own payor, one statement grouped by payor group. No live database here.
@@ -23,7 +32,8 @@ const filter = {
 };
 const cur = [{ key: "cur", from: filter.from, to: filter.to }];
 type Row = Record<string, unknown>;
-const onLead = (s: string) => s.replaceAll("c.admission_payor", "l.admission_payor");
+const onLead = (s: string) =>
+  s.replaceAll("c.admission_payor", "l.admission_payor");
 
 describe("payorwise statement", () => {
   const { sql } = payorwiseSql(filter, cur, {});
@@ -33,10 +43,16 @@ describe("payorwise statement", () => {
     // Advised by the lead's OPD bill payor; admitted from advised by the lead's admission payor.
     expect(sql).toContain(`${PAYOR_GROUP_OF(onLead(BILL_PAYOR))} ga`);
     expect(sql).toContain(`${PAYOR_GROUP_OF(onLead(ADMITTED_PAYOR))} gm`);
-    expect(sql).toContain("SUM(CASE WHEN z.i=0 THEN advised ELSE 0 END) advised");
-    expect(sql).toContain("SUM(CASE WHEN z.i=1 THEN admitted ELSE 0 END) admitted");
+    expect(sql).toContain(
+      "SUM(CASE WHEN z.i=0 THEN advised ELSE 0 END) advised",
+    );
+    expect(sql).toContain(
+      "SUM(CASE WHEN z.i=1 THEN admitted ELSE 0 END) admitted",
+    );
     // HIS admissions by the admission's company type, never a CTI filter on any side.
-    expect(sql).toContain("LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))");
+    expect(sql).toContain(
+      "LEFT JOIN company_type ct ON ct.k=LOWER(TRIM(x.companyname))",
+    );
     // Each group is a CASE, so every row lands in exactly one: CTI + Non-CTI = All.
     expect(sql.match(/THEN 'CTI' ELSE 'Non-CTI' END/g)).toHaveLength(5);
     // The lead's admission payor is on the lead row: no HIS admission is looked up by UHID for it.
@@ -48,7 +64,10 @@ describe("payorwise statement", () => {
   it("keeps dialysis in HIS admissions as per HIS and leaves it out of the app's base", () => {
     const ha = sql.slice(sql.indexOf(" ha AS ("), sql.indexOf(" lg AS ("));
     expect(ha).not.toContain("DIALYSIS");
-    const base = sql.slice(sql.indexOf(" admission_scope AS ("), sql.indexOf(" admission_keys AS ("));
+    const base = sql.slice(
+      sql.indexOf(" admission_scope AS ("),
+      sql.indexOf(" admission_keys AS ("),
+    );
     expect(base).toContain("<>'DIALYSIS'");
     // The visit that only tells a lead's payor is not narrowed by the Specialty filter (specialty.ts).
     expect(sql).toContain("END t FROM care.opvisit o JOIN scope s");
@@ -56,20 +75,46 @@ describe("payorwise statement", () => {
   it("drills by department, then by doctor of one department, and narrows by the page filters", () => {
     const dept = payorwiseSql(filter, cur, { byDepartment: true });
     expect(dept.sql).toContain("COALESCE(m.department,'(unmapped)') k");
-    const docs = payorwiseSql(filter, cur, { department: "Cardiology" }, { doctors: ["Dr A"] });
+    const docs = payorwiseSql(
+      filter,
+      cur,
+      { department: "Cardiology" },
+      { doctors: ["Dr A"] },
+    );
     expect(docs.sql).toContain("COALESCE(m.doctor,'(unmapped)') k");
     expect(docs.values).toContain("Cardiology");
     expect(docs.values).toContain("Dr A");
-    expect(docs.sql.match(/AND COALESCE\(m\.doctor,'\(unmapped\)'\) IN \(\$\d+::varchar\)/g)).toHaveLength(4);
+    expect(
+      docs.sql.match(
+        /AND COALESCE\(m\.doctor,'\(unmapped\)'\) IN \(\$\d+::varchar\)/g,
+      ),
+    ).toHaveLength(4);
   });
   // Owner 2026-12-08: several departments and doctors at once, as on the other pages.
   it("narrows to several departments and doctors at once", () => {
-    const many = payorwiseSql(filter, cur, {}, { departments: ["Cardiology", "Neurology"], doctors: ["Dr A", "Dr B"] });
-    expect(many.sql.match(/AND COALESCE\(m\.department,'\(unmapped\)'\) IN \(\$\d+::varchar,\$\d+::varchar\)/g)).toHaveLength(4);
-    expect(many.sql.match(/AND COALESCE\(m\.doctor,'\(unmapped\)'\) IN \(\$\d+::varchar,\$\d+::varchar\)/g)).toHaveLength(4);
-    expect(many.values).toEqual(expect.arrayContaining(["Cardiology", "Neurology", "Dr A", "Dr B"]));
+    const many = payorwiseSql(
+      filter,
+      cur,
+      {},
+      { departments: ["Cardiology", "Neurology"], doctors: ["Dr A", "Dr B"] },
+    );
+    expect(
+      many.sql.match(
+        /AND COALESCE\(m\.department,'\(unmapped\)'\) IN \(\$\d+::varchar,\$\d+::varchar\)/g,
+      ),
+    ).toHaveLength(4);
+    expect(
+      many.sql.match(
+        /AND COALESCE\(m\.doctor,'\(unmapped\)'\) IN \(\$\d+::varchar,\$\d+::varchar\)/g,
+      ),
+    ).toHaveLength(4);
+    expect(many.values).toEqual(
+      expect.arrayContaining(["Cardiology", "Neurology", "Dr A", "Dr B"]),
+    );
     // None chosen narrows nothing.
-    expect(payorwiseSql(filter, cur, {}, { departments: [], doctors: [] }).sql).toBe(payorwiseSql(filter, cur, {}).sql);
+    expect(
+      payorwiseSql(filter, cur, {}, { departments: [], doctors: [] }).sql,
+    ).toBe(payorwiseSql(filter, cur, {}).sql);
   });
 });
 
@@ -110,7 +155,11 @@ describe("payorwise rows", () => {
     expect(c.conversion).toEqual([(15 / 34) * 100, 150, 30]);
   });
   it("leaves OPD billed blank under the COPC mask and a rate with nothing to divide blank", () => {
-    const [r] = payorwiseRows([row("banjara", "", "CTI", [5, 5, 1, 1, 1, 1, 0, 0])], () => "x", true);
+    const [r] = payorwiseRows(
+      [row("banjara", "", "CTI", [5, 5, 1, 1, 1, 1, 0, 0])],
+      () => "x",
+      true,
+    );
     expect(r!.cells.billed).toEqual([null, null, null]);
     expect(r!.cells.conversion).toEqual([null, null, null]);
     expect(r!.cells.opipEr).toEqual([20, 20, null]);
@@ -151,25 +200,44 @@ describe("payorwise section", () => {
     expect(d.total.admitted).toEqual([20, 11, 9]);
   });
   it("opens a hospital's departments only for a hospital in the selection", async () => {
-    const s = fake([row("hitech", "Cardiology", "CTI", [10, 10, 1, 1, 1, 1, 1, 1])]);
+    const s = fake([
+      row("hitech", "Cardiology", "CTI", [10, 10, 1, 1, 1, 1, 1, 1]),
+    ]);
     const r = await createSectionLoader(s.query)("payorwise", filter, {
       overviewDrill: { table: "payor", hospital: "hitech" },
     });
-    const d = r.patch.payorwise as { level: string; hospital: string; rows: { name: string }[] };
+    const d = r.patch.payorwise as {
+      level: string;
+      hospital: string;
+      rows: { name: string }[];
+    };
     expect(d).toMatchObject({ level: "department", hospital: "hitech" });
     expect(d.rows.map((x) => x.name)).toEqual(["Cardiology"]);
     expect(s.reads[0]).toContain("COALESCE(m.department,'(unmapped)') k");
-    const away = await createSectionLoader(fake([]).query)("payorwise", filter, {
-      overviewDrill: { table: "payor", hospital: "indore" },
-    });
+    const away = await createSectionLoader(fake([]).query)(
+      "payorwise",
+      filter,
+      {
+        overviewDrill: { table: "payor", hospital: "indore" },
+      },
+    );
     expect(away.unavailable.payorwise).toMatch(/not in this selection/);
   });
   // Owner 2026-12-08: the hero cards' trendline, month by month; a month with no row has no figure.
   it("reads the dates month by month for the trendline", async () => {
     const s = fake([
-      { ...row("hitech", "", "CTI", [100, 80, 10, 6, 8, 12, 4, 6]), p: "2026-10" },
-      { ...row("hitech", "", "Non-CTI", [300, 200, 20, 10, 15, 25, 30, 9]), p: "2026-10" },
-      { ...row("banjara", "", "CTI", [50, 50, 5, 5, 5, 5, 5, 5]), p: "2026-11" },
+      {
+        ...row("hitech", "", "CTI", [100, 80, 10, 6, 8, 12, 4, 6]),
+        p: "2026-10",
+      },
+      {
+        ...row("hitech", "", "Non-CTI", [300, 200, 20, 10, 15, 25, 30, 9]),
+        p: "2026-10",
+      },
+      {
+        ...row("banjara", "", "CTI", [50, 50, 5, 5, 5, 5, 5, 5]),
+        p: "2026-11",
+      },
     ]);
     const r = await createSectionLoader(s.query)(
       "payorwise",
@@ -181,7 +249,11 @@ describe("payorwise section", () => {
       months: { key: string; cells: Record<string, unknown[]> | null }[];
     };
     expect(d.level).toBe("month");
-    expect(d.months.map((m) => m.key)).toEqual(["2026-09", "2026-10", "2026-11"]);
+    expect(d.months.map((m) => m.key)).toEqual([
+      "2026-09",
+      "2026-10",
+      "2026-11",
+    ]);
     expect(d.months[0]!.cells).toBeNull();
     expect(d.months[1]!.cells!.billed).toEqual([400, 100, 300]);
     // The rates' parts travel too, so months can be added up before dividing.
@@ -199,16 +271,19 @@ describe("payorwise section", () => {
 
 describe("payorwise warm reads", () => {
   // Owner 2026-12-08: payor reads are not warmed while the page and filter are hidden (PAYOR_RELEASED).
-  it.skipIf(!PAYOR_RELEASED)("reads this month's page for each unit list with every payor at once, after the landing reads", () => {
-    const now = new Date("2026-12-07T07:00:00Z");
-    const plan = warmPlanByScope(now, [], [], []);
-    const pw = plan.filter((t) => t.section === "payorwise");
-    expect(pw.length).toBeGreaterThan(0);
-    expect(pw.every((t) => t.filter.payor === "All")).toBe(true);
-    expect(pw.every((t) => t.filter.from === "2026-12-01")).toBe(true);
-    const mine = pw.find((t) => !t.filter.specialty && !t.filter.split)!;
-    expect(firstLook(mine, "2026-12-01")).toBe(1);
-  });
+  it.skipIf(!PAYOR_RELEASED)(
+    "reads this month's page for each unit list with every payor at once, after the landing reads",
+    () => {
+      const now = new Date("2026-12-07T07:00:00Z");
+      const plan = warmPlanByScope(now, [], [], []);
+      const pw = plan.filter((t) => t.section === "payorwise");
+      expect(pw.length).toBeGreaterThan(0);
+      expect(pw.every((t) => t.filter.payor === "All")).toBe(true);
+      expect(pw.every((t) => t.filter.from === "2026-12-01")).toBe(true);
+      const mine = pw.find((t) => !t.filter.specialty && !t.filter.split)!;
+      expect(firstLook(mine, "2026-12-01")).toBe(1);
+    },
+  );
 });
 
 describe("payorwise page", () => {
@@ -222,9 +297,15 @@ describe("payorwise page", () => {
     expect(app).toContain("payorwiseLink() +");
     expect(app).toContain("open its patients ${payorwiseLink()}");
     expect(app).toContain("onclick=\"go(\\'payorwise\\')\"");
-    expect(body).toContain('<section class="view" id="view-payorwise"></section>');
-    expect(mirror).toContain('<section class="view" id="view-payorwise"></section>');
-    expect(runtime).toMatch(/v === "payorwise" &&\s+\(me\?\.pages\?\.includes\("command-center"\) \|\|\s+me\?\.pages\?\.includes\("conversion"\)\)/);
+    expect(body).toContain(
+      '<section class="view" id="view-payorwise"></section>',
+    );
+    expect(mirror).toContain(
+      '<section class="view" id="view-payorwise"></section>',
+    );
+    expect(runtime).toMatch(
+      /v === "payorwise" &&\s+\(me\?\.pages\?\.includes\("command-center"\) \|\|\s+me\?\.pages\?\.includes\("conversion"\)\)/,
+    );
   });
   it("shows a loading line or Retry, never dashes, and its Excel only to exporters", () => {
     const start = app.indexOf("function renderPayorwise");
@@ -234,10 +315,22 @@ describe("payorwise page", () => {
     expect(page).toContain("ovExcelButton()");
     expect(page).toContain("pwRulesNote()");
     // The rules come from the server's note; the page names no scheme.
-    const rules = app.slice(app.indexOf("function pwRulesNote"), app.indexOf("function payorwiseLink"));
+    const rules = app.slice(
+      app.indexOf("function pwRulesNote"),
+      app.indexOf("function payorwiseLink"),
+    );
     expect(rules).toContain("filterNotes");
-    for (const scheme of ["Aarogyasri", "PMJAY", "Ayushman", "CGHS", "ECHS", "ESIC"])
-      expect(app.slice(app.indexOf("PAYOR WISE CONVERSION"), start + page.length)).not.toContain(scheme);
+    for (const scheme of [
+      "Aarogyasri",
+      "PMJAY",
+      "Ayushman",
+      "CGHS",
+      "ECHS",
+      "ESIC",
+    ])
+      expect(
+        app.slice(app.indexOf("PAYOR WISE CONVERSION"), start + page.length),
+      ).not.toContain(scheme);
   });
 });
 
@@ -255,13 +348,21 @@ describe("payor wise month windows", () => {
     ]);
   });
   it("groups the statement by month window", () => {
-    const { sql, values } = payorwiseSql(filter, monthWindows("2026-09-01", "2026-11-30"), {});
-    expect(values).toEqual(expect.arrayContaining(["2026-09", "2026-10", "2026-11"]));
+    const { sql, values } = payorwiseSql(
+      filter,
+      monthWindows("2026-09-01", "2026-11-30"),
+      {},
+    );
+    expect(values).toEqual(
+      expect.arrayContaining(["2026-09", "2026-10", "2026-11"]),
+    );
     expect(sql).toContain("::varchar p,");
   });
   it("hands the month-by-month read to the backfill as asked, so a slow read is filled for the trendline", () => {
     const sections = readFileSync("apps/api/src/octa/data/sections.ts", "utf8");
-    expect(sections).toContain("...(options.byMonth ? { byMonth: true } : {}),");
+    expect(sections).toContain(
+      "...(options.byMonth ? { byMonth: true } : {}),",
+    );
     const warm = readFileSync("apps/api/src/octa/data/figure-warm.ts", "utf8");
     expect(warm).toContain(
       "sectionRead(task.section, task.filter, {\n        ...(task.options ?? {}),",
@@ -274,7 +375,9 @@ describe("payor hidden until the next release", () => {
   it("no tab, button or address for the page, and no Payor filter on any page", () => {
     const runtime = readFileSync("apps/web/public/octa/runtime.js", "utf8");
     expect(runtime).toContain("const PAYORWISE_RELEASED = false;");
-    expect(runtime).toContain('if (v === "payorwise" && !PAYORWISE_RELEASED) return false;');
+    expect(runtime).toContain(
+      'if (v === "payorwise" && !PAYORWISE_RELEASED) return false;',
+    );
     const app = readFileSync("apps/web/public/octa/octa-app.js", "utf8");
     expect(app).toContain("const PAYOR_FILTER_VIEWS = [];");
     expect(app).toContain('window.OCTA?.permitted?.("payorwise") === false');
@@ -285,7 +388,9 @@ describe("payor hidden until the next release", () => {
     expect(plan.filter((t) => t.filter.payor !== "All")).toEqual([]);
     expect(plan.filter((t) => t.section === "payorwise")).toEqual([]);
     const congo = new Set(
-      plan.filter((t) => t.filter.specialty === "CONGO").map((t) => t.filter.unitKeys.join()),
+      plan
+        .filter((t) => t.filter.specialty === "CONGO")
+        .map((t) => t.filter.unitKeys.join()),
     );
     expect(congo.size).toBeGreaterThan(5);
   });

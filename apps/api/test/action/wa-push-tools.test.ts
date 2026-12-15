@@ -487,7 +487,9 @@ describe("production patient channel: test patients only", () => {
       const { productionPatientChannel } = await import(
         "../../src/action/journeys/engine/runtime.js"
       );
-      const ch = productionPatientChannel({ settings: settingsWith(value) as never });
+      const ch = productionPatientChannel({
+        settings: settingsWith(value) as never,
+      });
       expect(await ch(msg("SYN000123"))).toEqual({
         status: "refused",
         reasonCode: "test_patients_only",
