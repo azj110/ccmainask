@@ -1,20 +1,7 @@
 {
   "schemaVersion": 1,
-  "note": "Failures that already exist on feature/ask-poc (7 Dec 2026), recorded so the ccmainask gates block only new ones. See docs/whatsapp/baseline.md. Remove an entry when it is fixed; never add one to get a change through.",
-  "lint": [
-    "apps/api/src/octa/data/drill.ts | @typescript-eslint/no-unused-vars | 'LEAD_LIFE_DAYS' is defined but never used.",
-    "apps/api/src/octa/data/drill.ts | @typescript-eslint/no-unused-vars | 'opvisitOf' is assigned a value but never used.",
-    "apps/api/src/octa/data/list-summary.ts | @typescript-eslint/no-unused-vars | '_sortBy' is assigned a value but never used.",
-    "apps/api/src/octa/data/list-summary.ts | @typescript-eslint/no-unused-vars | '_sortDir' is assigned a value but never used.",
-    "apps/api/src/octa/data/sections.ts | prefer-const | 'y' is never reassigned. Use 'const' instead.",
-    "apps/api/src/octa/data/sections.ts | @typescript-eslint/no-unused-vars | 'v' is assigned a value but never used.",
-    "apps/api/src/octa/platform/datasets.ts | @typescript-eslint/no-unused-vars | 'percent' is assigned a value but never used.",
-    "apps/api/test/octa-accounts-ui.test.ts | @typescript-eslint/no-this-alias | Unexpected aliasing of 'this' to local variable.",
-    "apps/api/test/octa-contracts.test.ts | @typescript-eslint/no-unused-vars | '_sql' is defined but never used.",
-    "apps/api/test/octa-contracts.test.ts | @typescript-eslint/no-unused-vars | '_params' is defined but never used.",
-    "apps/api/test/octa-qa-old-design-final.test.ts | @typescript-eslint/no-unused-vars | '_sql' is defined but never used.",
-    "apps/api/test/octa-qa-old-design-final.test.ts | @typescript-eslint/no-unused-vars | '_values' is defined but never used."
-  ],
+  "note": "Failures that already exist on feature/ask-poc (7 Dec 2026), recorded so the ccmainask gates block only new ones. The lint list was cleared on 15 Dec 2026, every entry fixed. See docs/whatsapp/baseline.md. Remove an entry when it is fixed; never add one to get a change through.",
+  "lint": [],
   "tests": [
     "apps/api/test/octa-figure-cache.test.ts > the key a new load of the data is read, and stored apart from the old",
     "packages/runtime/test/nonclinical-runtime.test.ts > nonclinical runtime boundary preflight rejects missing ALB ingress and accepts a complete ALB contract offline",
