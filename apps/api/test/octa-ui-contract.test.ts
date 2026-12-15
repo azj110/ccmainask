@@ -297,7 +297,7 @@ class Element {
   onclick?: () => Promise<unknown>;
   onload?: () => void;
   src?: string;
-  classList = { add() {}, remove() {}, toggle() {} };
+  classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
   constructor(
     readonly tagName: string,
     readonly document: MiniDocument,
