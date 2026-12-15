@@ -1,10 +1,10 @@
 {
   "advisory": "GHSA-g3hv-75wg-m249",
   "expiresAt": "2026-11-11T18:07:58Z",
-  "lockSha256": "9957853b6bd156a08884eb3c2887f78b6bfbb5a245f0483c429894136d4a78ed",
+  "lockSha256": "273e717c44c6de950d9edfca1b29b4b3e522fe6046998b1b0dd25bbd275f79ca",
   "installed": {
-    "node_modules/aws-cdk-lib": "2.273.0",
-    "node_modules/aws-cdk-lib/node_modules/minimatch": "10.2.5"
+    "node_modules/aws-cdk-lib": "2.279.0",
+    "node_modules/aws-cdk-lib/node_modules/minimatch": "11.0.12"
   },
   "approval": "Owner approved a temporary exact-finding build-tool exception, subject to independent review before commit. No IAM, release or deployment approval.",
   "rationale": "CDK build tooling only. Prior exact API ZIP contained neither CDK nor minimatch; independently require zero API workspace production findings on every run. Inspected CDK calls used optimizationLevel 1, not the triggering >=2; this is limited reachability evidence, not a safety guarantee.",
