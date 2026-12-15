@@ -7,7 +7,10 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createContext, runInContext } from "node:vm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createWsDevApp } from "../../../scripts/action-mcp/ws-dev-server.js";
+import {
+  createWsDevApp,
+  DEV_NOW,
+} from "../../../scripts/action-mcp/ws-dev-server.js";
 
 const source = readFileSync(
   new URL("../../web/public/octa/ws-api.js", import.meta.url),
@@ -15,6 +18,9 @@ const source = readFileSync(
 );
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Api = any;
+
+/** The dev server runs on a fixed day; a setting dated by the real clock would not be in force yet. */
+const DEV_TODAY = DEV_NOW.slice(0, 10);
 
 let server: Server;
 let base = "";
@@ -267,10 +273,10 @@ describe("My day says where the digest really goes", () => {
     const uh = load("u-uh-ban");
     expect((await uh.myDay()).digest).toEqual(["whatsapp"]);
     const admin = load("u-admin");
-    const p = await admin.previewSetting("staff_wa.enabled", null, "off", admin.today());
+    const p = await admin.previewSetting("staff_wa.enabled", null, "off", DEV_TODAY);
     expect((await confirm(admin, p.preview)).ok).toBe(true);
     expect((await uh.myDay()).digest).toEqual([]);
-    const e = await admin.previewSetting("notify.email_enabled", null, "on", admin.today());
+    const e = await admin.previewSetting("notify.email_enabled", null, "on", DEV_TODAY);
     expect((await confirm(admin, e.preview)).ok).toBe(true);
     expect((await uh.myDay()).digest).toEqual(["email"]);
   });

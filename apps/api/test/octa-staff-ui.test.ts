@@ -134,9 +134,17 @@ it("staff UI saves scoped edits, reloads, reports conflicts and denies other rol
   expect(reads).toBe(1);
   const edit = () =>
     all.filter((n) => n.tag === "button" && n.textContent === "Edit").at(-1)!;
+  // The Role select by its options, not its place: the form has other selects after it.
+  const roleSelect = () =>
+    all
+      .filter(
+        (n) =>
+          n.tag === "select" && n.children.some((o) => o.value === "unit-head"),
+      )
+      .at(-1)!;
   edit().onclick!();
   let form = all.filter((n) => n.tag === "form").at(-1)!;
-  all.filter((n) => n.tag === "select").at(-2)!.value = "unit-head";
+  roleSelect().value = "unit-head";
   const boxes = all.filter((n) => n.tag === "input" && n.checked);
   expect(boxes.length).toBeGreaterThan(0);
   const disabled = all.filter((n) => n.tag === "input").at(-1)!;
@@ -155,7 +163,7 @@ it("staff UI saves scoped edits, reloads, reports conflicts and denies other rol
   conflict = true;
   edit().onclick!();
   form = all.filter((n) => n.tag === "form").at(-1)!;
-  all.filter((n) => n.tag === "select").at(-2)!.value = "unit-head";
+  roleSelect().value = "unit-head";
   await form.onsubmit!({ preventDefault() {} });
   expect(all.filter((n) => n.tag === "p").at(-1)!.textContent).toMatch(
     /Version stale/,
