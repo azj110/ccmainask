@@ -14,7 +14,7 @@ export interface CountRow {
   unitKey: string;
   department: string;
   doctor: string;
-  /** OPD billed visits (opd_visit rows). */
+  /** OPD billed visits (opd_visit.counts_as_billed). */
   opdBilled: number | null;
   /** Captured prescriptions, with the 1 Dec 2026 compliance cut-over (kpi_summary). */
   captured: number | null;
@@ -197,7 +197,7 @@ export function countsSql(q: CountQuery): string {
   const span = (col: string) =>
     `unit_key IN (${units}) AND ${col} BETWEEN '${q.from}' AND '${q.to}'`;
   const key = "unit_key u, department_label dept, doctor_label doc";
-  return `WITH o AS (SELECT ${key}, COUNT(*) opd_billed, SUM(CASE WHEN visit_date >= '${COMPLIANCE_CUTOVER}' THEN is_captured ELSE 0 END) matched, SUM(headline_eligible) headline_billed FROM cc_ai.opd_visit WHERE ${span("visit_date")} GROUP BY 1, 2, 3),
+  return `WITH o AS (SELECT ${key}, SUM(counts_as_billed) opd_billed, SUM(CASE WHEN counts_as_billed=1 AND visit_date >= '${COMPLIANCE_CUTOVER}' THEN is_captured ELSE 0 END) matched, SUM(headline_eligible) headline_billed FROM cc_ai.opd_visit WHERE ${span("visit_date")} GROUP BY 1, 2, 3),
 a AS (SELECT ${key}, SUM(CASE WHEN consult_date < '${COMPLIANCE_CUTOVER}' THEN counts_as_capture ELSE 0 END) captured_pre, SUM(admission_advised) advised, SUM(CASE WHEN admission_advised=1 AND octa_converted=1 THEN 1 ELSE 0 END) converted,
   SUM(CASE WHEN admission_advised=1 AND case_mix='Surgical' THEN 1 ELSE 0 END) surgical_advised, SUM(CASE WHEN admission_advised=1 AND case_mix='Surgical' AND octa_converted=1 THEN 1 ELSE 0 END) surgical_converted
   FROM cc_ai.advice WHERE is_duplicate=0 AND ${span("consult_date")} GROUP BY 1, 2, 3),

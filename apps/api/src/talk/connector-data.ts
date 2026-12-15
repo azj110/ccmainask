@@ -1,4 +1,4 @@
-import { CLUSTERS, UNITS } from "../octa/units.js";
+import { CLUSTERS, UNIT_GROUP_BY_KEY, UNITS } from "../octa/units.js";
 import {
   DEFAULT_ROWS,
   MAX_ROWS,
@@ -37,7 +37,7 @@ const UNIT_KEYS = UNITS.map((u) => u.key);
 const UNIT_ARG = {
   type: "array",
   items: { type: "string", maxLength: 40 },
-  description: "Unit keys, a cluster or all.",
+  description: "Unit keys, vizag, a cluster or all.",
 };
 /** One unit key; checked on the server, so the list is not repeated in every tool (token budget). */
 const ONE_UNIT = { type: "string", maxLength: 40, description: "Unit key" };
@@ -115,7 +115,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "op_to_ip",
     description:
-      "Command Center's headline OP to IP (U1) by unit and month: headline admitted / headline billed, exactly as the dashboard computes it. COPC is inside Banjara. er_only = ER admissions with no OP consult in 45 days (not counted).",
+      "Command Center's OP to IP by unit and month, COPC inside Banjara: op_to_ip_with_er_pct (the dashboard's main figure) and op_to_ip_pct (without ER and non-admitting).",
     inputSchema: {
       type: "object",
       properties: {
@@ -131,7 +131,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "volume_trend",
     description:
-      "Monthly OPD visits or admissions (dialysis and OPP out) by unit.",
+      "Monthly OPD billed or admissions (dialysis and OPP out) by unit.",
     inputSchema: {
       type: "object",
       properties: {
@@ -148,7 +148,7 @@ export const DATA_TOOLS: ToolDef[] = [
   {
     name: "pipeline",
     description:
-      "OCTA advice outcomes by unit and consult month, Command Center counting (duplicates out): advised, converted, lost, aged out, not counted, open. Optionally split by slm, doctor or department.",
+      "OCTA advice outcomes by unit and consult month, Command Center counting (duplicates out): advised, converted, lost, not counted, open. Optionally split by slm, doctor or department.",
     inputSchema: {
       type: "object",
       properties: {
@@ -185,7 +185,7 @@ export const DATA_TOOLS: ToolDef[] = [
 DATA_TOOLS.splice(5, 0, {
   name: "kpi_summary",
   description:
-    "Headline KPIs for any dates and units, as the dashboard: OPD billed, captured, compliance %, advised, advice %, OCTA converted %, admissions, headline billed / admitted and OP to IP % (U1). Compliance: captures before 1 Dec 2026, matched billed visits from then.",
+    "Headline KPIs for any dates and units, as the dashboard: OPD billed, captured, compliance %, advised, advice %, OCTA converted %, admissions, OP to IP % with ER (main figure) and without (op_to_ip_pct).",
   inputSchema: {
     type: "object",
     properties: {
@@ -236,7 +236,7 @@ DATA_TOOLS.push({
 DATA_TOOLS.push({
   name: "slm_performance",
   description:
-    "SLM lead outcomes, Command Center counting: advised, converted, lost, aged out, not counted, open, converted %. by month optional. followup=true (analysts): calls, next follow-up set, overdue, untouched open leads.",
+    "SLM lead outcomes, Command Center counting: advised, converted, lost, not counted, open, converted %. by month optional. followup=true (analysts): calls, next follow-up set, overdue, untouched open leads.",
   inputSchema: {
     type: "object",
     properties: {
@@ -389,7 +389,7 @@ function span(args: Args, from = "from_month", to = "to_month") {
   return { f, t, lo: firstDay(f), hi: firstDay(nextMonth(t)) };
 }
 
-/** Unit keys from units, clusters or 'all'; for conversion COPC folds into Banjara. */
+/** Unit keys from units, paired units (vizag, banjara-hills), clusters or 'all'; for conversion COPC folds into Banjara. */
 export function unitKeys(raw: unknown, conversion: boolean): string[] {
   const list = Array.isArray(raw) ? raw.map(String) : [];
   if (!list.length) throw new ToolInputError("Give at least one unit.");
@@ -398,6 +398,8 @@ export function unitKeys(raw: unknown, conversion: boolean): string[] {
     if (x === "all") UNITS.forEach((u) => keys.add(u.key));
     else if (CLUSTERS.some((c) => c.key === x))
       UNITS.filter((u) => u.cluster === x).forEach((u) => keys.add(u.key));
+    else if (UNIT_GROUP_BY_KEY.has(x))
+      UNIT_GROUP_BY_KEY.get(x)!.members.forEach((m) => keys.add(m.key));
     else if (UNIT_KEYS.includes(x)) keys.add(x);
     else throw new ToolInputError(`Unknown unit ${x}.`);
   }
@@ -416,14 +418,17 @@ const payorFilter = (args: Args, col = "payor_group") => {
   return payor === "All" ? "" : ` AND ${col}=${lit(payor)}`;
 };
 
-/** Command Center's headline OP to IP (U1): headline admitted / headline billed, COPC inside Banjara. */
+/**
+ * Command Center's OP to IP, COPC inside Banjara: without ER and non-admitting (K21, headline admitted /
+ * headline billed) and with ER (K20, every HIS admission but dialysis / OPD billed).
+ */
 export function opToIpSql(args: Args): string {
   const { lo, hi } = span(args);
   const units = inList(unitKeys(args.units, true));
   const p = payorFilter(args);
-  return `WITH o AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date) m, SUM(headline_eligible) billed FROM cc_ai.opd_visit WHERE conversion_unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${p} GROUP BY 1, 2),
-a AS (SELECT conversion_unit_key u, DATE_TRUNC('month', admission_date) m, SUM(headline_eligible) admitted, SUM(er_only) er_only FROM cc_ai.admission WHERE conversion_unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < '${hi}'${p} GROUP BY 1, 2)
-SELECT o.u AS unit, TO_CHAR(o.m, 'YYYY-MM') AS month, o.billed AS headline_billed, COALESCE(a.admitted, 0) AS headline_admitted, ROUND(100.0 * COALESCE(a.admitted, 0) / NULLIF(o.billed, 0), 2) AS op_to_ip_pct, COALESCE(a.er_only, 0) AS er_only
+  return `WITH o AS (SELECT conversion_unit_key u, DATE_TRUNC('month', visit_date) m, SUM(headline_eligible) billed, SUM(counts_as_billed) opd_billed FROM cc_ai.opd_visit WHERE conversion_unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${p} GROUP BY 1, 2),
+a AS (SELECT conversion_unit_key u, DATE_TRUNC('month', admission_date) m, SUM(headline_eligible) admitted, SUM(er_only) er_only, SUM(CASE WHEN is_dialysis=0 THEN 1 ELSE 0 END) his_admissions FROM cc_ai.admission WHERE conversion_unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < '${hi}'${p} GROUP BY 1, 2)
+SELECT o.u AS unit, TO_CHAR(o.m, 'YYYY-MM') AS month, o.billed AS headline_billed, COALESCE(a.admitted, 0) AS headline_admitted, ROUND(100.0 * COALESCE(a.admitted, 0) / NULLIF(o.billed, 0), 2) AS op_to_ip_pct, COALESCE(a.er_only, 0) AS er_only, o.opd_billed, COALESCE(a.his_admissions, 0) AS his_admissions, ROUND(100.0 * COALESCE(a.his_admissions, 0) / NULLIF(o.opd_billed, 0), 2) AS op_to_ip_with_er_pct
 FROM o LEFT JOIN a ON a.u=o.u AND a.m=o.m ORDER BY 1, 2`;
 }
 
@@ -433,7 +438,7 @@ export function volumeSql(args: Args): string {
   const p = payorFilter(args);
   return args.measure === "admissions"
     ? `SELECT unit_key AS unit, TO_CHAR(admission_date, 'YYYY-MM') AS month, COUNT(*) AS admissions FROM cc_ai.admission WHERE is_dialysis=0 AND is_opp=0 AND unit_key IN (${units}) AND admission_date >= '${lo}' AND admission_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`
-    : `SELECT unit_key AS unit, TO_CHAR(visit_date, 'YYYY-MM') AS month, COUNT(*) AS opd_visits FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`;
+    : `SELECT unit_key AS unit, TO_CHAR(visit_date, 'YYYY-MM') AS month, SUM(counts_as_billed) AS opd_visits FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date >= '${lo}' AND visit_date < '${hi}'${p} GROUP BY 1, 2 ORDER BY 1, 2`;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -450,13 +455,13 @@ export function kpiSummarySql(args: Args): string {
   const pg = payorFilter(args);
   // Advice rows carry ccmain's BILL_PAYOR (payor_group), the rule every Command Center page uses.
   const advicePayor = payorFilter(args, "a.payor_group");
-  return `WITH o AS (SELECT unit_key u, COUNT(*) opd_billed, SUM(CASE WHEN visit_date >= '${COMPLIANCE_CUTOVER}' THEN is_captured ELSE 0 END) matched_visits, SUM(headline_eligible) headline_billed FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
+  return `WITH o AS (SELECT unit_key u, SUM(counts_as_billed) opd_billed, SUM(CASE WHEN counts_as_billed=1 AND visit_date >= '${COMPLIANCE_CUTOVER}' THEN is_captured ELSE 0 END) matched_visits, SUM(headline_eligible) headline_billed FROM cc_ai.opd_visit WHERE unit_key IN (${units}) AND visit_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1),
 c AS (SELECT a.unit_key u, SUM(CASE WHEN a.consult_date < '${COMPLIANCE_CUTOVER}' THEN a.counts_as_capture ELSE 0 END) captured_pre, SUM(a.admission_advised) advised, SUM(CASE WHEN a.admission_advised=1 AND a.octa_converted=1 THEN 1 ELSE 0 END) converted FROM cc_ai.advice a WHERE a.is_duplicate=0${advicePayor} AND a.unit_key IN (${units}) AND a.consult_date BETWEEN '${from}' AND '${to}' GROUP BY 1),
-ad AS (SELECT unit_key u, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(headline_eligible) headline_admitted FROM cc_ai.admission WHERE unit_key IN (${units}) AND admission_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1)
+ad AS (SELECT unit_key u, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(CASE WHEN is_dialysis=0 THEN 1 ELSE 0 END) his_admissions, SUM(headline_eligible) headline_admitted FROM cc_ai.admission WHERE unit_key IN (${units}) AND admission_date BETWEEN '${from}' AND '${to}'${pg} GROUP BY 1)
 SELECT o.u AS unit, o.opd_billed, o.matched_visits + COALESCE(c.captured_pre, 0) AS captured, ROUND(100.0 * (o.matched_visits + COALESCE(c.captured_pre, 0)) / NULLIF(o.opd_billed, 0), 1) AS compliance_pct,
 COALESCE(c.advised, 0) AS advised, ROUND(100.0 * COALESCE(c.advised, 0) / NULLIF(o.matched_visits + COALESCE(c.captured_pre, 0), 0), 1) AS advice_pct,
 COALESCE(c.converted, 0) AS octa_converted, ROUND(100.0 * COALESCE(c.converted, 0) / NULLIF(c.advised, 0), 1) AS advised_conversion_pct,
-COALESCE(ad.admissions, 0) AS admissions, o.headline_billed, COALESCE(ad.headline_admitted, 0) AS headline_admitted, ROUND(100.0 * COALESCE(ad.headline_admitted, 0) / NULLIF(o.headline_billed, 0), 1) AS op_to_ip_pct
+COALESCE(ad.admissions, 0) AS admissions, o.headline_billed, COALESCE(ad.headline_admitted, 0) AS headline_admitted, ROUND(100.0 * COALESCE(ad.headline_admitted, 0) / NULLIF(o.headline_billed, 0), 1) AS op_to_ip_pct, ROUND(100.0 * COALESCE(ad.his_admissions, 0) / NULLIF(o.opd_billed, 0), 1) AS op_to_ip_with_er_pct
 FROM o LEFT JOIN c ON c.u=o.u LEFT JOIN ad ON ad.u=o.u ORDER BY 1`;
 }
 

@@ -7,7 +7,12 @@
 import { checkScope } from "../action/scope.js";
 import type { Principal, ToolOutcomeCode } from "../action/contracts.js";
 import type { Classified } from "../action/tool-record.js";
-import { CLUSTERS, UNIT_BY_KEY, UNITS } from "../octa/units.js";
+import {
+  CLUSTERS,
+  UNIT_BY_KEY,
+  UNIT_GROUP_BY_KEY,
+  UNITS,
+} from "../octa/units.js";
 import { SessionExpired, ToolInputError } from "./tools.js";
 import { LedgerToolRefused } from "../action/tools/refused.js"; // am-ledger-tools
 
@@ -73,6 +78,8 @@ function expand(list: string[]): string[] {
   for (const x of list) {
     if (CLUSTERS.some((c) => c.key === x))
       UNITS.filter((u) => u.cluster === x).forEach((u) => keys.add(u.key));
+    else if (UNIT_GROUP_BY_KEY.has(x))
+      UNIT_GROUP_BY_KEY.get(x)!.members.forEach((m) => keys.add(m.key));
     else if (UNIT_BY_KEY.has(x)) keys.add(x);
     else throw new ToolInputError(`Unknown unit ${x}.`);
   }

@@ -16,8 +16,9 @@ import { HOST, harness, loginPageText } from "./harness.js";
 // Re-pinned at the merge of am-admin-gaps, am-journey-gaps am-worklist-ui and am-actions-ux (7 Dec 2026): data_status names
 // op "run"; the journey tool gains its new ops; the worklist tool is added; update_action gains cancel, delete and restore; shorter descriptions to keep every
 // role under 8,000 bytes. No other tools/list change.
+// Re-pinned 15 Dec 2026: the rulebook, tool descriptions and SQL brought to ccmain v62 (no demo change).
 const LIVE_HASH =
-  "69d5ec82f28b75ceb0b56b3a2c74c1675627ed0d13cf9d2d632bcd9c5a75cf96";
+  "c80f1c8ff3b6a226060169a3bf878a86aa3fe1a7b3e91420c53f3b6ad449326f";
 
 const keys = UNITS.map((u) => u.key);
 const principals: Record<string, Principal> = {

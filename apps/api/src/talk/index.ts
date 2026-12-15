@@ -120,7 +120,7 @@ const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 export const CONNECTOR_INSTRUCTIONS =
   "Command Center for CARE Hospitals (OPD to admission, OCTA advice and leads, billing; CARE units only). Every rule is Command Center's own (ccmain); never invent one. " +
   "At the start of a chat call get_context(start) once; load other topics only when a question needs them. " +
-  "Call recall before working a question out from scratch. Prefer kpi_summary (any dates, fast), op_to_ip (headline U1), volume_trend, pipeline, doctor_impact, specialty_compare and slm_performance; get_kpis and compare_units are the dashboard's own reads and can be slow. Use query_data (cc_ai views) for anything else and aggregate in SQL. If a tool says 'still running', call get_result with its ticket. " +
+  "Call recall before working a question out from scratch. Prefer kpi_summary (any dates, fast), op_to_ip, volume_trend, pipeline, doctor_impact, specialty_compare and slm_performance; get_kpis and compare_units are the dashboard's own reads and can be slow. Use query_data (cc_ai views) for anything else and aggregate in SQL. If a tool says 'still running', call get_result with its ticket. " +
   "State only numbers the tools return; say unit, dates and base. " +
   "When the user gives a rule, decision or finding worth keeping, remember it: scope me for them, scope team proposes it for an admin to approve. " +
   `${INSTRUCTIONS.split(". ").slice(-1)[0]}`;

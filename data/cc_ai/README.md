@@ -2,17 +2,17 @@
 
 Read-only views over `care.*` and `octa.*`, with Command Center's own rules applied. The views are generated from ccmain's `units.ts` and `cohort.ts`, so they follow every update ccmainask takes from ccmain. Nothing existing in Redshift is created, altered or refreshed. ccmain is read-only for this work (owner, 3 Dec 2026).
 
-| View                                                          | From                         | Notes                                                                                                                                         |
-| ------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unit_map`                                                    | ccmain `units.ts`            | 11 units, how each source spells them; COPC rolls into Banjara for conversion (`conversion_unit_key`)                                         |
-| `company_type` (materialised, auto refresh)                   | `care.master`                | company name → billing type, as ccmain's `COMPANY_TYPE`                                                                                       |
-| `opd_visit`                                                   | `care.opvisit`               | consults with specialty, doctor, consult type, scheme-aware `payor_type`, `payor_group` CTI / Non-CTI                                         |
-| `admission`                                                   | `care.admission_report`      | `is_er` (admitted from Emergency), `has_er_number`, `is_dialysis`, `is_opp`, payor from the company's billing type                            |
-| `advice`                                                      | `care.opd_captured_ultimate` | advice, SLM, outcome (Converted / Lost / Aged out / Closed, not counted as lost / Open), lost reason, estimate, service flags; `is_duplicate` |
-| `billing`                                                     | `care.master`                | bill lines with payor, amounts, doctors; patient details left out                                                                             |
-| `emr_advice`                                                  | `care.emr`                   | advice flags only, no clinical free text                                                                                                      |
-| `octa_ticket`, `octa_activity`, `octa_call`, `octa_staff_day` | `octa.*`                     | ticket stage/status, events, calls, staff by day; free-text notes and event detail left out                                                   |
-| `data_status`                                                 | all                          | latest date in each source                                                                                                                    |
+| View                                                          | From                         | Notes                                                                                                                                |
+| ------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `unit_map`                                                    | ccmain `units.ts`            | 11 units, how each source spells them; COPC rolls into Banjara for conversion (`conversion_unit_key`)                                |
+| `company_type` (materialised, auto refresh)                   | `care.master`                | company name → billing type, as ccmain's `COMPANY_TYPE`                                                                              |
+| `opd_visit`                                                   | `care.opvisit`               | consults with specialty, doctor, consult type, scheme-aware `payor_type`, `payor_group` CTI / Non-CTI                                |
+| `admission`                                                   | `care.admission_report`      | `is_er` (has an ER number), `has_er_number`, `is_dialysis`, `is_opp`, payor from the company's billing type                          |
+| `advice`                                                      | `care.opd_captured_ultimate` | advice, SLM, outcome (Converted / Lost / Not counted / Open; no lead ages out), lost reason, estimate, service flags; `is_duplicate` |
+| `billing`                                                     | `care.master`                | bill lines with payor, amounts, doctors; patient details left out                                                                    |
+| `emr_advice`                                                  | `care.emr`                   | advice flags only, no clinical free text                                                                                             |
+| `octa_ticket`, `octa_activity`, `octa_call`, `octa_staff_day` | `octa.*`                     | ticket stage/status, events, calls, staff by day; free-text notes and event detail left out                                          |
+| `data_status`                                                 | all                          | latest date in each source                                                                                                           |
 
 **CARE Hospitals only:** every view is limited to CARE's 11 units (the `unit_map` from ccmain). OCTA tickets are kept when their unit is a CARE unit, or the unit is blank (Hitech) and the patient is in CARE's advice data. Activity and calls follow those tickets, and staff rows follow CARE locations. The reader cannot read any other schema (`med`, `medanta`, `paras`, `sharda`, `star`, `aster`, `public`) and has no SELECT on any `care` or `octa` table. Checked 3 Dec 2026: 491,542 CARE tickets, 21 non-CARE left out.
 
@@ -95,10 +95,20 @@ The connector answers on yesterday's data (owner, 3 Dec 2026), so the heavy work
 ## Hashed UHIDs, parity and a slim copy (4 Dec 2026)
 
 - **Hashed UHIDs for non-analysts.** `cc_ai_m` holds the same objects as `cc_ai` with every UHID replaced by a salted hash (the same patient always gets the same code). Line-level billing is left out. The salt is in `cc_ai_secret`, which no reader can see. `refresh_daily()` rebuilds `cc_ai_m` after each swap. Admins, and users ticked under Analyst access, read `cc_ai` as `cc_ai_reader`; everyone else reads `cc_ai_m` as `cc_ai_reader_m`.
-- **Compliance as the dashboard counts it.** `opd_visit.is_captured` marks billed visits with an OCTA capture on location + UHID + date + doctor + department. The keys come from ccmain's own `capture-keys.ts`. `kpi_summary` uses this.
+- **Compliance as the dashboard counts it.** `opd_visit.is_captured` marks billed visits with an OCTA capture on location + UHID + date + doctor (the department is not compared since 5 Dec). The keys come from ccmain's own `capture-keys.ts`. `kpi_summary` uses this.
 - **Nightly parity.** At 10:30 IST the warm Lambda runs `cc-ai-parity` (`talk/parity.ts`). It compares last month's OPD billed, captured, advised, admissions and the headline OP to IP's billed and admitted per unit against Command Center's own engine, and checks the refresh ran today. Any gap logs `cc_ai_parity_mismatch`, which raises the `CcAiParityAlarm` CloudWatch alarm on the `ConnectorAlerts` SNS topic. Add `-c alertEmail=<address>` to the deploy to receive it by email.
 - **Slim copy.** In connector mode the stack keeps only the daily refresh and the parity check. It runs no dashboard warm-ups, scheduled reports, WhatsApp ticks or deploy warm-up, so it can't send anything ccmain already sends.
 
 ## Only Command Center's rules (3 Dec 2026)
 
 Owner decision: every business rule in the connector comes from ccmain; the connector has none of its own. Payor (`VISIT_PAYOR`, `COMPANY_TYPE`, `BILL_PAYOR`), capture keys, lead outcomes, the pipeline cohort, the headline OP to IP and the care.doc labels are imported from ccmain's code, and the definitions quote ccmain's code and metric spec. The connector's own design choices stay: hashed UHIDs for non-analysts, CARE-only filtering by ccmain's unit map, D-1 tables, and admin approval for team notes.
+
+## Brought to ccmain v62 (15 Dec 2026)
+
+The definitions, rulebook and analyst text follow ccmain `a57d1da`, and so do three figures:
+
+- `advice.counts_in_pipeline` is ccmain's `pipelineLead`. Before 1 Dec 2026 it still used the older Pipeline-page doctor rule, which left out open leads the dashboard counts.
+- `opd_visit.counts_as_billed` (new) is ccmain's `countedDoctor`: from 1 Dec 2026 a doctor the doctor master lists without a department is not in OPD billed. Every OPD billed figure sums it. The headline OP to IP has no doctor rule, as in ccmain's engine.
+- Admissions and billing stop at yesterday (ccmain `d1.ts`).
+
+Apply `04-ccmain-v62.sql` in Redshift **before** deploying the connector: the new code reads `counts_as_billed`. Take a snapshot first. Undo: `04-ccmain-v62.undo.sql`, after going back to the earlier connector release.

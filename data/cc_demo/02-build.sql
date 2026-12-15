@@ -125,7 +125,7 @@ BEGIN
     'E' || UPPER(SUBSTRING(MD5(s || ':enc:' || t.encounter_no::VARCHAR), 1, 11)) AS encounter_no,
     t.opip, t.sex, CAST(NULL AS VARCHAR(20)) AS doctor_code, dd.demo_doctor AS doctor, dd.demo_doctor AS doctor_name_raw,
     t.specialty, t.case_type, t.consult_type, CAST(NULL AS VARCHAR(100)) AS company_name, t.company_type, t.payor_type,
-    t.payor_group, t.is_captured, t.headline_eligible, t.department_label,
+    t.payor_group, t.is_captured, t.counts_as_billed, t.headline_eligible, t.department_label,
     CASE WHEN t.doctor_label = '(unmapped)' THEN '(unmapped)' ELSE dd.demo_doctor END AS doctor_label
   FROM cc_ai.opd_visit t
   JOIN cc_demo_key.unit_alias a ON a.real_unit_key = t.unit_key AND NOT a.left_out
@@ -227,7 +227,7 @@ BEGIN
   DROP TABLE IF EXISTS cc_demo.doctor_month;
   CREATE TABLE cc_demo.doctor_month SORTKEY(unit_key, month_start) AS
   WITH o AS (SELECT unit_key, doctor_label, DATE_TRUNC('month', visit_date)::date month_start, MAX(department_label) department_label,
-      COUNT(*) consults, SUM(CASE WHEN payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, SUM(headline_eligible) headline_billed
+      SUM(counts_as_billed) consults, SUM(CASE WHEN counts_as_billed=1 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, SUM(headline_eligible) headline_billed
     FROM cc_demo.opd_visit GROUP BY 1, 2, 3),
   a AS (SELECT unit_key, doctor_label, DATE_TRUNC('month', admission_date)::date month_start, MAX(department_label) department_label,
       SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_admissions,
@@ -250,7 +250,7 @@ BEGIN
   DROP TABLE IF EXISTS cc_demo.specialty_month;
   CREATE TABLE cc_demo.specialty_month SORTKEY(unit_key, month_start) AS
   WITH o AS (SELECT unit_key, department_label, DATE_TRUNC('month', visit_date)::date month_start,
-      COUNT(*) consults, SUM(CASE WHEN payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, SUM(headline_eligible) headline_billed
+      SUM(counts_as_billed) consults, SUM(CASE WHEN counts_as_billed=1 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_consults, SUM(headline_eligible) headline_billed
     FROM cc_demo.opd_visit GROUP BY 1, 2, 3),
   a AS (SELECT unit_key, department_label, DATE_TRUNC('month', admission_date)::date month_start,
       SUM(CASE WHEN is_dialysis=0 AND is_opp=0 THEN 1 ELSE 0 END) admissions, SUM(CASE WHEN is_dialysis=0 AND is_opp=0 AND payor_group='CTI' THEN 1 ELSE 0 END) cti_admissions,

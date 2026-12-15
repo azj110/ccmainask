@@ -25,7 +25,7 @@ const COUNTS: Record<string, string> = {
   U3: "OPD billed",
   U2: "Admissions",
   U8: "Lost",
-  U7: "Pipeline (open, 0–89 days)",
+  U7: "Pipeline (open today)",
   U6: "Pipeline per SLM",
 };
 
