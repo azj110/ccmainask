@@ -1,7 +1,7 @@
 {
   "advisory": "GHSA-g3hv-75wg-m249",
   "expiresAt": "2026-11-11T18:07:58Z",
-  "lockSha256": "273e717c44c6de950d9edfca1b29b4b3e522fe6046998b1b0dd25bbd275f79ca",
+  "lockSha256": "8241664c6a0930cc942ef5da9e22a0f480670d1b9ab19bc825fcb78cefe48194",
   "installed": {
     "node_modules/aws-cdk-lib": "2.279.0",
     "node_modules/aws-cdk-lib/node_modules/minimatch": "11.0.12"
