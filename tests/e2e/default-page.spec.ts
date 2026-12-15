@@ -290,7 +290,7 @@ test("v21 is the default page at /uat/ through the real REST adapter and auth", 
   await page.route("**/*", bridge);
   const form = page.locator("#octa-login");
   const signIn = async (username: string, password: string) => {
-    await form.getByLabel("Username").fill(username);
+    await form.getByLabel("User ID, email or phone").fill(username);
     await form.getByLabel("Password").fill(password);
     const response = page.waitForResponse((r) =>
       r.url().endsWith("/uat/auth/login"),
@@ -321,7 +321,7 @@ test("v21 is the default page at /uat/ through the real REST adapter and auth", 
   expect(await signIn("fixture-admin", passphrase)).toBe(200);
   await expect(dashboard).toBeVisible({ timeout: 60_000 });
   await expect(form).toHaveCount(0);
-  await expect(page.locator("#view-command")).toContainText("56");
+  await expect(page.locator("#view-group")).toContainText("56");
 
   // A logged-in visitor and an old shell bookmark both get v21.
   await page.goto(`${origin}/uat/?view=settings&cluster=sandbox`);
@@ -339,7 +339,7 @@ test("v21 is the default page at /uat/ through the real REST adapter and auth", 
   );
   await expect(form).toBeVisible();
   await expect(page.locator(".page")).toBeHidden();
-  await expect(page.locator("#view-command")).toBeEmpty();
+  await expect(page.locator("#view-group")).toBeEmpty();
 
   // Sign in again, then sign out: the session ends and the form returns.
   await page.goto(`${origin}/uat/`);
