@@ -465,7 +465,7 @@
       clearDraft();
       title.value = "";
       expected.value = "";
-      q("title") && (title.value = q("title"));
+      if (q("title")) title.value = q("title");
       ui.toast("Draft discarded.");
       title.focus();
     }

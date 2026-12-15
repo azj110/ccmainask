@@ -216,8 +216,6 @@ export function patientTable(read: PatientRead, patientDetail: boolean): Table {
   };
 }
 
-const percent = (n: number, d: number) =>
-  d === 0 ? null : Math.round((n / d) * 10000) / 100;
 // The Conversion report's columns, as the page shows them (review 2026-12-03: the file had only nine).
 // The first nine keep their names, so saved custom reports still find them.
 const DOCTOR_COLUMNS = [

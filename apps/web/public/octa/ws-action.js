@@ -1,4 +1,4 @@
-/* global window */
+/* global window, document */
 /*
  * Action page (lane am-workspace, US-1.23 link target, principles 3, 4, 7 and 11; reworked by lane
  * am-actions-ux, docs/action-mcp/actions-ux.md). The one page every email and WhatsApp link opens:

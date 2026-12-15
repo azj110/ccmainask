@@ -146,7 +146,9 @@ describe("OPP stays unavailable at launch", () => {
     expect(meta.unavailable).toHaveProperty("opp");
   });
   it("answers the opp drill from the captured rows, narrowed to the procedure", async () => {
-    const source = vi.fn(async (_sql: string, _params: unknown[]) => []);
+    const source = vi.fn<(sql: string, params: unknown[]) => Promise<never[]>>(
+      async () => [],
+    );
     const r = await createDrillLoader(source)(
       { ...filter, procedure: "Synthetic" } as never,
       "opp",

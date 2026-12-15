@@ -558,7 +558,7 @@
     }
   }
 
-  async function careList(ctx) {
+  async function careList() {
     const r = await api.careRules();
     if (!r.ok)
       return section(
@@ -869,7 +869,7 @@
     const isAdmin = !!ctx.me.isProcessAdmin;
     const [b, names] = await Promise.all([api.detectionRules(), namesOf()]);
     if (!ctx.live()) return;
-    const care = isAdmin ? await careList(ctx) : null;
+    const care = isAdmin ? await careList() : null;
     if (!ctx.live()) return;
     ctx.paint(
       h(

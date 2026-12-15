@@ -74,10 +74,9 @@ describe("QA NQ2/NQ3: compliance compares like with like", () => {
     }
   });
   it("matches Banjara and COPC visits under one family key, as the engine does", async () => {
-    const source = vi.fn(
-      async (_sql: string, _values?: unknown[]) =>
-        [] as Record<string, unknown>[],
-    );
+    const source = vi.fn<
+      (sql: string, values?: unknown[]) => Promise<Record<string, unknown>[]>
+    >(async () => []);
     await createSectionLoader(source as never)("compliance", {
       ...filter,
       unitKeys: ["banjara", "copc"],

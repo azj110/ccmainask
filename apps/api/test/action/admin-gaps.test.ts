@@ -250,7 +250,7 @@ async function detectSetup(day = "2026-11-13") {
   const s = await apiSetup({ now: `${day}T04:45:00.000Z` });
   const job = detectionSetup(day);
   (s.f as ToolsDeps).detectJob = async () => job.d;
-  return { s, job, f: s.f as ToolsDeps };
+  return { s, job, f: s.f };
 }
 
 const UH_SYN_SOUTH: Principal = UH_SOUTH;
@@ -451,7 +451,6 @@ describe("am-admin-gaps: setting simulation (US-1.18)", () => {
       key: "detection.min_base",
       unitKey: null,
       value: 1000,
-      startsOn: "2026-11-21",
     });
     if (!r.ok) throw new Error(JSON.stringify(r));
     expect(r.report.deltas.proposals).toBeLessThanOrEqual(0);
@@ -466,7 +465,6 @@ describe("am-admin-gaps: setting simulation (US-1.18)", () => {
       key: RULES[0]!.setting,
       unitKey: null,
       value: "off",
-      startsOn: "2026-11-21",
     });
     if (!r.ok) throw new Error(JSON.stringify(r));
     expect(r.report.deltas.proposals).toBeLessThanOrEqual(0);
@@ -478,7 +476,6 @@ describe("am-admin-gaps: setting simulation (US-1.18)", () => {
       key: "detection.min_base",
       unitKey: null,
       value: 50,
-      startsOn: "2026-11-21",
     });
     expect(r).toMatchObject({ ok: false, code: "no_counts" });
   });
@@ -508,7 +505,6 @@ describe("am-admin-gaps: setting simulation (US-1.18)", () => {
       key: "worklist.daily_cap",
       unitKey: null,
       value: 10,
-      startsOn: "2026-11-21",
     });
     if (!r.ok) throw new Error(JSON.stringify(r));
     // best practice 20: 20 + 8 = 28 now; at 10: 10 + 8 = 18.
@@ -527,7 +523,6 @@ describe("am-admin-gaps: setting simulation (US-1.18)", () => {
       key: "worklist.daily_cap",
       unitKey: null,
       value: 10,
-      startsOn: "2026-11-21",
     });
     expect(r).toMatchObject({ ok: false, code: "no_lists" });
   });
@@ -552,7 +547,6 @@ describe("am-admin-gaps: setting simulation (US-1.18)", () => {
       key: "feed.floor_pct.admission",
       unitKey: null,
       value: 70,
-      startsOn: "2026-12-08",
     });
     if (!r.ok) throw new Error(JSON.stringify(r));
     expect(r.report.deltas).toEqual({
@@ -571,7 +565,6 @@ describe("am-admin-gaps: setting simulation (US-1.18)", () => {
       key: "unit.open_performance_cap",
       unitKey: null,
       value: 4,
-      startsOn: "2026-11-21",
     });
     expect(r).toMatchObject({ ok: false, code: "not_replayable" });
     expect((r as { message: string }).message).toMatch(/backlog/);

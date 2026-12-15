@@ -24,6 +24,10 @@ import { ledgerFixture } from "./ledger-fixture.js";
 import { findPatientIdentifiers } from "./pii.js";
 import { PRINCIPALS } from "./principals.js";
 
+/** A tool's JSON answer, read field by field in the checks. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
 const NOW = "2026-12-07T05:30:00.000Z"; // Monday 11:00 IST
 const TODAY = "2026-12-07";
 
@@ -91,12 +95,12 @@ async function setup(o: { sent?: boolean } = {}) {
   // A unit outside the caller's scope is refused by the dispatch itself (it throws): kept as a refusal here.
   const call = (p: Principal, args: unknown) =>
     callLedgerTool("worklist", args, p, f, checkScope).then(
-      (r) => r.result as any,
+      (r) => r.result as Json,
       (e: Error) => ({ ok: false, code: "out_of_scope", thrown: e.message }),
     );
   let n = 0;
   const go = (p: Principal, token: string) =>
-    confirm(f, p, { token, idempotencyKey: `k-${++n}` }, "claude") as Promise<any>;
+    confirm(f, p, { token, idempotencyKey: `k-${++n}` }, "claude") as Promise<Json>;
   return { f, sent, store, call, go };
 }
 
@@ -110,7 +114,7 @@ feature("am-worklist-ui: Claude reads worklists", () => {
     }))
     .then("they get their own three leads, and the list counts as opened", async ({ mine, s }) => {
       expect(mine.ok).toBe(true);
-      expect(mine.items.map((i: any) => i.crmLeadId)).toEqual(["LD-B1000", "LD-B2000", "LD-B3000"]);
+      expect(mine.items.map((i: Json) => i.crmLeadId)).toEqual(["LD-B1000", "LD-B2000", "LD-B3000"]);
       expect(await s.store.opened("SLM-B", TODAY)).toMatchObject({ via: "claude" });
       expect(findPatientIdentifiers(JSON.stringify(mine))).toEqual([]);
     })
@@ -129,7 +133,7 @@ feature("am-worklist-ui: Claude reads worklists", () => {
     }))
     .then("North shows SLM-B with counts and the leads not worked", ({ north }) => {
       expect(north.ok).toBe(true);
-      const b = north.lists.find((l: any) => l.slmId === "SLM-B");
+      const b = north.lists.find((l: Json) => l.slmId === "SLM-B");
       expect(b).toMatchObject({ notWorked: 3, answered: 0 });
       expect(b.notWorkedLeads).toHaveLength(3);
       expect(b.items).toBeUndefined();
@@ -174,7 +178,7 @@ feature("am-worklist-ui: Claude sends a list (preview, then confirm_write)", () 
       expect(findPatientIdentifiers(JSON.stringify(s.sent))).toEqual([]);
     })
     .then("each send leaves an audit row", (_r, s) => {
-      const rows = s.f.db.items(s.f.table).filter((i: any) => i.action === "worklist.send");
+      const rows = s.f.db.items(s.f.table).filter((i: Json) => i.action === "worklist.send");
       expect(rows.length).toBe(2);
     });
 

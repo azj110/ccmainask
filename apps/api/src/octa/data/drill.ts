@@ -22,7 +22,6 @@ import {
   pastLife,
   withinLife,
   agedOutWithinLost,
-  LEAD_LIFE_DAYS,
   leadLostReason,
   lostLead,
   payorIs,
@@ -196,13 +195,6 @@ const CALLS_BEFORE_ADMISSION = `SELECT r.uhid::varchar uhid,${LEAD_DOCTOR_KEY("r
 const CONVERTED_WITH_CALLS = `(SELECT c0.*,cc.call_done,cc.call_tried,cc.call_last,COALESCE(cb.call_done_before,0) call_done_before FROM care.opd_captured_ultimate c0 LEFT JOIN (${CALLS_BY_LEAD}) cc ON cc.uhid=TRIM(c0.uhid::varchar) AND cc.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cc.d=c0.cons_date::date LEFT JOIN (${CALLS_BEFORE_ADMISSION}) cb ON cb.uhid=TRIM(c0.uhid::varchar) AND cb.k=${LEAD_DOCTOR_KEY("c0.doctor")} AND cb.d=c0.cons_date::date) c`;
 const docUnitOf = (captured: string) =>
   `CASE LOWER(TRIM(${captured})) ${UNITS.map((u) => `WHEN LOWER(${sqlText(u.captured)}) THEN LOWER(${sqlText(u.doc)})`).join(" ")} END`;
-const opvisitOf = (captured: string) =>
-  `CASE LOWER(TRIM(${captured})) ${UNITS.filter((u) => u.opvisit)
-    .map(
-      (u) =>
-        `WHEN LOWER(${sqlText(u.captured)}) THEN LOWER(${sqlText(u.opvisit!)})`,
-    )
-    .join(" ")} END`;
 /** The captured columns a non-lead row doesn't have, as NULLs of the right type. */
 const LEAD_ONLY_NULLS = `NULL::varchar assigned,NULL::varchar admissiontype,NULL::float estimate,NULL::varchar challenge,NULL::varchar last_activity_date,NULL::varchar note,NULL::varchar followupdate,1 rank_in_concat,NULL::varchar "captured by",NULL::varchar lead_lost_reason,NULL::varchar servicename`;
 /** The selected units' names in one source table, so every scan reads only those units. */

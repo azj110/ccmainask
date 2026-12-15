@@ -93,6 +93,10 @@ export function lead(n: number, o: Partial<AudienceLead> = {}): AudienceLead {
   };
 }
 
+/** The `journey` tool's JSON answer, read field by field in the checks. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type JourneyAnswer = Record<string, any> & { ok?: boolean };
+
 /**
  * The journey most stories use: an opening template with two buttons; "yes" thanks the patient in free text
  * and hands off; "no" declines; no reply sends a reminder template, waits, hands off and closes unreachable.
@@ -306,7 +310,7 @@ export function setup(o: SetupOptions = {}) {
     async journey(p: Principal, args: Record<string, unknown>) {
       const out = await host.callTool(p, "journey", args);
       if (!out.ok) throw new Error(JSON.stringify(out));
-      return out.result as Record<string, unknown> & { ok?: boolean };
+      return out.result as JourneyAnswer;
     },
     /** Preview through `journey`, then confirm_write. */
     async write(p: Principal, args: Record<string, unknown>, key = "k") {

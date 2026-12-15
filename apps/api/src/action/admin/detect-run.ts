@@ -313,7 +313,7 @@ export async function detectRuns(d: ToolsDeps, p: Principal, unitKey: string) {
     return refuse("out_of_scope", "out_of_scope", "That unit is not yours.");
   const back = Math.min(await settingNumber(d, "jobs.catchup_days"), 14);
   const yesterday = addDays(istDay(d.now()), -1);
-  let job: JobDeps | null = null;
+  let job: JobDeps | null;
   try {
     job = await jobFor(d);
   } catch {

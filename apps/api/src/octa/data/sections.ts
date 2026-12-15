@@ -1007,8 +1007,8 @@ export function spilloverMonths(
 ): [string, string, string, string][] {
   const day = (d: Date) => d.toISOString().slice(0, 10);
   const months: [string, string, string, string][] = [];
-  let y = Number(from.slice(0, 4)),
-    m = Number(from.slice(5, 7)) - 1;
+  const y = Number(from.slice(0, 4));
+  let m = Number(from.slice(5, 7)) - 1;
   for (;;) {
     const start = day(new Date(Date.UTC(y, m, 1)));
     if (start > to) break;
@@ -1576,7 +1576,10 @@ export function monthWindows(from: string, to: string) {
       from: key + "-01" < from ? from : key + "-01",
       to: last > to ? to : last,
     });
-    m === 12 ? ((m = 1), y++) : m++;
+    if (m === 12) {
+      m = 1;
+      y++;
+    } else m++;
   }
   return out;
 }
@@ -3449,7 +3452,7 @@ export function createSectionLoader(source: AggregateSource) {
             const prior = pooled.get(key);
             if (!prior) pooled.set(key, { ...r });
             else
-              for (const [k, v] of Object.entries(r))
+              for (const k of Object.keys(r))
                 if (!["unit_key", "department", "doctor"].includes(k))
                   prior[k] =
                     num(prior, k) === null || num(r, k) === null

@@ -101,9 +101,8 @@ function make(tag: string): Node {
       return out;
     },
     closest(selector) {
-      let x: Node | undefined = this;
-      while (x && x.tag !== selector) x = x.parent;
-      return x ?? null;
+      if (this.tag === selector) return this;
+      return this.parent?.closest(selector) ?? null;
     },
     focus() {},
     showModal() {},

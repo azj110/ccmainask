@@ -1,3 +1,4 @@
+/* global window, setTimeout */
 /**
  * Actions workspace: the patient WhatsApp templates the journeys use (lane am-journey-gaps).
  *

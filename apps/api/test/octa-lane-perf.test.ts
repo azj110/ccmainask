@@ -392,6 +392,10 @@ describe("Command Center: an Overview read still filling says so", () => {
       { ready: true },
     ]);
   });
+  type Merged = {
+    meta: { unavailable: Record<string, unknown> };
+    overview?: unknown;
+  };
   it("a later answer with tables clears the page key the route set, so the page draws them", () => {
     const runtime = web("runtime.js");
     const fn = runtime.slice(
@@ -400,7 +404,7 @@ describe("Command Center: an Overview read still filling says so", () => {
     );
     const target = {
       meta: { unavailable: { overview: { reason: "Not available" } } },
-    } as Record<string, any>;
+    } as Merged;
     runInNewContext(`${fn}; applySection(target, result)`, {
       target,
       result: {
@@ -419,7 +423,7 @@ describe("Command Center: an Overview read still filling says so", () => {
     // An answer with nothing in it leaves the mark.
     const failed = {
       meta: { unavailable: { overview: { reason: "Not available" } } },
-    } as Record<string, any>;
+    } as Merged;
     runInNewContext(`${fn}; applySection(target, result)`, {
       target: failed,
       result: {

@@ -72,8 +72,10 @@ describe("drill statements", () => {
     expect(q.sql).toContain("COALESCE(m.doctor,'(unmapped)') doctor");
     // The same columns as overviewSql, doctor beside department.
     const parent = overviewSql(filter, cur).sql;
-    for (const col of ["billed", '"matched"', "captured", "advised", "admitted", "his_adm"])
-      expect(parent).toContain(`SUM(${col})`), expect(q.sql).toContain(`SUM(${col})`);
+    for (const col of ["billed", '"matched"', "captured", "advised", "admitted", "his_adm"]) {
+      expect(parent).toContain(`SUM(${col})`);
+      expect(q.sql).toContain(`SUM(${col})`);
+    }
     const caseMix = overviewDoctorSql({ ...filter, casemix: "Medical" }, cur, line.labels);
     expect(caseMix.sql).toContain("NULL::int his_adm");
   });

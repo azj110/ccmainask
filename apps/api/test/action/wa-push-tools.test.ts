@@ -37,6 +37,10 @@ import { PRINCIPALS } from "../../../../tests/action-mcp/principals.js";
 import { ledgerFixture } from "../../../../tests/action-mcp/ledger-fixture.js";
 import { findPatientIdentifiers } from "../../../../tests/action-mcp/pii.js";
 
+/** A tool's JSON answer, read field by field in the checks. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
 const PATIENT = "SYN000123";
 
 function setup() {
@@ -73,15 +77,15 @@ function setup() {
     },
   });
   const call = (name: string, p: Principal, args: unknown) =>
-    callLedgerTool(name, args, p, f, checkScope).then((r) => r.result as any);
+    callLedgerTool(name, args, p, f, checkScope).then((r) => r.result as Json);
   let n = 0;
-  const go = async (r: any, p: Principal) =>
+  const go = async (r: Json, p: Principal) =>
     confirm(
       f,
       p,
       { token: r.preview.token, idempotencyKey: `k-${++n}` },
       "claude",
-    ) as Promise<any>;
+    ) as Promise<Json>;
   const setSetting = async (key: string, value: string) => {
     const r = await f.settings.apply(PRINCIPALS.prodigyAdmin, {
       key,
@@ -143,7 +147,7 @@ describe("send_staff_message", () => {
       text: "Hello",
     });
     expect(many).toMatchObject({ ok: false });
-    expect(many.candidates.map((c: any) => c.userId).sort()).toEqual([
+    expect(many.candidates.map((c: Json) => c.userId).sort()).toEqual([
       "SLM-B",
       "SLM-E",
     ]);

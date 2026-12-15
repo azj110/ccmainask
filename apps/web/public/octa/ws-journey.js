@@ -1169,7 +1169,7 @@
   const VIEW_KEY = "octa.ws.journeyFlowView";
   /** The list (the accessible default) and the diagram, with a toggle remembered on this device. */
   function flowViews(flow, info = {}) {
-    let view = "list";
+    let view;
     try {
       view =
         window.localStorage.getItem(VIEW_KEY) === "diagram"
@@ -1898,8 +1898,6 @@
   async function prompt(ctx, key, s, res, lim, names) {
     const j = s.journey;
     const rates = res?.ok ? res.rates : null;
-    const flowNodes = new Map(s.flow.nodes.map((n) => [n.id, n]));
-    const patients = (s.patients || []).filter((p) => p.group === "messaged");
     if (key === "health") {
       const props = [];
       const opt = lim[KEYS.optOut];

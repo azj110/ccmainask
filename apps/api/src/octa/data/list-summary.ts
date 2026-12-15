@@ -73,14 +73,12 @@ export function hotListOf(
       : filter.from === `${today.slice(0, 8)}01`
         ? "mtd"
         : "upToToday";
-  const {
-    sortBy: _sortBy,
-    sortDir: _sortDir,
-    ...rest
-  } = filter as DrillFilter & {
-    sortBy?: unknown;
-    sortDir?: unknown;
+  // The sort is not part of a list's identity.
+  const rest: DrillFilter & { sortBy?: unknown; sortDir?: unknown } = {
+    ...filter,
   };
+  delete rest.sortBy;
+  delete rest.sortDir;
   const request: HotRequest = {
     kind,
     patientDetail,
@@ -88,7 +86,7 @@ export function hotListOf(
     days: Math.round((dayMs(filter.to) - dayMs(filter.from)) / 86_400_000),
     filter:
       window === "fixed"
-        ? (rest as DrillFilter)
+        ? rest
         : ({ ...rest, from: "", to: "" } as DrillFilter),
   };
   return { key: JSON.stringify(request), request, at: now };
